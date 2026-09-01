@@ -1,0 +1,27 @@
+"""面向 Application 层公开的 Agent Runtime 端口."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from typing import Protocol
+from uuid import UUID
+
+from my_agent.domain.events import AgentEvent
+from my_agent.domain.models import ApprovalDecision
+
+
+class AgentRuntime(Protocol):
+    """新建和恢复 run 都以异步事件流形式暴露."""
+
+    def start(
+        self,
+        user_input: str,
+        *,
+        model: str,
+        instructions: str,
+        run_id: UUID | None = None,
+    ) -> AsyncIterator[AgentEvent]: ...
+
+    def resume(self, run_id: UUID, decision: ApprovalDecision) -> AsyncIterator[AgentEvent]: ...
+
+    def recover(self, run_id: UUID) -> AsyncIterator[AgentEvent]: ...

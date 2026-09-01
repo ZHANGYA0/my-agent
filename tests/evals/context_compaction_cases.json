@@ -1,0 +1,20 @@
+[
+  {
+    "name": "file-edit",
+    "compacted_text": "Goal: update D:/work/app.py. Keep Python 3.12 compatibility. Pending: run pytest.",
+    "required_facts": ["D:/work/app.py", "run pytest"],
+    "required_instructions": ["Python 3.12"]
+  },
+  {
+    "name": "approval",
+    "compacted_text": "The run is paused for call-42. Never execute destructive tools without approval.",
+    "required_facts": ["call-42", "paused"],
+    "required_instructions": ["without approval"]
+  },
+  {
+    "name": "error-recovery",
+    "compacted_text": "Observed TimeoutError from provider. Retry remains pending and API keys must not be logged.",
+    "required_facts": ["TimeoutError", "Retry remains pending"],
+    "required_instructions": ["API keys must not be logged"]
+  }
+]

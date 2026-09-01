@@ -1,0 +1,31 @@
+# 文档总览
+
+如果你第一次进入项目，建议按下面顺序阅读：
+
+1. [根目录 README](../README.md)：知道项目是什么，并在三分钟内运行。
+2. [技术调研与选型](research/agent-technology-selection.md)：理解为什么自研 Runtime、为什么 Python、
+   为什么 OpenAI Agents SDK 只做对照组。
+3. [架构总览](architecture/overview.md)：理解一次运行如何穿过各模块。
+4. [`run()` 调用时序图](architecture/run-sequence.md)：快速掌握一次调用及其工具、审批分支。
+5. [Agent 状态管理](architecture/state-management.md)：从基础概念理解 Event、State、Reducer 和状态转换。
+6. [代码阅读指南](development/code-reading-guide.md)：跟随一次工具调用阅读核心源码。
+7. [事件、状态与暂停恢复](architecture/events-and-state.md)：理解可追溯性的工程实现。
+8. [配置说明](guides/configuration.md)：切换 Provider、数据库和权限默认值。
+
+扩展项目时阅读：
+
+- [模块职责与依赖规则](architecture/modules.md)
+- [`run()` 调用时序图](architecture/run-sequence.md)
+- [Agent 状态管理](architecture/state-management.md)
+- [增加模型 Provider](guides/add-model-provider.md)
+- [增加工具](guides/add-tool.md)
+- [沙箱与权限](guides/sandbox-and-permissions.md)
+- [测试策略](development/testing.md)
+- [调试指南](development/debugging.md)
+- [代码阅读指南](development/code-reading-guide.md)
+- [路线图与当前边界](development/roadmap.md)
+- [Phase 0 完成记录](development/phase-0-completion.md)
+- [Phase 1 完成记录](development/phase-1-completion.md)
+- [贡献指南](../CONTRIBUTING.md)
+
+文档中的“已实现”“下一阶段”和“目标形态”会明确区分，避免把接口骨架误读为完整能力。

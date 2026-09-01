@@ -1,0 +1,512 @@
+"""Agent 的核心执行循环.
+
+建议把这个文件作为源码阅读的第一站. 它只负责推进一次 run, 不负责 HTTP、数据库 SQL、
+厂商请求格式或工具的具体业务逻辑. 所有外部能力都通过 Protocol 注入.
+"""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+from uuid import UUID, uuid4
+
+from my_agent.context.protocol import ContextBuilder, ContextCompactor, TokenEstimator
+from my_agent.context.tokens import HeuristicTokenEstimator
+from my_agent.domain.events import AgentEvent, EventType
+from my_agent.domain.models import ApprovalDecision, RunState, RunStatus, ToolCall
+from my_agent.models.errors import ModelProviderError
+from my_agent.models.protocol import ModelProvider
+from my_agent.policy.protocol import PolicyEngine, PolicyOutcome
+from my_agent.runtime.reducer import reduce_events, unresolved_tool_calls
+from my_agent.storage.protocol import EventStore
+from my_agent.tools.executor import (
+    DefaultToolExecutor,
+    ToolArgumentsError,
+    ToolExecutionError,
+)
+from my_agent.tools.protocol import ToolExecutionContext
+from my_agent.tools.registry import ToolRegistry
+
+
+@dataclass(frozen=True, slots=True)
+class RunOptions:
+    """单次运行的确定性边界, 防止 Agent 无限制执行."""
+
+    workspace: Path
+    max_turns: int = 12
+    compaction_threshold_tokens: int | None = 8_000
+    compaction_keep_recent_items: int = 4
+
+
+class AgentLoop:
+    """基于 append-only event stream 的透明模型/工具循环.
+
+    核心规则只有三个:
+
+    1. 每一个状态变化必须先记录成事件.
+    2. 当前状态不单独维护, 而是由历史事件通过 reducer 重建.
+    3. 模型只能给出最终答案或提出工具调用, 是否执行工具由 PolicyEngine 决定.
+
+    `start` 和 `resume` 都返回异步事件流, 因此 CLI、HTTP 和未来前端可以复用同一运行语义.
+    """
+
+    def __init__(
+        self,
+        *,
+        provider: ModelProvider,
+        context_builder: ContextBuilder,
+        registry: ToolRegistry,
+        executor: DefaultToolExecutor,
+        policy: PolicyEngine,
+        event_store: EventStore,
+        options: RunOptions,
+        context_compactor: ContextCompactor | None = None,
+        token_estimator: TokenEstimator | None = None,
+    ) -> None:
+        self._provider = provider
+        self._context_builder = context_builder
+        self._registry = registry
+        self._executor = executor
+        self._policy = policy
+        self._event_store = event_store
+        self._options = options
+        self._context_compactor = context_compactor
+        self._token_estimator = token_estimator or HeuristicTokenEstimator()
+
+    async def start(
+        self,
+        user_input: str,
+        *,
+        model: str,
+        instructions: str,
+        run_id: UUID | None = None,
+    ) -> AsyncIterator[AgentEvent]:
+        """创建一个新 run, 写入首条事件后持续推进到终态或暂停态."""
+
+        current_run_id = run_id or uuid4()
+        # 调用方可以指定 run_id 以便关联外部任务, 但绝不允许覆盖已有事件流.
+        if await self._event_store.load(current_run_id):
+            raise ValueError(f"Run {current_run_id} already exists.")
+
+        # run.started 保存恢复所需的最小输入. 进程退出后不依赖内存对象也能重建.
+        yield await self._event_store.append(
+            current_run_id,
+            EventType.RUN_STARTED,
+            {
+                "input": user_input,
+                "model": model,
+                "instructions": instructions,
+                "provider": self._provider.name,
+            },
+            expected_sequence=0,
+        )
+        async for event in self._continue(current_run_id):
+            yield event
+
+    async def resume(self, run_id: UUID, decision: ApprovalDecision) -> AsyncIterator[AgentEvent]:
+        """处理人工审批, 然后从持久化事件继续原来的 run.
+
+        批准时执行此前挂起的工具. 拒绝时把拒绝原因作为 tool_result 回填给模型,
+        让模型有机会改用低风险方案, 而不是直接把整个 run 判为失败.
+        """
+
+        state = reduce_events(await self._event_store.load(run_id), run_id=run_id)
+        if state.status != RunStatus.PAUSED or state.pending_tool_call is None:
+            raise ValueError(f"Run {run_id} is not waiting for tool approval.")
+        call = state.pending_tool_call
+
+        if decision == ApprovalDecision.DENY:
+            yield await self._record(
+                run_id,
+                EventType.TOOL_DENIED,
+                {"call": call.model_dump(mode="json"), "reason": "Denied by user."},
+            )
+        else:
+            yield await self._record(
+                run_id,
+                EventType.TOOL_APPROVED,
+                {"call": call.model_dump(mode="json"), "source": "user"},
+            )
+            for event in await self._execute_call(run_id, call):
+                yield event
+
+        # 无论批准还是拒绝, 后续都重新进入同一个循环, 不复制另一套恢复逻辑.
+        async for event in self._continue(run_id):
+            yield event
+
+    async def recover(self, run_id: UUID) -> AsyncIterator[AgentEvent]:
+        """继续一个因进程退出而停在 running 状态的持久化 run."""
+
+        events = await self._event_store.load(run_id)
+        if not events:
+            raise KeyError(f"Run {run_id} was not found.")
+        state = reduce_events(events, run_id=run_id)
+        if state.status != RunStatus.RUNNING:
+            raise ValueError(f"Run {run_id} is not recoverable from {state.status.value}.")
+        async for event in self._continue(run_id):
+            yield event
+
+    async def _continue(self, run_id: UUID) -> AsyncIterator[AgentEvent]:
+        """推进状态机, 直到完成、失败或需要人工批准.
+
+        每次 while 都重新从 EventStore 构造状态. Phase 0 更重视正确性和可回放性;
+        后续若做状态快照, 快照也只能是事件流的缓存, 不能替代事件事实源.
+        """
+
+        while True:
+            state = reduce_events(await self._event_store.load(run_id), run_id=run_id)
+
+            # 终态和暂停态都不能偷偷继续执行. 恢复只能通过公开 resume 入口发生.
+            if state.status in {RunStatus.COMPLETED, RunStatus.FAILED, RunStatus.PAUSED}:
+                return
+
+            # 模型已经提出但还没有 tool_result 的调用必须优先处理. 这也让进程在
+            # model.completed 后崩溃时, 重启后可以从未完成工具处继续.
+            unresolved = unresolved_tool_calls(state)
+            if unresolved:
+                events, paused = await self._handle_call(run_id, unresolved[0])
+                for event in events:
+                    yield event
+                if paused:
+                    return
+                continue
+
+            # turn 表示模型调用次数, 不等于工具调用次数. 这个硬上限避免死循环和费用失控.
+            if state.turns >= self._options.max_turns:
+                yield await self._record(
+                    run_id,
+                    EventType.RUN_FAILED,
+                    {"error": f"Maximum turn count ({self._options.max_turns}) reached."},
+                )
+                return
+
+            # 压缩发生在模型轮次开始前, 不消耗 turn; 成功事件由 reducer 替换对应历史范围.
+            compaction_event = await self._maybe_compact(run_id, state)
+            if compaction_event is not None:
+                yield compaction_event
+                state = reduce_events(await self._event_store.load(run_id), run_id=run_id)
+
+            # 先记录 turn/model started, 再真正请求模型. 即使请求超时也能知道失败位置.
+            yield await self._record(
+                run_id,
+                EventType.TURN_STARTED,
+                {"turn": state.turns + 1},
+            )
+            state = reduce_events(await self._event_store.load(run_id), run_id=run_id)
+            # ContextBuilder 决定模型能看到哪些历史, AgentLoop 不直接拼厂商消息格式.
+            request = self._context_builder.build(state, self._registry.specs())
+            yield await self._record(
+                run_id,
+                EventType.MODEL_STARTED,
+                {
+                    "turn": state.turns,
+                    "provider": self._provider.name,
+                    "model": request.model,
+                    "item_count": len(request.items),
+                },
+            )
+
+            try:
+                response = await self._provider.generate(request)
+            except Exception as error:
+                # Provider 异常被规范化成领域事件, 避免 SDK 异常类型泄漏到 API 层.
+                message = f"{type(error).__name__}: {error}"
+                payload: dict[str, Any] = {"error": message}
+                if isinstance(error, ModelProviderError):
+                    payload.update(
+                        {
+                            "category": error.kind.value,
+                            "retryable": error.retryable,
+                            "attempts": error.attempts,
+                        }
+                    )
+                yield await self._record(run_id, EventType.MODEL_FAILED, payload)
+                yield await self._record(run_id, EventType.RUN_FAILED, {"error": message})
+                return
+
+            # 保存归一化响应和 usage, 不保存不可序列化的厂商 SDK 对象.
+            yield await self._record(
+                run_id,
+                EventType.MODEL_COMPLETED,
+                {
+                    "response_id": response.response_id,
+                    "final_text": response.final_text,
+                    "tool_calls": [call.model_dump(mode="json") for call in response.tool_calls],
+                    "usage": response.usage.model_dump(mode="json"),
+                    "provider_metadata": response.provider_metadata,
+                },
+            )
+
+            if response.tool_calls:
+                # 工具不会在这个分支立即执行. 下一次 while 先从事件中找 unresolved call,
+                # 再统一经过注册表、权限策略和执行器.
+                yield await self._record(
+                    run_id,
+                    EventType.TURN_COMPLETED,
+                    {"turn": state.turns, "outcome": "tool_calls"},
+                )
+                continue
+
+            if response.final_text:
+                # 只有没有工具调用时 final_text 才结束 run, 防止漏掉待执行工具.
+                yield await self._record(
+                    run_id,
+                    EventType.MESSAGE_COMPLETED,
+                    {"role": "assistant", "content": response.final_text},
+                )
+                yield await self._record(
+                    run_id,
+                    EventType.TURN_COMPLETED,
+                    {"turn": state.turns, "outcome": "final_answer"},
+                )
+                yield await self._record(
+                    run_id, EventType.RUN_COMPLETED, {"output": response.final_text}
+                )
+                return
+
+            # 空响应不是有效停止条件. 明确失败比无声循环更容易诊断.
+            error = "Model returned neither a final answer nor a tool call."
+            yield await self._record(run_id, EventType.RUN_FAILED, {"error": error})
+            return
+
+    async def _handle_call(self, run_id: UUID, call: ToolCall) -> tuple[list[AgentEvent], bool]:
+        """解析一个待处理工具调用, 返回本次产生的事件以及是否暂停.
+
+        此方法只做工具存在性和权限判断. 真正执行统一委托给 `_execute_call`.
+        """
+
+        # proposed 表示模型提出了调用, 不代表系统已经授权或开始执行.
+        events = [
+            await self._record(
+                run_id,
+                EventType.TOOL_PROPOSED,
+                {"call": call.model_dump(mode="json")},
+            )
+        ]
+        try:
+            spec = self._registry.get(call.name).spec
+        except KeyError as error:
+            # 模型可能编造工具名. 将错误作为 tool_result 回填, 允许模型自我修正.
+            events.append(
+                await self._record(
+                    run_id,
+                    EventType.TOOL_FAILED,
+                    {"call": call.model_dump(mode="json"), "output": str(error)},
+                )
+            )
+            return events, False
+
+        try:
+            self._executor.validate(call)
+        except ToolArgumentsError as error:
+            events.append(
+                await self._record(
+                    run_id,
+                    EventType.TOOL_FAILED,
+                    {
+                        "call": call.model_dump(mode="json"),
+                        "output": str(error),
+                        "error_code": "invalid_arguments",
+                    },
+                )
+            )
+            return events, False
+
+        context = ToolExecutionContext(run_id=run_id, workspace=self._options.workspace)
+        decision = await self._policy.evaluate(spec, call, context)
+        if decision.outcome == PolicyOutcome.DENY:
+            events.append(
+                await self._record(
+                    run_id,
+                    EventType.TOOL_DENIED,
+                    {
+                        "call": call.model_dump(mode="json"),
+                        "reason": decision.reason,
+                    },
+                )
+            )
+            return events, False
+        if decision.outcome == PolicyOutcome.REQUIRE_APPROVAL:
+            # approval_required 保存待审批调用详情, run.paused 明确阻止循环继续.
+            events.append(
+                await self._record(
+                    run_id,
+                    EventType.TOOL_APPROVAL_REQUIRED,
+                    {
+                        "call": call.model_dump(mode="json"),
+                        "risk_level": spec.risk_level.value,
+                        "reason": decision.reason,
+                    },
+                )
+            )
+            events.append(
+                await self._record(
+                    run_id,
+                    EventType.RUN_PAUSED,
+                    {"reason": "tool_approval_required", "call_id": call.call_id},
+                )
+            )
+            return events, True
+
+        events.extend(await self._execute_call(run_id, call))
+        return events, False
+
+    async def _execute_call(self, run_id: UUID, call: ToolCall) -> list[AgentEvent]:
+        """执行已经获准的工具, 并把成功或失败统一转换成领域事件."""
+
+        spec = self._registry.get(call.name).spec
+        prior_events = await self._event_store.load(run_id)
+        recovery = any(
+            event.type == EventType.TOOL_STARTED
+            and event.payload.get("call", {}).get("call_id") == call.call_id
+            for event in prior_events
+        )
+        idempotency_key = f"{run_id}:{call.call_id}"
+        if recovery and spec.has_side_effects and not spec.supports_idempotency:
+            return [
+                await self._record(
+                    run_id,
+                    EventType.TOOL_FAILED,
+                    {
+                        "call": call.model_dump(mode="json"),
+                        "output": (
+                            "Recovery suppressed a duplicate execution because the prior "
+                            "side-effect outcome is indeterminate and the tool does not "
+                            "support idempotency."
+                        ),
+                        "error_code": "duplicate_execution_suppressed",
+                        "idempotency_key": idempotency_key,
+                        "recovery": True,
+                    },
+                )
+            ]
+        events = [
+            await self._record(
+                run_id,
+                EventType.TOOL_STARTED,
+                {
+                    "call": call.model_dump(mode="json"),
+                    "idempotency_key": idempotency_key,
+                    "recovery": recovery,
+                },
+            )
+        ]
+        context = ToolExecutionContext(
+            run_id=run_id,
+            workspace=self._options.workspace,
+            idempotency_key=idempotency_key,
+            is_recovery=recovery,
+        )
+        try:
+            output = await self._executor.execute(call, context)
+        except ToolExecutionError as error:
+            # 工具失败不会在这里抛穿 Runtime. 失败结果会在下一轮交给模型处理.
+            events.append(
+                await self._record(
+                    run_id,
+                    EventType.TOOL_FAILED,
+                    {
+                        "call": call.model_dump(mode="json"),
+                        "output": str(error),
+                        "idempotency_key": idempotency_key,
+                        "recovery": recovery,
+                    },
+                )
+            )
+        else:
+            events.append(
+                await self._record(
+                    run_id,
+                    EventType.TOOL_COMPLETED,
+                    {
+                        "call": call.model_dump(mode="json"),
+                        "output": output,
+                        "idempotency_key": idempotency_key,
+                        "recovery": recovery,
+                    },
+                )
+            )
+        return events
+
+    async def _maybe_compact(self, run_id: UUID, state: RunState) -> AgentEvent | None:
+        """达到配置阈值时压缩历史前缀, 并记录完整审计元数据."""
+
+        threshold = self._options.compaction_threshold_tokens
+        if self._context_compactor is None or threshold is None:
+            return None
+        tools = self._registry.specs()
+        request = self._context_builder.build(state, tools)
+        before_tokens = self._token_estimator.estimate_request(request)
+        if before_tokens < threshold:
+            return None
+        source_end = max(0, len(state.items) - self._options.compaction_keep_recent_items)
+        if (
+            0 < source_end < len(state.items)
+            and state.items[source_end - 1].kind == "tool_call"
+            and state.items[source_end].kind == "tool_result"
+        ):
+            source_end -= 1
+        if source_end == 0:
+            return None
+        source_items = list(state.items[:source_end])
+        base_payload: dict[str, Any] = {
+            "source": {
+                "item_start": 0,
+                "item_end_exclusive": source_end,
+                "item_count": len(source_items),
+            },
+            "trigger": {
+                "reason": "estimated_tokens_at_or_above_threshold",
+                "threshold_tokens": threshold,
+            },
+            "tokens": {
+                "before": before_tokens,
+                "source": self._token_estimator.estimate_items(source_items),
+            },
+        }
+        try:
+            result = await self._context_compactor.compact(source_items)
+        except Exception as error:
+            return await self._record(
+                run_id,
+                EventType.CONTEXT_COMPACTION_FAILED,
+                {
+                    **base_payload,
+                    "error": f"{type(error).__name__}: {error}",
+                    "fallback": "full_context",
+                },
+            )
+        after_items = [result.replacement, *state.items[source_end:]]
+        after_request = request.model_copy(update={"items": after_items})
+        base_payload["tokens"]["after"] = self._token_estimator.estimate_request(after_request)
+        return await self._record(
+            run_id,
+            EventType.CONTEXT_COMPACTED,
+            {
+                **base_payload,
+                "compactor": {
+                    "name": result.compactor,
+                    "model": result.model,
+                    "prompt_version": result.prompt_version,
+                },
+                "summary": result.summary,
+                "replacement": result.replacement.model_dump(mode="json"),
+                "validation": result.validation,
+            },
+        )
+
+    async def _record(
+        self, run_id: UUID, event_type: EventType, payload: dict[str, Any]
+    ) -> AgentEvent:
+        """以乐观并发方式追加事件, 防止两个写者静默覆盖同一个 run."""
+
+        events = await self._event_store.load(run_id)
+        expected_sequence = events[-1].sequence if events else 0
+        return await self._event_store.append(
+            run_id,
+            event_type,
+            payload,
+            expected_sequence=expected_sequence,
+        )

@@ -1,0 +1,53 @@
+"""应用配置及 Provider 默认值解析."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Literal
+
+from pydantic import Field, SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from my_agent.models.providers.deepseek import DEEPSEEK_DEFAULT_MODEL
+
+
+class Settings(BaseSettings):
+    """从环境变量和被 Git 忽略的 `.env` 读取配置.
+
+    `SecretStr` 防止日志和异常输出直接展示 DeepSeek API Key. 密钥仍不应进入事件 payload.
+    """
+
+    model_config = SettingsConfigDict(
+        env_prefix="MY_AGENT_",
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    provider: Literal["demo", "openai", "deepseek"] = "demo"
+    model: str | None = None
+    deepseek_api_key: SecretStr | None = None
+    database_url: str = "sqlite+aiosqlite:///./my-agent.db"
+    workspace: Path = Field(default_factory=Path.cwd)
+    max_turns: int = Field(default=12, ge=1, le=100)
+    model_max_attempts: int = Field(default=3, ge=1, le=10)
+    model_timeout_seconds: float = Field(default=60.0, gt=0, le=600)
+    model_requests_per_minute: int = Field(default=0, ge=0)
+    compaction_enabled: bool = True
+    compaction_threshold_tokens: int = Field(default=8_000, ge=100)
+    compaction_keep_recent_items: int = Field(default=4, ge=1, le=100)
+    auto_approve_workspace_writes: bool = True
+    instructions: str = (
+        "You are a careful local Agent. Use tools when needed, respect the workspace boundary, "
+        "and explain the completed outcome clearly."
+    )
+
+    @property
+    def resolved_model(self) -> str:
+        """显式 model 优先, 否则按 Provider 选择项目默认模型."""
+
+        if self.model:
+            return self.model
+        if self.provider == "deepseek":
+            return DEEPSEEK_DEFAULT_MODEL
+        return "gpt-5-mini"

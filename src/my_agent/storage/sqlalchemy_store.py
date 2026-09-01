@@ -1,0 +1,135 @@
+"""基于 SQLAlchemy 的持久化 EventStore.
+
+同一实现可通过异步 URL 连接 SQLite 或 PostgreSQL. SQLAlchemy 只存在于 storage adapter,
+不会进入 Runtime 和领域模型.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any
+from uuid import UUID
+
+from sqlalchemy import JSON, Column, DateTime, Integer, MetaData, String, Table, func, select, text
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+
+from my_agent.domain.events import AgentEvent, EventType
+from my_agent.storage.migrations.runner import upgrade_database
+from my_agent.storage.protocol import ConcurrencyError
+
+metadata = MetaData()
+
+# `(run_id, sequence)` 是复合主键, 保证一条 run 内事件顺序唯一.
+agent_events = Table(
+    "agent_events",
+    metadata,
+    Column("run_id", String(36), primary_key=True),
+    Column("sequence", Integer, primary_key=True),
+    Column("id", String(36), nullable=False, unique=True),
+    Column("type", String(80), nullable=False),
+    Column("payload", JSON, nullable=False),
+    Column("occurred_at", DateTime(timezone=True), nullable=False),
+    Column("schema_version", Integer, nullable=False),
+)
+
+
+class SqlAlchemyEventStore:
+    """SQLite 与 PostgreSQL 共用的 EventStore adapter.
+
+    PostgreSQL 使用事务级 advisory lock 串行化同一 run 的 sequence 分配;
+    expected_sequence 继续负责发现过期写者.
+    """
+
+    def __init__(self, database_url: str, *, echo: bool = False) -> None:
+        self._database_url = database_url
+        self.engine: AsyncEngine = create_async_engine(database_url, echo=echo)
+
+    async def initialize(self) -> None:
+        """执行版本化迁移到最新 revision."""
+
+        await upgrade_database(self._database_url)
+
+    async def append(
+        self,
+        run_id: UUID,
+        event_type: EventType,
+        payload: dict[str, Any],
+        *,
+        expected_sequence: int | None = None,
+    ) -> AgentEvent:
+        """在一个事务内读取最新序号、检查并追加事件."""
+
+        async with self.engine.begin() as connection:
+            if connection.dialect.name == "postgresql":
+                # 锁仅持续当前事务; 相同 run_id 的写者会排队, 不同 run 可并发.
+                await connection.execute(
+                    text("SELECT pg_advisory_xact_lock(hashtext(:run_id))"),
+                    {"run_id": str(run_id)},
+                )
+            # 读取此 run 当前最后序号. expected_sequence 用于发现过期写者.
+            statement = select(func.max(agent_events.c.sequence)).where(
+                agent_events.c.run_id == str(run_id)
+            )
+            current = (await connection.execute(statement)).scalar_one_or_none() or 0
+            if expected_sequence is not None and expected_sequence != current:
+                raise ConcurrencyError(
+                    f"Run {run_id} expected sequence {expected_sequence}, actual {current}."
+                )
+            event = AgentEvent(
+                run_id=run_id,
+                sequence=current + 1,
+                type=event_type,
+                payload=payload,
+            )
+            try:
+                await connection.execute(
+                    agent_events.insert().values(
+                        run_id=str(event.run_id),
+                        sequence=event.sequence,
+                        id=str(event.id),
+                        type=event.type.value,
+                        payload=event.payload,
+                        occurred_at=event.occurred_at,
+                        schema_version=event.schema_version,
+                    )
+                )
+            except IntegrityError as error:
+                raise ConcurrencyError(
+                    f"Concurrent append detected for run {run_id} at sequence {current + 1}."
+                ) from error
+            return event
+
+    async def load(self, run_id: UUID) -> list[AgentEvent]:
+        """按 sequence 读取完整事件流, 供 reducer 确定性重放."""
+
+        statement = (
+            select(agent_events)
+            .where(agent_events.c.run_id == str(run_id))
+            .order_by(agent_events.c.sequence)
+        )
+        async with self.engine.connect() as connection:
+            rows = (await connection.execute(statement)).mappings().all()
+        return [
+            AgentEvent(
+                id=row["id"],
+                run_id=row["run_id"],
+                sequence=row["sequence"],
+                type=row["type"],
+                payload=row["payload"],
+                occurred_at=_as_datetime(row["occurred_at"]),
+                schema_version=row["schema_version"],
+            )
+            for row in rows
+        ]
+
+    async def close(self) -> None:
+        await self.engine.dispose()
+
+
+def _as_datetime(value: datetime | str) -> datetime:
+    """兼容不同数据库驱动返回 datetime 或 ISO 字符串."""
+
+    if isinstance(value, datetime):
+        return value
+    return datetime.fromisoformat(value)

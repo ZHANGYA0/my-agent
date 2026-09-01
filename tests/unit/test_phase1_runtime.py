@@ -1,0 +1,199 @@
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+from uuid import UUID, uuid4
+
+import pytest
+
+from my_agent.context.builder import DefaultContextBuilder
+from my_agent.context.protocol import ContextCompactionResult
+from my_agent.domain.events import EventType
+from my_agent.domain.models import (
+    ConversationItem,
+    ModelRequest,
+    ModelResponse,
+    RiskLevel,
+    ToolCall,
+    ToolSpec,
+)
+from my_agent.policy.default import DefaultPolicyEngine
+from my_agent.runtime.loop import AgentLoop, RunOptions
+from my_agent.storage.memory import InMemoryEventStore
+from my_agent.tools.builtin.echo import EchoTool
+from my_agent.tools.executor import DefaultToolExecutor
+from my_agent.tools.protocol import ToolExecutionContext
+from my_agent.tools.registry import ToolRegistry
+
+
+class ScriptedProvider:
+    name = "scripted"
+
+    def __init__(self, responses: list[ModelResponse]) -> None:
+        self.responses = responses
+        self.requests: list[ModelRequest] = []
+
+    async def generate(self, request: ModelRequest) -> ModelResponse:
+        self.requests.append(request)
+        return self.responses.pop(0)
+
+
+class FixedCompactor:
+    async def compact(self, items: list[ConversationItem]) -> ContextCompactionResult:
+        assert items
+        return ContextCompactionResult(
+            replacement=ConversationItem.message("system", "summary: preserve test"),
+            summary={"goal": "preserve test"},
+            prompt_version="test-v1",
+            compactor="fixed",
+            validation={"schema_valid": True},
+        )
+
+
+class NonIdempotentSideEffectTool:
+    def __init__(self) -> None:
+        self.executions = 0
+
+    @property
+    def spec(self) -> ToolSpec:
+        return ToolSpec(
+            name="charge",
+            description="Test side effect.",
+            input_schema={
+                "type": "object",
+                "properties": {"amount": {"type": "number"}},
+                "required": ["amount"],
+                "additionalProperties": False,
+            },
+            risk_level=RiskLevel.R0_READ_ONLY,
+            has_side_effects=True,
+            supports_idempotency=False,
+        )
+
+    async def execute(self, arguments: dict[str, Any], context: ToolExecutionContext) -> str:
+        del arguments, context
+        self.executions += 1
+        return "charged"
+
+
+def build_loop(
+    tmp_path: Path,
+    provider: ScriptedProvider,
+    tools: list[Any],
+    *,
+    compactor: FixedCompactor | None = None,
+    threshold: int | None = None,
+) -> tuple[AgentLoop, InMemoryEventStore]:
+    store = InMemoryEventStore()
+    registry = ToolRegistry(tools)
+    return (
+        AgentLoop(
+            provider=provider,
+            context_builder=DefaultContextBuilder(),
+            context_compactor=compactor,
+            registry=registry,
+            executor=DefaultToolExecutor(registry),
+            policy=DefaultPolicyEngine(),
+            event_store=store,
+            options=RunOptions(
+                workspace=tmp_path,
+                max_turns=5,
+                compaction_threshold_tokens=threshold,
+                compaction_keep_recent_items=2,
+            ),
+        ),
+        store,
+    )
+
+
+async def collect(generator: Any) -> list[Any]:
+    return [event async for event in generator]
+
+
+@pytest.mark.asyncio
+async def test_compaction_is_persisted_and_replayed_before_next_model_call(
+    tmp_path: Path,
+) -> None:
+    provider = ScriptedProvider(
+        [
+            ModelResponse(
+                tool_calls=[ToolCall(call_id="call-1", name="echo", arguments={"text": "hi"})]
+            ),
+            ModelResponse(final_text="done"),
+        ]
+    )
+    runtime, store = build_loop(
+        tmp_path,
+        provider,
+        [EchoTool()],
+        compactor=FixedCompactor(),
+        threshold=1,
+    )
+
+    emitted = await collect(runtime.start("test", model="test", instructions="test"))
+    compacted = next(event for event in emitted if event.type == EventType.CONTEXT_COMPACTED)
+
+    assert compacted.payload["source"] == {
+        "item_start": 0,
+        "item_end_exclusive": 1,
+        "item_count": 1,
+    }
+    assert compacted.payload["compactor"]["prompt_version"] == "test-v1"
+    assert compacted.payload["validation"] == {"schema_valid": True}
+    assert provider.requests[1].items[0].content == "summary: preserve test"
+    assert (await store.load(emitted[0].run_id))[-1].type == EventType.RUN_COMPLETED
+
+
+@pytest.mark.asyncio
+async def test_invalid_tool_arguments_fail_before_execution(tmp_path: Path) -> None:
+    provider = ScriptedProvider(
+        [
+            ModelResponse(
+                tool_calls=[ToolCall(call_id="bad", name="echo", arguments={"wrong": "x"})]
+            ),
+            ModelResponse(final_text="handled"),
+        ]
+    )
+    runtime, _ = build_loop(tmp_path, provider, [EchoTool()])
+
+    emitted = await collect(runtime.start("test", model="test", instructions="test"))
+    failed = next(event for event in emitted if event.type == EventType.TOOL_FAILED)
+
+    assert failed.payload["error_code"] == "invalid_arguments"
+    assert EventType.TOOL_STARTED not in [event.type for event in emitted]
+
+
+@pytest.mark.asyncio
+async def test_recovery_suppresses_duplicate_non_idempotent_side_effect(
+    tmp_path: Path,
+) -> None:
+    tool = NonIdempotentSideEffectTool()
+    provider = ScriptedProvider([ModelResponse(final_text="manual review required")])
+    runtime, store = build_loop(tmp_path, provider, [tool])
+    run_id: UUID = uuid4()
+    call = ToolCall(call_id="charge-1", name="charge", arguments={"amount": 10})
+    await store.append(
+        run_id,
+        EventType.RUN_STARTED,
+        {"input": "charge", "model": "test", "instructions": "test"},
+        expected_sequence=0,
+    )
+    await store.append(
+        run_id,
+        EventType.MODEL_COMPLETED,
+        {"tool_calls": [call.model_dump(mode="json")]},
+        expected_sequence=1,
+    )
+    await store.append(
+        run_id,
+        EventType.TOOL_STARTED,
+        {"call": call.model_dump(mode="json"), "idempotency_key": f"{run_id}:charge-1"},
+        expected_sequence=2,
+    )
+
+    emitted = await collect(runtime.recover(run_id))
+    suppressed = next(event for event in emitted if event.type == EventType.TOOL_FAILED)
+
+    assert suppressed.payload["error_code"] == "duplicate_execution_suppressed"
+    assert suppressed.payload["idempotency_key"] == f"{run_id}:charge-1"
+    assert tool.executions == 0

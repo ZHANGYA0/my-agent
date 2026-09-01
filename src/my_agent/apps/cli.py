@@ -1,0 +1,109 @@
+"""供开发者和本地用户使用的命令行 adapter."""
+
+from __future__ import annotations
+
+import asyncio
+from typing import Annotated
+from uuid import UUID
+
+import typer
+
+from my_agent.composition.bootstrap import build_container
+from my_agent.composition.settings import Settings
+from my_agent.domain.models import ApprovalDecision, RunStatus
+
+app = typer.Typer(help="Transparent self-developed Agent Runtime.", no_args_is_help=True)
+
+
+@app.command()
+def run(
+    prompt: str = typer.Argument(..., help="Task or message for the Agent."),
+    provider: str | None = typer.Option(None, help="demo, openai, or deepseek"),
+    model: str | None = typer.Option(None, help="Provider model name."),
+    show_events: bool = typer.Option(False, help="Print the persisted event sequence."),
+) -> None:
+    """启动一次 run, 输出最终状态、审批提示和可选事件序列."""
+
+    async def execute() -> None:
+        # CLI 参数只覆盖用户显式提供的值, 其余继续使用环境配置.
+        overrides: dict[str, str] = {}
+        if provider:
+            overrides["provider"] = provider
+        if model:
+            overrides["model"] = model
+        settings = Settings(**overrides)  # type: ignore[arg-type]
+        container = await build_container(settings)
+        try:
+            view = await container.service.start(
+                prompt,
+                model=settings.resolved_model,
+                instructions=settings.instructions,
+            )
+            typer.echo(f"run_id: {view.state.run_id}")
+            typer.echo(f"status: {view.state.status.value}")
+            if view.state.output:
+                typer.echo(view.state.output)
+            if show_events:
+                # 事件序列是判断真实工具闭环是否发生的直接证据.
+                typer.echo("events:")
+                for event in view.events:
+                    typer.echo(f"  {event.sequence:02d} {event.type.value}")
+            if view.state.status == RunStatus.PAUSED and view.state.pending_tool_call:
+                typer.echo(f"等待批准: my-agent resume {view.state.run_id} --decision approve")
+        finally:
+            await container.close()
+
+    asyncio.run(execute())
+
+
+@app.command()
+def resume(
+    run_id: UUID,
+    decision: Annotated[ApprovalDecision, typer.Option(help="approve or deny")],
+) -> None:
+    """批准或拒绝正在等待的工具调用, 然后继续原 run."""
+
+    async def execute() -> None:
+        container = await build_container()
+        try:
+            view = await container.service.resume(run_id, decision)
+            typer.echo(f"status: {view.state.status.value}")
+            if view.state.output:
+                typer.echo(view.state.output)
+        finally:
+            await container.close()
+
+    asyncio.run(execute())
+
+
+@app.command()
+def recover(run_id: UUID) -> None:
+    """继续一个进程中断后仍为 running 的 run."""
+
+    async def execute() -> None:
+        container = await build_container()
+        try:
+            view = await container.service.recover(run_id)
+            typer.echo(f"status: {view.state.status.value}")
+            if view.state.output:
+                typer.echo(view.state.output)
+        finally:
+            await container.close()
+
+    asyncio.run(execute())
+
+
+@app.command()
+def serve(
+    host: str = "127.0.0.1",
+    port: int = 8000,
+    reload: bool = False,
+) -> None:
+    """启动 FastAPI 后端; 前端可通过 REST/NDJSON 独立连接."""
+    import uvicorn
+
+    uvicorn.run("my_agent.apps.api:app", host=host, port=port, reload=reload)
+
+
+if __name__ == "__main__":
+    app()

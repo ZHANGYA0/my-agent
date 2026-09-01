@@ -1,1 +1,189 @@
-# my-agent
+# My Agent
+
+一个以“完全透明、完全可控、长期可演进”为目标的 Python Agent Runtime。
+
+这里的“全自研”不是重新训练大模型，而是：除 LLM 本身和通用基础库外，Agent 循环、状态机、
+上下文、工具协议、权限、暂停恢复、事件存储、沙箱接口与评测体系都由本项目掌握。OpenAI
+Agents SDK 只作为对照组，不进入主 Runtime。
+
+> 当前版本已完成 Phase 0 可运行内核和 Phase 1 上下文与可靠性能力。强隔离 Sandbox、
+> 长期记忆、调度和多 Agent 仍属于后续阶段，不应把当前实现误读为最终产品形态。
+
+## 现在能做什么
+
+- 运行自研多轮 Agent loop；模型可在多轮中反复请求工具。
+- 将每一步记录为不可变事件，并从事件重建运行状态。
+- 工具按 R0–R3 风险分级；高风险工具自动暂停，批准或拒绝后继续。
+- 离线 `demo` Provider，无 API Key 也能验证完整工具闭环。
+- OpenAI 与 DeepSeek Responses API Provider，厂商对象只存在于 adapter 内。
+- SQLite 本地持久化；同一适配器支持 PostgreSQL URL。
+- CLI、普通 HTTP API 和 NDJSON 流式事件 API。
+- 工作区文件工具，以及受限本地进程 Sandbox adapter。
+- OpenAI Agents SDK 独立对照组骨架。
+- 可配置 Token 估算和上下文自动压缩；压缩范围、摘要、Prompt 版本与校验结果均可重放。
+- Provider 超时、客户端限流、错误分类和指数退避重试。
+- 工具参数 JSON Schema 运行时校验，以及副作用工具幂等键和恢复防重。
+- Alembic 数据库迁移和 PostgreSQL 同 run 事务锁。
+
+## 三分钟运行
+
+项目要求 Python 3.12+，推荐 3.13，并使用 [uv](https://docs.astral.sh/uv/) 管理环境。
+
+```powershell
+uv sync --extra dev
+uv run my-agent run "/echo 你好，Agent"
+```
+
+预期输出包含：
+
+```text
+status: completed
+工具返回: 你好，Agent
+```
+
+这里实际发生了两次模型循环：第一次 `demo` Provider 请求 `echo` 工具，Runtime 执行并回填结果；
+第二次 Provider 根据工具结果给出最终答复。
+
+启动 API：
+
+```powershell
+uv run my-agent serve
+```
+
+打开 `http://127.0.0.1:8000/docs` 查看交互式接口文档，或调用：
+
+```powershell
+curl.exe -X POST http://127.0.0.1:8000/v1/runs `
+  -H "Content-Type: application/json" `
+  -d '{"input":"/echo hello"}'
+```
+
+## 使用 OpenAI 模型
+
+复制 `.env.example` 为 `.env`，填写 `OPENAI_API_KEY`，然后设置：
+
+```dotenv
+MY_AGENT_PROVIDER=openai
+MY_AGENT_MODEL=gpt-5-mini
+```
+
+运行：
+
+```powershell
+uv run my-agent run "读取 README.md，总结项目目标"
+```
+
+OpenAI adapter 调用 Responses API，但使用 `store=False`；项目自己的本地事件仍是事实源。核心层
+不会导入 OpenAI SDK 类型。
+
+## 使用 DeepSeek 模型
+
+DeepSeek 的 API 地址和默认模型已经内置：
+
+```text
+Base URL: https://api.deepseek.com
+Model: deepseek-v4-pro
+```
+
+密钥不进入源码。临时运行：
+
+```powershell
+$env:MY_AGENT_PROVIDER = "deepseek"
+$env:MY_AGENT_DEEPSEEK_API_KEY = "你的密钥"
+uv run my-agent run "必须调用 echo 工具，把 hello 原样返回"
+```
+
+联调时可显示完整事件序列：
+
+```powershell
+uv run my-agent run "调用 echo 工具" --show-events
+```
+
+长期本地使用可以把变量写入已被 Git 忽略的 `.env`：
+
+```dotenv
+MY_AGENT_PROVIDER=deepseek
+MY_AGENT_DEEPSEEK_API_KEY=你的密钥
+MY_AGENT_WORKSPACE=./workspace
+```
+
+如需覆盖内置模型，再设置 `MY_AGENT_MODEL`。
+
+Agent 的文件读写和命令执行默认限制在根目录的 `workspace/` 中。该目录的运行产物被 Git 忽略，
+只保留 `.gitkeep` 以确保目录结构存在。
+
+## 一次运行如何流转
+
+```text
+用户输入
+  ↓
+组装上下文 → 调用模型
+  ↓
+模型给最终答案？ ── 是 ─→ 保存答案 → 完成
+  │
+  否，模型请求工具
+  ↓
+工具风险策略
+  ├─ 允许 → 执行 → 结果回填 → 再次调用模型
+  ├─ 要批准 → 暂停 → 用户决定 → 恢复
+  └─ 拒绝 → 错误结果回填 → 再次调用模型
+```
+
+循环次数不是固定的一次或两次。只要模型仍在请求工具，且没有达到 `max_turns`、失败或暂停，
+Runtime 就会继续。
+
+## 项目结构
+
+```text
+src/my_agent/
+├─ domain/       # 纯领域模型：事件、对话项、运行状态
+├─ runtime/      # 自研循环、状态重放、暂停恢复
+├─ context/      # 上下文组装与显式压缩
+├─ models/       # 模型协议和厂商 adapters
+├─ tools/        # 工具协议、注册表、执行器、内置工具
+├─ policy/       # 风险分级和批准策略
+├─ sandbox/      # 命令执行隔离协议与本地 adapter
+├─ storage/      # 事件存储协议与数据库 adapters
+├─ memory/       # 长期记忆协议（实现属于后续阶段）
+├─ application/  # 用例服务
+├─ composition/  # 唯一装配入口
+└─ apps/         # CLI 和 FastAPI
+```
+
+依赖方向由架构测试守护：OpenAI、FastAPI、SQLAlchemy 等框架不能渗入核心模块。
+
+## 文档导航
+
+- [文档总览](docs/README.md)
+- [技术调研与选型](docs/research/agent-technology-selection.md)
+- [架构总览](docs/architecture/overview.md)
+- [`run()` 调用时序图](docs/architecture/run-sequence.md)
+- [模块职责与依赖规则](docs/architecture/modules.md)
+- [Agent 状态管理](docs/architecture/state-management.md)
+- [事件、状态与暂停恢复](docs/architecture/events-and-state.md)
+- [代码阅读指南](docs/development/code-reading-guide.md)
+- [配置说明](docs/guides/configuration.md)
+- [增加模型 Provider](docs/guides/add-model-provider.md)
+- [增加工具](docs/guides/add-tool.md)
+- [沙箱与权限](docs/guides/sandbox-and-permissions.md)
+- [测试策略](docs/development/testing.md)
+- [调试指南](docs/development/debugging.md)
+- [路线图与当前边界](docs/development/roadmap.md)
+
+## 验证
+
+```powershell
+uv run ruff check .
+uv run pyright
+uv run pytest
+```
+
+## 当前最重要的边界
+
+- `LocalProcessSandbox` 不是强安全边界。它限制工作目录、禁用 shell、控制环境变量、超时和输出，
+  但不隔离系统调用和网络。执行不可信代码前必须实现容器/微虚拟机 backend。
+- 上下文压缩是估算触发器，不是 Provider 精确计费 tokenizer；真实模型升级时仍应运行压缩回归集。
+- PostgreSQL 已串行化同一 run 的事件追加；跨 worker 的 run lease、取消和心跳属于 Phase 3。
+- 长期记忆目前只有端口，未默认写入任何“推断出的用户偏好”。
+
+这些限制是明确的工程边界，不会用模糊的“SDK 已支持”来代替实现细节。

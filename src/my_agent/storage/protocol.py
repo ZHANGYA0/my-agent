@@ -1,0 +1,34 @@
+"""事件存储端口.
+
+Runtime 只依赖这个 Protocol. 内存、SQLite 和 PostgreSQL 都必须表现出相同语义.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Protocol
+from uuid import UUID
+
+from my_agent.domain.events import AgentEvent, EventType
+
+
+class ConcurrencyError(RuntimeError):
+    """事件序号与调用方预期不一致, 表示可能存在并发写者."""
+
+    pass
+
+
+class EventStore(Protocol):
+    """Append-only EventStore 的最小稳定协议."""
+
+    async def append(
+        self,
+        run_id: UUID,
+        event_type: EventType,
+        payload: dict[str, Any],
+        *,
+        expected_sequence: int | None = None,
+    ) -> AgentEvent: ...
+
+    async def load(self, run_id: UUID) -> list[AgentEvent]: ...
+
+    async def close(self) -> None: ...

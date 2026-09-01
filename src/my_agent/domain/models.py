@@ -1,0 +1,157 @@
+"""跨模块共享的领域对象.
+
+这些模型刻意不引用 OpenAI、DeepSeek、FastAPI 或 SQLAlchemy 类型. Provider adapter
+负责把厂商格式转换成这里的统一语义.
+"""
+
+from __future__ import annotations
+
+from enum import StrEnum
+from typing import Any, Literal
+from uuid import UUID
+
+from pydantic import BaseModel, Field
+
+
+class RiskLevel(StrEnum):
+    """工具风险从只读到破坏性逐级升高."""
+
+    R0_READ_ONLY = "r0_read_only"
+    R1_WORKSPACE_WRITE = "r1_workspace_write"
+    R2_EXTERNAL_OR_COMMAND = "r2_external_or_command"
+    R3_DESTRUCTIVE = "r3_destructive"
+
+
+class ToolSpec(BaseModel):
+    """给模型和权限引擎共同使用的工具公开说明."""
+
+    name: str
+    description: str
+    input_schema: dict[str, Any]
+    risk_level: RiskLevel = RiskLevel.R0_READ_ONLY
+    has_side_effects: bool = False
+    supports_idempotency: bool = False
+
+
+class ToolCall(BaseModel):
+    """模型提出的一次结构化工具调用."""
+
+    call_id: str
+    name: str
+    arguments: dict[str, Any] = Field(default_factory=dict)
+
+
+class ConversationItem(BaseModel):
+    """与 Provider 无关的对话历史项.
+
+    这是一个 tagged union: 三种形状共用一个类, 用 kind 区分.
+    message 只用 role/content; tool_call 只用 call_id/name/arguments;
+    tool_result 只用 call_id/name/content/is_error. 不拆成三个子类,
+    是因为 RunState.items 需要一份同质列表, Provider adapter 再按 kind
+    转成厂商 wire format.
+
+    Pydantic 的普通构造仍然可用, 但调用方必须自己填 kind 并记住哪些字段
+    该留空, 容易拼错. 因此用下面三个 @classmethod 作为具名构造 / 静态工厂,
+    把合法字段组合收口到对应入口. 它们不是 C# 那种类型初始化器;
+    调用方式与静态方法相同: ConversationItem.message(...), 不需要先有实例.
+    第一个参数 cls 是当前类本身 (惯例名, 不是关键字). cls(...) 等价于
+    ConversationItem(...); 写成 cls 是为了子类调用时仍能得到子类实例.
+    """
+
+    kind: Literal["message", "tool_call", "tool_result"]
+    role: Literal["system", "user", "assistant"] | None = None
+    content: str | None = None
+    call_id: str | None = None
+    name: str | None = None
+    arguments: dict[str, Any] | None = None
+    is_error: bool = False
+
+    @classmethod
+    def message(
+        cls, role: Literal["system", "user", "assistant"], content: str
+    ) -> ConversationItem:
+        """构造一条普通对话消息."""
+        return cls(kind="message", role=role, content=content)
+
+    @classmethod
+    def tool_call(cls, call: ToolCall) -> ConversationItem:
+        """从 ToolCall 构造一条助手提出的工具调用."""
+        return cls(
+            kind="tool_call",
+            call_id=call.call_id,
+            name=call.name,
+            arguments=call.arguments,
+        )
+
+    @classmethod
+    def tool_result(
+        cls, call_id: str, name: str, content: str, *, is_error: bool = False
+    ) -> ConversationItem:
+        """构造一条工具执行结果; is_error 区分成功与失败."""
+        return cls(
+            kind="tool_result",
+            call_id=call_id,
+            name=name,
+            content=content,
+            is_error=is_error,
+        )
+
+
+class TokenUsage(BaseModel):
+    """归一化 Token 用量, 便于跨 Provider 评测."""
+
+    input_tokens: int = 0
+    output_tokens: int = 0
+    total_tokens: int = 0
+
+
+class ModelRequest(BaseModel):
+    """核心层发给任意 ModelProvider 的统一请求."""
+
+    model: str
+    instructions: str
+    items: list[ConversationItem]
+    tools: list[ToolSpec] = []
+    max_output_tokens: int | None = None
+
+
+class ModelResponse(BaseModel):
+    """Provider 返回给 AgentLoop 的统一响应."""
+
+    response_id: str | None = None
+    final_text: str | None = None
+    tool_calls: list[ToolCall] = []
+    usage: TokenUsage = Field(default_factory=TokenUsage)
+    provider_metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class RunStatus(StrEnum):
+    """Run 的有限状态集合."""
+
+    NEW = "new"
+    RUNNING = "running"
+    PAUSED = "paused"
+    COMPLETED = "completed"
+    FAILED = "failed"
+
+
+class RunState(BaseModel):
+    """由事件重放得到的当前状态, 不是独立事实源."""
+
+    run_id: UUID
+    status: RunStatus = RunStatus.NEW
+    model: str = ""
+    instructions: str = ""
+    items: list[ConversationItem] = []
+    pending_tool_call: ToolCall | None = None
+    output: str | None = None
+    error: str | None = None
+    turns: int = 0
+    last_sequence: int = 0
+
+
+class ApprovalDecision(StrEnum):
+    """用户对挂起工具调用的明确决定."""
+
+    APPROVE = "approve"
+    DENY = "deny"

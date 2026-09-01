@@ -1,0 +1,40 @@
+"""上下文组装和压缩的可替换端口."""
+
+from __future__ import annotations
+
+from typing import Protocol
+
+from pydantic import BaseModel, Field
+
+from my_agent.domain.models import ConversationItem, ModelRequest, RunState, ToolSpec
+
+
+class ContextCompactionResult(BaseModel):
+    """一次成功压缩的可审计结果."""
+
+    replacement: ConversationItem
+    summary: dict[str, object]
+    prompt_version: str
+    compactor: str
+    model: str | None = None
+    validation: dict[str, object] = Field(default_factory=dict)
+
+
+class ContextBuilder(Protocol):
+    """把 RunState 投影成一次模型请求."""
+
+    def build(self, state: RunState, tools: list[ToolSpec]) -> ModelRequest: ...
+
+
+class ContextCompactor(Protocol):
+    """在不改变 AgentLoop 的情况下替换压缩策略."""
+
+    async def compact(self, items: list[ConversationItem]) -> ContextCompactionResult: ...
+
+
+class TokenEstimator(Protocol):
+    """估算上下文占用, 不绑定具体 Provider tokenizer."""
+
+    def estimate_items(self, items: list[ConversationItem]) -> int: ...
+
+    def estimate_request(self, request: ModelRequest) -> int: ...
