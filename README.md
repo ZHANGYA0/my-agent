@@ -6,8 +6,8 @@
 上下文、工具协议、权限、暂停恢复、事件存储、沙箱接口与评测体系都由本项目掌握。OpenAI
 Agents SDK 只作为对照组，不进入主 Runtime。
 
-> 当前版本已完成 Phase 0 可运行内核和 Phase 1 上下文与可靠性能力。强隔离 Sandbox、
-> 长期记忆、调度和多 Agent 仍属于后续阶段，不应把当前实现误读为最终产品形态。
+> 当前版本已完成 Phase 0A 核心内核，Phase 0B 技术验证闭环正在进行。真实 PostgreSQL 恢复、容器
+> Sandbox、最小观测和 30 个合成评测任务已验证；三真实 Provider、SDK 配对报告和 30 个真实任务尚缺。
 
 ## 现在能做什么
 
@@ -15,11 +15,11 @@ Agents SDK 只作为对照组，不进入主 Runtime。
 - 将每一步记录为不可变事件，并从事件重建运行状态。
 - 工具按 R0–R3 风险分级；高风险工具自动暂停，批准或拒绝后继续。
 - 离线 `demo` Provider，无 API Key 也能验证完整工具闭环。
-- OpenAI 与 DeepSeek Responses API Provider，厂商对象只存在于 adapter 内。
-- SQLite 本地持久化；同一适配器支持 PostgreSQL URL。
+- OpenAI、DeepSeek Responses API 与 Anthropic Messages API Provider，厂商对象只存在于 adapter 内。
+- SQLite 本地持久化；同一适配器已通过 PostgreSQL 真实进程与跨进程恢复验证。
 - CLI、普通 HTTP API 和 NDJSON 流式事件 API。
-- 工作区文件工具，以及受限本地进程 Sandbox adapter。
-- OpenAI Agents SDK 独立对照组骨架。
+- 工作区文件工具，以及可切换的受限本地进程和 Docker 容器 Sandbox adapter。
+- OpenAI Agents SDK 独立对照 runner，可输出归一化 JSON 评测记录。
 - 可配置 Token 估算和上下文自动压缩；压缩范围、摘要、Prompt 版本与校验结果均可重放。
 - Provider 超时、客户端限流、错误分类和指数退避重试。
 - 工具参数 JSON Schema 运行时校验，以及副作用工具幂等键和恢复防重。
@@ -168,7 +168,7 @@ src/my_agent/
 - [沙箱与权限](docs/guides/sandbox-and-permissions.md)
 - [测试策略](docs/development/testing.md)
 - [调试指南](docs/development/debugging.md)
-- [路线图与当前边界](docs/development/roadmap.md)
+- [项目路线图](docs/development/roadmap.md)
 
 ## 验证
 
@@ -180,8 +180,8 @@ uv run pytest
 
 ## 当前最重要的边界
 
-- `LocalProcessSandbox` 不是强安全边界。它限制工作目录、禁用 shell、控制环境变量、超时和输出，
-  但不隔离系统调用和网络。执行不可信代码前必须实现容器/微虚拟机 backend。
+- `LocalProcessSandbox` 不是强安全边界；不可信代码应切换 `DockerContainerSandbox`。当前容器后端已有
+  基础隔离和资源限制，但域名级网络放行、workspace 磁盘配额及 artifact manifest 留到 Phase 1。
 - 上下文压缩是估算触发器，不是 Provider 精确计费 tokenizer；真实模型升级时仍应运行压缩回归集。
 - PostgreSQL 已串行化同一 run 的事件追加；跨 worker 的 run lease、取消和心跳属于 Phase 3。
 - 长期记忆目前只有端口，未默认写入任何“推断出的用户偏好”。

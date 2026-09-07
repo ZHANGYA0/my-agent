@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from opentelemetry import trace
+
 from my_agent.application.service import AgentService
 from my_agent.composition.settings import Settings
 from my_agent.context.builder import DefaultContextBuilder
@@ -15,12 +17,17 @@ from my_agent.context.compactor import LLMContextCompactor
 from my_agent.context.tokens import HeuristicTokenEstimator
 from my_agent.models.gateway import ModelGateway, ModelGatewayOptions
 from my_agent.models.protocol import ModelProvider
+from my_agent.models.providers.anthropic import AnthropicMessagesProvider
 from my_agent.models.providers.deepseek import DeepSeekResponsesProvider
 from my_agent.models.providers.demo import DemoProvider
 from my_agent.models.providers.openai import OpenAIResponsesProvider
+from my_agent.observability.opentelemetry import OpenTelemetryObservability
+from my_agent.observability.protocol import NoopObservability, Observability
 from my_agent.policy.default import DefaultPolicyEngine
 from my_agent.runtime.loop import AgentLoop, RunOptions
+from my_agent.sandbox.container import DockerContainerSandbox
 from my_agent.sandbox.local import LocalProcessSandbox
+from my_agent.sandbox.protocol import SandboxBackend
 from my_agent.storage.protocol import EventStore
 from my_agent.storage.sqlalchemy_store import SqlAlchemyEventStore
 from my_agent.tools.builtin.command import RunCommandTool
@@ -53,7 +60,7 @@ async def build_container(settings: Settings | None = None) -> RuntimeContainer:
     # 本地默认 SQLite; 将 URL 换成 postgresql+asyncpg 即可复用同一端口.
     event_store = SqlAlchemyEventStore(resolved.database_url)
     await event_store.initialize()
-    raw_provider = _build_provider(resolved)
+    raw_provider = build_provider(resolved)
     provider = ModelGateway(
         raw_provider,
         ModelGatewayOptions(
@@ -64,7 +71,15 @@ async def build_container(settings: Settings | None = None) -> RuntimeContainer:
     )
 
     # 工具、权限和 Sandbox 在这里组合, AgentLoop 不直接 new 具体实现.
-    sandbox = LocalProcessSandbox(workspace)
+    sandbox: SandboxBackend
+    if resolved.sandbox_backend == "container":
+        sandbox = DockerContainerSandbox(
+            workspace,
+            image=resolved.sandbox_container_image,
+            docker_executable=resolved.sandbox_container_runtime,
+        )
+    else:
+        sandbox = LocalProcessSandbox(workspace)
     registry = ToolRegistry(
         [
             EchoTool(),
@@ -95,6 +110,7 @@ async def build_container(settings: Settings | None = None) -> RuntimeContainer:
             else None
         ),
         token_estimator=HeuristicTokenEstimator(),
+        observability=_build_observability(resolved),
     )
     service = AgentService(runtime, event_store)
     return RuntimeContainer(
@@ -105,7 +121,7 @@ async def build_container(settings: Settings | None = None) -> RuntimeContainer:
     )
 
 
-def _build_provider(settings: Settings) -> ModelProvider:
+def build_provider(settings: Settings) -> ModelProvider:
     """把字符串配置解析为实现统一 ModelProvider 的 adapter."""
 
     if settings.provider == "deepseek":
@@ -116,6 +132,26 @@ def _build_provider(settings: Settings) -> ModelProvider:
                 "Keep the key in the environment or an ignored .env file."
             )
         return DeepSeekResponsesProvider(settings.deepseek_api_key.get_secret_value())
+    if settings.provider == "anthropic":
+        if settings.anthropic_api_key is None:
+            raise ValueError(
+                "Anthropic requires MY_AGENT_ANTHROPIC_API_KEY. "
+                "Keep the key in the environment or an ignored .env file."
+            )
+        return AnthropicMessagesProvider(settings.anthropic_api_key.get_secret_value())
     if settings.provider == "openai":
-        return OpenAIResponsesProvider()
+        if settings.openai_api_key is None:
+            raise ValueError(
+                "OpenAI requires OPENAI_API_KEY. "
+                "Keep the key in the environment or an ignored .env file."
+            )
+        return OpenAIResponsesProvider(api_key=settings.openai_api_key.get_secret_value())
     return DemoProvider()
+
+
+def _build_observability(settings: Settings) -> Observability:
+    """启用时连接 OpenTelemetry API; exporter 配置留给应用宿主."""
+
+    if not settings.telemetry_enabled:
+        return NoopObservability()
+    return OpenTelemetryObservability(trace.get_tracer("my_agent.runtime"))

@@ -33,8 +33,9 @@ class OpenAIResponsesProvider:
         client: AsyncOpenAI | None = None,
         *,
         provider_name: str = "openai",
+        api_key: str | None = None,
     ) -> None:
-        self._client = client or AsyncOpenAI()
+        self._client = client or AsyncOpenAI(api_key=api_key)
         self._provider_name = provider_name
 
     @property

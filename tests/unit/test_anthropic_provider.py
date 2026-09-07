@@ -1,0 +1,82 @@
+from __future__ import annotations
+
+from typing import Any, cast
+
+import pytest
+from anthropic import AsyncAnthropic
+from pydantic import SecretStr
+
+from my_agent.composition.settings import Settings
+from my_agent.domain.models import ConversationItem, ModelRequest, ToolCall, ToolSpec
+from my_agent.models.providers.anthropic import (
+    ANTHROPIC_DEFAULT_MODEL,
+    AnthropicMessagesProvider,
+)
+
+
+class FakeResponse:
+    def model_dump(self) -> dict[str, Any]:
+        return {
+            "id": "message-test",
+            "content": [
+                {"type": "text", "text": "working"},
+                {"type": "tool_use", "id": "toolu-1", "name": "echo", "input": {"text": "hi"}},
+            ],
+            "usage": {"input_tokens": 11, "output_tokens": 4},
+            "stop_reason": "tool_use",
+        }
+
+
+class FakeMessages:
+    def __init__(self) -> None:
+        self.arguments: dict[str, Any] = {}
+
+    async def create(self, **kwargs: Any) -> FakeResponse:
+        self.arguments = kwargs
+        return FakeResponse()
+
+
+class FakeClient:
+    def __init__(self) -> None:
+        self.messages = FakeMessages()
+
+
+@pytest.mark.asyncio
+async def test_anthropic_adapter_round_trips_tool_history() -> None:
+    client = FakeClient()
+    provider = AnthropicMessagesProvider(client=cast(AsyncAnthropic, cast(object, client)))
+    response = await provider.generate(
+        ModelRequest(
+            model="test-model",
+            instructions="base instructions",
+            items=[
+                ConversationItem.message("system", "compacted facts"),
+                ConversationItem.message("user", "echo"),
+                ConversationItem.tool_call(
+                    ToolCall(call_id="old-call", name="echo", arguments={"text": "old"})
+                ),
+                ConversationItem.tool_result("old-call", "echo", "old"),
+            ],
+            tools=[ToolSpec(name="echo", description="echo", input_schema={"type": "object"})],
+        )
+    )
+
+    assert response.final_text == "working"
+    assert response.tool_calls[0].arguments == {"text": "hi"}
+    assert response.usage.total_tokens == 15
+    assert client.messages.arguments["system"] == "base instructions\n\ncompacted facts"
+    messages = client.messages.arguments["messages"]
+    assert messages[1]["content"][0]["type"] == "tool_use"
+    assert messages[2]["content"][0]["type"] == "tool_result"
+    assert client.messages.arguments["tools"][0]["input_schema"] == {"type": "object"}
+
+
+def test_anthropic_settings_use_secret_and_default_model() -> None:
+    settings = Settings(
+        provider="anthropic",
+        model=None,
+        anthropic_api_key=SecretStr("test-key"),
+    )
+
+    assert settings.resolved_model == ANTHROPIC_DEFAULT_MODEL
+    assert "test-key" not in repr(settings)

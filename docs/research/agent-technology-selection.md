@@ -447,55 +447,11 @@ docs/
 
 ## 6. 分阶段路线
 
-### Phase 0：两周技术验证
+本文件保留技术选型依据，不再维护一套独立的阶段定义。项目已将原来的 Phase 0 拆为“核心内核”
+和“技术验证闭环”，避免把代码骨架误判为真实环境验证完成。
 
-目标不是做漂亮聊天界面，而是减少不可逆选型风险。
-
-做 7 个 spike：
-
-1. 实现最小 Python 自研 loop：模型调用 → tool proposal → policy → execute → result 回填 → 继续/停止，全程写入 AgentEvent。
-2. 建立 OpenAI Agents SDK 对照组；用相同模型、prompt、工具、环境和预算跑相同任务，验证成对评测链路。
-3. 通过自有 `ModelProvider` 接入至少 3 个模型供应商，验证工具调用、流式事件、reasoning、取消、错误和能力差异不会泄漏到核心状态。
-4. 构造暂停审批 → 关闭进程 → 从 PostgreSQL 恢复 → 不重复副作用的流程，并加入 replay test。
-5. 独立沙箱完成文件编辑、命令执行、网络 allowlist、资源限制、取消和产物导出。
-6. 完成三组无核心改动替换测试：OpenAI ↔ 第二 provider、PostgreSQL ↔ SQLite repository、local ↔ container sandbox；同时增加架构依赖检查和 adapter contract tests。
-7. 用 30 个真实任务组成首个 eval suite，记录成功率、最终状态、工具参数正确率、循环次数、上下文保持、恢复、P50/P95 延迟、token、成本和人工介入次数。
-
-退出标准：自研 Runtime 能完成最小闭环、完整回放和恢复；对照组可以在同一评测协议中运行；模型、repository 和 sandbox 都能在不修改核心事件与状态语义的情况下替换；架构依赖和全部 adapter contract tests 通过。
-
-### Phase 1：可每天使用的单 Agent
-
-- 流式对话、停止、重试、steering。
-- 文件、shell、web、浏览器和 MCP 工具。
-- 风险分级、审批、审计和沙箱。
-- PostgreSQL 事件、状态投影、会话搜索和 artifact 管理；可选 SQLite 本地 backend。
-- 模型切换、失败回退、预算和成本展示。
-- CLI + Web，桌面只做薄壳。
-- 每次提交跑回归 eval。
-
-### Phase 2：真正的个人化
-
-- 结构化用户偏好与项目事实。
-- 记忆建议、diff、审批、纠错和遗忘。
-- Agent Skills 安装、渐进加载、版本和安全扫描。
-- 从成功/失败 trajectory 生成“技能改进建议”，不直接静默改写。
-- 日程、消息、邮件、云盘等个人连接器。
-
-### Phase 3：长任务和主动性
-
-- 定时任务、事件触发、webhook、后台通知。
-- 用真实恢复复杂度评估是否引入 Temporal、Restate 或其他 durable runtime。
-- 任务暂停/恢复、lease、重试、补偿和幂等。
-- 子任务并行、上下文隔离、权限衰减和结果汇总。
-- A2A interoperability（只有出现真实远程 Agent 需求时）。
-
-### Phase 4：自我改进闭环
-
-- 生产失败自动进入候选 eval，而不是直接修改 prompt。
-- prompt、tool description、model routing、skill 的每次变更都先跑离线 eval。
-- shadow run/A-B test 后再推广。
-- 技能修改必须通过静态检查、沙箱测试、回归 eval 和用户审批。
-- 保留一键回滚与完整 provenance。
+阶段范围、当前状态、待办和退出标准统一以
+[项目路线图](../development/roadmap.md)为唯一事实来源。后续调整 Phase 时只修改该文件。
 
 ## 7. 评测体系
 
@@ -557,7 +513,7 @@ grader 优先级：
 
 ## 9. 已确认的产品基线
 
-以下决定已确认，作为 Phase 0 和 Phase 1 的默认产品约束：
+以下决定已确认，作为项目默认产品约束：
 
 1. 核心场景：首版聚焦“研究检索 + 本地文件处理 + 编码任务”，先把可验证的完整闭环做深，不同时扩展个人事务和大量消息渠道。
 2. 部署与数据：采用 local-first。Runtime、事件、记忆、trace 和文件默认保存在本机；未来可增加同步和远程 worker，但不能改变本地数据主权。
@@ -566,7 +522,7 @@ grader 优先级：
 5. 自主权限：工作区读取、受限文件修改、普通命令和测试可自动执行，并保留 diff、事件和撤销依据；访问工作区外资源、安装软件、外部通信、提交代码、删除、支付、生产发布和权限变更按风险请求审批。
 6. 记忆：当前任务历史和工具结果自动保存；项目事实带来源写入或提议；用户长期偏好确认后写入；敏感信息默认不进入长期记忆；所有记忆可查看、纠正、删除和导出。
 
-商业/开源策略、多设备云同步、移动端、A2A 和大规模主动任务暂不阻塞 Phase 0，等核心 Runtime 和首个产品闭环通过评测后再决定。
+商业/开源策略、多设备云同步、移动端、A2A 和大规模主动任务暂不阻塞核心 Runtime，等首个产品闭环通过评测后再决定。
 
 ## 10. 最终选型建议
 
@@ -613,9 +569,10 @@ Python 3.12+（推荐 3.13）+ 自研 Agent Runtime + 自有领域事件 + 自�
 - [Anthropic: How we contain Claude across products](https://www.anthropic.com/engineering/how-we-contain-claude)
 - [OpenAI: A practical guide to building agents](https://openai.com/business/guides-and-resources/a-practical-guide-to-building-ai-agents/)
 
-## 12. 下一步
+## 12. 最初实施建议（历史记录）
 
-下一步进入 Phase 0，不再评选核心 Agent 框架：
+调研完成时建议从核心内核开始，不再评选核心 Agent 框架。当前执行状态和后续顺序以
+[项目路线图](../development/roadmap.md)为准。最初建议为：
 
 1. 建立模块目录、公开 Protocol、composition root 和架构依赖测试，先锁定允许的依赖方向。
 2. 用 Pydantic 定义 `AgentEvent`、`AgentState`、`ModelRequest/Response`、`ToolSpec`、`ApprovalRequest` 和 `RunCheckpoint`。

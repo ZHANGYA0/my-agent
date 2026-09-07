@@ -8,6 +8,7 @@ from typing import Literal
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from my_agent.models.providers.anthropic import ANTHROPIC_DEFAULT_MODEL
 from my_agent.models.providers.deepseek import DEEPSEEK_DEFAULT_MODEL
 
 
@@ -24,11 +25,16 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    provider: Literal["demo", "openai", "deepseek"] = "demo"
+    provider: Literal["demo", "openai", "deepseek", "anthropic"] = "demo"
     model: str | None = None
+    openai_api_key: SecretStr | None = Field(default=None, validation_alias="OPENAI_API_KEY")
     deepseek_api_key: SecretStr | None = None
+    anthropic_api_key: SecretStr | None = None
     database_url: str = "sqlite+aiosqlite:///./my-agent.db"
     workspace: Path = Field(default_factory=Path.cwd)
+    sandbox_backend: Literal["local", "container"] = "local"
+    sandbox_container_image: str = "python:3.13-alpine"
+    sandbox_container_runtime: str = "docker"
     max_turns: int = Field(default=12, ge=1, le=100)
     model_max_attempts: int = Field(default=3, ge=1, le=10)
     model_timeout_seconds: float = Field(default=60.0, gt=0, le=600)
@@ -36,6 +42,7 @@ class Settings(BaseSettings):
     compaction_enabled: bool = True
     compaction_threshold_tokens: int = Field(default=8_000, ge=100)
     compaction_keep_recent_items: int = Field(default=4, ge=1, le=100)
+    telemetry_enabled: bool = False
     auto_approve_workspace_writes: bool = True
     instructions: str = (
         "You are a careful local Agent. Use tools when needed, respect the workspace boundary, "
@@ -50,4 +57,6 @@ class Settings(BaseSettings):
             return self.model
         if self.provider == "deepseek":
             return DEEPSEEK_DEFAULT_MODEL
+        if self.provider == "anthropic":
+            return ANTHROPIC_DEFAULT_MODEL
         return "gpt-5-mini"

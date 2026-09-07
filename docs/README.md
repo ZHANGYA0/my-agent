@@ -23,9 +23,9 @@
 - [测试策略](development/testing.md)
 - [调试指南](development/debugging.md)
 - [代码阅读指南](development/code-reading-guide.md)
-- [路线图与当前边界](development/roadmap.md)
-- [Phase 0 完成记录](development/phase-0-completion.md)
-- [Phase 1 完成记录](development/phase-1-completion.md)
+- [项目路线图](development/roadmap.md)
+- [Phase 0A 核心内核完成记录](development/phase-0a-completion.md)
+- [Phase 0B 可靠性基础能力记录](development/phase-0b-reliability.md)
 - [贡献指南](../CONTRIBUTING.md)
 
 文档中的“已实现”“下一阶段”和“目标形态”会明确区分，避免把接口骨架误读为完整能力。

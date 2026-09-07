@@ -1,0 +1,302 @@
+[
+  {
+    "task_id": "demo-message-01",
+    "task_version": 1,
+    "name": "plain message alpha",
+    "source": "phase0b-deterministic",
+    "input": "alpha",
+    "expected_status": "completed",
+    "expected_output": "演示模式收到: alpha",
+    "required_events": ["run.started", "message.completed", "run.completed"]
+  },
+  {
+    "task_id": "demo-message-02",
+    "task_version": 1,
+    "name": "plain message with spaces",
+    "source": "phase0b-deterministic",
+    "input": "two words",
+    "expected_status": "completed",
+    "expected_output": "演示模式收到: two words",
+    "required_events": ["turn.started", "model.completed", "run.completed"]
+  },
+  {
+    "task_id": "demo-message-03",
+    "task_version": 1,
+    "name": "plain unicode message",
+    "source": "phase0b-deterministic",
+    "input": "中文输入",
+    "expected_status": "completed",
+    "expected_output": "演示模式收到: 中文输入",
+    "required_events": ["message.completed", "turn.completed"]
+  },
+  {
+    "task_id": "demo-message-04",
+    "task_version": 1,
+    "name": "plain punctuation message",
+    "source": "phase0b-deterministic",
+    "input": "ready? yes!",
+    "expected_status": "completed",
+    "expected_output": "演示模式收到: ready? yes!",
+    "required_events": ["model.started", "model.completed"]
+  },
+  {
+    "task_id": "demo-message-05",
+    "task_version": 1,
+    "name": "plain numeric message",
+    "source": "phase0b-deterministic",
+    "input": "12345",
+    "expected_status": "completed",
+    "expected_output": "演示模式收到: 12345",
+    "required_events": ["run.started", "run.completed"]
+  },
+  {
+    "task_id": "demo-echo-01",
+    "task_version": 1,
+    "name": "echo alpha",
+    "source": "phase0b-deterministic",
+    "input": "/echo alpha",
+    "expected_status": "completed",
+    "expected_output": "工具返回: alpha",
+    "required_events": ["tool.proposed", "tool.started", "tool.completed"]
+  },
+  {
+    "task_id": "demo-echo-02",
+    "task_version": 1,
+    "name": "echo words",
+    "source": "phase0b-deterministic",
+    "input": "/echo two words",
+    "expected_status": "completed",
+    "expected_output": "工具返回: two words",
+    "required_events": ["tool.completed", "message.completed", "run.completed"]
+  },
+  {
+    "task_id": "demo-echo-03",
+    "task_version": 1,
+    "name": "echo unicode",
+    "source": "phase0b-deterministic",
+    "input": "/echo 工具内容",
+    "expected_status": "completed",
+    "expected_output": "工具返回: 工具内容",
+    "required_events": ["tool.proposed", "tool.completed"]
+  },
+  {
+    "task_id": "demo-echo-04",
+    "task_version": 1,
+    "name": "echo punctuation",
+    "source": "phase0b-deterministic",
+    "input": "/echo value-42!",
+    "expected_status": "completed",
+    "expected_output": "工具返回: value-42!",
+    "required_events": ["tool.started", "turn.completed"]
+  },
+  {
+    "task_id": "demo-echo-05",
+    "task_version": 1,
+    "name": "echo json-like text",
+    "source": "phase0b-deterministic",
+    "input": "/echo {\"ok\":true}",
+    "expected_status": "completed",
+    "expected_output": "工具返回: {\"ok\":true}",
+    "required_events": ["model.completed", "tool.completed", "run.completed"]
+  },
+  {
+    "task_id": "demo-message-06",
+    "task_version": 1,
+    "name": "plain empty message",
+    "source": "phase0b-deterministic",
+    "input": "",
+    "expected_status": "completed",
+    "expected_output": "演示模式收到: ",
+    "required_events": ["run.started", "message.completed", "run.completed"]
+  },
+  {
+    "task_id": "demo-message-07",
+    "task_version": 1,
+    "name": "plain multiline message",
+    "source": "phase0b-deterministic",
+    "input": "line one\nline two",
+    "expected_status": "completed",
+    "expected_output": "演示模式收到: line one\nline two",
+    "required_events": ["model.started", "model.completed", "run.completed"]
+  },
+  {
+    "task_id": "demo-message-08",
+    "task_version": 1,
+    "name": "plain emoji message",
+    "source": "phase0b-deterministic",
+    "input": "status ✅",
+    "expected_status": "completed",
+    "expected_output": "演示模式收到: status ✅",
+    "required_events": ["message.completed", "turn.completed"]
+  },
+  {
+    "task_id": "demo-message-09",
+    "task_version": 1,
+    "name": "plain slash command lookalike",
+    "source": "phase0b-deterministic",
+    "input": "/echo",
+    "expected_status": "completed",
+    "expected_output": "演示模式收到: /echo",
+    "required_events": ["run.started", "run.completed"]
+  },
+  {
+    "task_id": "demo-message-10",
+    "task_version": 1,
+    "name": "plain leading whitespace",
+    "source": "phase0b-deterministic",
+    "input": " /echo not-a-tool",
+    "expected_status": "completed",
+    "expected_output": "演示模式收到:  /echo not-a-tool",
+    "required_events": ["model.completed", "message.completed"]
+  },
+  {
+    "task_id": "demo-message-11",
+    "task_version": 1,
+    "name": "plain long message",
+    "source": "phase0b-deterministic",
+    "input": "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+    "expected_status": "completed",
+    "expected_output": "演示模式收到: abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+    "required_events": ["turn.started", "turn.completed"]
+  },
+  {
+    "task_id": "demo-message-12",
+    "task_version": 1,
+    "name": "plain sql-like text",
+    "source": "phase0b-deterministic",
+    "input": "select * from events;",
+    "expected_status": "completed",
+    "expected_output": "演示模式收到: select * from events;",
+    "required_events": ["model.started", "run.completed"]
+  },
+  {
+    "task_id": "demo-message-13",
+    "task_version": 1,
+    "name": "plain windows path",
+    "source": "phase0b-deterministic",
+    "input": "D:\\workspace\\notes.txt",
+    "expected_status": "completed",
+    "expected_output": "演示模式收到: D:\\workspace\\notes.txt",
+    "required_events": ["message.completed", "run.completed"]
+  },
+  {
+    "task_id": "demo-message-14",
+    "task_version": 1,
+    "name": "plain json text",
+    "source": "phase0b-deterministic",
+    "input": "{\"nested\":{\"value\":1}}",
+    "expected_status": "completed",
+    "expected_output": "演示模式收到: {\"nested\":{\"value\":1}}",
+    "required_events": ["model.completed", "turn.completed"]
+  },
+  {
+    "task_id": "demo-message-15",
+    "task_version": 1,
+    "name": "plain mixed unicode",
+    "source": "phase0b-deterministic",
+    "input": "Agent-代理-エージェント",
+    "expected_status": "completed",
+    "expected_output": "演示模式收到: Agent-代理-エージェント",
+    "required_events": ["run.started", "run.completed"]
+  },
+  {
+    "task_id": "demo-echo-06",
+    "task_version": 1,
+    "name": "echo empty text",
+    "source": "phase0b-deterministic",
+    "input": "/echo ",
+    "expected_status": "completed",
+    "expected_output": "工具返回: ",
+    "required_events": ["tool.proposed", "tool.started", "tool.completed"]
+  },
+  {
+    "task_id": "demo-echo-07",
+    "task_version": 1,
+    "name": "echo multiline text",
+    "source": "phase0b-deterministic",
+    "input": "/echo first\nsecond",
+    "expected_status": "completed",
+    "expected_output": "工具返回: first\nsecond",
+    "required_events": ["tool.completed", "message.completed", "run.completed"]
+  },
+  {
+    "task_id": "demo-echo-08",
+    "task_version": 1,
+    "name": "echo emoji",
+    "source": "phase0b-deterministic",
+    "input": "/echo 🚀",
+    "expected_status": "completed",
+    "expected_output": "工具返回: 🚀",
+    "required_events": ["tool.proposed", "tool.completed"]
+  },
+  {
+    "task_id": "demo-echo-09",
+    "task_version": 1,
+    "name": "echo windows path",
+    "source": "phase0b-deterministic",
+    "input": "/echo D:\\workspace\\artifact.txt",
+    "expected_status": "completed",
+    "expected_output": "工具返回: D:\\workspace\\artifact.txt",
+    "required_events": ["tool.started", "turn.completed"]
+  },
+  {
+    "task_id": "demo-echo-10",
+    "task_version": 1,
+    "name": "echo quoted text",
+    "source": "phase0b-deterministic",
+    "input": "/echo \"quoted value\"",
+    "expected_status": "completed",
+    "expected_output": "工具返回: \"quoted value\"",
+    "required_events": ["model.completed", "tool.completed", "run.completed"]
+  },
+  {
+    "task_id": "demo-echo-11",
+    "task_version": 1,
+    "name": "echo preserves padding",
+    "source": "phase0b-deterministic",
+    "input": "/echo   padded  ",
+    "expected_status": "completed",
+    "expected_output": "工具返回:   padded  ",
+    "required_events": ["tool.proposed", "tool.completed", "run.completed"]
+  },
+  {
+    "task_id": "demo-echo-12",
+    "task_version": 1,
+    "name": "echo angle brackets",
+    "source": "phase0b-deterministic",
+    "input": "/echo <artifact id=\"42\">",
+    "expected_status": "completed",
+    "expected_output": "工具返回: <artifact id=\"42\">",
+    "required_events": ["tool.started", "tool.completed"]
+  },
+  {
+    "task_id": "demo-echo-13",
+    "task_version": 1,
+    "name": "echo mixed unicode",
+    "source": "phase0b-deterministic",
+    "input": "/echo 数据-data-データ",
+    "expected_status": "completed",
+    "expected_output": "工具返回: 数据-data-データ",
+    "required_events": ["tool.proposed", "message.completed"]
+  },
+  {
+    "task_id": "demo-echo-14",
+    "task_version": 1,
+    "name": "echo shell-like text",
+    "source": "phase0b-deterministic",
+    "input": "/echo one; two | three",
+    "expected_status": "completed",
+    "expected_output": "工具返回: one; two | three",
+    "required_events": ["tool.completed", "run.completed"]
+  },
+  {
+    "task_id": "demo-echo-15",
+    "task_version": 1,
+    "name": "echo long text",
+    "source": "phase0b-deterministic",
+    "input": "/echo 0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ",
+    "expected_status": "completed",
+    "expected_output": "工具返回: 0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ",
+    "required_events": ["tool.proposed", "tool.started", "tool.completed", "run.completed"]
+  }
+]

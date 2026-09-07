@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from collections.abc import AsyncIterator
 from pathlib import Path
 from uuid import uuid4
@@ -59,5 +60,40 @@ async def test_sql_store_records_alembic_revision(tmp_path: Path) -> None:
                 await connection.execute(text("SELECT version_num FROM alembic_version"))
             ).scalar_one()
         assert revision == "0001"
+    finally:
+        await store.close()
+
+
+@pytest.mark.skipif(
+    "MY_AGENT_TEST_POSTGRES_URL" not in os.environ,
+    reason="requires a real PostgreSQL URL",
+)
+@pytest.mark.asyncio
+async def test_real_postgres_implements_event_store_contract() -> None:
+    store = SqlAlchemyEventStore(os.environ["MY_AGENT_TEST_POSTGRES_URL"])
+    await store.initialize()
+    try:
+        run_id = uuid4()
+        first = await store.append(
+            run_id,
+            EventType.RUN_STARTED,
+            {"input": "postgres", "model": "contract", "instructions": "contract"},
+            expected_sequence=0,
+        )
+        second = await store.append(
+            run_id,
+            EventType.RUN_COMPLETED,
+            {"output": "done"},
+            expected_sequence=1,
+        )
+
+        assert [event.id for event in await store.load(run_id)] == [first.id, second.id]
+        with pytest.raises(ConcurrencyError):
+            await store.append(
+                run_id,
+                EventType.RUN_FAILED,
+                {"error": "stale writer"},
+                expected_sequence=1,
+            )
     finally:
         await store.close()

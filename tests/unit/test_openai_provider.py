@@ -5,6 +5,7 @@ from typing import Any, cast
 import pytest
 from openai import AsyncOpenAI
 
+from my_agent.composition.settings import Settings
 from my_agent.domain.models import ConversationItem, ModelRequest, ToolSpec
 from my_agent.models.providers.openai import OpenAIResponsesProvider
 
@@ -64,3 +65,12 @@ async def test_openai_adapter_normalizes_tool_call_without_remote_state() -> Non
     assert response.usage.total_tokens == 15
     assert client.responses.arguments["store"] is False
     assert client.responses.arguments["parallel_tool_calls"] is False
+
+
+def test_openai_key_is_loaded_as_secret(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OPENAI_API_KEY", "test-openai-key")
+    settings = Settings(provider="openai", model=None)
+
+    assert settings.openai_api_key is not None
+    assert settings.openai_api_key.get_secret_value() == "test-openai-key"
+    assert "test-openai-key" not in repr(settings)

@@ -18,6 +18,23 @@ from my_agent.domain.events import AgentEvent, EventType
 from my_agent.domain.models import ApprovalDecision, RunState, RunStatus, ToolCall
 from my_agent.models.errors import ModelProviderError
 from my_agent.models.protocol import ModelProvider
+from my_agent.observability.protocol import NoopObservability, Observability
+from my_agent.observability.semantics import (
+    INPUT_TOKENS,
+    MODEL_NAME,
+    MODEL_SPAN,
+    OPERATION,
+    OUTPUT_TOKENS,
+    PROVIDER_NAME,
+    RUN_ID,
+    RUN_SPAN,
+    RUN_STATUS,
+    TOOL_CALL_ID,
+    TOOL_NAME,
+    TOOL_RECOVERY,
+    TOOL_SPAN,
+    TURN_ID,
+)
 from my_agent.policy.protocol import PolicyEngine, PolicyOutcome
 from my_agent.runtime.reducer import reduce_events, unresolved_tool_calls
 from my_agent.storage.protocol import EventStore
@@ -64,6 +81,7 @@ class AgentLoop:
         options: RunOptions,
         context_compactor: ContextCompactor | None = None,
         token_estimator: TokenEstimator | None = None,
+        observability: Observability | None = None,
     ) -> None:
         self._provider = provider
         self._context_builder = context_builder
@@ -74,6 +92,7 @@ class AgentLoop:
         self._options = options
         self._context_compactor = context_compactor
         self._token_estimator = token_estimator or HeuristicTokenEstimator()
+        self._observability = observability or NoopObservability()
 
     async def start(
         self,
@@ -102,7 +121,7 @@ class AgentLoop:
             },
             expected_sequence=0,
         )
-        async for event in self._continue(current_run_id):
+        async for event in self._continue(current_run_id, operation="start"):
             yield event
 
     async def resume(self, run_id: UUID, decision: ApprovalDecision) -> AsyncIterator[AgentEvent]:
@@ -133,7 +152,7 @@ class AgentLoop:
                 yield event
 
         # 无论批准还是拒绝, 后续都重新进入同一个循环, 不复制另一套恢复逻辑.
-        async for event in self._continue(run_id):
+        async for event in self._continue(run_id, operation="resume"):
             yield event
 
     async def recover(self, run_id: UUID) -> AsyncIterator[AgentEvent]:
@@ -145,10 +164,30 @@ class AgentLoop:
         state = reduce_events(events, run_id=run_id)
         if state.status != RunStatus.RUNNING:
             raise ValueError(f"Run {run_id} is not recoverable from {state.status.value}.")
-        async for event in self._continue(run_id):
+        async for event in self._continue(run_id, operation="recover"):
             yield event
 
-    async def _continue(self, run_id: UUID) -> AsyncIterator[AgentEvent]:
+    async def _continue(self, run_id: UUID, *, operation: str) -> AsyncIterator[AgentEvent]:
+        """在最小 run Span 内推进状态机, 并保持 Telemetry 不参与状态判断."""
+
+        with self._observability.start_span(
+            RUN_SPAN,
+            {
+                RUN_ID: str(run_id),
+                OPERATION: operation,
+                PROVIDER_NAME: self._provider.name,
+            },
+        ) as run_span:
+            try:
+                async for event in self._continue_unobserved(run_id):
+                    yield event
+            except Exception as error:
+                run_span.set_error(type(error).__name__)
+                raise
+            state = reduce_events(await self._event_store.load(run_id), run_id=run_id)
+            run_span.set_attribute(RUN_STATUS, state.status.value)
+
+    async def _continue_unobserved(self, run_id: UUID) -> AsyncIterator[AgentEvent]:
         """推进状态机, 直到完成、失败或需要人工批准.
 
         每次 while 都重新从 EventStore 构造状态. Phase 0 更重视正确性和可回放性;
@@ -189,10 +228,11 @@ class AgentLoop:
                 state = reduce_events(await self._event_store.load(run_id), run_id=run_id)
 
             # 先记录 turn/model started, 再真正请求模型. 即使请求超时也能知道失败位置.
+            turn_id = uuid4()
             yield await self._record(
                 run_id,
                 EventType.TURN_STARTED,
-                {"turn": state.turns + 1},
+                {"turn": state.turns + 1, "turn_id": str(turn_id)},
             )
             state = reduce_events(await self._event_store.load(run_id), run_id=run_id)
             # ContextBuilder 决定模型能看到哪些历史, AgentLoop 不直接拼厂商消息格式.
@@ -202,29 +242,42 @@ class AgentLoop:
                 EventType.MODEL_STARTED,
                 {
                     "turn": state.turns,
+                    "turn_id": str(turn_id),
                     "provider": self._provider.name,
                     "model": request.model,
                     "item_count": len(request.items),
                 },
             )
 
-            try:
-                response = await self._provider.generate(request)
-            except Exception as error:
-                # Provider 异常被规范化成领域事件, 避免 SDK 异常类型泄漏到 API 层.
-                message = f"{type(error).__name__}: {error}"
-                payload: dict[str, Any] = {"error": message}
-                if isinstance(error, ModelProviderError):
-                    payload.update(
-                        {
-                            "category": error.kind.value,
-                            "retryable": error.retryable,
-                            "attempts": error.attempts,
-                        }
-                    )
-                yield await self._record(run_id, EventType.MODEL_FAILED, payload)
-                yield await self._record(run_id, EventType.RUN_FAILED, {"error": message})
-                return
+            with self._observability.start_span(
+                MODEL_SPAN,
+                {
+                    RUN_ID: str(run_id),
+                    TURN_ID: str(turn_id),
+                    PROVIDER_NAME: self._provider.name,
+                    MODEL_NAME: request.model,
+                },
+            ) as model_span:
+                try:
+                    response = await self._provider.generate(request)
+                except Exception as error:
+                    model_span.set_error(type(error).__name__)
+                    # Provider 异常被规范化成领域事件, 避免 SDK 异常类型泄漏到 API 层.
+                    message = f"{type(error).__name__}: {error}"
+                    payload: dict[str, Any] = {"error": message}
+                    if isinstance(error, ModelProviderError):
+                        payload.update(
+                            {
+                                "category": error.kind.value,
+                                "retryable": error.retryable,
+                                "attempts": error.attempts,
+                            }
+                        )
+                    yield await self._record(run_id, EventType.MODEL_FAILED, payload)
+                    yield await self._record(run_id, EventType.RUN_FAILED, {"error": message})
+                    return
+                model_span.set_attribute(INPUT_TOKENS, response.usage.input_tokens)
+                model_span.set_attribute(OUTPUT_TOKENS, response.usage.output_tokens)
 
             # 保存归一化响应和 usage, 不保存不可序列化的厂商 SDK 对象.
             yield await self._record(
@@ -399,35 +452,45 @@ class AgentLoop:
             idempotency_key=idempotency_key,
             is_recovery=recovery,
         )
-        try:
-            output = await self._executor.execute(call, context)
-        except ToolExecutionError as error:
-            # 工具失败不会在这里抛穿 Runtime. 失败结果会在下一轮交给模型处理.
-            events.append(
-                await self._record(
-                    run_id,
-                    EventType.TOOL_FAILED,
-                    {
-                        "call": call.model_dump(mode="json"),
-                        "output": str(error),
-                        "idempotency_key": idempotency_key,
-                        "recovery": recovery,
-                    },
+        with self._observability.start_span(
+            TOOL_SPAN,
+            {
+                RUN_ID: str(run_id),
+                TOOL_CALL_ID: call.call_id,
+                TOOL_NAME: call.name,
+                TOOL_RECOVERY: recovery,
+            },
+        ) as tool_span:
+            try:
+                output = await self._executor.execute(call, context)
+            except ToolExecutionError as error:
+                tool_span.set_error(type(error).__name__)
+                # 工具失败不会在这里抛穿 Runtime. 失败结果会在下一轮交给模型处理.
+                events.append(
+                    await self._record(
+                        run_id,
+                        EventType.TOOL_FAILED,
+                        {
+                            "call": call.model_dump(mode="json"),
+                            "output": str(error),
+                            "idempotency_key": idempotency_key,
+                            "recovery": recovery,
+                        },
+                    )
                 )
-            )
-        else:
-            events.append(
-                await self._record(
-                    run_id,
-                    EventType.TOOL_COMPLETED,
-                    {
-                        "call": call.model_dump(mode="json"),
-                        "output": output,
-                        "idempotency_key": idempotency_key,
-                        "recovery": recovery,
-                    },
+            else:
+                events.append(
+                    await self._record(
+                        run_id,
+                        EventType.TOOL_COMPLETED,
+                        {
+                            "call": call.model_dump(mode="json"),
+                            "output": output,
+                            "idempotency_key": idempotency_key,
+                            "recovery": recovery,
+                        },
+                    )
                 )
-            )
         return events
 
     async def _maybe_compact(self, run_id: UUID, state: RunState) -> AgentEvent | None:

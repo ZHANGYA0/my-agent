@@ -3,7 +3,7 @@
 ## 方案里有沙箱吗
 
 有，而且 Sandbox 是独立模块，不与某个命令工具绑死。`SandboxBackend` 定义统一执行协议，当前
-实现 `LocalProcessSandbox`，未来容器或微虚拟机实现可以直接替换。
+实现 `LocalProcessSandbox` 和 `DockerContainerSandbox`，由 composition root 配置切换。
 
 ## 当前实现提供什么
 
@@ -13,20 +13,25 @@
 - 有执行超时和输出截断。
 - `run_command` 被标为 R2，执行前必须由用户批准。
 
+容器 backend 额外提供：
+
+- 非 root 用户、只读根文件系统、临时 `/tmp`、capability 清空和 `no-new-privileges`；
+- 只挂载 workspace，文件结果直接导出到宿主 workspace；
+- 默认 `network=none`，只有 composition root 明确加入 allowlist 的 Docker network 才可使用；
+- CPU、内存、进程数和时间限制，超时或取消时强制删除容器。
+
 ## 当前实现不提供什么
 
 `LocalProcessSandbox` 与宿主机共享用户权限、文件系统能力、系统调用和网络，因此它不是对恶意代码
 的强隔离。路径限制和审批能降低误操作风险，但不能抵挡刻意绕过。
 
-生产执行不可信代码前，必须增加真正的隔离 backend，至少具备：
+`DockerContainerSandbox` 是 Phase 0B 的基础隔离，不等于最终生产沙箱。上线不可信代码前还需补齐：
 
-- 临时容器或微虚拟机；
-- 只挂载指定 workspace，默认只读；
-- CPU、内存、进程数、磁盘和时间配额；
-- 默认禁网，按域名/目的地临时放行；
-- 非 root 用户、最小 capability、系统调用过滤；
-- 运行结束销毁环境；
-- 工具输入输出与文件变更清单落事件。
+- workspace 独立磁盘配额和 artifact manifest/hash；
+- 域名/目的地级临时网络放行代理，而非仅 Docker network 名称；
+- 镜像签名、固定 digest、漏洞扫描和更严格的 seccomp/AppArmor 等平台策略；
+- 文件变更清单和资源使用量写入事件/Trace；
+- 对高风险任务按需切换微虚拟机或远程隔离 worker。
 
 ## 为什么权限和沙箱都需要
 

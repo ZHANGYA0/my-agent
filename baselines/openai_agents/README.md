@@ -7,8 +7,10 @@
 
 ```powershell
 uv sync --extra baseline
-uv run python baselines/openai_agents/runner.py "Use echo to return hello"
+uv run --extra baseline python baselines/openai_agents/runner.py `
+  "Use echo to return hello" --task-id echo-hello --model gpt-5-mini
 ```
 
-对照实验必须保存模型、工具定义、输入、输出、耗时、Token、错误和人工评分。不要把
-SDK 的 Trace 和自研事件直接当作同一种指标；先归一化成统一评测记录。
+runner 输出一条普通 JSON 记录，包含模型、输入、最终输出、完整 trajectory、耗时、Token 和人工介入数。
+对照实验必须使用与自研 Runtime 相同的模型、提示词、工具、环境、预算和成功条件。不要把 SDK Trace
+和自研事件直接当作同一种指标；报告只比较归一化后的结果与证据。

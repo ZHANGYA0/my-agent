@@ -17,7 +17,7 @@ class DeepSeekResponsesProvider(OpenAIResponsesProvider):
     API Key 必须由组合根在运行时传入. 本模块不设置默认密钥, 防止进入源码和 Git 历史.
     """
 
-    def __init__(self, api_key: str) -> None:
+    def __init__(self, api_key: str, *, client: AsyncOpenAI | None = None) -> None:
         # 只复用官方 OpenAI Python client 的传输和数据模型, 不复用 Agents SDK 循环.
-        client = AsyncOpenAI(api_key=api_key, base_url=DEEPSEEK_BASE_URL)
-        super().__init__(client, provider_name="deepseek")
+        resolved_client = client or AsyncOpenAI(api_key=api_key, base_url=DEEPSEEK_BASE_URL)
+        super().__init__(resolved_client, provider_name="deepseek")

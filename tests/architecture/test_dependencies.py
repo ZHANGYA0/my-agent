@@ -16,7 +16,7 @@ def test_vendor_frameworks_do_not_leak_into_core() -> None:
         "sandbox",
         "tools",
     ]
-    forbidden = {"agents", "fastapi", "openai", "sqlalchemy"}
+    forbidden = {"agents", "anthropic", "fastapi", "openai", "opentelemetry", "sqlalchemy"}
     violations: list[str] = []
 
     for directory in core_directories:

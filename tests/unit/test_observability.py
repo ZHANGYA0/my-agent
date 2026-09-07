@@ -1,0 +1,137 @@
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+from my_agent.context.builder import DefaultContextBuilder
+from my_agent.domain.events import EventType
+from my_agent.domain.models import ModelRequest, ModelResponse, ToolCall
+from my_agent.observability.opentelemetry import OpenTelemetryObservability
+from my_agent.observability.semantics import (
+    ERROR_TYPE,
+    MODEL_SPAN,
+    RUN_ID,
+    RUN_SPAN,
+    TOOL_CALL_ID,
+    TOOL_SPAN,
+    TURN_ID,
+)
+from my_agent.policy.default import DefaultPolicyEngine
+from my_agent.runtime.loop import AgentLoop, RunOptions
+from my_agent.storage.memory import InMemoryEventStore
+from my_agent.tools.builtin.echo import EchoTool
+from my_agent.tools.executor import DefaultToolExecutor
+from my_agent.tools.registry import ToolRegistry
+
+
+class ScriptedProvider:
+    name = "scripted"
+
+    def __init__(self) -> None:
+        self._responses = [
+            ModelResponse(
+                tool_calls=[
+                    ToolCall(
+                        call_id="call-1",
+                        name="echo",
+                        arguments={"text": "TOOL-PRIVATE-CONTENT"},
+                    )
+                ]
+            ),
+            ModelResponse(final_text="done"),
+        ]
+
+    async def generate(self, request: ModelRequest) -> ModelResponse:
+        del request
+        return self._responses.pop(0)
+
+
+def build_observability() -> tuple[
+    OpenTelemetryObservability, InMemorySpanExporter, TracerProvider
+]:
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    tracer = provider.get_tracer("my-agent-test")
+    return OpenTelemetryObservability(tracer), exporter, provider
+
+
+@pytest.mark.asyncio
+async def test_runtime_emits_minimal_correlated_spans_without_content(tmp_path: Path) -> None:
+    observability, exporter, tracer_provider = build_observability()
+    provider = ScriptedProvider()
+    registry = ToolRegistry([EchoTool()])
+    store = InMemoryEventStore()
+    runtime = AgentLoop(
+        provider=provider,
+        context_builder=DefaultContextBuilder(),
+        registry=registry,
+        executor=DefaultToolExecutor(registry),
+        policy=DefaultPolicyEngine(),
+        event_store=store,
+        options=RunOptions(workspace=tmp_path, max_turns=5),
+        observability=observability,
+    )
+
+    emitted = [
+        event
+        async for event in runtime.start(
+            "TOP-SECRET user input", model="test-model", instructions="private instructions"
+        )
+    ]
+    tracer_provider.force_flush()
+    spans = list(exporter.get_finished_spans())
+
+    names = [span.name for span in spans]
+    assert names.count(RUN_SPAN) == 1
+    assert names.count(MODEL_SPAN) == 2
+    assert names.count(TOOL_SPAN) == 1
+
+    run_span = next(span for span in spans if span.name == RUN_SPAN)
+    child_spans = [span for span in spans if span.name != RUN_SPAN]
+    assert all(span.context.trace_id == run_span.context.trace_id for span in child_spans)
+    assert all(
+        span.parent and span.parent.span_id == run_span.context.span_id for span in child_spans
+    )
+
+    run_id = str(emitted[0].run_id)
+    turn_ids = {
+        event.payload["turn_id"] for event in emitted if event.type == EventType.TURN_STARTED
+    }
+    assert run_span.attributes and run_span.attributes[RUN_ID] == run_id
+    assert {
+        span.attributes[TURN_ID]
+        for span in child_spans
+        if span.name == MODEL_SPAN and span.attributes
+    } == turn_ids
+    tool_span = next(span for span in spans if span.name == TOOL_SPAN)
+    assert tool_span.attributes and tool_span.attributes[TOOL_CALL_ID] == "call-1"
+
+    exported = repr([dict(span.attributes or {}) for span in spans])
+    assert "TOP-SECRET" not in exported
+    assert "private instructions" not in exported
+    assert "TOOL-PRIVATE-CONTENT" not in exported
+    tracer_provider.shutdown()
+
+
+def test_adapter_drops_unknown_content_and_does_not_export_error_message() -> None:
+    observability, exporter, tracer_provider = build_observability()
+
+    with observability.start_span(
+        RUN_SPAN,
+        {RUN_ID: "run-1", "agent.prompt": "TOP-SECRET", "secret": "credential"},
+    ) as span:
+        span.set_error("ValueError")
+
+    tracer_provider.force_flush()
+    finished = exporter.get_finished_spans()[0]
+    attributes: dict[str, Any] = dict(finished.attributes or {})
+
+    assert attributes == {RUN_ID: "run-1", ERROR_TYPE: "ValueError"}
+    assert not finished.events
+    tracer_provider.shutdown()

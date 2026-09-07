@@ -4,11 +4,15 @@
 
 | 变量 | 默认值 | 说明 |
 |---|---|---|
-| `MY_AGENT_PROVIDER` | `demo` | `demo`、`openai` 或 `deepseek` |
+| `MY_AGENT_PROVIDER` | `demo` | `demo`、`openai`、`deepseek` 或 `anthropic` |
 | `MY_AGENT_MODEL` | 按 Provider 决定 | 可选的模型覆盖值 |
 | `MY_AGENT_DEEPSEEK_API_KEY` | 空 | DeepSeek 密钥，仅从环境或 `.env` 读取 |
+| `MY_AGENT_ANTHROPIC_API_KEY` | 空 | Anthropic 密钥，仅从环境或 `.env` 读取 |
 | `MY_AGENT_DATABASE_URL` | `sqlite+aiosqlite:///./my-agent.db` | SQLAlchemy 异步数据库 URL |
 | `MY_AGENT_WORKSPACE` | `./workspace`（项目配置） | 文件和命令工具允许访问的独立根目录 |
+| `MY_AGENT_SANDBOX_BACKEND` | `local` | `local` 或 `container`；后者要求 Docker-compatible CLI |
+| `MY_AGENT_SANDBOX_CONTAINER_IMAGE` | `python:3.13-alpine` | container backend 使用的固定镜像 |
+| `MY_AGENT_SANDBOX_CONTAINER_RUNTIME` | `docker` | Docker-compatible CLI 名称或绝对路径 |
 | `MY_AGENT_MAX_TURNS` | `12` | 一次 run 最多模型轮数 |
 | `MY_AGENT_MODEL_MAX_ATTEMPTS` | `3` | 可恢复 Provider 错误的最大尝试次数 |
 | `MY_AGENT_MODEL_TIMEOUT_SECONDS` | `60` | 单次 Provider 调用超时 |
@@ -16,6 +20,7 @@
 | `MY_AGENT_COMPACTION_ENABLED` | `true` | 是否启用自动上下文压缩 |
 | `MY_AGENT_COMPACTION_THRESHOLD_TOKENS` | `8000` | 触发压缩的估算 Token 阈值 |
 | `MY_AGENT_COMPACTION_KEEP_RECENT_ITEMS` | `4` | 压缩时保留的最近对话项数 |
+| `MY_AGENT_TELEMETRY_ENABLED` | `false` | 启用最小 OpenTelemetry Span；默认不采集 Prompt、工具正文或 Secret |
 | `MY_AGENT_AUTO_APPROVE_WORKSPACE_WRITES` | `true` | 是否自动允许 R1 工作区写入 |
 | `OPENAI_API_KEY` | 空 | 仅 OpenAI Provider 使用 |
 
@@ -26,6 +31,17 @@ MY_AGENT_PROVIDER=demo
 MY_AGENT_DATABASE_URL=sqlite+aiosqlite:///./my-agent.db
 MY_AGENT_WORKSPACE=./workspace
 ```
+
+需要隔离命令时可切换到容器 backend：
+
+```dotenv
+MY_AGENT_SANDBOX_BACKEND=container
+MY_AGENT_SANDBOX_CONTAINER_IMAGE=python:3.13-alpine
+MY_AGENT_SANDBOX_CONTAINER_RUNTIME=docker
+```
+
+容器默认断网、只挂载工作区、只读根文件系统，并限制 CPU、内存、进程数和执行时间。工具产物写入
+工作区后由宿主读取。要启用具名容器网络，必须在 composition root 中显式加入允许列表。
 
 `workspace/` 与源码目录分离。文件工具和命令工具不能通过 `..` 访问该目录之外的内容；目录中的
 运行产物默认被 Git 忽略。
@@ -55,3 +71,7 @@ API Key 不得写入 Python、测试、README 或提交到 Git。`.env` 已在 `
 
 R0 只读工具自动执行。R1 仅限工作区写入，默认自动执行，可通过配置关闭。R2 外部副作用或命令、
 R3 破坏性操作必须明确批准。仅改变 Prompt 不能替代这层确定性检查。
+
+Phase 0B 只提供 `agent.run`、`agent.model.generate` 和 `agent.tool.execute` 三类 Span。启用
+`MY_AGENT_TELEMETRY_ENABLED` 后使用应用宿主已经配置的 OpenTelemetry Tracer；OTLP、Collector、
+Langfuse、完整 Metrics 和 Dashboard 在 Phase 1 建设，不属于当前配置范围。
