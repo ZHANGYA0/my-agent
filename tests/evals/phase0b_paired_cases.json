@@ -1,0 +1,27 @@
+[
+  {
+    "task_id": "paired-01",
+    "prompt": "Return exactly this single token and nothing else: ALPHA",
+    "expected_output": "ALPHA"
+  },
+  {
+    "task_id": "paired-02",
+    "prompt": "Sort beta, gamma, alpha alphabetically. Return only the comma-separated result with no spaces.",
+    "expected_output": "alpha,beta,gamma"
+  },
+  {
+    "task_id": "paired-03",
+    "prompt": "Calculate 17 multiplied by 19. Return only the integer result.",
+    "expected_output": "323"
+  },
+  {
+    "task_id": "paired-04",
+    "prompt": "From this JSON object, return only the value of ticket_id: {\"ticket_id\": \"R42\", \"priority\": 2}",
+    "expected_output": "R42"
+  },
+  {
+    "task_id": "paired-05",
+    "prompt": "Classify 'upstream request exceeded its time limit' as one of: timeout, authentication, validation. Return only the label.",
+    "expected_output": "timeout"
+  }
+]

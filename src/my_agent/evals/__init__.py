@@ -1,13 +1,23 @@
 """轻量、项目自有的评测记录和确定性 runner."""
 
-from my_agent.evals.models import DeterministicEvalCase, EvalRecord, EvalSummary
+from my_agent.evals.models import (
+    ArtifactExpectation,
+    DeterministicEvalCase,
+    EvalRecord,
+    EvalSummary,
+    RealEvalCase,
+)
+from my_agent.evals.real_runner import RealEvalRunner
 from my_agent.evals.runner import DeterministicEvalRunner, records_to_ndjson, summarize_records
 
 __all__ = [
+    "ArtifactExpectation",
     "DeterministicEvalCase",
     "DeterministicEvalRunner",
     "EvalRecord",
     "EvalSummary",
+    "RealEvalCase",
+    "RealEvalRunner",
     "records_to_ndjson",
     "summarize_records",
 ]

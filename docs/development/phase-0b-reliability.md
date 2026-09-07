@@ -2,7 +2,7 @@
 
 最近更新：2026-09-07
 
-本文记录已经落地的可靠性专项，不表示 Phase 0B 或“每天可用的单 Agent”阶段已经完成。
+本文记录 Phase 0B 已落地的可靠性专项与风险接受；“每天可用的单 Agent”仍属于 Phase 1。
 
 ## 上下文与压缩
 
@@ -83,6 +83,8 @@
 ## 验证结果（2026-09-07）
 
 - 在真实 PostgreSQL 和 Docker 环境启用集成测试后，38 项测试通过。
+- 本次新增真实任务 runner 后的常规套件为 36 项通过、5 项外部环境测试按配置跳过；PostgreSQL 与
+  Docker 的真实环境证据沿用上项，不以跳过结果冒充通过。
 - Ruff 检查通过。
 - Pyright strict 检查通过。
 - 新增专项覆盖：压缩事件与重放、压缩回归指标、Provider 重试与错误分类、工具参数拦截、
@@ -98,8 +100,32 @@
   凭据未写入报告或日志。
 - 用户明确同意暂时使用合成 Provider。项目复用现有 `DemoProvider` 作为临时替身并纳入 contract/Eval，
   不新增重复的假 adapter，也不把合成结果标为真实模型能力。
-- OpenAI、Anthropic 未配置凭据，因此三真实 Provider 和实际 SDK 配对报告尚未完成；该差距作为显式
-  风险接受继续保留，取得凭据后必须替换合成证据，而不是改写历史结论。
+- OpenAI、Anthropic 未配置凭据，因此三真实 Provider 尚未完成；该差距作为显式风险接受继续保留，
+  取得凭据后必须替换合成证据，而不是改写历史结论。
+
+## 真实模型任务集（0B.6）
+
+- 增加 30 个项目自建、版本化的受控真实模型任务：资料提取、文件处理和 Python 编码各 10 个。
+- 每条任务在独立 workspace 中使用真实 DeepSeek `deepseek-v4-pro` 执行，记录稳定 task/version、
+  输入、环境、成功条件、完整 AgentEvent trajectory、最终状态、Token、延迟、artifact 和人工介入。
+- grader 只使用确定性规则：最终状态/输出、必需工具事件、文件存在与内容、JSON 解析、Python AST
+  与符号检查；本阶段不引入 LLM-as-a-Judge。
+- 正式全量运行 30/30 均进入 completed，原始规则通过 28/30（93.33%）；P50 4518.63 ms、
+  P95 7367.91 ms，输入 47,019 Token、输出 8,280 Token、人工介入 0。
+- 两个未通过项的产物实际正确，差异分别为 Windows 换行/末尾换行和 Python 运算符空格。评分规则
+  修正为平台无关/空白不敏感后，原失败任务定向复验 2/2 通过。保留原始 28/30 记录，不覆盖历史。
+- 这是项目控制的 Phase 0B 基线，不代表生产任务分布，也不提供置信区间、Holdout 或 Judge 校准；
+  这些按路线图在后续阶段渐进建设。成本字段暂为空，直到价格表具有可审计版本。
+
+## OpenAI Agents SDK 配对评测（0B.3）
+
+- 使用同一个 DeepSeek Responses endpoint 和 `deepseek-v4-pro`，不需要额外 OpenAI API Key。
+- 自研 Runtime 与 OpenAI Agents SDK 0.20.0 使用同一组 5 个任务、Prompt、Instructions、空工具集、
+  最大 3 轮和精确输出 grader；每个 Agent 每个任务运行一次，共 10 次尝试。
+- 两组均为 5/5（100%）；自研 Runtime P50 1330.95 ms、输入/输出 586/135 Token，SDK P50
+  1351.30 ms、输入/输出 586/146 Token，均为 0 次人工介入。
+- SDK tracing 显式关闭，避免在没有 OpenAI 凭据时发送追踪；两套 Runtime 的完整尝试记录分别归一化
+  后保存。5 条小样本只证明 SDK 可运行和首份同条件对照成立，不足以判断框架优劣。
 
 ## 本机验证环境
 
@@ -110,8 +136,9 @@
 - 曾尝试按用户偏好写入 `D:\Program Files`，但当前非管理员账户被目录 ACL 拒绝，因此回退到上述 D 盘
   位置。Docker Desktop 在大型企业环境可能要求商业订阅，安装成功不代表组织授权结论。
 
-## 尚未满足的阶段边界
+## 阶段结论与保留风险
 
-三真实 Provider、实际 SDK 配对报告和 30 个真实任务仍未满足。真实 PostgreSQL 跨进程恢复、容器
-Sandbox、三类 adapter 替换链路和 30 个合成任务已经完成。Phase 0B 仍保持“进行中”，完整状态以
+Phase 0B 的可执行项已经完成，SDK 配对报告和 30 个真实模型任务已经补齐。唯一保留项是三真实
+Provider：目前只有 DeepSeek 凭据，OpenAI/Anthropic 只有 fake-wire contract。项目负责人已明确接受
+该外部条件风险，因此 Phase 0B 按“已完成（风险接受）”关闭；取得新凭据后仍须补证。完整状态以
 [项目路线图](roadmap.md)为准。

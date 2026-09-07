@@ -9,6 +9,8 @@
 ## 状态口径
 
 - `已完成`：全部退出标准都有可重复的自动测试、评测报告或端到端证据。
+- `已完成（风险接受）`：可执行范围和其他退出标准已完成；仅保留因外部凭据等条件暂时无法
+  消除、且由项目负责人明确接受的风险。风险项仍保持未勾选，后续取得条件后补证。
 - `进行中`：已有部分实现，但至少一项退出标准尚未满足。
 - `未开始`：可以有接口或实验代码，但尚未进入该阶段的验收。
 - “代码存在”不等于“阶段完成”；真实 Provider、PostgreSQL、Sandbox 和恢复能力必须在对应环境验证。
@@ -18,7 +20,7 @@
 | 阶段 | 状态 | 当前结论 |
 |---|---|---|
 | Phase 0A：核心内核 | 已完成 | 最小 Agent 闭环、事件语义和模块边界成立 |
-| Phase 0B：技术验证闭环 | 进行中 | PostgreSQL、容器、可靠性与最小观测已验证；真实多 Provider、配对评测和真实任务集尚缺 |
+| Phase 0B：技术验证闭环 | 已完成（风险接受） | 30 个真实模型任务、SDK 配对、PostgreSQL、容器和最小观测已验证；仅三真实 Provider 凭据风险保留 |
 | Phase 1：每天可用的单 Agent | 未开始 | 已有部分底层能力，不满足产品级退出标准 |
 | Phase 2：个人化 | 未开始 | 只有长期记忆 Protocol |
 | Phase 3：长任务与主动性 | 未开始 | 尚无 scheduler/worker |
@@ -93,7 +95,7 @@
 
 退出证据见 [Phase 0A 完成记录](phase-0a-completion.md)。
 
-## Phase 0B：技术验证闭环（进行中）
+## Phase 0B：技术验证闭环（已完成，含风险接受）
 
 目标：完成原始 Phase 0 的技术验证，用最小实现消除 Provider、恢复、Sandbox 与架构替换风险；
 不提前建设 Phase 1 的产品能力或 Phase 4 的完整治理平台。
@@ -105,13 +107,13 @@
 - 工具 JSON Schema 校验、稳定幂等键和不可幂等副作用恢复防重。
 - Alembic migration 和 PostgreSQL 同 run advisory lock。
 
-仍需完成：
+验收结果：
 
 - [ ] 从 OpenAI、Anthropic、Google、OpenRouter 和本地 compatible 中选择至少 3 个真实模型供应商
   通过同一最小 Provider contract；验证工具调用、流式事件、取消、错误和能力差异不会泄漏到核心状态。
   当前按用户明确决定，使用 `DemoProvider` 作为合成替身完成协议链路，属于临时风险接受：DeepSeek
   已完成真实文本/工具调用，OpenAI 与 Anthropic 仅完成 fake-wire contract，不能算三真实 Provider。
-- [ ] OpenAI Agents SDK 对照组与自研 Runtime 使用相同模型、Prompt、工具、环境、预算和成功条件，
+- [x] OpenAI Agents SDK 对照组与自研 Runtime 使用相同模型、Prompt、工具、环境、预算和成功条件，
   生成首份可复现的配对报告。
 - [x] 在真实 PostgreSQL 上完成“暂停审批 → 关闭进程 → 新进程恢复”测试，并证明副作用不重复。
 - [x] 增加 container sandbox backend，验证文件编辑、命令执行、网络 allowlist、CPU/内存/时间限制、
@@ -124,7 +126,7 @@
 - [x] 建立首个 Eval Suite：先用 10 个、现已扩展为 30 个确定性任务验证 runner 和结果检查；保存稳定 task ID、
   输入/环境、成功条件、trajectory、最终状态、Token、延迟、成本和人工介入，使用简单的项目自有
   版本化记录，不先建设完整 Eval 平台。
-- [ ] 将 Eval Suite 从 10 个确定性任务扩展到原方案要求的
+- [x] 将 Eval Suite 从 10 个确定性任务扩展到原方案要求的
   30 个真实任务；保存稳定 task ID、输入/环境、成功条件、trajectory、最终状态、Token、延迟、
   成本和人工介入。
 - [x] 为已实现验证补齐必要的 architecture、contract、integration、replay 和 eval 测试；
@@ -134,16 +136,17 @@
 
 1. 0B.1：最小 OpenTelemetry 埋点与脱敏测试。（已完成）
 2. 0B.2：简单 EvalRecord/runner 和 10 个确定性任务。（已完成）
-3. 0B.3：三个真实 Provider contract 和 SDK 对照报告。（临时验收：合成 Provider 替代；真实凭据与
-   SDK 配对报告继续保留为未完成风险）
+3. 0B.3：三个真实 Provider contract 和 SDK 对照报告。（SDK 配对已完成；合成 Provider 暂代另外
+   两个真实 Provider，真实凭据缺口作为项目负责人明确接受的风险保留）
 4. 0B.4：真实 PostgreSQL 跨进程恢复与副作用防重。（已完成）
 5. 0B.5：container sandbox 和三组 adapter 替换测试。（已完成）
-6. 0B.6：扩展到 30 个真实任务并形成 Phase 0 技术验证报告。（进行中：30 个合成任务及阶段记录完成，
-   真实任务集仍未完成）
+6. 0B.6：扩展到 30 个真实任务并形成 Phase 0 技术验证报告。（已完成）
 
 退出标准：原始 Phase 0 的七个 spike 完成；三类 adapter 可替换，真实 PostgreSQL 恢复不重复副作用，
 30 个任务和 SDK 对照组可按同一协议运行；架构测试、adapter contract、replay、最小观测脱敏测试和
 paired eval 通过。完整 UI、SLO、Langfuse、统计治理和发布门禁不阻塞 Phase 0B。
+三真实 Provider 是唯一例外：当前没有第二、第三个真实 API 凭据，项目负责人已明确接受并允许
+进入下一阶段；这不改变该项未完成的事实，也不能把 fake-wire 结果表述为真实 Provider 证据。
 当前可靠性专项的实现记录见[技术验证基础能力记录](phase-0b-reliability.md)。
 
 ## Phase 1：每天可用的单 Agent（未开始）

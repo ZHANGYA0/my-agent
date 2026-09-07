@@ -59,6 +59,13 @@ class DeterministicEvalRunner:
         return EvalRecord(
             task_id=case.task_id,
             task_version=case.task_version,
+            input=case.input,
+            environment_snapshot={"source": case.source},
+            success_criteria=[
+                f"status={case.expected_status.value}",
+                f"output={case.expected_output}",
+                *[f"event={event.value}" for event in case.required_events],
+            ],
             run_id=view.state.run_id,
             started_at=started_at,
             ended_at=ended_at,

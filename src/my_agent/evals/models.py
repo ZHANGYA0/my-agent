@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel, Field
@@ -34,6 +35,9 @@ class EvalRecord(BaseModel):
     attempt_id: UUID = Field(default_factory=uuid4)
     task_id: str
     task_version: int
+    input: str = ""
+    environment_snapshot: dict[str, str] = Field(default_factory=dict)
+    success_criteria: list[str] = Field(default_factory=list)
     run_id: UUID
     started_at: datetime
     ended_at: datetime
@@ -45,8 +49,37 @@ class EvalRecord(BaseModel):
     input_tokens: int = Field(default=0, ge=0)
     output_tokens: int = Field(default=0, ge=0)
     human_interventions: int = Field(default=0, ge=0)
+    cost_usd: float | None = Field(default=None, ge=0)
+    artifacts: list[str] = Field(default_factory=list)
     grader_passed: bool
     grader_evidence: list[str]
+
+
+class ArtifactExpectation(BaseModel):
+    """真实文件任务的确定性 artifact 检查."""
+
+    path: str = Field(min_length=1)
+    exact_text: str | None = None
+    required_substrings: list[str] = Field(default_factory=list)
+    forbidden_substrings: list[str] = Field(default_factory=list)
+    valid_json: bool = False
+    python_symbols: list[str] = Field(default_factory=list)
+
+
+class RealEvalCase(BaseModel):
+    """使用真实模型和工作区工具执行的 Phase 0B 任务."""
+
+    schema_version: int = 1
+    task_id: str = Field(min_length=1)
+    task_version: int = Field(default=1, ge=1)
+    name: str = Field(min_length=1)
+    source: str = Field(min_length=1)
+    category: Literal["research", "file", "coding"]
+    prompt: str
+    setup_files: dict[str, str] = Field(default_factory=dict)
+    required_tools: list[str] = Field(default_factory=list)
+    output_contains: list[str] = Field(default_factory=list)
+    artifacts: list[ArtifactExpectation] = Field(default_factory=list[ArtifactExpectation])
 
 
 class EvalSummary(BaseModel):

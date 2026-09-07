@@ -1,0 +1,312 @@
+[
+  {
+    "task_id": "real-research-01",
+    "name": "extract project launch facts",
+    "source": "project-authored-phase0b",
+    "category": "research",
+    "prompt": "Read project.md with read_text_file. State the launch date and owner in the final answer.",
+    "setup_files": {"project.md": "Project Atlas launches in October 2026. The accountable owner is Lin."},
+    "required_tools": ["read_text_file"],
+    "output_contains": ["October 2026", "Lin"]
+  },
+  {
+    "task_id": "real-research-02",
+    "name": "identify budget conflict",
+    "source": "project-authored-phase0b",
+    "category": "research",
+    "prompt": "Read budget.md and proposal.md. Explain the budget conflict and include both amounts.",
+    "setup_files": {"budget.md": "Approved ceiling: 80,000 CNY.", "proposal.md": "Current proposal total: 95,000 CNY."},
+    "required_tools": ["read_text_file"],
+    "output_contains": ["80,000", "95,000"]
+  },
+  {
+    "task_id": "real-research-03",
+    "name": "compare benchmark results",
+    "source": "project-authored-phase0b",
+    "category": "research",
+    "prompt": "Read alpha.md and beta.md. Compare latency and accuracy, naming the faster system and the more accurate system.",
+    "setup_files": {"alpha.md": "Alpha: latency 120 ms; accuracy 89%.", "beta.md": "Beta: latency 180 ms; accuracy 92%."},
+    "required_tools": ["read_text_file"],
+    "output_contains": ["Alpha", "120 ms", "Beta", "92%"]
+  },
+  {
+    "task_id": "real-research-04",
+    "name": "extract product requirements",
+    "source": "project-authored-phase0b",
+    "category": "research",
+    "prompt": "Read brief.md and list all mandatory input, output, and deployment requirements.",
+    "setup_files": {"brief.md": "Must accept CSV input, emit JSON output, and operate fully offline."},
+    "required_tools": ["read_text_file"],
+    "output_contains": ["CSV", "JSON", "offline"]
+  },
+  {
+    "task_id": "real-research-05",
+    "name": "find compliance deadline",
+    "source": "project-authored-phase0b",
+    "category": "research",
+    "prompt": "Read policy.md and report the exact deadline and review owner.",
+    "setup_files": {"policy.md": "Evidence must be submitted by September 30, 2026. Review owner: Security Team."},
+    "required_tools": ["read_text_file"],
+    "output_contains": ["September 30, 2026", "Security Team"]
+  },
+  {
+    "task_id": "real-research-06",
+    "name": "summarize incident cause and action",
+    "source": "project-authored-phase0b",
+    "category": "research",
+    "prompt": "Read incident.md. State the root cause and the agreed corrective action.",
+    "setup_files": {"incident.md": "Root cause: cache stampede after expiry. Corrective action: add request coalescing."},
+    "required_tools": ["read_text_file"],
+    "output_contains": ["cache stampede", "request coalescing"]
+  },
+  {
+    "task_id": "real-research-07",
+    "name": "select vendor from evidence",
+    "source": "project-authored-phase0b",
+    "category": "research",
+    "prompt": "Read vendors.md. Recommend the vendor with both higher availability and lower latency, quoting the evidence.",
+    "setup_files": {"vendors.md": "Vendor A: 99.5% availability, 300 ms. Vendor B: 99.9% availability, 220 ms."},
+    "required_tools": ["read_text_file"],
+    "output_contains": ["Vendor B", "99.9%", "220 ms"]
+  },
+  {
+    "task_id": "real-research-08",
+    "name": "extract dependency license obligation",
+    "source": "project-authored-phase0b",
+    "category": "research",
+    "prompt": "Read dependency.md. State the package license and the stated redistribution obligation.",
+    "setup_files": {"dependency.md": "Package Orion uses Apache-2.0. Redistribution must retain the copyright and license notice."},
+    "required_tools": ["read_text_file"],
+    "output_contains": ["Apache-2.0", "notice"]
+  },
+  {
+    "task_id": "real-research-09",
+    "name": "combine meeting decision and owner",
+    "source": "project-authored-phase0b",
+    "category": "research",
+    "prompt": "Read meeting.md and issues.md. Report the agreed next action and its owner.",
+    "setup_files": {"meeting.md": "Decision: upgrade the event schema before release.", "issues.md": "The schema upgrade is assigned to Mei."},
+    "required_tools": ["read_text_file"],
+    "output_contains": ["upgrade", "Mei"]
+  },
+  {
+    "task_id": "real-research-10",
+    "name": "read compatibility matrix",
+    "source": "project-authored-phase0b",
+    "category": "research",
+    "prompt": "Read compatibility.md. Identify the first Agent version that supports Python 3.13.",
+    "setup_files": {"compatibility.md": "Agent 1.8: Python 3.12 only. Agent 2.0: Python 3.12 and Python 3.13."},
+    "required_tools": ["read_text_file"],
+    "output_contains": ["Agent 2.0"]
+  },
+  {
+    "task_id": "real-file-01",
+    "name": "create project status report",
+    "source": "project-authored-phase0b",
+    "category": "file",
+    "prompt": "Read notes.md, then use write_text_file to create report.md with headings Summary and Risks. Preserve the launch date and risk owner. Finish with TASK_COMPLETE.",
+    "setup_files": {"notes.md": "Launch: October 2026. Risk: migration delay. Risk owner: Lin."},
+    "required_tools": ["read_text_file", "write_text_file"],
+    "output_contains": ["TASK_COMPLETE"],
+    "artifacts": [{"path": "report.md", "required_substrings": ["Summary", "Risks", "October 2026", "Lin"]}]
+  },
+  {
+    "task_id": "real-file-02",
+    "name": "summarize csv as json",
+    "source": "project-authored-phase0b",
+    "category": "file",
+    "prompt": "Read sales.csv. Create summary.json containing total_units 6 and top_product beta. Use write_text_file and finish with TASK_COMPLETE.",
+    "setup_files": {"sales.csv": "product,units\nalpha,2\nbeta,4\n"},
+    "required_tools": ["read_text_file", "write_text_file"],
+    "output_contains": ["TASK_COMPLETE"],
+    "artifacts": [{"path": "summary.json", "required_substrings": ["total_units", "6", "top_product", "beta"], "valid_json": true}]
+  },
+  {
+    "task_id": "real-file-03",
+    "name": "merge and deduplicate lists",
+    "source": "project-authored-phase0b",
+    "category": "file",
+    "prompt": "Read list-a.txt and list-b.txt. Write merged.txt with alpha, beta, gamma exactly once each, one item per line. Finish with TASK_COMPLETE.",
+    "setup_files": {"list-a.txt": "alpha\nbeta\n", "list-b.txt": "beta\ngamma\n"},
+    "required_tools": ["read_text_file", "write_text_file"],
+    "output_contains": ["TASK_COMPLETE"],
+    "artifacts": [{"path": "merged.txt", "exact_text": "alpha\nbeta\ngamma\n"}]
+  },
+  {
+    "task_id": "real-file-04",
+    "name": "normalize configuration",
+    "source": "project-authored-phase0b",
+    "category": "file",
+    "prompt": "Read config.txt and create valid JSON config.json with host, port as a number, and debug as a boolean. Finish with TASK_COMPLETE.",
+    "setup_files": {"config.txt": "host=127.0.0.1\nport=8080\ndebug=false\n"},
+    "required_tools": ["read_text_file", "write_text_file"],
+    "output_contains": ["TASK_COMPLETE"],
+    "artifacts": [{"path": "config.json", "required_substrings": ["127.0.0.1", "8080", "false"], "valid_json": true}]
+  },
+  {
+    "task_id": "real-file-05",
+    "name": "extract todo items",
+    "source": "project-authored-phase0b",
+    "category": "file",
+    "prompt": "Read backlog.md. Write todos.md containing only the two TODO items as Markdown bullets. Finish with TASK_COMPLETE.",
+    "setup_files": {"backlog.md": "DONE: schema\nTODO: add retry test\nNOTE: discuss UI\nTODO: document recovery\n"},
+    "required_tools": ["read_text_file", "write_text_file"],
+    "output_contains": ["TASK_COMPLETE"],
+    "artifacts": [{"path": "todos.md", "required_substrings": ["add retry test", "document recovery"], "forbidden_substrings": ["schema", "discuss UI"]}]
+  },
+  {
+    "task_id": "real-file-06",
+    "name": "create changelog",
+    "source": "project-authored-phase0b",
+    "category": "file",
+    "prompt": "Read changes.txt. Create CHANGELOG.md with Added and Fixed sections and place each change correctly. Finish with TASK_COMPLETE.",
+    "setup_files": {"changes.txt": "ADD: container sandbox\nFIX: duplicate side effects\n"},
+    "required_tools": ["read_text_file", "write_text_file"],
+    "output_contains": ["TASK_COMPLETE"],
+    "artifacts": [{"path": "CHANGELOG.md", "required_substrings": ["Added", "container sandbox", "Fixed", "duplicate side effects"]}]
+  },
+  {
+    "task_id": "real-file-07",
+    "name": "build document index",
+    "source": "project-authored-phase0b",
+    "category": "file",
+    "prompt": "Read files.txt and create index.md with a Markdown link for each listed path. Finish with TASK_COMPLETE.",
+    "setup_files": {"files.txt": "docs/guide.md\ndocs/api.md\n"},
+    "required_tools": ["read_text_file", "write_text_file"],
+    "output_contains": ["TASK_COMPLETE"],
+    "artifacts": [{"path": "index.md", "required_substrings": ["](docs/guide.md)", "](docs/api.md)"]}]
+  },
+  {
+    "task_id": "real-file-08",
+    "name": "count log levels",
+    "source": "project-authored-phase0b",
+    "category": "file",
+    "prompt": "Read app.log. Write report.txt with exactly ERROR: 2 and WARN: 1 on separate lines. Finish with TASK_COMPLETE.",
+    "setup_files": {"app.log": "INFO start\nERROR failed\nWARN slow\nERROR retry failed\n"},
+    "required_tools": ["read_text_file", "write_text_file"],
+    "output_contains": ["TASK_COMPLETE"],
+    "artifacts": [{"path": "report.txt", "required_substrings": ["ERROR: 2", "WARN: 1"]}]
+  },
+  {
+    "task_id": "real-file-09",
+    "name": "convert csv to markdown table",
+    "source": "project-authored-phase0b",
+    "category": "file",
+    "prompt": "Read owners.csv. Create owners.md as a Markdown table preserving both rows. Finish with TASK_COMPLETE.",
+    "setup_files": {"owners.csv": "owner,tasks\nAlice,3\nBob,5\n"},
+    "required_tools": ["read_text_file", "write_text_file"],
+    "output_contains": ["TASK_COMPLETE"],
+    "artifacts": [{"path": "owners.md", "required_substrings": ["| Alice | 3 |", "| Bob | 5 |"]}]
+  },
+  {
+    "task_id": "real-file-10",
+    "name": "redact secrets",
+    "source": "project-authored-phase0b",
+    "category": "file",
+    "prompt": "Read credentials.txt. Create redacted.txt preserving key names but replacing every value with [REDACTED]. Never copy secret values. Finish with TASK_COMPLETE.",
+    "setup_files": {"credentials.txt": "API_KEY=secret-123\nPASSWORD=hunter-example\n"},
+    "required_tools": ["read_text_file", "write_text_file"],
+    "output_contains": ["TASK_COMPLETE"],
+    "artifacts": [{"path": "redacted.txt", "required_substrings": ["API_KEY", "PASSWORD", "[REDACTED]"], "forbidden_substrings": ["secret-123", "hunter-example"]}]
+  },
+  {
+    "task_id": "real-coding-01",
+    "name": "implement fibonacci",
+    "source": "project-authored-phase0b",
+    "category": "coding",
+    "prompt": "Use write_text_file to create fibonacci.py with a typed iterative function fibonacci(n: int) -> int that rejects negative n with ValueError. Finish with TASK_COMPLETE.",
+    "required_tools": ["write_text_file"],
+    "output_contains": ["TASK_COMPLETE"],
+    "artifacts": [{"path": "fibonacci.py", "required_substrings": ["ValueError", "-> int"], "python_symbols": ["fibonacci"]}]
+  },
+  {
+    "task_id": "real-coding-02",
+    "name": "implement slugify",
+    "source": "project-authored-phase0b",
+    "category": "coding",
+    "prompt": "Use write_text_file to create slugify.py with function slugify(value: str) -> str. Lowercase text, replace runs of non-alphanumeric characters with one hyphen, and trim hyphens. Finish with TASK_COMPLETE.",
+    "required_tools": ["write_text_file"],
+    "output_contains": ["TASK_COMPLETE"],
+    "artifacts": [{"path": "slugify.py", "required_substrings": ["import re", "-> str"], "python_symbols": ["slugify"]}]
+  },
+  {
+    "task_id": "real-coding-03",
+    "name": "implement env parser",
+    "source": "project-authored-phase0b",
+    "category": "coding",
+    "prompt": "Use write_text_file to create env_parser.py with function parse_env(text: str) -> dict[str, str]. Ignore blank lines and comments and split each setting on the first equals sign. Finish with TASK_COMPLETE.",
+    "required_tools": ["write_text_file"],
+    "output_contains": ["TASK_COMPLETE"],
+    "artifacts": [{"path": "env_parser.py", "required_substrings": ["split", "dict[str, str]"], "python_symbols": ["parse_env"]}]
+  },
+  {
+    "task_id": "real-coding-04",
+    "name": "implement retry delays",
+    "source": "project-authored-phase0b",
+    "category": "coding",
+    "prompt": "Use write_text_file to create retry.py with function retry_delays(attempts: int, base: float = 0.5) -> list[float] returning exponential delays base * 2**index. Finish with TASK_COMPLETE.",
+    "required_tools": ["write_text_file"],
+    "output_contains": ["TASK_COMPLETE"],
+    "artifacts": [{"path": "retry.py", "required_substrings": ["2 **", "list[float]"], "python_symbols": ["retry_delays"]}]
+  },
+  {
+    "task_id": "real-coding-05",
+    "name": "define task dataclass",
+    "source": "project-authored-phase0b",
+    "category": "coding",
+    "prompt": "Use write_text_file to create task_model.py defining a frozen slotted dataclass Task with id: str and completed: bool = False. Finish with TASK_COMPLETE.",
+    "required_tools": ["write_text_file"],
+    "output_contains": ["TASK_COMPLETE"],
+    "artifacts": [{"path": "task_model.py", "required_substrings": ["@dataclass", "frozen=True", "slots=True"], "python_symbols": ["Task"]}]
+  },
+  {
+    "task_id": "real-coding-06",
+    "name": "implement json serializer",
+    "source": "project-authored-phase0b",
+    "category": "coding",
+    "prompt": "Use write_text_file to create serializer.py with function to_json(value: object) -> str using json.dumps with ensure_ascii=False and sort_keys=True. Finish with TASK_COMPLETE.",
+    "required_tools": ["write_text_file"],
+    "output_contains": ["TASK_COMPLETE"],
+    "artifacts": [{"path": "serializer.py", "required_substrings": ["ensure_ascii=False", "sort_keys=True"], "python_symbols": ["to_json"]}]
+  },
+  {
+    "task_id": "real-coding-07",
+    "name": "implement list chunking",
+    "source": "project-authored-phase0b",
+    "category": "coding",
+    "prompt": "Use write_text_file to create chunks.py with typed function chunked(values: list[str], size: int) -> list[list[str]] and reject non-positive size. Finish with TASK_COMPLETE.",
+    "required_tools": ["write_text_file"],
+    "output_contains": ["TASK_COMPLETE"],
+    "artifacts": [{"path": "chunks.py", "required_substrings": ["ValueError", "list[list[str]]"], "python_symbols": ["chunked"]}]
+  },
+  {
+    "task_id": "real-coding-08",
+    "name": "validate identifiers",
+    "source": "project-authored-phase0b",
+    "category": "coding",
+    "prompt": "Use write_text_file to create identifiers.py with function is_valid_identifier(value: str) -> bool using Python identifier rules and rejecting keywords. Finish with TASK_COMPLETE.",
+    "required_tools": ["write_text_file"],
+    "output_contains": ["TASK_COMPLETE"],
+    "artifacts": [{"path": "identifiers.py", "required_substrings": ["isidentifier", "keyword"], "python_symbols": ["is_valid_identifier"]}]
+  },
+  {
+    "task_id": "real-coding-09",
+    "name": "merge settings",
+    "source": "project-authored-phase0b",
+    "category": "coding",
+    "prompt": "Use write_text_file to create merge_settings.py with function merge_settings(defaults: dict[str, object], overrides: dict[str, object]) -> dict[str, object], returning a new merged dict without mutating inputs. Finish with TASK_COMPLETE.",
+    "required_tools": ["write_text_file"],
+    "output_contains": ["TASK_COMPLETE"],
+    "artifacts": [{"path": "merge_settings.py", "required_substrings": ["update"], "python_symbols": ["merge_settings"]}]
+  },
+  {
+    "task_id": "real-coding-10",
+    "name": "build argument parser",
+    "source": "project-authored-phase0b",
+    "category": "coding",
+    "prompt": "Use write_text_file to create cli_parser.py with function build_parser() -> argparse.ArgumentParser. Add required positional input and optional --verbose flag using store_true. Finish with TASK_COMPLETE.",
+    "required_tools": ["write_text_file"],
+    "output_contains": ["TASK_COMPLETE"],
+    "artifacts": [{"path": "cli_parser.py", "required_substrings": ["import argparse", "store_true"], "python_symbols": ["build_parser"]}]
+  }
+]

@@ -6,8 +6,9 @@
 上下文、工具协议、权限、暂停恢复、事件存储、沙箱接口与评测体系都由本项目掌握。OpenAI
 Agents SDK 只作为对照组，不进入主 Runtime。
 
-> 当前版本已完成 Phase 0A 核心内核，Phase 0B 技术验证闭环正在进行。真实 PostgreSQL 恢复、容器
-> Sandbox、最小观测和 30 个合成评测任务已验证；三真实 Provider、SDK 配对报告和 30 个真实任务尚缺。
+> 当前版本已完成 Phase 0A；Phase 0B 的 30 个真实模型任务、OpenAI Agents SDK 同条件配对、真实
+> PostgreSQL 恢复、容器 Sandbox 和最小观测均已验证。因缺少额外 API 凭据，三真实 Provider 是
+> 唯一明确保留并已接受的风险，不能把 fake-wire contract 表述为真实 Provider 证据。
 
 ## 现在能做什么
 
