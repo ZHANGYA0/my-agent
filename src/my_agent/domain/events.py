@@ -47,9 +47,21 @@ class AgentEvent(BaseModel):
 
     id: UUID = Field(default_factory=uuid4)
     run_id: UUID
+    # Phase 1 起, 一个 Conversation 可包含多个顺序执行的 Run。历史 v1 事件没有
+    # conversation_id, 读取时按 run_id 解释, 保持旧事件可重放。
+    conversation_id: UUID | None = None
+    # 仅 run.started 使用, 指向同一 Conversation 的前一个 Run。这个稳定链接既定义
+    # 会话顺序, 也让存储层可以拒绝从同一父 Run 并发分叉的 Follow-up。
+    parent_run_id: UUID | None = None
     sequence: int = Field(ge=1)
     type: EventType
     payload: dict[str, Any] = Field(default_factory=dict)
     occurred_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     # Payload 结构发生不兼容变化时提升版本, 为旧事件迁移保留依据.
-    schema_version: int = 1
+    schema_version: int = 2
+
+    @property
+    def resolved_conversation_id(self) -> UUID:
+        """兼容缺少 conversation_id 的 v1 事件。"""
+
+        return self.conversation_id or self.run_id

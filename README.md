@@ -8,7 +8,8 @@ Agents SDK 只作为对照组，不进入主 Runtime。
 
 > 当前版本已完成 Phase 0A；Phase 0B 的 30 个真实模型任务、OpenAI Agents SDK 同条件配对、真实
 > PostgreSQL 恢复、容器 Sandbox 和最小观测均已验证。因缺少额外 API 凭据，三真实 Provider 是
-> 唯一明确保留并已接受的风险，不能把 fake-wire contract 表述为真实 Provider 证据。
+> 唯一明确保留并已接受的风险，不能把 fake-wire contract 表述为真实 Provider 证据。Phase 1 已
+> 开始，首个持久连续会话与 Follow-up 子里程碑已完成，但产品级退出标准尚未满足。
 
 ## 现在能做什么
 
@@ -25,6 +26,7 @@ Agents SDK 只作为对照组，不进入主 Runtime。
 - Provider 超时、客户端限流、错误分类和指数退避重试。
 - 工具参数 JSON Schema 运行时校验，以及副作用工具幂等键和恢复防重。
 - Alembic 数据库迁移和 PostgreSQL 同 run 事务锁。
+- 持久 Conversation/Session：向已有会话追加消息时创建独立 Run，并从原始事件恢复有限对话历史。
 
 ## 三分钟运行
 
@@ -58,6 +60,15 @@ curl.exe -X POST http://127.0.0.1:8000/v1/runs `
   -H "Content-Type: application/json" `
   -d '{"input":"/echo hello"}'
 ```
+
+响应中的 `conversation_id` 可用于继续对话：
+
+```powershell
+uv run my-agent follow-up <conversation-id> "继续说明刚才的结果"
+```
+
+也可调用 `POST /v1/conversations/{conversation_id}/messages`，并通过
+`GET /v1/conversations/{conversation_id}` 从事件重建完整会话投影。
 
 ## 使用 OpenAI 模型
 
@@ -170,6 +181,7 @@ src/my_agent/
 - [测试策略](docs/development/testing.md)
 - [调试指南](docs/development/debugging.md)
 - [项目路线图](docs/development/roadmap.md)
+- [Phase 1 实施记录](docs/development/phase-1-daily-agent.md)
 
 ## 验证
 

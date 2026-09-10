@@ -26,6 +26,7 @@
 - [项目路线图](development/roadmap.md)
 - [Phase 0A 核心内核完成记录](development/phase-0a-completion.md)
 - [Phase 0B 可靠性基础能力记录](development/phase-0b-reliability.md)
+- [Phase 1 每天可用的单 Agent 实施记录](development/phase-1-daily-agent.md)
 - [贡献指南](../CONTRIBUTING.md)
 
 文档中的“已实现”“下一阶段”和“目标形态”会明确区分，避免把接口骨架误读为完整能力。

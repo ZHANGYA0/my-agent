@@ -211,6 +211,8 @@ Event → State → Action → Event → State → Action
 | 字段 | 含义 | 谁使用 |
 |---|---|---|
 | `run_id` | 一次任务的唯一标识 | 所有模块 |
+| `conversation_id` | 多个顺序 Run 共享的会话标识 | Runtime、API、Trace |
+| `parent_run_id` | Follow-up 所指向的前一个 Run | 会话投影、并发保护 |
 | `status` | new/running/paused/completed/failed | AgentLoop、API、前端 |
 | `model` | 当前模型名 | ContextBuilder、Provider |
 | `instructions` | 系统指令 | ContextBuilder、Provider |
@@ -263,7 +265,8 @@ RunState
                 └────────┘
 ```
 
-`COMPLETED` 和 `FAILED` 是终态。终态 run 不应继续调用模型或工具。
+`COMPLETED` 和 `FAILED` 是 Run 终态。终态 Run 不应继续调用模型或工具；后续用户消息会在同一
+Conversation 中创建带 `parent_run_id` 的新 Run，而不是重新打开终态。
 
 `PAUSED` 不是终态，它表示 Runtime 有意停止执行，等待一个外部 Command。
 
@@ -670,6 +673,14 @@ Event Sourcing 的代价是：
 - 工具参数 JSON Schema 校验；
 - 副作用幂等键和恢复防重；
 - Alembic migration 与 PostgreSQL 同 run 事务锁。
+
+### Phase 1.1 已实现
+
+- 一个 Conversation 顺序关联多个独立 Run；
+- Follow-up 在 completed/failed 尾部创建新 Run；
+- Conversation 投影从 AgentEvent 重建；
+- 有限的原始用户/助手历史进入新 Run，上一个 Run 的工具、审批和摘要不跨边界；
+- SQLite/PostgreSQL migration、父链接唯一约束、REST/CLI 和 Trace 关联。
 
 ### 后续需要补充
 

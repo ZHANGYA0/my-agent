@@ -13,6 +13,7 @@ from my_agent.domain.events import EventType
 from my_agent.domain.models import ModelRequest, ModelResponse, ToolCall
 from my_agent.observability.opentelemetry import OpenTelemetryObservability
 from my_agent.observability.semantics import (
+    CONVERSATION_ID,
     ERROR_TYPE,
     MODEL_SPAN,
     RUN_ID,
@@ -104,6 +105,7 @@ async def test_runtime_emits_minimal_correlated_spans_without_content(tmp_path: 
         event.payload["turn_id"] for event in emitted if event.type == EventType.TURN_STARTED
     }
     assert run_span.attributes and run_span.attributes[RUN_ID] == run_id
+    assert run_span.attributes[CONVERSATION_ID] == run_id
     assert {
         span.attributes[TURN_ID]
         for span in child_spans

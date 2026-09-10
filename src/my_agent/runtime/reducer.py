@@ -6,11 +6,20 @@ Reducer 是纯函数式投影: 相同事件序列必须得到相同状态. 它�
 
 from __future__ import annotations
 
+from collections import defaultdict
 from collections.abc import Iterable
 from uuid import UUID
 
 from my_agent.domain.events import AgentEvent, EventType
-from my_agent.domain.models import ConversationItem, RunState, RunStatus, ToolCall
+from my_agent.domain.models import (
+    ConversationItem,
+    ConversationMessage,
+    ConversationProjection,
+    ConversationRun,
+    RunState,
+    RunStatus,
+    ToolCall,
+)
 
 
 def reduce_events(events: Iterable[AgentEvent], *, run_id: UUID | None = None) -> RunState:
@@ -19,7 +28,10 @@ def reduce_events(events: Iterable[AgentEvent], *, run_id: UUID | None = None) -
     ordered = sorted(events, key=lambda item: item.sequence)
     if not ordered and run_id is None:
         raise ValueError("run_id is required when reducing an empty event stream.")
-    state = RunState(run_id=run_id or ordered[0].run_id)
+    state = RunState(
+        run_id=run_id or ordered[0].run_id,
+        conversation_id=(ordered[0].resolved_conversation_id if ordered else run_id),
+    )
 
     for event in ordered:
         # payload 是版本化 JSON 数据. reducer 是解释这些历史事实的唯一位置.
@@ -28,6 +40,8 @@ def reduce_events(events: Iterable[AgentEvent], *, run_id: UUID | None = None) -
 
         if event.type == EventType.RUN_STARTED:
             state.status = RunStatus.RUNNING
+            state.conversation_id = event.resolved_conversation_id
+            state.parent_run_id = event.parent_run_id
             state.model = str(payload["model"])
             state.instructions = str(payload["instructions"])
             state.items.append(ConversationItem.message("user", str(payload["input"])))
@@ -93,6 +107,103 @@ def reduce_events(events: Iterable[AgentEvent], *, run_id: UUID | None = None) -
             state.error = str(payload.get("error", "Unknown runtime error."))
 
     return state
+
+
+def reduce_conversation(
+    events: Iterable[AgentEvent], *, conversation_id: UUID | None = None
+) -> ConversationProjection:
+    """从多个 Run 的原始事件重建顺序会话投影。
+
+    会话顺序只由 run.started 上的 parent_run_id 定义, 不依赖数据库返回顺序或
+    occurred_at 时钟。上下文消息只取原始用户输入和已完成助手消息, 故不会把
+    context.compacted 的摘要再次当作下一轮事实。
+    """
+
+    all_events = list(events)
+    if not all_events and conversation_id is None:
+        raise ValueError("conversation_id is required when reducing an empty event stream.")
+    resolved_id = conversation_id or all_events[0].resolved_conversation_id
+    if any(event.resolved_conversation_id != resolved_id for event in all_events):
+        raise ValueError("Conversation events contain more than one conversation_id.")
+
+    by_run: dict[UUID, list[AgentEvent]] = defaultdict(list)
+    for event in all_events:
+        by_run[event.run_id].append(event)
+    if not by_run:
+        return ConversationProjection(conversation_id=resolved_id)
+
+    starts: dict[UUID, AgentEvent] = {}
+    for current_run_id, run_events in by_run.items():
+        ordered = sorted(run_events, key=lambda item: item.sequence)
+        if ordered[0].type != EventType.RUN_STARTED:
+            raise ValueError(f"Run {current_run_id} does not start with run.started.")
+        starts[current_run_id] = ordered[0]
+
+    roots = [run_id for run_id, start in starts.items() if start.parent_run_id is None]
+    if len(roots) != 1:
+        raise ValueError(f"Conversation must have exactly one root run; found {len(roots)}.")
+    child_by_parent: dict[UUID, UUID] = {}
+    for run_id, start in starts.items():
+        parent_run_id = start.parent_run_id
+        if parent_run_id is None:
+            continue
+        if parent_run_id not in starts:
+            raise ValueError(f"Run {run_id} references missing parent run {parent_run_id}.")
+        if parent_run_id in child_by_parent:
+            raise ValueError(f"Conversation branches from parent run {parent_run_id}.")
+        child_by_parent[parent_run_id] = run_id
+
+    ordered_run_ids: list[UUID] = []
+    current: UUID | None = roots[0]
+    while current is not None:
+        if current in ordered_run_ids:
+            raise ValueError("Conversation run chain contains a cycle.")
+        ordered_run_ids.append(current)
+        current = child_by_parent.get(current)
+    if len(ordered_run_ids) != len(starts):
+        raise ValueError("Conversation run chain is disconnected.")
+
+    projection = ConversationProjection(conversation_id=resolved_id)
+    for current_run_id in ordered_run_ids:
+        run_events = sorted(by_run[current_run_id], key=lambda item: item.sequence)
+        state = reduce_events(run_events, run_id=current_run_id)
+        start = starts[current_run_id]
+        projection.runs.append(
+            ConversationRun(
+                run_id=current_run_id,
+                parent_run_id=start.parent_run_id,
+                status=state.status,
+                model=state.model,
+                output=state.output,
+                error=state.error,
+            )
+        )
+        projection.messages.append(
+            ConversationMessage(
+                event_id=start.id,
+                run_id=current_run_id,
+                role="user",
+                content=str(start.payload["input"]),
+                occurred_at=start.occurred_at,
+            )
+        )
+        for event in run_events:
+            if event.type != EventType.MESSAGE_COMPLETED:
+                continue
+            raw_role = str(event.payload.get("role", "assistant"))
+            if raw_role not in {"user", "assistant"}:
+                continue
+            role = "user" if raw_role == "user" else "assistant"
+            projection.messages.append(
+                ConversationMessage(
+                    event_id=event.id,
+                    run_id=current_run_id,
+                    role=role,
+                    content=str(event.payload["content"]),
+                    occurred_at=event.occurred_at,
+                )
+            )
+    return projection
 
 
 def unresolved_tool_calls(state: RunState) -> list[ToolCall]:

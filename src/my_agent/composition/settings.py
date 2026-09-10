@@ -42,6 +42,7 @@ class Settings(BaseSettings):
     compaction_enabled: bool = True
     compaction_threshold_tokens: int = Field(default=8_000, ge=100)
     compaction_keep_recent_items: int = Field(default=4, ge=1, le=100)
+    conversation_history_max_messages: int = Field(default=20, ge=0, le=1_000)
     telemetry_enabled: bool = False
     auto_approve_workspace_writes: bool = True
     instructions: str = (

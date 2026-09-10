@@ -10,6 +10,7 @@ from opentelemetry.trace import Span, Status, StatusCode, Tracer
 
 from my_agent.observability.protocol import SpanHandle, TelemetryValue
 from my_agent.observability.semantics import (
+    CONVERSATION_ID,
     ERROR_TYPE,
     INPUT_TOKENS,
     MODEL_NAME,
@@ -27,6 +28,7 @@ from my_agent.observability.semantics import (
 _ALLOWED_ATTRIBUTES = frozenset(
     {
         RUN_ID,
+        CONVERSATION_ID,
         TURN_ID,
         TOOL_CALL_ID,
         OPERATION,
@@ -44,7 +46,7 @@ _ALLOWED_ATTRIBUTES = frozenset(
 
 @dataclass(frozen=True, slots=True)
 class TelemetryPolicy:
-    """Phase 0B 的最小采集策略; 未知字段一律丢弃."""
+    """默认最小采集策略; 未知字段一律丢弃."""
 
     allowed_attributes: frozenset[str] = _ALLOWED_ATTRIBUTES
     max_string_length: int = 256

@@ -1,4 +1,4 @@
-"""Phase 0B 最小 Agent Telemetry 语义名称.
+"""项目自有的 Agent Telemetry 语义名称.
 
 名称独立于 OpenTelemetry SDK, 使 Runtime 只依赖项目自己的稳定语义。
 """
@@ -8,6 +8,7 @@ MODEL_SPAN = "agent.model.generate"
 TOOL_SPAN = "agent.tool.execute"
 
 RUN_ID = "agent.run.id"
+CONVERSATION_ID = "agent.conversation.id"
 TURN_ID = "agent.turn.id"
 TOOL_CALL_ID = "agent.tool.call.id"
 OPERATION = "agent.operation"

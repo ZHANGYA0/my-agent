@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from enum import StrEnum
 from typing import Any, Literal
 from uuid import UUID
@@ -139,6 +140,8 @@ class RunState(BaseModel):
     """由事件重放得到的当前状态, 不是独立事实源."""
 
     run_id: UUID
+    conversation_id: UUID | None = None
+    parent_run_id: UUID | None = None
     status: RunStatus = RunStatus.NEW
     model: str = ""
     instructions: str = ""
@@ -155,3 +158,38 @@ class ApprovalDecision(StrEnum):
 
     APPROVE = "approve"
     DENY = "deny"
+
+
+class ConversationMessage(BaseModel):
+    """从原始运行事件投影出的用户可见消息。"""
+
+    event_id: UUID
+    run_id: UUID
+    role: Literal["user", "assistant"]
+    content: str
+    occurred_at: datetime
+
+
+class ConversationRun(BaseModel):
+    """Conversation 中一次独立 Run 的可重建摘要。"""
+
+    run_id: UUID
+    parent_run_id: UUID | None = None
+    status: RunStatus
+    model: str
+    output: str | None = None
+    error: str | None = None
+
+
+class ConversationProjection(BaseModel):
+    """由同一 conversation_id 的 AgentEvent 重建, 不是第二事实源。"""
+
+    conversation_id: UUID
+    runs: list[ConversationRun] = []
+    messages: list[ConversationMessage] = []
+
+    @property
+    def latest_run(self) -> ConversationRun:
+        if not self.runs:
+            raise ValueError("Conversation has no runs.")
+        return self.runs[-1]

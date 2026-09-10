@@ -39,6 +39,7 @@ def run(
                 model=settings.resolved_model,
                 instructions=settings.instructions,
             )
+            typer.echo(f"conversation_id: {view.state.conversation_id}")
             typer.echo(f"run_id: {view.state.run_id}")
             typer.echo(f"status: {view.state.status.value}")
             if view.state.output:
@@ -84,6 +85,36 @@ def recover(run_id: UUID) -> None:
         container = await build_container()
         try:
             view = await container.service.recover(run_id)
+            typer.echo(f"status: {view.state.status.value}")
+            if view.state.output:
+                typer.echo(view.state.output)
+        finally:
+            await container.close()
+
+    asyncio.run(execute())
+
+
+@app.command("follow-up")
+def follow_up(
+    conversation_id: UUID,
+    prompt: str = typer.Argument(..., help="Next message for the existing conversation."),
+    model: str | None = typer.Option(None, help="Model for the new run."),
+) -> None:
+    """向已有会话追加消息, 并以新的 Run 安全继续."""
+
+    async def execute() -> None:
+        overrides = {"model": model} if model else {}
+        settings = Settings(**overrides)  # type: ignore[arg-type]
+        container = await build_container(settings)
+        try:
+            view = await container.service.follow_up(
+                conversation_id,
+                prompt,
+                model=settings.resolved_model,
+                instructions=settings.instructions,
+            )
+            typer.echo(f"conversation_id: {view.state.conversation_id}")
+            typer.echo(f"run_id: {view.state.run_id}")
             typer.echo(f"status: {view.state.status.value}")
             if view.state.output:
                 typer.echo(view.state.output)

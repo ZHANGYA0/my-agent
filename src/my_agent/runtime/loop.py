@@ -15,11 +15,18 @@ from uuid import UUID, uuid4
 from my_agent.context.protocol import ContextBuilder, ContextCompactor, TokenEstimator
 from my_agent.context.tokens import HeuristicTokenEstimator
 from my_agent.domain.events import AgentEvent, EventType
-from my_agent.domain.models import ApprovalDecision, RunState, RunStatus, ToolCall
+from my_agent.domain.models import (
+    ApprovalDecision,
+    ConversationItem,
+    RunState,
+    RunStatus,
+    ToolCall,
+)
 from my_agent.models.errors import ModelProviderError
 from my_agent.models.protocol import ModelProvider
 from my_agent.observability.protocol import NoopObservability, Observability
 from my_agent.observability.semantics import (
+    CONVERSATION_ID,
     INPUT_TOKENS,
     MODEL_NAME,
     MODEL_SPAN,
@@ -36,7 +43,7 @@ from my_agent.observability.semantics import (
     TURN_ID,
 )
 from my_agent.policy.protocol import PolicyEngine, PolicyOutcome
-from my_agent.runtime.reducer import reduce_events, unresolved_tool_calls
+from my_agent.runtime.reducer import reduce_conversation, reduce_events, unresolved_tool_calls
 from my_agent.storage.protocol import EventStore
 from my_agent.tools.executor import (
     DefaultToolExecutor,
@@ -55,6 +62,7 @@ class RunOptions:
     max_turns: int = 12
     compaction_threshold_tokens: int | None = 8_000
     compaction_keep_recent_items: int = 4
+    conversation_history_max_messages: int = 20
 
 
 class AgentLoop:
@@ -120,6 +128,7 @@ class AgentLoop:
                 "provider": self._provider.name,
             },
             expected_sequence=0,
+            conversation_id=current_run_id,
         )
         async for event in self._continue(current_run_id, operation="start"):
             yield event
@@ -167,13 +176,60 @@ class AgentLoop:
         async for event in self._continue(run_id, operation="recover"):
             yield event
 
+    async def follow_up(
+        self,
+        conversation_id: UUID,
+        user_input: str,
+        *,
+        model: str,
+        instructions: str,
+        run_id: UUID | None = None,
+    ) -> AsyncIterator[AgentEvent]:
+        """在已停止的 Conversation 尾部追加一条用户消息并启动独立 Run。"""
+
+        conversation_events = await self._event_store.load_conversation(conversation_id)
+        if not conversation_events:
+            raise KeyError(f"Conversation {conversation_id} was not found.")
+        conversation = reduce_conversation(conversation_events, conversation_id=conversation_id)
+        latest = conversation.latest_run
+        if latest.status not in {RunStatus.COMPLETED, RunStatus.FAILED}:
+            raise ValueError(
+                f"Conversation {conversation_id} cannot accept a follow-up while its latest "
+                f"run is {latest.status.value}."
+            )
+
+        current_run_id = run_id or uuid4()
+        if await self._event_store.load(current_run_id):
+            raise ValueError(f"Run {current_run_id} already exists.")
+        yield await self._event_store.append(
+            current_run_id,
+            EventType.RUN_STARTED,
+            {
+                "input": user_input,
+                "model": model,
+                "instructions": instructions,
+                "provider": self._provider.name,
+                "operation": "follow_up",
+            },
+            expected_sequence=0,
+            conversation_id=conversation_id,
+            parent_run_id=latest.run_id,
+        )
+        async for event in self._continue(current_run_id, operation="follow_up"):
+            yield event
+
     async def _continue(self, run_id: UUID, *, operation: str) -> AsyncIterator[AgentEvent]:
         """在最小 run Span 内推进状态机, 并保持 Telemetry 不参与状态判断."""
 
+        initial_events = await self._event_store.load(run_id)
+        if not initial_events:
+            raise KeyError(f"Run {run_id} was not found.")
+        conversation_id = initial_events[0].resolved_conversation_id
         with self._observability.start_span(
             RUN_SPAN,
             {
                 RUN_ID: str(run_id),
+                CONVERSATION_ID: str(conversation_id),
                 OPERATION: operation,
                 PROVIDER_NAME: self._provider.name,
             },
@@ -194,6 +250,7 @@ class AgentLoop:
         后续若做状态快照, 快照也只能是事件流的缓存, 不能替代事件事实源.
         """
 
+        prior_messages = await self._prior_conversation_messages(run_id)
         while True:
             state = reduce_events(await self._event_store.load(run_id), run_id=run_id)
 
@@ -236,7 +293,8 @@ class AgentLoop:
             )
             state = reduce_events(await self._event_store.load(run_id), run_id=run_id)
             # ContextBuilder 决定模型能看到哪些历史, AgentLoop 不直接拼厂商消息格式.
-            request = self._context_builder.build(state, self._registry.specs())
+            context_state = state.model_copy(update={"items": [*prior_messages, *state.items]})
+            request = self._context_builder.build(context_state, self._registry.specs())
             yield await self._record(
                 run_id,
                 EventType.MODEL_STARTED,
@@ -246,6 +304,11 @@ class AgentLoop:
                     "provider": self._provider.name,
                     "model": request.model,
                     "item_count": len(request.items),
+                    "conversation_history": {
+                        "strategy": "recent_completed_messages",
+                        "message_count": len(prior_messages),
+                        "max_messages": self._options.conversation_history_max_messages,
+                    },
                 },
             )
 
@@ -567,9 +630,33 @@ class AgentLoop:
 
         events = await self._event_store.load(run_id)
         expected_sequence = events[-1].sequence if events else 0
+        conversation_id = events[0].resolved_conversation_id if events else run_id
         return await self._event_store.append(
             run_id,
             event_type,
             payload,
             expected_sequence=expected_sequence,
+            conversation_id=conversation_id,
         )
+
+    async def _prior_conversation_messages(self, run_id: UUID) -> list[ConversationItem]:
+        """选择当前 Run 之前的原始用户/助手消息, 不跨 Run 携带工具或摘要。"""
+
+        run_events = await self._event_store.load(run_id)
+        if not run_events:
+            raise KeyError(f"Run {run_id} was not found.")
+        conversation_id = run_events[0].resolved_conversation_id
+        projection = reduce_conversation(
+            await self._event_store.load_conversation(conversation_id),
+            conversation_id=conversation_id,
+        )
+        run_order = [run.run_id for run in projection.runs]
+        current_index = run_order.index(run_id)
+        prior_run_ids = set(run_order[:current_index])
+        selected = [message for message in projection.messages if message.run_id in prior_run_ids]
+        limit = self._options.conversation_history_max_messages
+        if limit == 0:
+            selected = []
+        else:
+            selected = selected[-limit:]
+        return [ConversationItem.message(message.role, message.content) for message in selected]

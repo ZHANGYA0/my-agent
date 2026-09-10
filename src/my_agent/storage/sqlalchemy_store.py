@@ -26,6 +26,8 @@ agent_events = Table(
     metadata,
     Column("run_id", String(36), primary_key=True),
     Column("sequence", Integer, primary_key=True),
+    Column("conversation_id", String(36), nullable=False, index=True),
+    Column("parent_run_id", String(36), nullable=True, unique=True),
     Column("id", String(36), nullable=False, unique=True),
     Column("type", String(80), nullable=False),
     Column("payload", JSON, nullable=False),
@@ -57,6 +59,8 @@ class SqlAlchemyEventStore:
         payload: dict[str, Any],
         *,
         expected_sequence: int | None = None,
+        conversation_id: UUID | None = None,
+        parent_run_id: UUID | None = None,
     ) -> AgentEvent:
         """在一个事务内读取最新序号、检查并追加事件."""
 
@@ -76,8 +80,30 @@ class SqlAlchemyEventStore:
                 raise ConcurrencyError(
                     f"Run {run_id} expected sequence {expected_sequence}, actual {current}."
                 )
+            if current and parent_run_id is not None:
+                raise ConcurrencyError("parent_run_id is only valid on the first run event.")
+            if parent_run_id is not None and event_type != EventType.RUN_STARTED:
+                raise ConcurrencyError("parent_run_id is only valid for run.started.")
+            existing_conversation_id: UUID | None = None
+            if current:
+                raw_conversation_id = (
+                    await connection.execute(
+                        select(agent_events.c.conversation_id)
+                        .where(agent_events.c.run_id == str(run_id))
+                        .limit(1)
+                    )
+                ).scalar_one()
+                existing_conversation_id = UUID(str(raw_conversation_id))
+            resolved_conversation_id = conversation_id or existing_conversation_id or run_id
+            if (
+                existing_conversation_id is not None
+                and resolved_conversation_id != existing_conversation_id
+            ):
+                raise ConcurrencyError(f"Run {run_id} cannot change conversation_id.")
             event = AgentEvent(
                 run_id=run_id,
+                conversation_id=resolved_conversation_id,
+                parent_run_id=parent_run_id,
                 sequence=current + 1,
                 type=event_type,
                 payload=payload,
@@ -87,6 +113,8 @@ class SqlAlchemyEventStore:
                     agent_events.insert().values(
                         run_id=str(event.run_id),
                         sequence=event.sequence,
+                        conversation_id=str(event.resolved_conversation_id),
+                        parent_run_id=(str(event.parent_run_id) if event.parent_run_id else None),
                         id=str(event.id),
                         type=event.type.value,
                         payload=event.payload,
@@ -110,18 +138,19 @@ class SqlAlchemyEventStore:
         )
         async with self.engine.connect() as connection:
             rows = (await connection.execute(statement)).mappings().all()
-        return [
-            AgentEvent(
-                id=row["id"],
-                run_id=row["run_id"],
-                sequence=row["sequence"],
-                type=row["type"],
-                payload=row["payload"],
-                occurred_at=_as_datetime(row["occurred_at"]),
-                schema_version=row["schema_version"],
-            )
-            for row in rows
-        ]
+        return [_row_to_event(row) for row in rows]
+
+    async def load_conversation(self, conversation_id: UUID) -> list[AgentEvent]:
+        """读取会话内全部 Run 事件, 具体顺序由 parent_run_id 投影。"""
+
+        statement = (
+            select(agent_events)
+            .where(agent_events.c.conversation_id == str(conversation_id))
+            .order_by(agent_events.c.occurred_at, agent_events.c.run_id, agent_events.c.sequence)
+        )
+        async with self.engine.connect() as connection:
+            rows = (await connection.execute(statement)).mappings().all()
+        return [_row_to_event(row) for row in rows]
 
     async def close(self) -> None:
         await self.engine.dispose()
@@ -133,3 +162,17 @@ def _as_datetime(value: datetime | str) -> datetime:
     if isinstance(value, datetime):
         return value
     return datetime.fromisoformat(value)
+
+
+def _row_to_event(row: Any) -> AgentEvent:
+    return AgentEvent(
+        id=row["id"],
+        run_id=row["run_id"],
+        conversation_id=row["conversation_id"],
+        parent_run_id=row["parent_run_id"],
+        sequence=row["sequence"],
+        type=row["type"],
+        payload=row["payload"],
+        occurred_at=_as_datetime(row["occurred_at"]),
+        schema_version=row["schema_version"],
+    )

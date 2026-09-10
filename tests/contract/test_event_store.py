@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import sqlite3
 from collections.abc import AsyncIterator
 from pathlib import Path
 from uuid import uuid4
@@ -59,7 +60,91 @@ async def test_sql_store_records_alembic_revision(tmp_path: Path) -> None:
             revision = (
                 await connection.execute(text("SELECT version_num FROM alembic_version"))
             ).scalar_one()
-        assert revision == "0001"
+        assert revision == "0002"
+    finally:
+        await store.close()
+
+
+@pytest.mark.asyncio
+async def test_event_store_loads_conversation_and_rejects_branches(
+    event_store: EventStore,
+) -> None:
+    conversation_id = uuid4()
+    root_run_id = uuid4()
+    child_run_id = uuid4()
+    await event_store.append(
+        root_run_id,
+        EventType.RUN_STARTED,
+        {"input": "root", "model": "test", "instructions": "safe"},
+        expected_sequence=0,
+        conversation_id=conversation_id,
+    )
+    await event_store.append(
+        child_run_id,
+        EventType.RUN_STARTED,
+        {"input": "child", "model": "test", "instructions": "safe"},
+        expected_sequence=0,
+        conversation_id=conversation_id,
+        parent_run_id=root_run_id,
+    )
+
+    loaded = await event_store.load_conversation(conversation_id)
+    assert {event.run_id for event in loaded} == {root_run_id, child_run_id}
+    assert all(event.conversation_id == conversation_id for event in loaded)
+
+    with pytest.raises(ConcurrencyError):
+        await event_store.append(
+            uuid4(),
+            EventType.RUN_STARTED,
+            {"input": "branch", "model": "test", "instructions": "safe"},
+            expected_sequence=0,
+            conversation_id=conversation_id,
+            parent_run_id=root_run_id,
+        )
+
+
+@pytest.mark.asyncio
+async def test_migration_backfills_phase0_events_as_single_run_conversations(
+    tmp_path: Path,
+) -> None:
+    database_path = tmp_path / "legacy.db"
+    with sqlite3.connect(database_path) as connection:
+        connection.executescript(
+            """
+            CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL PRIMARY KEY);
+            INSERT INTO alembic_version(version_num) VALUES ('0001');
+            CREATE TABLE agent_events (
+                run_id VARCHAR(36) NOT NULL,
+                sequence INTEGER NOT NULL,
+                id VARCHAR(36) NOT NULL UNIQUE,
+                type VARCHAR(80) NOT NULL,
+                payload JSON NOT NULL,
+                occurred_at DATETIME NOT NULL,
+                schema_version INTEGER NOT NULL,
+                PRIMARY KEY (run_id, sequence)
+            );
+            """
+        )
+        run_id = uuid4()
+        event_id = uuid4()
+        connection.execute(
+            "INSERT INTO agent_events VALUES (?, 1, ?, 'run.started', ?, ?, 1)",
+            (
+                str(run_id),
+                str(event_id),
+                '{"input":"legacy","model":"demo","instructions":"safe"}',
+                "2026-01-01T00:00:00+00:00",
+            ),
+        )
+
+    store = SqlAlchemyEventStore(f"sqlite+aiosqlite:///{database_path.as_posix()}")
+    await store.initialize()
+    try:
+        events = await store.load_conversation(run_id)
+        assert len(events) == 1
+        assert events[0].run_id == run_id
+        assert events[0].conversation_id == run_id
+        assert events[0].schema_version == 1
     finally:
         await store.close()
 

@@ -25,3 +25,13 @@ class AgentRuntime(Protocol):
     def resume(self, run_id: UUID, decision: ApprovalDecision) -> AsyncIterator[AgentEvent]: ...
 
     def recover(self, run_id: UUID) -> AsyncIterator[AgentEvent]: ...
+
+    def follow_up(
+        self,
+        conversation_id: UUID,
+        user_input: str,
+        *,
+        model: str,
+        instructions: str,
+        run_id: UUID | None = None,
+    ) -> AsyncIterator[AgentEvent]: ...

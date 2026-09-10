@@ -14,10 +14,11 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-from my_agent.application.service import AgentService, RunView
+from my_agent.application.service import AgentService, ConversationView, RunView
 from my_agent.composition.bootstrap import RuntimeContainer, build_container
 from my_agent.composition.settings import Settings
 from my_agent.domain.models import ApprovalDecision
+from my_agent.storage.protocol import ConcurrencyError
 
 
 class StartRunRequest(BaseModel):
@@ -32,6 +33,14 @@ class ResumeRunRequest(BaseModel):
     """人工审批请求体."""
 
     decision: ApprovalDecision
+
+
+class FollowUpRequest(BaseModel):
+    """向会话追加一条消息; 模型和指令只影响新 Run."""
+
+    input: str
+    model: str | None = None
+    instructions: str | None = None
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -116,7 +125,35 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return await service.recover(run_id)
         except KeyError as error:
             raise HTTPException(status_code=404, detail=str(error)) from error
-        except ValueError as error:
+        except (ConcurrencyError, ValueError) as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+
+    @application.get("/v1/conversations/{conversation_id}", response_model=ConversationView)
+    async def get_conversation(
+        conversation_id: UUID,
+        service: Annotated[AgentService, Depends(_service)],
+    ) -> ConversationView:
+        try:
+            return await service.get_conversation(conversation_id)
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+
+    @application.post("/v1/conversations/{conversation_id}/messages", response_model=RunView)
+    async def follow_up(
+        conversation_id: UUID,
+        body: FollowUpRequest,
+        container: Annotated[RuntimeContainer, Depends(_container)],
+    ) -> RunView:
+        try:
+            return await container.service.follow_up(
+                conversation_id,
+                body.input,
+                model=body.model or container.settings.resolved_model,
+                instructions=body.instructions or container.settings.instructions,
+            )
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        except (ConcurrencyError, ValueError) as error:
             raise HTTPException(status_code=409, detail=str(error)) from error
 
     return application

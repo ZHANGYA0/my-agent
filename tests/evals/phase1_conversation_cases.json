@@ -1,0 +1,48 @@
+[
+  {
+    "schema_version": 1,
+    "task_id": "phase1-conversation-recall",
+    "task_version": 1,
+    "name": "recall an identifier across runs",
+    "source": "project-authored-phase1",
+    "turns": [
+      {"input": "remember:ORCHID-741", "expected_output": "ACK:ORCHID-741"},
+      {
+        "input": "recall",
+        "expected_output": "ORCHID-741",
+        "required_prior_messages": ["remember:ORCHID-741", "ACK:ORCHID-741"]
+      }
+    ]
+  },
+  {
+    "schema_version": 1,
+    "task_id": "phase1-conversation-correction",
+    "task_version": 1,
+    "name": "use the latest user correction",
+    "source": "project-authored-phase1",
+    "turns": [
+      {"input": "remember:BLUE", "expected_output": "ACK:BLUE"},
+      {"input": "remember:GREEN", "expected_output": "ACK:GREEN"},
+      {
+        "input": "recall",
+        "expected_output": "GREEN",
+        "required_prior_messages": ["remember:BLUE", "remember:GREEN", "ACK:GREEN"]
+      }
+    ]
+  },
+  {
+    "schema_version": 1,
+    "task_id": "phase1-conversation-question",
+    "task_version": 1,
+    "name": "answer a follow-up from prior dialogue",
+    "source": "project-authored-phase1",
+    "turns": [
+      {"input": "remember:17", "expected_output": "ACK:17"},
+      {
+        "input": "recall",
+        "expected_output": "17",
+        "required_prior_messages": ["remember:17", "ACK:17"]
+      }
+    ]
+  }
+]

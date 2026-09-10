@@ -2,6 +2,8 @@
 
 from my_agent.evals.models import (
     ArtifactExpectation,
+    ConversationEvalCase,
+    ConversationEvalTurn,
     DeterministicEvalCase,
     EvalRecord,
     EvalSummary,
@@ -12,6 +14,8 @@ from my_agent.evals.runner import DeterministicEvalRunner, records_to_ndjson, su
 
 __all__ = [
     "ArtifactExpectation",
+    "ConversationEvalCase",
+    "ConversationEvalTurn",
     "DeterministicEvalCase",
     "DeterministicEvalRunner",
     "EvalRecord",

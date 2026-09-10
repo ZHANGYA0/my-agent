@@ -20,6 +20,7 @@
 | `MY_AGENT_COMPACTION_ENABLED` | `true` | 是否启用自动上下文压缩 |
 | `MY_AGENT_COMPACTION_THRESHOLD_TOKENS` | `8000` | 触发压缩的估算 Token 阈值 |
 | `MY_AGENT_COMPACTION_KEEP_RECENT_ITEMS` | `4` | 压缩时保留的最近对话项数 |
+| `MY_AGENT_CONVERSATION_HISTORY_MAX_MESSAGES` | `20` | Follow-up 携带的最近先前用户/助手消息上限；`0` 表示不携带 |
 | `MY_AGENT_TELEMETRY_ENABLED` | `false` | 启用最小 OpenTelemetry Span；默认不采集 Prompt、工具正文或 Secret |
 | `MY_AGENT_AUTO_APPROVE_WORKSPACE_WRITES` | `true` | 是否自动允许 R1 工作区写入 |
 | `OPENAI_API_KEY` | 空 | 仅 OpenAI Provider 使用 |
@@ -74,4 +75,4 @@ R3 破坏性操作必须明确批准。仅改变 Prompt 不能替代这层确定
 
 Phase 0B 只提供 `agent.run`、`agent.model.generate` 和 `agent.tool.execute` 三类 Span。启用
 `MY_AGENT_TELEMETRY_ENABLED` 后使用应用宿主已经配置的 OpenTelemetry Tracer；OTLP、Collector、
-Langfuse、完整 Metrics 和 Dashboard 在 Phase 1 建设，不属于当前配置范围。
+Langfuse、完整 Metrics 和 Dashboard 在 Phase 1 后续里程碑建设，不属于当前配置范围。

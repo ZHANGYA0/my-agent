@@ -94,3 +94,22 @@ class EvalSummary(BaseModel):
     output_tokens: int = Field(ge=0)
     human_interventions: int = Field(ge=0)
     status_counts: dict[str, int]
+
+
+class ConversationEvalTurn(BaseModel):
+    """连续会话评测中的一条用户消息和确定性期望。"""
+
+    input: str
+    expected_output: str
+    required_prior_messages: list[str] = Field(default_factory=list)
+
+
+class ConversationEvalCase(BaseModel):
+    """Phase 1 连续会话/Follow-up 的版本化回归任务。"""
+
+    schema_version: int = 1
+    task_id: str = Field(min_length=1)
+    task_version: int = Field(default=1, ge=1)
+    name: str = Field(min_length=1)
+    source: str = Field(min_length=1)
+    turns: list[ConversationEvalTurn] = Field(min_length=2)
