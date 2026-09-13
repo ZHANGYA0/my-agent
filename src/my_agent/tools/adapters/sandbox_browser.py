@@ -15,10 +15,12 @@ class SandboxedChromiumBrowser:
         executable: str,
         *,
         allow_private_networks: bool = False,
+        allowed_domains: tuple[str, ...] = (),
     ) -> None:
         self._sandbox = sandbox
         self._executable = executable
         self._allow_private_networks = allow_private_networks
+        self._allowed_domains = allowed_domains
 
     async def render(
         self,
@@ -30,6 +32,7 @@ class SandboxedChromiumBrowser:
         await validate_network_target(
             url,
             allow_private_networks=self._allow_private_networks,
+            allowed_domains=self._allowed_domains,
         )
         profile = context.workspace / ".my-agent" / "browser" / str(context.run_id)
         profile.mkdir(parents=True, exist_ok=True)
@@ -42,6 +45,7 @@ class SandboxedChromiumBrowser:
                     "--disable-gpu",
                     "--no-first-run",
                     "--no-default-browser-check",
+                    self._host_resolver_rule(url),
                     f"--user-data-dir={sandbox_profile}",
                     "--dump-dom",
                     url,
@@ -60,3 +64,17 @@ class SandboxedChromiumBrowser:
             stderr=result.stderr,
             truncated=result.truncated,
         )
+
+    def _host_resolver_rule(self, url: str) -> str:
+        """阻止页面重定向和子资源绕过同一域名白名单。"""
+
+        del url
+        if "*" in self._allowed_domains:
+            return "--host-resolver-rules=EXCLUDE *"
+        exclusions = ", ".join(
+            f"EXCLUDE {domain}" for domain in self._allowed_domains if domain != "*"
+        )
+        rule = "MAP * ~NOTFOUND"
+        if exclusions:
+            rule = f"{rule}, {exclusions}"
+        return f"--host-resolver-rules={rule}"

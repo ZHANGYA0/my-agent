@@ -12,6 +12,7 @@ from pydantic import BaseModel
 from my_agent.domain.events import AgentEvent
 from my_agent.domain.models import (
     ApprovalDecision,
+    ApprovalScope,
     ConversationProjection,
     RunBudget,
     RunState,
@@ -61,10 +62,22 @@ class AgentService:
             raise RuntimeError("Runtime emitted no events.")
         return await self.get(run_id)
 
-    async def resume(self, run_id: UUID, decision: ApprovalDecision) -> RunView:
+    async def resume(
+        self,
+        run_id: UUID,
+        decision: ApprovalDecision,
+        *,
+        action_digest: str | None = None,
+        scope: ApprovalScope = ApprovalScope.ONCE,
+    ) -> RunView:
         """提交审批决定并返回恢复后的最新视图."""
 
-        async for _ in self._runtime.resume(run_id, decision):
+        async for _ in self._runtime.resume(
+            run_id,
+            decision,
+            action_digest=action_digest,
+            scope=scope,
+        ):
             pass
         return await self.get(run_id)
 
@@ -104,6 +117,18 @@ class AgentService:
             emitted = True
         if not emitted:
             raise RuntimeError("Runtime emitted no undo events.")
+        return await self.get_conversation(conversation_id)
+
+    async def revoke_authorization(
+        self, conversation_id: UUID, grant_event_id: UUID
+    ) -> ConversationView:
+        """追加授权撤销事实并返回重建后的 Conversation。"""
+
+        emitted = False
+        async for _ in self._runtime.revoke_authorization(conversation_id, grant_event_id):
+            emitted = True
+        if not emitted:
+            raise RuntimeError("Runtime emitted no authorization revocation events.")
         return await self.get_conversation(conversation_id)
 
     async def follow_up(

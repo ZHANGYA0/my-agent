@@ -13,6 +13,7 @@ from my_agent.domain.models import ModelRoute
 from my_agent.models.providers.anthropic import ANTHROPIC_DEFAULT_MODEL
 from my_agent.models.providers.deepseek import DEEPSEEK_DEFAULT_MODEL
 from my_agent.tools.external_protocol import McpServerDefinition
+from my_agent.tools.secrets import SecretDefinition
 
 
 class Settings(BaseSettings):
@@ -39,8 +40,10 @@ class Settings(BaseSettings):
     sandbox_container_image: str = "python:3.13-alpine"
     sandbox_container_runtime: str = "docker"
     allow_private_network_tools: bool = False
+    network_allowed_domains: list[str] = Field(default_factory=list[str])
     browser_executable: str | None = None
     mcp_servers: list[McpServerDefinition] = Field(default_factory=list[McpServerDefinition])
+    secret_definitions: list[SecretDefinition] = Field(default_factory=list[SecretDefinition])
     max_turns: int = Field(default=12, ge=1, le=100)
     max_total_tokens: int | None = Field(default=None, ge=1)
     max_output_tokens_per_call: int | None = Field(default=None, ge=1)

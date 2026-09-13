@@ -11,7 +11,13 @@ import typer
 
 from my_agent.composition.bootstrap import build_container
 from my_agent.composition.settings import Settings
-from my_agent.domain.models import ApprovalDecision, ModelPricing, RunBudget, RunStatus
+from my_agent.domain.models import (
+    ApprovalDecision,
+    ApprovalScope,
+    ModelPricing,
+    RunBudget,
+    RunStatus,
+)
 
 app = typer.Typer(help="Transparent self-developed Agent Runtime.", no_args_is_help=True)
 
@@ -147,6 +153,10 @@ def run(
                 for event in view.events:
                     typer.echo(f"  {event.sequence:02d} {event.type.value}")
             if view.state.status == RunStatus.PAUSED and view.state.pending_tool_call:
+                if view.state.pending_action_preview is not None:
+                    typer.echo(f"action: {view.state.pending_action_preview.summary}")
+                    if view.state.pending_action_preview.diff:
+                        typer.echo(view.state.pending_action_preview.diff)
                 typer.echo(f"等待批准: my-agent resume {view.state.run_id} --decision approve")
         finally:
             await container.close()
@@ -158,14 +168,29 @@ def run(
 def resume(
     run_id: UUID,
     decision: Annotated[ApprovalDecision, typer.Option(help="approve or deny")],
+    scope: Annotated[ApprovalScope, typer.Option(help="once or conversation")] = ApprovalScope.ONCE,
 ) -> None:
     """批准或拒绝正在等待的工具调用, 然后继续原 run."""
 
     async def execute() -> None:
         container = await build_container()
         try:
-            view = await container.service.resume(run_id, decision)
+            pending = await container.service.get(run_id)
+            digest = (
+                pending.state.pending_action_preview.action_digest
+                if pending.state.pending_action_preview is not None
+                else None
+            )
+            view = await container.service.resume(
+                run_id,
+                decision,
+                action_digest=digest,
+                scope=scope,
+            )
             typer.echo(f"status: {view.state.status.value}")
+            if view.state.pending_action_preview is not None:
+                typer.echo(f"action: {view.state.pending_action_preview.summary}")
+                typer.echo("A second confirmation is required for this R3 action.")
             if view.state.output:
                 typer.echo(view.state.output)
         finally:
@@ -241,6 +266,23 @@ def undo(conversation_id: UUID) -> None:
             view = await container.service.undo(conversation_id)
             typer.echo(f"conversation_id: {view.conversation.conversation_id}")
             typer.echo(f"undone_run_id: {view.conversation.undone_run_ids[-1]}")
+            typer.echo("status: completed")
+        finally:
+            await container.close()
+
+    asyncio.run(execute())
+
+
+@app.command("revoke-authorization")
+def revoke_authorization(conversation_id: UUID, grant_event_id: UUID) -> None:
+    """撤销一项会话授权, 不删除原始授权事实。"""
+
+    async def execute() -> None:
+        container = await build_container()
+        try:
+            await container.service.revoke_authorization(conversation_id, grant_event_id)
+            typer.echo(f"conversation_id: {conversation_id}")
+            typer.echo(f"revoked_grant_event_id: {grant_event_id}")
             typer.echo("status: completed")
         finally:
             await container.close()

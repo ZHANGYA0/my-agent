@@ -154,6 +154,7 @@ def test_v4_approval_decision_must_match_paused_approval() -> None:
         sequence=1,
         type=EventType.RUN_STARTED,
         payload={"input": "approval", "model": "test", "instructions": "safe"},
+        schema_version=4,
     )
     required = AgentEvent(
         run_id=run_id,
@@ -161,6 +162,7 @@ def test_v4_approval_decision_must_match_paused_approval() -> None:
         approval_id=approval_id,
         sequence=2,
         type=EventType.TOOL_APPROVAL_REQUIRED,
+        schema_version=4,
     )
     paused = AgentEvent(
         run_id=run_id,
@@ -168,6 +170,7 @@ def test_v4_approval_decision_must_match_paused_approval() -> None:
         approval_id=approval_id,
         sequence=3,
         type=EventType.RUN_PAUSED,
+        schema_version=4,
     )
     approved = AgentEvent(
         run_id=run_id,
@@ -175,6 +178,7 @@ def test_v4_approval_decision_must_match_paused_approval() -> None:
         approval_id=uuid4(),
         sequence=4,
         type=EventType.TOOL_APPROVED,
+        schema_version=4,
     )
 
     with pytest.raises(EventStreamInvariantError, match="id does not match"):

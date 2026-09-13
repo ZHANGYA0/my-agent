@@ -9,10 +9,12 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Iterable
 from decimal import Decimal
+from typing import cast
 from uuid import UUID
 
 from my_agent.domain.events import AgentEvent, EventType, legacy_correlation_id
 from my_agent.domain.models import (
+    ActionPreview,
     ConversationItem,
     ConversationMessage,
     ConversationProjection,
@@ -74,7 +76,7 @@ def apply_run_event(state: RunState, event: AgentEvent) -> None:
         raw_budget = payload.get("budget")
         if isinstance(raw_budget, dict):
             state.budget = RunBudget.model_validate(raw_budget)
-        if state.operation != "undo":
+        if state.operation not in {"undo", "authorization_revoke"}:
             state.items.append(ConversationItem.message("user", str(payload["input"])))
     elif event.type == EventType.TURN_STARTED:
         state.turns += 1
@@ -125,9 +127,16 @@ def apply_run_event(state: RunState, event: AgentEvent) -> None:
     elif event.type == EventType.TOOL_APPROVAL_REQUIRED:
         state.pending_tool_call = ToolCall.model_validate(payload["call"])
         state.pending_approval_id = event.approval_id or legacy_correlation_id("approval", event.id)
+        state.pending_approval_stage = str(payload.get("stage", "approval"))  # type: ignore[assignment]
+        raw_preview = payload.get("preview")
+        state.pending_action_preview = (
+            ActionPreview.model_validate(raw_preview) if isinstance(raw_preview, dict) else None
+        )
     elif event.type == EventType.TOOL_APPROVED:
         state.pending_tool_call = None
         state.pending_approval_id = None
+        state.pending_approval_stage = None
+        state.pending_action_preview = None
         state.status = RunStatus.RUNNING
     elif event.type == EventType.TOOL_DENIED:
         call = ToolCall.model_validate(payload["call"])
@@ -141,15 +150,27 @@ def apply_run_event(state: RunState, event: AgentEvent) -> None:
         )
         state.pending_tool_call = None
         state.pending_approval_id = None
+        state.pending_approval_stage = None
+        state.pending_action_preview = None
         state.status = RunStatus.RUNNING
     elif event.type in {EventType.TOOL_COMPLETED, EventType.TOOL_FAILED}:
         call = ToolCall.model_validate(payload["call"])
+        raw_contract = payload.get("contract")
+        contract = cast(dict[str, object], raw_contract) if isinstance(raw_contract, dict) else {}
+        side_effect_type = contract.get("side_effect_type")
+        trust = (
+            "untrusted_external"
+            if event.type == EventType.TOOL_COMPLETED
+            and side_effect_type in {"network_read", "network_write", "browser", "mcp"}
+            else "original"
+        )
         state.items.append(
             ConversationItem.tool_result(
                 call.call_id,
                 call.name,
                 str(payload["output"]),
                 is_error=event.type == EventType.TOOL_FAILED,
+                context_trust=trust,
             )
         )
         if state.pending_tool_call and state.pending_tool_call.call_id == call.call_id:
@@ -177,11 +198,15 @@ def apply_run_event(state: RunState, event: AgentEvent) -> None:
         state.pending_model_call_id = None
         state.pending_tool_call = None
         state.pending_approval_id = None
+        state.pending_approval_stage = None
+        state.pending_action_preview = None
     elif event.type == EventType.RUN_CANCELLED:
         state.status = RunStatus.CANCELLED
         state.pending_model_call_id = None
         state.pending_tool_call = None
         state.pending_approval_id = None
+        state.pending_approval_stage = None
+        state.pending_action_preview = None
 
 
 def reduce_conversation(
@@ -269,7 +294,7 @@ def reduce_conversation(
                 error=state.error,
             )
         )
-        if state.operation == "undo" or current_run_id in undone_run_ids:
+        if state.operation in {"undo", "authorization_revoke"} or current_run_id in undone_run_ids:
             continue
         projection.messages.append(
             ConversationMessage(

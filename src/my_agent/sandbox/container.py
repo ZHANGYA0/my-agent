@@ -68,6 +68,8 @@ class DockerContainerSandbox:
         container_cwd = PurePosixPath("/workspace", *relative_cwd.parts).as_posix()
         container_name = f"my-agent-{uuid4().hex}"
         mount = f"type=bind,source={self._workspace},target=/workspace"
+        if request.workspace_access == "read":
+            mount = f"{mount},readonly"
         command = [
             self._docker_executable,
             "run",

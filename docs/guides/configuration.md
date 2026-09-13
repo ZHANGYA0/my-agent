@@ -14,8 +14,10 @@
 | `MY_AGENT_SANDBOX_CONTAINER_IMAGE` | `python:3.13-alpine` | container backend 使用的固定镜像 |
 | `MY_AGENT_SANDBOX_CONTAINER_RUNTIME` | `docker` | Docker-compatible CLI 名称或绝对路径 |
 | `MY_AGENT_ALLOW_PRIVATE_NETWORK_TOOLS` | `false` | 是否允许 Web/浏览器访问回环或私网；启用代表部署方显式接受风险 |
+| `MY_AGENT_NETWORK_ALLOWED_DOMAINS` | `[]` | Web/浏览器域名 JSON 白名单；支持精确域名与显式 `*.example.com`，空列表拒绝全部目标 |
 | `MY_AGENT_BROWSER_EXECUTABLE` | 自动发现 | Chrome/Chromium/Edge 可执行文件；container 模式需显式配置镜像内路径 |
 | `MY_AGENT_MCP_SERVERS` | `[]` | JSON 数组；预先配置 MCP server 名、executable、arguments、cwd、timeout 和协议版本 |
+| `MY_AGENT_SECRET_DEFINITIONS` | `[]` | Secret reference JSON；每项含名称、SecretStr 值、允许工具和可选允许域名，明文不得进入 Prompt/事件 |
 | `MY_AGENT_MAX_TURNS` | `12` | 一次 run 最多模型轮数 |
 | `MY_AGENT_MODEL_MAX_ATTEMPTS` | `3` | 可恢复 Provider 错误的最大尝试次数 |
 | `MY_AGENT_MODEL_TIMEOUT_SECONDS` | `60` | 单次 Provider 调用超时 |
@@ -50,9 +52,19 @@ MY_AGENT_SANDBOX_CONTAINER_RUNTIME=docker
 `workspace/` 与源码目录分离。文件工具和命令工具不能通过 `..` 访问该目录之外的内容；目录中的
 运行产物默认被 Git 忽略。
 
-Web 与浏览器只接受 HTTP(S)，默认拒绝私网目标且每次调用均为 R2 审批。MCP server 不能由模型动态
-指定，只能从 `MY_AGENT_MCP_SERVERS` 选择；默认协议版本为 `2026-07-28`，旧 server 可显式配置例如
-`2025-11-25`。环境变量中的 JSON 配置不得包含明文 secret；凭据引用在 1.7 建设。
+Web 与浏览器只接受 HTTP(S)，目标和每次 redirect 都必须命中 `MY_AGENT_NETWORK_ALLOWED_DOMAINS`，并且
+默认拒绝私网地址；两者每次调用均为 R2 审批。浏览器同时用 host resolver 规则阻止页面 redirect 和
+子资源访问白名单外域名。MCP server 不能由模型动态指定，只能从 `MY_AGENT_MCP_SERVERS` 选择；默认协议
+版本为 `2026-07-28`，旧 server 可显式配置例如 `2025-11-25`。
+
+工具参数和 MCP environment 只携带 `secret://name`。组合根在最终执行边界按 `allowed_tools` 和可选
+`allowed_domains` 解析；模型、AgentEvent、普通 Trace 和工具返回都只保留 reference。示例 JSON 中的值
+必须由部署环境注入，不能提交真实凭据：
+
+```dotenv
+MY_AGENT_NETWORK_ALLOWED_DOMAINS=["api.example.com","*.docs.example.com"]
+MY_AGENT_SECRET_DEFINITIONS=[{"name":"service-token","value":"<从部署环境注入>","allowed_tools":["web_fetch"],"allowed_domains":["api.example.com"]}]
+```
 
 ## PostgreSQL
 
@@ -77,8 +89,10 @@ API Key 不得写入 Python、测试、README 或提交到 Git。`.env` 已在 `
 
 ## 安全默认值
 
-R0 只读工具自动执行。R1 仅限工作区写入，默认自动执行，可通过配置关闭。R2 外部副作用或命令、
-R3 破坏性操作必须明确批准。仅改变 Prompt 不能替代这层确定性检查。
+R0 无 Secret 的只读工具自动执行。R1 仅限工作区写入，默认自动执行，可通过配置关闭；关闭后用户可
+只批准当前动作，或向当前会话授予同名、同版本、同作用域的 R1 权限，并可显式撤销。R2 必须逐次批准，
+不能扩展成会话授权。R3 必须对同一 action digest 先批准、再二次确认。仅改变 Prompt 或外部页面内容不能
+替代这层确定性检查。
 
 Phase 0B 只提供 `agent.run`、`agent.model.generate` 和 `agent.tool.execute` 三类 Span。启用
 `MY_AGENT_TELEMETRY_ENABLED` 后使用应用宿主已经配置的 OpenTelemetry Tracer；OTLP、Collector、

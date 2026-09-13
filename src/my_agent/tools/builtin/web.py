@@ -7,11 +7,13 @@ from typing import Any
 from my_agent.domain.models import RiskLevel, ToolSideEffect, ToolSpec
 from my_agent.tools.external_protocol import WebClient
 from my_agent.tools.protocol import ToolExecutionContext, ToolProgress
+from my_agent.tools.secrets import DenyAllSecretResolver, SecretResolver
 
 
 class WebFetchTool:
-    def __init__(self, client: WebClient) -> None:
+    def __init__(self, client: WebClient, secrets: SecretResolver | None = None) -> None:
         self._client = client
+        self._secrets = secrets or DenyAllSecretResolver()
 
     @property
     def spec(self) -> ToolSpec:
@@ -24,6 +26,13 @@ class WebFetchTool:
                     "url": {"type": "string", "minLength": 1},
                     "timeout_seconds": {"type": "number", "minimum": 0.1, "maximum": 60},
                     "max_bytes": {"type": "integer", "minimum": 1_024, "maximum": 500_000},
+                    "secret_headers": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "string",
+                            "pattern": "^secret://[A-Za-z0-9_.-]+$",
+                        },
+                    },
                 },
                 "required": ["url"],
                 "additionalProperties": False,
@@ -43,7 +52,7 @@ class WebFetchTool:
             risk_level=RiskLevel.R2_EXTERNAL_OR_COMMAND,
             has_side_effects=True,
             side_effect_type=ToolSideEffect.NETWORK_READ,
-            resource_scopes=["network:http:read"],
+            resource_scopes=["network:http:read", "secret:reference"],
             timeout_seconds=65,
             max_concurrency=4,
             max_result_bytes=262_144,
@@ -55,10 +64,17 @@ class WebFetchTool:
         await context.report_progress(
             ToolProgress(completed=0, total=1, unit="request", message="fetching")
         )
+        url = str(arguments["url"])
+        raw_headers = arguments.get("secret_headers", {})
+        headers = {
+            str(name): self._secrets.resolve(str(reference), tool_name="web_fetch", target_url=url)
+            for name, reference in raw_headers.items()
+        }
         result = await self._client.fetch(
-            str(arguments["url"]),
+            url,
             timeout_seconds=float(arguments.get("timeout_seconds", 30)),
             max_bytes=int(arguments.get("max_bytes", 200_000)),
+            headers=headers,
         )
         await context.report_progress(
             ToolProgress(completed=1, total=1, unit="request", message="received")

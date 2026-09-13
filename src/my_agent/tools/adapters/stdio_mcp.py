@@ -8,11 +8,13 @@ from typing import Any, cast
 from my_agent.sandbox.protocol import CommandRequest, SandboxBackend
 from my_agent.tools.external_protocol import McpServerDefinition
 from my_agent.tools.protocol import ToolExecutionContext
+from my_agent.tools.secrets import DenyAllSecretResolver, SecretResolver
 
 
 class StdioMcpClient:
-    def __init__(self, sandbox: SandboxBackend) -> None:
+    def __init__(self, sandbox: SandboxBackend, secrets: SecretResolver | None = None) -> None:
         self._sandbox = sandbox
+        self._secrets = secrets or DenyAllSecretResolver()
 
     async def request(
         self,
@@ -57,12 +59,22 @@ class StdioMcpClient:
                 {"jsonrpc": "2.0", "id": request_id, "method": method, "params": params},
             ]
         stdin = "".join(json.dumps(message, separators=(",", ":")) + "\n" for message in messages)
+        environment = {
+            name: (
+                self._secrets.resolve(reference, tool_name=f"mcp:{server.name}")
+                if reference.startswith("secret://")
+                else reference
+            )
+            for name, reference in server.environment.items()
+        }
         result = await self._sandbox.execute(
             CommandRequest(
                 executable=server.executable,
                 arguments=server.arguments,
                 cwd=context.workspace / server.cwd,
                 stdin=stdin,
+                environment=environment,
+                workspace_access=server.workspace_access,
                 timeout_seconds=server.timeout_seconds,
             )
         )

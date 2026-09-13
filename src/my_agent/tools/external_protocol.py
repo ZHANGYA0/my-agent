@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, Field
 
@@ -19,7 +19,12 @@ class WebFetchResult(BaseModel):
 
 class WebClient(Protocol):
     async def fetch(
-        self, url: str, *, timeout_seconds: float, max_bytes: int
+        self,
+        url: str,
+        *,
+        timeout_seconds: float,
+        max_bytes: int,
+        headers: dict[str, str] | None = None,
     ) -> WebFetchResult: ...
 
 
@@ -47,6 +52,8 @@ class McpServerDefinition(BaseModel):
     cwd: str = "."
     timeout_seconds: float = Field(default=30, gt=0, le=120)
     protocol_version: str = Field(default="2026-07-28", min_length=10, max_length=20)
+    environment: dict[str, str] = Field(default_factory=dict[str, str])
+    workspace_access: Literal["read", "write"] = "read"
 
 
 class McpClient(Protocol):

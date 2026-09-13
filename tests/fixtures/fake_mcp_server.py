@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 from typing import Any
 
@@ -47,6 +48,18 @@ def respond(message: dict[str, Any]) -> None:
         ):
             raise ValueError("invalid modern MCP request metadata")
         arguments = params.get("arguments", {})
+        if params.get("name") == "secret_status":
+            token = os.environ.get("FIXTURE_SECRET", "")
+            result = {
+                "content": [{"type": "text", "text": "configured" if token else "missing"}],
+                "structuredContent": {"configured": bool(token), "length": len(token)},
+                "isError": False,
+            }
+            print(
+                json.dumps({"jsonrpc": "2.0", "id": request_id, "result": result}),
+                flush=True,
+            )
+            return
         total = int(arguments.get("a", 0)) + int(arguments.get("b", 0))
         result = {
             "content": [{"type": "text", "text": str(total)}],

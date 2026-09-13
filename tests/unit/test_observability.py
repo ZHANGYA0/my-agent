@@ -80,6 +80,7 @@ from my_agent.observability.semantics import (
 )
 from my_agent.policy.default import DefaultPolicyEngine
 from my_agent.runtime.loop import AgentLoop, RunOptions
+from my_agent.runtime.reducer import reduce_events
 from my_agent.storage.memory import InMemoryEventStore
 from my_agent.tools.builtin.echo import EchoTool
 from my_agent.tools.executor import DefaultToolExecutor
@@ -234,7 +235,7 @@ async def test_runtime_emits_minimal_correlated_spans_without_content(tmp_path: 
     assert names.count(TOOL_SPAN) == 1
 
     run_span = next(span for span in spans if span.name == RUN_SPAN)
-    assert run_span.attributes and run_span.attributes[EVENT_SCHEMA_VERSION] == 14
+    assert run_span.attributes and run_span.attributes[EVENT_SCHEMA_VERSION] == 15
     child_spans = [span for span in spans if span.name != RUN_SPAN]
     assert all(span.context.trace_id == run_span.context.trace_id for span in child_spans)
     assert all(
@@ -308,7 +309,16 @@ async def test_resume_run_span_carries_approval_id_without_approval_content(
     )
     assert approval_id is not None
 
-    _ = [event async for event in runtime.resume(first[0].run_id, ApprovalDecision.APPROVE)]
+    state = reduce_events(first)
+    assert state.pending_action_preview is not None
+    _ = [
+        event
+        async for event in runtime.resume(
+            first[0].run_id,
+            ApprovalDecision.APPROVE,
+            action_digest=state.pending_action_preview.action_digest,
+        )
+    ]
     tracer_provider.force_flush()
     resume_span = next(
         span

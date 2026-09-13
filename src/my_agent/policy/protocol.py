@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from enum import StrEnum
 from typing import Protocol
+from uuid import UUID
 
 from pydantic import BaseModel
 
@@ -24,6 +25,8 @@ class PolicyDecision(BaseModel):
 
     outcome: PolicyOutcome
     reason: str
+    basis: str = "policy"
+    authorization_event_id: UUID | None = None
 
 
 class PolicyEngine(Protocol):

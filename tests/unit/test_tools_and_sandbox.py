@@ -148,7 +148,40 @@ async def test_container_sandbox_applies_isolation_and_mounts_workspace(
     mount = str(command[command.index("--mount") + 1])
     assert f"source={tmp_path}" in mount
     assert "target=/workspace" in mount
+    assert "readonly" not in mount
     assert command[-4:] == ("python:3.13-alpine", "python", "-c", "print('ok')")
+
+
+@pytest.mark.asyncio
+async def test_container_read_access_mounts_workspace_read_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    commands: list[tuple[object, ...]] = []
+
+    class FakeProcess:
+        returncode = 0
+
+        async def communicate(self, value: bytes | None = None) -> tuple[bytes, bytes]:
+            del value
+            return b"ok", b""
+
+    async def fake_subprocess(*arguments: object, **kwargs: object) -> FakeProcess:
+        del kwargs
+        commands.append(arguments)
+        return FakeProcess()
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_subprocess)
+    sandbox = DockerContainerSandbox(tmp_path, docker_executable="docker-test")
+    await sandbox.execute(
+        CommandRequest(
+            executable="python",
+            cwd=tmp_path,
+            workspace_access="read",
+        )
+    )
+    command = commands[0]
+    mount = str(command[command.index("--mount") + 1])
+    assert mount.endswith(",readonly")
 
 
 def test_container_sandbox_rejects_non_allowlisted_network(tmp_path: Path) -> None:

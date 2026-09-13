@@ -1,0 +1,68 @@
+"""可信动作预览: 审批绑定实际参数与当下工作区状态。"""
+
+from __future__ import annotations
+
+import difflib
+import hashlib
+import json
+from pathlib import Path
+from typing import Any
+
+from my_agent.domain.models import ActionPreview, ToolCall, ToolSpec
+from my_agent.tools.builtin.files import resolve_workspace_path
+
+
+class ActionPreviewBuilder:
+    """为内建与扩展工具生成保守、确定性的具体动作预览。"""
+
+    def build(self, spec: ToolSpec, call: ToolCall, workspace: Path) -> ActionPreview:
+        details: dict[str, Any] = {
+            "tool": spec.name,
+            "version": spec.version,
+            "risk_level": spec.risk_level.value,
+            "resource_scopes": sorted(spec.resource_scopes),
+            "arguments": call.arguments,
+        }
+        diff: str | None = None
+        summary = f"Execute {spec.name} with the displayed arguments."
+        if spec.name == "write_text_file":
+            requested = str(call.arguments.get("path", ""))
+            target = resolve_workspace_path(workspace, requested)
+            before = target.read_text(encoding="utf-8") if target.is_file() else ""
+            after = str(call.arguments.get("content", ""))
+            diff = "".join(
+                difflib.unified_diff(
+                    before.splitlines(keepends=True),
+                    after.splitlines(keepends=True),
+                    fromfile=f"a/{requested}",
+                    tofile=f"b/{requested}",
+                )
+            )
+            summary = f"Write workspace file {requested}."
+            details["target_exists"] = target.exists()
+        elif spec.name == "run_command":
+            executable = str(call.arguments.get("executable", ""))
+            arguments = [str(item) for item in call.arguments.get("arguments", [])]
+            details["argv"] = [executable, *arguments]
+            details["cwd"] = str(call.arguments.get("cwd", "."))
+            summary = f"Run {executable} inside the workspace sandbox."
+        elif spec.name in {"web_fetch", "browser_render"}:
+            summary = f"Access {call.arguments.get('url', '')}."
+        elif spec.name in {"mcp_list_tools", "mcp_call"}:
+            summary = f"Use configured MCP server {call.arguments.get('server', '')}."
+
+        digest_input = {
+            "call": call.model_dump(mode="json"),
+            "contract": {
+                "name": spec.name,
+                "version": spec.version,
+                "risk_level": spec.risk_level.value,
+                "resource_scopes": sorted(spec.resource_scopes),
+            },
+            "details": details,
+            "diff": diff,
+        }
+        digest = hashlib.sha256(
+            json.dumps(digest_input, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()
+        return ActionPreview(summary=summary, details=details, diff=diff, action_digest=digest)

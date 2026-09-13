@@ -20,17 +20,20 @@ from uuid import UUID, uuid4
 
 from my_agent.context.protocol import ContextBuilder, ContextCompactor, TokenEstimator
 from my_agent.context.tokens import HeuristicTokenEstimator
-from my_agent.domain.events import AgentEvent, EventType
+from my_agent.domain.events import AgentEvent, EventType, SensitivityLevel
 from my_agent.domain.models import (
     ApprovalDecision,
+    ApprovalScope,
     ConversationItem,
     ModelCapabilities,
     ModelPricing,
     ModelRequest,
     ModelStreamEvent,
+    RiskLevel,
     RunBudget,
     RunState,
     RunStatus,
+    SessionAuthorization,
     TokenUsage,
     ToolCall,
     ToolSpec,
@@ -43,7 +46,10 @@ from my_agent.models.protocol import (
 )
 from my_agent.observability.protocol import NoopObservability, Observability
 from my_agent.observability.semantics import (
+    ACTION_DIGEST,
     APPROVAL_ID,
+    APPROVAL_SPAN,
+    APPROVAL_STAGE,
     BUDGET_DIMENSION,
     BUDGET_LIMIT,
     BUDGET_OBSERVED,
@@ -75,6 +81,9 @@ from my_agent.observability.semantics import (
     MODEL_SPAN,
     OPERATION,
     OUTPUT_TOKENS,
+    POLICY_BASIS,
+    POLICY_OUTCOME,
+    POLICY_SPAN,
     PROVIDER_NAME,
     REASONING_EFFORT,
     RETRY_SOURCE_RUN_ID,
@@ -98,6 +107,7 @@ from my_agent.observability.semantics import (
     UNDO_SPAN,
     UNDO_TARGET_RUN_ID,
 )
+from my_agent.policy.preview import ActionPreviewBuilder
 from my_agent.policy.protocol import PolicyEngine, PolicyOutcome
 from my_agent.runtime.reducer import (
     apply_run_event,
@@ -201,6 +211,7 @@ class AgentLoop:
         token_estimator: TokenEstimator | None = None,
         observability: Observability | None = None,
         now: Callable[[], datetime] | None = None,
+        action_previewer: ActionPreviewBuilder | None = None,
     ) -> None:
         self._provider = provider
         self._context_builder = context_builder
@@ -213,6 +224,7 @@ class AgentLoop:
         self._token_estimator = token_estimator or HeuristicTokenEstimator()
         self._observability = observability or NoopObservability()
         self._now = now or (lambda: datetime.now(UTC))
+        self._action_previewer = action_previewer or ActionPreviewBuilder()
         self._cancel_requests: dict[UUID, asyncio.Event] = {}
         self._record_locks: dict[UUID, asyncio.Lock] = {}
 
@@ -316,7 +328,14 @@ class AgentLoop:
         async for event in self._continue(current_run_id, operation="start"):
             yield event
 
-    async def resume(self, run_id: UUID, decision: ApprovalDecision) -> AsyncIterator[AgentEvent]:
+    async def resume(
+        self,
+        run_id: UUID,
+        decision: ApprovalDecision,
+        *,
+        action_digest: str | None = None,
+        scope: ApprovalScope = ApprovalScope.ONCE,
+    ) -> AsyncIterator[AgentEvent]:
         """处理人工审批, 然后从持久化事件继续原来的 run.
 
         批准时执行此前挂起的工具. 拒绝时把拒绝原因作为 tool_result 回填给模型,
@@ -332,8 +351,46 @@ class AgentLoop:
             raise ValueError(f"Run {run_id} is not waiting for tool approval.")
         call = state.pending_tool_call
         approval_id = state.pending_approval_id
+        approval_event = next(
+            event
+            for event in reversed(await self._event_store.load(run_id))
+            if event.type == EventType.TOOL_APPROVAL_REQUIRED and event.approval_id == approval_id
+        )
+        expected_digest = approval_event.payload.get("action_digest")
+        with self._observability.start_span(
+            APPROVAL_SPAN,
+            {
+                RUN_ID: str(run_id),
+                APPROVAL_ID: str(approval_id),
+                APPROVAL_STAGE: state.pending_approval_stage or "approval",
+                OPERATION: decision.value,
+            },
+        ) as approval_span:
+            if isinstance(expected_digest, str):
+                approval_span.set_attribute(ACTION_DIGEST, expected_digest)
+        approval_expired = state.budget is not None and self._deadline_expired(state.budget)
+        if (
+            decision == ApprovalDecision.APPROVE
+            and approval_event.schema_version >= 15
+            and not approval_expired
+        ):
+            if not isinstance(expected_digest, str) or action_digest != expected_digest:
+                raise ValueError(
+                    "Approval action_digest does not match the pending action preview."
+                )
+            spec = self._registry.get(call.name).spec
+            current_preview = self._action_previewer.build(spec, call, self._options.workspace)
+            if current_preview.action_digest != expected_digest:
+                raise ValueError(
+                    "The action changed after preview; request a new approval preview."
+                )
+            if (
+                scope == ApprovalScope.CONVERSATION
+                and spec.risk_level != RiskLevel.R1_WORKSPACE_WRITE
+            ):
+                raise ValueError("Conversation authorization is limited to R1 workspace writes.")
 
-        if state.budget is not None and self._deadline_expired(state.budget):
+        if approval_expired:
             yield await self._record(
                 run_id,
                 EventType.TOOL_DENIED,
@@ -354,9 +411,59 @@ class AgentLoop:
             yield await self._record(
                 run_id,
                 EventType.TOOL_APPROVED,
-                {"call": call.model_dump(mode="json"), "source": "user"},
+                {
+                    "call": call.model_dump(mode="json"),
+                    "source": "user",
+                    "stage": state.pending_approval_stage or "approval",
+                    "action_digest": expected_digest,
+                    "scope": scope.value,
+                },
                 approval_id=approval_id,
             )
+            spec = self._registry.get(call.name).spec
+            if (
+                spec.risk_level == RiskLevel.R3_DESTRUCTIVE
+                and state.pending_approval_stage != "confirmation"
+            ):
+                confirmation_id = uuid4()
+                preview = self._action_previewer.build(spec, call, self._options.workspace)
+                yield await self._record(
+                    run_id,
+                    EventType.TOOL_APPROVAL_REQUIRED,
+                    {
+                        "call": call.model_dump(mode="json"),
+                        "reason": "R3 action requires a second explicit confirmation.",
+                        "stage": "confirmation",
+                        "preview": preview.model_dump(mode="json"),
+                        "action_digest": preview.action_digest,
+                        "contract": self._tool_contract_snapshot(spec),
+                    },
+                    approval_id=confirmation_id,
+                    sensitivity=SensitivityLevel.RESTRICTED,
+                )
+                yield await self._record(
+                    run_id,
+                    EventType.RUN_PAUSED,
+                    {
+                        "reason": "r3_confirmation_required",
+                        "call_id": call.call_id,
+                        "stage": "confirmation",
+                    },
+                    approval_id=confirmation_id,
+                )
+                return
+            if scope == ApprovalScope.CONVERSATION:
+                yield await self._record(
+                    run_id,
+                    EventType.AUTHORIZATION_GRANTED,
+                    {
+                        "tool_name": spec.name,
+                        "tool_version": spec.version,
+                        "risk_level": spec.risk_level.value,
+                        "resource_scopes": sorted(spec.resource_scopes),
+                        "source_approval_id": str(approval_id),
+                    },
+                )
             async for event in self._execute_call(run_id, call):
                 yield event
 
@@ -607,6 +714,74 @@ class AgentLoop:
             )
         yield started
         yield applied
+        yield completed
+
+    async def revoke_authorization(
+        self,
+        conversation_id: UUID,
+        grant_event_id: UUID,
+        *,
+        new_run_id: UUID | None = None,
+    ) -> AsyncIterator[AgentEvent]:
+        """追加会话授权撤销控制 Run; 授权历史仍可完整审计。"""
+
+        conversation_events = await self._event_store.load_conversation(conversation_id)
+        if not conversation_events:
+            raise KeyError(f"Conversation {conversation_id} was not found.")
+        projection = reduce_conversation(conversation_events, conversation_id=conversation_id)
+        latest = projection.latest_run
+        if latest.status not in {
+            RunStatus.COMPLETED,
+            RunStatus.FAILED,
+            RunStatus.CANCELLED,
+        }:
+            raise ValueError("Authorization cannot be revoked while the conversation is active.")
+        grants = {
+            event.id
+            for event in conversation_events
+            if event.type == EventType.AUTHORIZATION_GRANTED
+        }
+        revoked = {
+            UUID(str(event.payload["grant_event_id"]))
+            for event in conversation_events
+            if event.type == EventType.AUTHORIZATION_REVOKED
+        }
+        if grant_event_id not in grants or grant_event_id in revoked:
+            raise ValueError("The conversation authorization is not active.")
+        latest_state = reduce_events(
+            await self._event_store.load(latest.run_id), run_id=latest.run_id
+        )
+        current_run_id = new_run_id or uuid4()
+        started = await self._event_store.append(
+            current_run_id,
+            EventType.RUN_STARTED,
+            {
+                "input": "",
+                "model": latest_state.model,
+                "instructions": latest_state.instructions,
+                "provider": self._provider.name,
+                "operation": "authorization_revoke",
+            },
+            expected_sequence=0,
+            conversation_id=conversation_id,
+            parent_run_id=latest.run_id,
+        )
+        revoked_event = await self._event_store.append(
+            current_run_id,
+            EventType.AUTHORIZATION_REVOKED,
+            {"grant_event_id": str(grant_event_id), "source": "user"},
+            expected_sequence=1,
+            conversation_id=conversation_id,
+        )
+        completed = await self._event_store.append(
+            current_run_id,
+            EventType.RUN_COMPLETED,
+            {"output": ""},
+            expected_sequence=2,
+            conversation_id=conversation_id,
+        )
+        yield started
+        yield revoked_event
         yield completed
 
     async def follow_up(
@@ -1538,8 +1713,32 @@ class AgentLoop:
             )
             return _PreparedToolCall(call=call, events=events, ready=False)
 
-        context = ToolExecutionContext(run_id=run_id, workspace=self._options.workspace)
-        decision = await self._policy.evaluate(spec, call, context)
+        context = ToolExecutionContext(
+            run_id=run_id,
+            workspace=self._options.workspace,
+            session_authorizations=await self._session_authorizations(run_id),
+        )
+        with self._observability.start_span(
+            POLICY_SPAN,
+            {
+                RUN_ID: str(run_id),
+                TOOL_CALL_ID: call.call_id,
+                TOOL_NAME: spec.name,
+                TOOL_RISK_LEVEL: spec.risk_level.value,
+            },
+        ) as policy_span:
+            decision = await self._policy.evaluate(spec, call, context)
+            if spec.risk_level == RiskLevel.R3_DESTRUCTIVE:
+                decision = decision.model_copy(
+                    update={
+                        "outcome": PolicyOutcome.REQUIRE_APPROVAL,
+                        "reason": "R3 actions always require explicit approval and confirmation.",
+                        "basis": "risk_r3",
+                        "authorization_event_id": None,
+                    }
+                )
+            policy_span.set_attribute(POLICY_OUTCOME, decision.outcome.value)
+            policy_span.set_attribute(POLICY_BASIS, decision.basis)
         if decision.outcome == PolicyOutcome.DENY:
             events.append(
                 await self._record(
@@ -1554,6 +1753,19 @@ class AgentLoop:
             )
             return _PreparedToolCall(call=call, events=events, ready=False)
         if decision.outcome == PolicyOutcome.REQUIRE_APPROVAL:
+            preview = self._action_previewer.build(spec, call, self._options.workspace)
+            events.append(
+                await self._record(
+                    run_id,
+                    EventType.TOOL_ACTION_PREVIEWED,
+                    {
+                        "call": call.model_dump(mode="json"),
+                        "preview": preview.model_dump(mode="json"),
+                        "action_digest": preview.action_digest,
+                    },
+                    sensitivity=SensitivityLevel.RESTRICTED,
+                )
+            )
             # approval_required 保存待审批调用详情, run.paused 明确阻止循环继续.
             approval_id = uuid4()
             events.append(
@@ -1564,16 +1776,24 @@ class AgentLoop:
                         "call": call.model_dump(mode="json"),
                         "risk_level": spec.risk_level.value,
                         "reason": decision.reason,
+                        "stage": "approval",
+                        "preview": preview.model_dump(mode="json"),
+                        "action_digest": preview.action_digest,
                         "contract": self._tool_contract_snapshot(spec),
                     },
                     approval_id=approval_id,
+                    sensitivity=SensitivityLevel.RESTRICTED,
                 )
             )
             events.append(
                 await self._record(
                     run_id,
                     EventType.RUN_PAUSED,
-                    {"reason": "tool_approval_required", "call_id": call.call_id},
+                    {
+                        "reason": "tool_approval_required",
+                        "call_id": call.call_id,
+                        "stage": "approval",
+                    },
                     approval_id=approval_id,
                 )
             )
@@ -1583,7 +1803,47 @@ class AgentLoop:
                 ready=False,
                 paused=True,
             )
+        events.append(
+            await self._record(
+                run_id,
+                EventType.TOOL_AUTHORIZED,
+                {
+                    "call_id": call.call_id,
+                    "tool_name": spec.name,
+                    "risk_level": spec.risk_level.value,
+                    "basis": decision.basis,
+                    "authorization_event_id": (
+                        str(decision.authorization_event_id)
+                        if decision.authorization_event_id is not None
+                        else None
+                    ),
+                },
+            )
+        )
         return _PreparedToolCall(call=call, events=events, ready=True)
+
+    async def _session_authorizations(self, run_id: UUID) -> list[SessionAuthorization]:
+        run_events = await self._event_store.load(run_id)
+        if not run_events:
+            return []
+        conversation_events = await self._event_store.load_conversation(
+            run_events[0].resolved_conversation_id
+        )
+        active: dict[UUID, SessionAuthorization] = {}
+        for event in conversation_events:
+            if event.type == EventType.AUTHORIZATION_GRANTED:
+                active[event.id] = SessionAuthorization(
+                    grant_event_id=event.id,
+                    tool_name=str(event.payload["tool_name"]),
+                    tool_version=str(event.payload["tool_version"]),
+                    risk_level=RiskLevel(str(event.payload["risk_level"])),
+                    resource_scopes=sorted(
+                        str(value) for value in event.payload.get("resource_scopes", [])
+                    ),
+                )
+            elif event.type == EventType.AUTHORIZATION_REVOKED:
+                active.pop(UUID(str(event.payload["grant_event_id"])), None)
+        return list(active.values())
 
     def _parallel_execution_safe(self, calls: list[ToolCall]) -> bool:
         """只有已知的 R0 无副作用调用才进入并行授权/执行路径。"""
@@ -1941,6 +2201,7 @@ class AgentLoop:
         *,
         model_call_id: UUID | None = None,
         approval_id: UUID | None = None,
+        sensitivity: SensitivityLevel | None = None,
     ) -> AgentEvent:
         """以乐观并发方式追加事件, 防止两个写者静默覆盖同一个 run."""
 
@@ -1959,6 +2220,7 @@ class AgentLoop:
                         conversation_id=conversation_id,
                         model_call_id=model_call_id,
                         approval_id=approval_id,
+                        sensitivity=sensitivity,
                     )
                 except ConcurrencyError:
                     latest = await self._event_store.load_latest(run_id)

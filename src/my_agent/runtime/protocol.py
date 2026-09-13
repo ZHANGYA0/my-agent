@@ -7,7 +7,7 @@ from typing import Protocol
 from uuid import UUID
 
 from my_agent.domain.events import AgentEvent
-from my_agent.domain.models import ApprovalDecision, ModelCapabilities, RunBudget
+from my_agent.domain.models import ApprovalDecision, ApprovalScope, ModelCapabilities, RunBudget
 
 
 class AgentRuntime(Protocol):
@@ -26,7 +26,14 @@ class AgentRuntime(Protocol):
         run_id: UUID | None = None,
     ) -> AsyncIterator[AgentEvent]: ...
 
-    def resume(self, run_id: UUID, decision: ApprovalDecision) -> AsyncIterator[AgentEvent]: ...
+    def resume(
+        self,
+        run_id: UUID,
+        decision: ApprovalDecision,
+        *,
+        action_digest: str | None = None,
+        scope: ApprovalScope = ApprovalScope.ONCE,
+    ) -> AsyncIterator[AgentEvent]: ...
 
     def recover(self, run_id: UUID) -> AsyncIterator[AgentEvent]: ...
 
@@ -40,6 +47,14 @@ class AgentRuntime(Protocol):
 
     def undo(
         self, conversation_id: UUID, *, new_run_id: UUID | None = None
+    ) -> AsyncIterator[AgentEvent]: ...
+
+    def revoke_authorization(
+        self,
+        conversation_id: UUID,
+        grant_event_id: UUID,
+        *,
+        new_run_id: UUID | None = None,
     ) -> AsyncIterator[AgentEvent]: ...
 
     def follow_up(

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import shutil
 import sys
 import threading
@@ -9,12 +10,14 @@ from typing import Any
 from uuid import uuid4
 
 import pytest
+from pydantic import SecretStr
 
 from my_agent.context.builder import DefaultContextBuilder
 from my_agent.domain.events import AgentEvent, EventType
 from my_agent.domain.models import ApprovalDecision, ModelRequest, ModelResponse, ToolCall
 from my_agent.policy.default import DefaultPolicyEngine
 from my_agent.runtime.loop import AgentLoop, RunOptions
+from my_agent.runtime.reducer import reduce_events
 from my_agent.sandbox.local import LocalProcessSandbox
 from my_agent.storage.memory import InMemoryEventStore
 from my_agent.tools.adapters.httpx_web import HttpxWebClient
@@ -27,6 +30,7 @@ from my_agent.tools.executor import DefaultToolExecutor
 from my_agent.tools.external_protocol import McpServerDefinition
 from my_agent.tools.protocol import ToolExecutionContext
 from my_agent.tools.registry import ToolRegistry
+from my_agent.tools.secrets import InMemorySecretResolver, SecretDefinition
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -66,7 +70,16 @@ async def _run_approved_tool(tmp_path: Path, tool: Any, call: ToolCall) -> list[
     )
     paused = [event async for event in runtime.start("use tool", model="test", instructions="safe")]
     assert paused[-1].type == EventType.RUN_PAUSED
-    return [event async for event in runtime.resume(paused[0].run_id, ApprovalDecision.APPROVE)]
+    state = reduce_events(paused)
+    assert state.pending_action_preview is not None
+    return [
+        event
+        async for event in runtime.resume(
+            paused[0].run_id,
+            ApprovalDecision.APPROVE,
+            action_digest=state.pending_action_preview.action_digest,
+        )
+    ]
 
 
 @pytest.fixture
@@ -84,7 +97,9 @@ def local_page() -> str:
 
 @pytest.mark.asyncio
 async def test_real_web_fetch_reads_local_http_server(local_page: str) -> None:
-    result = await HttpxWebClient(allow_private_networks=True).fetch(
+    result = await HttpxWebClient(
+        allow_private_networks=True, allowed_domains=("127.0.0.1",)
+    ).fetch(
         local_page,
         timeout_seconds=5,
         max_bytes=100_000,
@@ -101,13 +116,47 @@ async def test_real_web_fetch_runs_through_policy_and_runtime(
 ) -> None:
     events = await _run_approved_tool(
         tmp_path,
-        WebFetchTool(HttpxWebClient(allow_private_networks=True)),
+        WebFetchTool(HttpxWebClient(allow_private_networks=True, allowed_domains=("127.0.0.1",))),
         ToolCall(call_id="web-real", name="web_fetch", arguments={"url": local_page}),
     )
 
     assert EventType.TOOL_PROGRESS in [event.type for event in events]
     assert EventType.TOOL_COMPLETED in [event.type for event in events]
     assert events[-1].type == EventType.RUN_COMPLETED
+
+
+@pytest.mark.asyncio
+async def test_real_stdio_mcp_injects_secret_reference_without_echoing_plaintext(
+    tmp_path: Path,
+) -> None:
+    fixture = Path(__file__).parents[1] / "fixtures" / "fake_mcp_server.py"
+    plaintext = "REAL-FIXTURE-SECRET-VALUE"
+    secrets = InMemorySecretResolver(
+        [
+            SecretDefinition(
+                name="fixture-token",
+                value=SecretStr(plaintext),
+                allowed_tools=["mcp:fixture-secret"],
+            )
+        ]
+    )
+    client = StdioMcpClient(LocalProcessSandbox(tmp_path), secrets)
+    server = McpServerDefinition(
+        name="fixture-secret",
+        executable=sys.executable,
+        arguments=[str(fixture)],
+        environment={"FIXTURE_SECRET": "secret://fixture-token"},
+    )
+
+    result = await client.request(
+        server,
+        method="tools/call",
+        params={"name": "secret_status", "arguments": {}},
+        context=ToolExecutionContext(run_id=uuid4(), workspace=tmp_path),
+    )
+
+    assert result["structuredContent"] == {"configured": True, "length": len(plaintext)}
+    assert plaintext not in json.dumps(result)
 
 
 def _browser_executable() -> str | None:
@@ -133,6 +182,7 @@ async def test_real_headless_browser_renders_local_page(tmp_path: Path, local_pa
         LocalProcessSandbox(tmp_path),
         executable,
         allow_private_networks=True,
+        allowed_domains=("127.0.0.1",),
     )
 
     page = await browser.render(local_page, timeout_seconds=30, context=context)
@@ -153,6 +203,7 @@ async def test_real_browser_runs_through_policy_and_runtime(
             LocalProcessSandbox(tmp_path),
             executable,
             allow_private_networks=True,
+            allowed_domains=("127.0.0.1",),
         )
     )
     events = await _run_approved_tool(

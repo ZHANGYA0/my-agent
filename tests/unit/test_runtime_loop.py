@@ -169,7 +169,14 @@ async def test_high_risk_tool_pauses_and_resumes(tmp_path: Path) -> None:
     assert required.approval_id == approval_id
     assert run_paused.approval_id == approval_id
 
-    resumed = await collect(runtime.resume(run_id, ApprovalDecision.APPROVE))
+    assert paused.pending_action_preview is not None
+    resumed = await collect(
+        runtime.resume(
+            run_id,
+            ApprovalDecision.APPROVE,
+            action_digest=paused.pending_action_preview.action_digest,
+        )
+    )
     approved = next(event for event in resumed if event.type == EventType.TOOL_APPROVED)
     assert approved.approval_id == approval_id
     completed = reduce_events(await store.load(run_id))

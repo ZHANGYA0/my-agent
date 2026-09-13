@@ -63,6 +63,7 @@ async def test_httpx_web_client_bounds_body_and_validates_redirects() -> None:
 
     client = HttpxWebClient(
         allow_private_networks=True,
+        allowed_domains=("test.local",),
         transport=httpx.MockTransport(handler),
     )
     result = await client.fetch("http://test.local/redirect", timeout_seconds=1, max_bytes=5)
@@ -72,12 +73,23 @@ async def test_httpx_web_client_bounds_body_and_validates_redirects() -> None:
     assert result.truncated is True
     with pytest.raises(ValueError, match="Credentials"):
         await client.fetch("http://user:secret@test.local/", timeout_seconds=1, max_bytes=10)
+    with pytest.raises(PermissionError, match="cannot follow redirects"):
+        await client.fetch(
+            "http://test.local/redirect",
+            timeout_seconds=1,
+            max_bytes=10,
+            headers={"Authorization": "test-secret"},
+        )
 
 
 @pytest.mark.asyncio
 async def test_private_network_is_blocked_by_default() -> None:
     with pytest.raises(PermissionError, match="non-public"):
-        await validate_network_target("http://127.0.0.1:8080/private", allow_private_networks=False)
+        await validate_network_target(
+            "http://127.0.0.1:8080/private",
+            allow_private_networks=False,
+            allowed_domains=("127.0.0.1",),
+        )
 
 
 @pytest.mark.asyncio
@@ -86,9 +98,14 @@ async def test_external_tool_contracts_are_conservative_and_server_allowlisted(
 ) -> None:
     class _Web:
         async def fetch(
-            self, url: str, *, timeout_seconds: float, max_bytes: int
+            self,
+            url: str,
+            *,
+            timeout_seconds: float,
+            max_bytes: int,
+            headers: dict[str, str] | None = None,
         ) -> WebFetchResult:
-            del self, timeout_seconds, max_bytes
+            del self, timeout_seconds, max_bytes, headers
             return WebFetchResult(url=url, status_code=200, content_type="text/plain", body="ok")
 
     server = McpServerDefinition(name="fixture", executable="python")
@@ -116,7 +133,9 @@ async def test_external_tool_contracts_are_conservative_and_server_allowlisted(
 
 @pytest.mark.asyncio
 async def test_browser_rejects_non_http_target_before_sandbox(tmp_path: Path) -> None:
-    browser = SandboxedChromiumBrowser(_UnusedSandbox(), "browser")
+    browser = SandboxedChromiumBrowser(
+        _UnusedSandbox(), "browser", allowed_domains=("example.com",)
+    )
 
     with pytest.raises(ValueError, match="http"):
         await browser.render(

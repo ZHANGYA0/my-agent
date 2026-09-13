@@ -83,6 +83,9 @@ def _validate_correlations(events: list[AgentEvent]) -> None:
     active_tool_call_ids: set[str] = set()
     retry_source_id: UUID | None = None
     undo_target_id: UUID | None = None
+    action_previews: dict[str, str] = {}
+    pending_approval_digest: str | None = None
+    pending_approval_stage: str | None = None
     for event in events:
         if event.type == EventType.RUN_CANCELLED:
             active_model_call_id = None
@@ -124,6 +127,13 @@ def _validate_correlations(events: list[AgentEvent]) -> None:
                 )
             active_model_call_id = None
             active_route_id = None
+        elif event.type == EventType.TOOL_ACTION_PREVIEWED:
+            raw_call = event.payload.get("call")
+            digest = event.payload.get("action_digest")
+            if not isinstance(raw_call, dict) or not isinstance(digest, str) or len(digest) != 64:
+                raise EventStreamInvariantError("tool.action_previewed requires call and digest.")
+            typed_call = cast(dict[str, Any], raw_call)
+            action_previews[str(typed_call.get("call_id", ""))] = digest
         elif event.type == EventType.TOOL_APPROVAL_REQUIRED:
             approval_id = event.approval_id
             if approval_id is None:
@@ -132,6 +142,21 @@ def _validate_correlations(events: list[AgentEvent]) -> None:
                 approval_id = legacy_correlation_id("approval", event.id)
             if pending_approval_id is not None:
                 raise EventStreamInvariantError("A tool approval is already pending.")
+            if event.schema_version >= 15:
+                raw_call = event.payload.get("call")
+                digest = event.payload.get("action_digest")
+                stage = event.payload.get("stage")
+                typed_call = cast(dict[str, Any], raw_call) if isinstance(raw_call, dict) else {}
+                if not typed_call or digest != action_previews.get(
+                    str(typed_call.get("call_id", ""))
+                ):
+                    raise EventStreamInvariantError(
+                        "tool.approval_required must match a concrete action preview."
+                    )
+                if stage not in {"approval", "confirmation"}:
+                    raise EventStreamInvariantError("Tool approval stage is invalid.")
+                pending_approval_digest = str(digest)
+                pending_approval_stage = str(stage)
             pending_approval_id = approval_id
             approval_is_paused = False
         elif event.type == EventType.RUN_PAUSED:
@@ -153,8 +178,30 @@ def _validate_correlations(events: list[AgentEvent]) -> None:
                 raise EventStreamInvariantError("Approval decision has no paused approval.")
             if event.approval_id != pending_approval_id:
                 raise EventStreamInvariantError("Approval decision id does not match.")
+            if event.schema_version >= 15 and event.type == EventType.TOOL_APPROVED:
+                if event.payload.get("action_digest") != pending_approval_digest:
+                    raise EventStreamInvariantError(
+                        "Approved action digest does not match preview."
+                    )
+                if event.payload.get("stage") != pending_approval_stage:
+                    raise EventStreamInvariantError("Approved action stage does not match request.")
             pending_approval_id = None
             approval_is_paused = False
+            pending_approval_digest = None
+            pending_approval_stage = None
+        elif event.type == EventType.AUTHORIZATION_GRANTED:
+            if event.schema_version >= 15:
+                if event.payload.get("risk_level") != "r1_workspace_write":
+                    raise EventStreamInvariantError(
+                        "Conversation authorization is limited to R1 workspace writes."
+                    )
+                if not isinstance(event.payload.get("source_approval_id"), str):
+                    raise EventStreamInvariantError(
+                        "authorization.granted requires its source approval."
+                    )
+        elif event.type == EventType.AUTHORIZATION_REVOKED:
+            if not isinstance(event.payload.get("grant_event_id"), str):
+                raise EventStreamInvariantError("authorization.revoked requires grant_event_id.")
         elif event.type == EventType.TOOL_STARTED:
             raw_call = event.payload.get("call")
             contract = event.payload.get("contract")
@@ -500,7 +547,7 @@ def validate_conversation_events(events: Iterable[AgentEvent]) -> list[AgentEven
                 ) from error
             if source_run_id != start.parent_run_id or source_run_id not in start_by_run:
                 raise EventStreamInvariantError("Retry run must be a child of its source run.")
-        if operation != "undo":
+        if operation not in {"undo", "authorization_revoke"}:
             continue
         applied = next(
             (event for event in run_events if event.type == EventType.CONVERSATION_UNDO_APPLIED),

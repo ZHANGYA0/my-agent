@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import cast
+
 from my_agent.domain.models import RiskLevel, ToolCall, ToolSpec
 from my_agent.policy.protocol import PolicyDecision, PolicyOutcome
 from my_agent.tools.protocol import ToolExecutionContext
@@ -22,15 +24,58 @@ class DefaultPolicyEngine:
     ) -> PolicyDecision:
         """只读自动允许, 可选允许工作区写入, 其余要求人工批准."""
 
-        del call, context
+        if spec.risk_level == RiskLevel.R0_READ_ONLY and (
+            any(scope.startswith("secret:") for scope in spec.resource_scopes)
+            or _contains_secret_reference(call.arguments)
+        ):
+            return PolicyDecision(
+                outcome=PolicyOutcome.DENY,
+                reason="R0 tools cannot access secret references.",
+                basis="secret_risk_floor",
+            )
         if spec.risk_level == RiskLevel.R0_READ_ONLY:
-            return PolicyDecision(outcome=PolicyOutcome.ALLOW, reason="Read-only tool.")
+            return PolicyDecision(
+                outcome=PolicyOutcome.ALLOW,
+                reason="Read-only tool.",
+                basis="risk_r0",
+            )
+        authorization = next(
+            (
+                grant
+                for grant in context.session_authorizations
+                if grant.tool_name == spec.name
+                and grant.tool_version == spec.version
+                and grant.risk_level == spec.risk_level
+                and grant.resource_scopes == sorted(spec.resource_scopes)
+            ),
+            None,
+        )
+        if authorization is not None and spec.risk_level == RiskLevel.R1_WORKSPACE_WRITE:
+            return PolicyDecision(
+                outcome=PolicyOutcome.ALLOW,
+                reason="Matching conversation authorization is active.",
+                basis="conversation_authorization",
+                authorization_event_id=authorization.grant_event_id,
+            )
         if spec.risk_level == RiskLevel.R1_WORKSPACE_WRITE and self._auto_approve_workspace_writes:
             return PolicyDecision(
                 outcome=PolicyOutcome.ALLOW,
                 reason="Workspace writes are enabled by local policy.",
+                basis="configured_policy",
             )
         return PolicyDecision(
             outcome=PolicyOutcome.REQUIRE_APPROVAL,
             reason=f"Tool risk level {spec.risk_level.value} requires explicit approval.",
         )
+
+
+def _contains_secret_reference(value: object) -> bool:
+    if isinstance(value, str):
+        return value.startswith("secret://")
+    if isinstance(value, dict):
+        mapping = cast(dict[object, object], value)
+        return any(_contains_secret_reference(item) for item in mapping.values())
+    if isinstance(value, list):
+        values = cast(list[object], value)
+        return any(_contains_secret_reference(item) for item in values)
+    return False

@@ -20,7 +20,13 @@ from my_agent.application.service import AgentService, ConversationView, RunView
 from my_agent.composition.bootstrap import RuntimeContainer, build_container
 from my_agent.composition.settings import Settings
 from my_agent.domain.events import AgentEvent
-from my_agent.domain.models import ApprovalDecision, ModelCapabilities, ModelPricing, RunBudget
+from my_agent.domain.models import (
+    ApprovalDecision,
+    ApprovalScope,
+    ModelCapabilities,
+    ModelPricing,
+    RunBudget,
+)
 from my_agent.observability.semantics import (
     CONVERSATION_ID,
     OPERATION,
@@ -58,6 +64,8 @@ class ResumeRunRequest(BaseModel):
     """人工审批请求体."""
 
     decision: ApprovalDecision
+    action_digest: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    scope: ApprovalScope = ApprovalScope.ONCE
 
 
 class FollowUpRequest(BaseModel):
@@ -105,6 +113,8 @@ class WebSocketCommand(BaseModel):
     model: str | None = None
     instructions: str | None = None
     decision: ApprovalDecision | None = None
+    action_digest: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    approval_scope: ApprovalScope = ApprovalScope.ONCE
     budget: RunBudgetInput | None = None
 
 
@@ -209,7 +219,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         service: Annotated[AgentService, Depends(_service)],
     ) -> RunView:
         try:
-            return await service.resume(run_id, body.decision)
+            return await service.resume(
+                run_id,
+                body.decision,
+                action_digest=body.action_digest,
+                scope=body.scope,
+            )
         except (KeyError, ValueError) as error:
             raise HTTPException(status_code=409, detail=str(error)) from error
 
@@ -279,6 +294,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ) -> ConversationView:
         try:
             return await service.undo(conversation_id)
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        except (ConcurrencyError, ValueError) as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+
+    @application.post(
+        "/v1/conversations/{conversation_id}/authorizations/{grant_event_id}/revoke",
+        response_model=ConversationView,
+    )
+    async def revoke_conversation_authorization(
+        conversation_id: UUID,
+        grant_event_id: UUID,
+        service: Annotated[AgentService, Depends(_service)],
+    ) -> ConversationView:
+        try:
+            return await service.revoke_authorization(conversation_id, grant_event_id)
         except KeyError as error:
             raise HTTPException(status_code=404, detail=str(error)) from error
         except (ConcurrencyError, ValueError) as error:
@@ -510,7 +541,12 @@ async def _command_events(
         decision = _required(command.decision, "decision")
         assert isinstance(run_id, UUID)
         assert isinstance(decision, ApprovalDecision)
-        events = container.runtime.resume(run_id, decision)
+        events = container.runtime.resume(
+            run_id,
+            decision,
+            action_digest=command.action_digest,
+            scope=command.approval_scope,
+        )
     elif command.action == "recover":
         run_id = _required(command.run_id, "run_id")
         assert isinstance(run_id, UUID)

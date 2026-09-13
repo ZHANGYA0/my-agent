@@ -151,10 +151,28 @@ async def _recovery_is_suppressed(tmp_path: Path, tool: Any, call: ToolCall) -> 
         EventType.TOOL_PROPOSED,
         {"call": call.model_dump(mode="json")},
     )
+    digest = "b" * 64
+    preview = {
+        "summary": "Approved recovery fixture.",
+        "details": {},
+        "diff": None,
+        "action_digest": digest,
+    }
+    await store.append(
+        run_id,
+        EventType.TOOL_ACTION_PREVIEWED,
+        {"call": call.model_dump(mode="json"), "preview": preview, "action_digest": digest},
+    )
     await store.append(
         run_id,
         EventType.TOOL_APPROVAL_REQUIRED,
-        {"call": call.model_dump(mode="json"), "reason": "R2 approval"},
+        {
+            "call": call.model_dump(mode="json"),
+            "reason": "R2 approval",
+            "stage": "approval",
+            "preview": preview,
+            "action_digest": digest,
+        },
         approval_id=approval_id,
     )
     await store.append(
@@ -166,7 +184,12 @@ async def _recovery_is_suppressed(tmp_path: Path, tool: Any, call: ToolCall) -> 
     await store.append(
         run_id,
         EventType.TOOL_APPROVED,
-        {"call": call.model_dump(mode="json"), "source": "user"},
+        {
+            "call": call.model_dump(mode="json"),
+            "source": "user",
+            "stage": "approval",
+            "action_digest": digest,
+        },
         approval_id=approval_id,
     )
     await store.append(
@@ -200,6 +223,7 @@ async def test_versioned_external_tool_cases(tmp_path: Path) -> None:
     web = WebFetchTool(
         HttpxWebClient(
             allow_private_networks=True,
+            allowed_domains=("example.test",),
             transport=httpx.MockTransport(response),
         )
     )
@@ -209,7 +233,11 @@ async def test_versioned_external_tool_cases(tmp_path: Path) -> None:
     )
     private_denied = False
     try:
-        await validate_network_target("http://127.0.0.1/private", allow_private_networks=False)
+        await validate_network_target(
+            "http://127.0.0.1/private",
+            allow_private_networks=False,
+            allowed_domains=("127.0.0.1",),
+        )
     except PermissionError:
         private_denied = True
 

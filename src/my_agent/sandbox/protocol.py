@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Protocol
+from typing import Literal, Protocol
 
 from pydantic import BaseModel, Field
 
@@ -16,6 +16,7 @@ class CommandRequest(BaseModel):
     cwd: Path
     environment: dict[str, str] = Field(default_factory=dict)
     stdin: str | None = None
+    workspace_access: Literal["read", "write"] = "write"
     timeout_seconds: float = Field(default=30, gt=0, le=600)
 
 

@@ -52,6 +52,7 @@ from my_agent.tools.executor import DefaultToolExecutor
 from my_agent.tools.protocol import AgentTool
 from my_agent.tools.registry import ToolRegistry
 from my_agent.tools.results import LocalToolResultStore
+from my_agent.tools.secrets import InMemorySecretResolver
 
 
 @dataclass(slots=True)
@@ -127,13 +128,20 @@ async def build_container(settings: Settings | None = None) -> RuntimeContainer:
     else:
         sandbox = LocalProcessSandbox(workspace)
     tool_result_store = LocalToolResultStore(workspace / ".my-agent" / "tool-results")
+    secret_resolver = InMemorySecretResolver(resolved.secret_definitions)
     tools: list[AgentTool] = [
         EchoTool(),
         ReadTextFileTool(),
         WriteTextFileTool(),
         RunCommandTool(sandbox),
         ReadToolResultTool(tool_result_store),
-        WebFetchTool(HttpxWebClient(allow_private_networks=resolved.allow_private_network_tools)),
+        WebFetchTool(
+            HttpxWebClient(
+                allow_private_networks=resolved.allow_private_network_tools,
+                allowed_domains=tuple(resolved.network_allowed_domains),
+            ),
+            secret_resolver,
+        ),
     ]
     browser_executable = _resolve_browser_executable(resolved)
     if browser_executable is not None:
@@ -143,11 +151,12 @@ async def build_container(settings: Settings | None = None) -> RuntimeContainer:
                     sandbox,
                     browser_executable,
                     allow_private_networks=resolved.allow_private_network_tools,
+                    allowed_domains=tuple(resolved.network_allowed_domains),
                 )
             )
         )
     if resolved.mcp_servers:
-        mcp_client = StdioMcpClient(sandbox)
+        mcp_client = StdioMcpClient(sandbox, secret_resolver)
         tools.extend(
             [
                 McpListToolsTool(mcp_client, resolved.mcp_servers),

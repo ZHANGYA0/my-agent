@@ -114,7 +114,9 @@ class ConversationItem(BaseModel):
     arguments: dict[str, Any] | None = None
     is_error: bool = False
     context_origin: Literal["original", "compacted_summary"] = "original"
-    context_trust: Literal["original", "structure_validated_untrusted"] = "original"
+    context_trust: Literal["original", "structure_validated_untrusted", "untrusted_external"] = (
+        "original"
+    )
 
     @classmethod
     def message(
@@ -135,7 +137,13 @@ class ConversationItem(BaseModel):
 
     @classmethod
     def tool_result(
-        cls, call_id: str, name: str, content: str, *, is_error: bool = False
+        cls,
+        call_id: str,
+        name: str,
+        content: str,
+        *,
+        is_error: bool = False,
+        context_trust: Literal["original", "untrusted_external"] = "original",
     ) -> ConversationItem:
         """构造一条工具执行结果; is_error 区分成功与失败."""
         return cls(
@@ -144,6 +152,7 @@ class ConversationItem(BaseModel):
             name=name,
             content=content,
             is_error=is_error,
+            context_trust=context_trust,
         )
 
 
@@ -286,6 +295,25 @@ class SteeringRequest(BaseModel):
     content: str
 
 
+class ActionPreview(BaseModel):
+    """由可信代码生成、与具体调用绑定的审批预览。"""
+
+    summary: str
+    details: dict[str, Any] = Field(default_factory=dict[str, Any])
+    diff: str | None = None
+    action_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class SessionAuthorization(BaseModel):
+    """从 append-only 授权事件重建的会话级最小权限。"""
+
+    grant_event_id: UUID
+    tool_name: str
+    tool_version: str
+    risk_level: RiskLevel
+    resource_scopes: list[str] = Field(default_factory=list[str])
+
+
 class RunState(BaseModel):
     """由事件重放得到的当前状态, 不是独立事实源."""
 
@@ -310,6 +338,8 @@ class RunState(BaseModel):
     pending_tool_call: ToolCall | None = None
     pending_model_call_id: UUID | None = None
     pending_approval_id: UUID | None = None
+    pending_approval_stage: Literal["approval", "confirmation"] | None = None
+    pending_action_preview: ActionPreview | None = None
     pending_steering: list[SteeringRequest] = []
     output: str | None = None
     partial_output: str = ""
@@ -323,6 +353,13 @@ class ApprovalDecision(StrEnum):
 
     APPROVE = "approve"
     DENY = "deny"
+
+
+class ApprovalScope(StrEnum):
+    """一次审批的授权寿命; 只有低风险可撤销写入可扩展到会话。"""
+
+    ONCE = "once"
+    CONVERSATION = "conversation"
 
 
 class ConversationMessage(BaseModel):

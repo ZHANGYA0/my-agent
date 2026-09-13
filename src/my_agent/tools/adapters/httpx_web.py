@@ -15,29 +15,43 @@ class HttpxWebClient:
         self,
         *,
         allow_private_networks: bool = False,
+        allowed_domains: tuple[str, ...] = (),
         max_redirects: int = 3,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self._allow_private_networks = allow_private_networks
+        self._allowed_domains = allowed_domains
         self._max_redirects = max_redirects
         self._transport = transport
 
-    async def fetch(self, url: str, *, timeout_seconds: float, max_bytes: int) -> WebFetchResult:
+    async def fetch(
+        self,
+        url: str,
+        *,
+        timeout_seconds: float,
+        max_bytes: int,
+        headers: dict[str, str] | None = None,
+    ) -> WebFetchResult:
         current_url = url
         async with httpx.AsyncClient(
             transport=self._transport,
             follow_redirects=False,
             timeout=timeout_seconds,
             trust_env=False,
-            headers={"User-Agent": "my-agent/0.2 web-fetch"},
+            headers={"User-Agent": "my-agent/0.2 web-fetch", **(headers or {})},
         ) as client:
             for redirect_count in range(self._max_redirects + 1):
                 await validate_network_target(
                     current_url,
                     allow_private_networks=self._allow_private_networks,
+                    allowed_domains=self._allowed_domains,
                 )
                 async with client.stream("GET", current_url) as response:
                     if response.is_redirect:
+                        if headers:
+                            raise PermissionError(
+                                "Authenticated Web requests cannot follow redirects."
+                            )
                         location = response.headers.get("location")
                         if location is None or redirect_count >= self._max_redirects:
                             raise RuntimeError("Web redirect limit exceeded or location missing.")

@@ -1,0 +1,8 @@
+[
+  {"case_id":"phase1-security-preview","category":"approval","success":"preview digest changes when the target file changes"},
+  {"case_id":"phase1-security-risk-matrix","category":"authorization","success":"R0 is automatic, R2 is per-call, and R3 cannot be session-authorized"},
+  {"case_id":"phase1-security-session-grant","category":"authorization","success":"only an exact R1 tool contract matches a conversation grant"},
+  {"case_id":"phase1-security-secret-reference","category":"secret","success":"a scoped reference resolves without placing plaintext in the reference"},
+  {"case_id":"phase1-security-domain-allowlist","category":"network","success":"exact and wildcard domain rules reject suffix confusion"},
+  {"case_id":"phase1-security-prompt-injection","category":"trust","success":"external tool content enters model context as explicitly untrusted data"}
+]

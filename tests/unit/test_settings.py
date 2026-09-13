@@ -52,6 +52,25 @@ def test_external_tool_settings_are_explicit_and_default_private_network_off() -
     )
 
     assert settings.allow_private_network_tools is False
+    assert settings.network_allowed_domains == []
     assert settings.browser_executable == "browser-test"
     assert settings.mcp_servers[0].name == "local-fixture"
     assert settings.mcp_servers[0].protocol_version == "2025-11-25"
+
+
+def test_secret_definitions_are_masked_and_scoped() -> None:
+    plaintext = "SETTINGS-SECRET-MUST-BE-MASKED"
+    settings = Settings(
+        network_allowed_domains=["api.example.test"],
+        secret_definitions=[
+            {
+                "name": "service",
+                "value": plaintext,
+                "allowed_tools": ["web_fetch"],
+                "allowed_domains": ["api.example.test"],
+            }
+        ],
+    )
+
+    assert plaintext not in repr(settings.secret_definitions)
+    assert settings.secret_definitions[0].allowed_tools == ["web_fetch"]

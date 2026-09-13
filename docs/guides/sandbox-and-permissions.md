@@ -21,7 +21,7 @@ Web 使用专用网络 adapter 完成 URL、解析地址、redirect 和正文大
 容器 backend 额外提供：
 
 - 非 root 用户、只读根文件系统、临时 `/tmp`、capability 清空和 `no-new-privileges`；
-- 只挂载 workspace，文件结果直接导出到宿主 workspace；
+- 只挂载 workspace；声明 read access 的 MCP/命令使用只读 bind mount，需要产物的工具才使用可写 mount；
 - 默认 `network=none`，只有 composition root 明确加入 allowlist 的 Docker network 才可使用；
 - CPU、内存、进程数和时间限制，超时或取消时强制删除容器。
 
@@ -30,10 +30,11 @@ Web 使用专用网络 adapter 完成 URL、解析地址、redirect 和正文大
 `LocalProcessSandbox` 与宿主机共享用户权限、文件系统能力、系统调用和网络，因此它不是对恶意代码
 的强隔离。路径限制和审批能降低误操作风险，但不能抵挡刻意绕过。
 
-`DockerContainerSandbox` 是 Phase 0B 的基础隔离，不等于最终生产沙箱。上线不可信代码前还需补齐：
+`DockerContainerSandbox` 是当前容器隔离边界，不等于最终生产沙箱。上线不可信代码前还需补齐：
 
 - workspace 独立磁盘配额和 artifact manifest/hash；
-- 域名/目的地级临时网络放行代理，而非仅 Docker network 名称；
+- 对需要容器联网的复杂页面增加独立 egress proxy 和连接 IP 固定；当前 Web/浏览器 adapter 已实施域名
+  白名单，默认容器网络仍为 `none`；
 - 镜像签名、固定 digest、漏洞扫描和更严格的 seccomp/AppArmor 等平台策略；
 - 文件变更清单和资源使用量写入事件/Trace；
 - 对高风险任务按需切换微虚拟机或远程隔离 worker。

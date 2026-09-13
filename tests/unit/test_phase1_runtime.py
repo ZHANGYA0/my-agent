@@ -288,7 +288,15 @@ async def test_approved_command_streams_correlated_progress_with_contract_snapsh
     runtime, _ = build_loop(tmp_path, provider, [RunCommandTool(sandbox)])
 
     paused = await collect(runtime.start("test", model="test", instructions="safe"))
-    resumed = await collect(runtime.resume(paused[0].run_id, ApprovalDecision.APPROVE))
+    state = reduce_events(paused)
+    assert state.pending_action_preview is not None
+    resumed = await collect(
+        runtime.resume(
+            paused[0].run_id,
+            ApprovalDecision.APPROVE,
+            action_digest=state.pending_action_preview.action_digest,
+        )
+    )
     types = [event.type for event in resumed]
 
     assert types.index(EventType.TOOL_APPROVED) < types.index(EventType.TOOL_STARTED)
@@ -525,10 +533,28 @@ async def test_recovery_restores_pause_after_approval_required_crash(tmp_path: P
         EventType.TOOL_PROPOSED,
         {"call": call.model_dump(mode="json")},
     )
+    digest = "a" * 64
+    preview = {
+        "summary": "Echo safe text.",
+        "details": {},
+        "diff": None,
+        "action_digest": digest,
+    }
+    await store.append(
+        run_id,
+        EventType.TOOL_ACTION_PREVIEWED,
+        {"call": call.model_dump(mode="json"), "preview": preview, "action_digest": digest},
+    )
     await store.append(
         run_id,
         EventType.TOOL_APPROVAL_REQUIRED,
-        {"call": call.model_dump(mode="json"), "reason": "approval"},
+        {
+            "call": call.model_dump(mode="json"),
+            "reason": "approval",
+            "stage": "approval",
+            "preview": preview,
+            "action_digest": digest,
+        },
         approval_id=approval_id,
     )
 
