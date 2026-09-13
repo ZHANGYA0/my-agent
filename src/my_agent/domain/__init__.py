@@ -11,6 +11,7 @@ from my_agent.domain.models import (
     RiskLevel,
     RunState,
     RunStatus,
+    SteeringRequest,
     ToolCall,
     ToolSpec,
 )
@@ -30,6 +31,7 @@ __all__ = [
     "RunState",
     "RunStatus",
     "SensitivityLevel",
+    "SteeringRequest",
     "ToolCall",
     "ToolSpec",
 ]

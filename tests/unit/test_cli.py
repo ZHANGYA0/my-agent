@@ -1,0 +1,57 @@
+from __future__ import annotations
+
+from uuid import UUID, uuid4
+
+import pytest
+from typer.testing import CliRunner
+
+from my_agent.apps import cli
+from my_agent.domain.events import AgentEvent, EventType
+
+
+class _SteeringService:
+    def __init__(self, event: AgentEvent) -> None:
+        self.event = event
+        self.calls: list[tuple[UUID, str]] = []
+
+    async def steer(self, run_id: UUID, prompt: str) -> AgentEvent:
+        self.calls.append((run_id, prompt))
+        return self.event
+
+
+class _Container:
+    def __init__(self, service: _SteeringService) -> None:
+        self.service = service
+        self.closed = False
+
+    async def close(self) -> None:
+        self.closed = True
+
+
+def test_cli_steer_queues_request_without_printing_content(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    run_id = uuid4()
+    event = AgentEvent(
+        run_id=run_id,
+        sequence=1,
+        type=EventType.STEERING_REQUESTED,
+        payload={"input": "PRIVATE-CORRECTION"},
+    )
+    service = _SteeringService(event)
+    container = _Container(service)
+
+    async def fake_build_container() -> _Container:
+        return container
+
+    monkeypatch.setattr(cli, "build_container", fake_build_container)
+    result = CliRunner().invoke(
+        cli.app,
+        ["steer", str(run_id), "PRIVATE-CORRECTION"],
+    )
+
+    assert result.exit_code == 0
+    assert service.calls == [(run_id, "PRIVATE-CORRECTION")]
+    assert str(event.id) in result.stdout
+    assert "PRIVATE-CORRECTION" not in result.stdout
+    assert container.closed is True

@@ -10,13 +10,18 @@ from pathlib import Path
 
 from my_agent.composition.bootstrap import build_container
 from my_agent.composition.settings import Settings
-from my_agent.domain.events import EventType, SensitivityLevel
+from my_agent.domain.events import AgentEvent, EventType, SensitivityLevel
 from my_agent.domain.models import RunStatus
 
 _CODE = "ORCHID-741"
 _INSTRUCTIONS = (
     "This is a deterministic conversation-continuity check. When asked to remember a code, "
     "reply exactly ACK. When asked to recall it, reply with only the code and no punctuation."
+)
+_STEERING_RESULT = "STEERING-APPLIED"
+_STEERING_INSTRUCTIONS = (
+    "Follow the most recent user message. For the initial request reply exactly DRAFT. "
+    f"If the user corrects the request, reply exactly {_STEERING_RESULT}."
 )
 
 
@@ -52,6 +57,23 @@ async def main() -> int:
                 instructions=settings.instructions,
             )
             conversation = await second_container.service.get_conversation(conversation_id)
+            steering_events: list[AgentEvent] = []
+            steering_stream = second_container.runtime.start(
+                "Give the initial response now.",
+                model=settings.resolved_model,
+                instructions=_STEERING_INSTRUCTIONS,
+            )
+            while True:
+                event = await anext(steering_stream)
+                steering_events.append(event)
+                if event.type == EventType.MESSAGE_DELTA:
+                    break
+            steering_request = await second_container.runtime.steer(
+                steering_events[0].run_id,
+                f"Correction: reply exactly {_STEERING_RESULT}.",
+            )
+            steering_events.extend([event async for event in steering_stream])
+            steering = await second_container.service.get(steering_events[0].run_id)
         finally:
             await second_container.close()
 
@@ -103,6 +125,57 @@ async def main() -> int:
             == (run.state.output or "")
             for run in (first, second)
         )
+        steering_applied_event = next(
+            (
+                event
+                for event in steering.events
+                if event.type == EventType.STEERING_APPLIED
+            ),
+            None,
+        )
+        steering_model_starts = [
+            event for event in steering.events if event.type == EventType.MODEL_STARTED
+        ]
+        steering_model_results = [
+            event
+            for event in steering.events
+            if event.type in {EventType.MODEL_COMPLETED, EventType.MODEL_FAILED}
+        ]
+        steering_safe_point = (
+            steering_applied_event is not None
+            and len(steering_model_starts) == 2
+            and [event.model_call_id for event in steering_model_starts]
+            == [event.model_call_id for event in steering_model_results]
+            and any(
+                event.type == EventType.MESSAGE_COMPLETED
+                and event.sequence < steering_applied_event.sequence
+                for event in steering.events
+            )
+            and steering_applied_event.sequence < steering_model_starts[1].sequence
+        )
+        steering_applied = (
+            steering.state.status == RunStatus.COMPLETED
+            and steering.state.output is not None
+            and steering.state.output.strip() == _STEERING_RESULT
+            and sum(
+                event.type == EventType.STEERING_REQUESTED
+                for event in steering.events
+            )
+            == 1
+            and any(
+                event.type == EventType.STEERING_APPLIED
+                and event.payload.get("request_event_ids") == [str(steering_request.id)]
+                and event.sensitivity == SensitivityLevel.INTERNAL
+                for event in steering.events
+            )
+            and steering_request.sensitivity == SensitivityLevel.SENSITIVE
+            and steering_safe_point
+            and "".join(
+                str(event.payload["delta"])
+                for event in steering.events
+                if event.type == EventType.MESSAGE_DELTA
+            ).endswith(_STEERING_RESULT)
+        )
         passed = (
             first.state.status == RunStatus.COMPLETED
             and second.state.status == RunStatus.COMPLETED
@@ -115,6 +188,7 @@ async def main() -> int:
             and content_is_sensitive
             and model_calls_correlated
             and streamed_text
+            and steering_applied
         )
         print(
             json.dumps(
@@ -129,6 +203,8 @@ async def main() -> int:
                     "content_is_sensitive": content_is_sensitive,
                     "model_calls_correlated": model_calls_correlated,
                     "streamed_text": streamed_text,
+                    "steering_applied": steering_applied,
+                    "steering_safe_point": steering_safe_point,
                     "context_recall": second.state.output is not None
                     and second.state.output.strip() == _CODE,
                     "conversation_runs": len(conversation.conversation.runs),

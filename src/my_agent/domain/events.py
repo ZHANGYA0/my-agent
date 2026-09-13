@@ -22,6 +22,8 @@ class EventType(StrEnum):
     RUN_COMPLETED = "run.completed"
     RUN_FAILED = "run.failed"
     RUN_CANCELLED = "run.cancelled"
+    STEERING_REQUESTED = "steering.requested"
+    STEERING_APPLIED = "steering.applied"
     TURN_STARTED = "turn.started"
     TURN_COMPLETED = "turn.completed"
     MESSAGE_COMPLETED = "message.completed"
@@ -53,6 +55,7 @@ _INTERNAL_EVENT_TYPES = frozenset(
     {
         EventType.RUN_PAUSED,
         EventType.RUN_CANCELLED,
+        EventType.STEERING_APPLIED,
         EventType.TURN_STARTED,
         EventType.TURN_COMPLETED,
         EventType.MODEL_STARTED,
@@ -132,7 +135,7 @@ class AgentEvent(BaseModel):
     payload: dict[str, Any] = Field(default_factory=dict)
     occurred_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     # Payload 结构发生不兼容变化时提升版本, 为旧事件迁移保留依据.
-    schema_version: int = 5
+    schema_version: int = 6
 
     @property
     def resolved_conversation_id(self) -> UUID:

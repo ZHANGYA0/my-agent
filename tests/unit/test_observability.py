@@ -31,6 +31,9 @@ from my_agent.observability.semantics import (
     RUN_ID,
     RUN_SPAN,
     RUN_STATUS,
+    STEERING_APPLIED_COUNT,
+    STEERING_REQUEST_ID,
+    STEERING_SPAN,
     TOOL_CALL_ID,
     TOOL_SPAN,
     TURN_ID,
@@ -155,7 +158,7 @@ async def test_runtime_emits_minimal_correlated_spans_without_content(tmp_path: 
     assert names.count(TOOL_SPAN) == 1
 
     run_span = next(span for span in spans if span.name == RUN_SPAN)
-    assert run_span.attributes and run_span.attributes[EVENT_SCHEMA_VERSION] == 5
+    assert run_span.attributes and run_span.attributes[EVENT_SCHEMA_VERSION] == 6
     child_spans = [span for span in spans if span.name != RUN_SPAN]
     assert all(span.context.trace_id == run_span.context.trace_id for span in child_spans)
     assert all(
@@ -284,4 +287,40 @@ async def test_cancelled_run_span_records_status_without_delta_content(tmp_path:
     run_span = next(span for span in exporter.get_finished_spans() if span.name == RUN_SPAN)
     assert run_span.attributes and run_span.attributes[RUN_STATUS] == "cancelled"
     assert "PRIVATE-DELTA" not in repr(dict(run_span.attributes))
+    tracer_provider.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_steering_spans_record_ids_and_counts_without_input(tmp_path: Path) -> None:
+    observability, exporter, tracer_provider = build_observability()
+    store = InMemoryEventStore()
+    registry = ToolRegistry()
+    runtime = AgentLoop(
+        provider=CancelStreamingProvider(),
+        context_builder=DefaultContextBuilder(),
+        registry=registry,
+        executor=DefaultToolExecutor(registry),
+        policy=DefaultPolicyEngine(),
+        event_store=store,
+        options=RunOptions(workspace=tmp_path),
+        observability=observability,
+    )
+    stream = runtime.start("private", model="test", instructions="private")
+    started = await anext(stream)
+    while (await anext(stream)).type != EventType.MESSAGE_DELTA:
+        pass
+    requested = await runtime.steer(started.run_id, "PRIVATE-STEERING")
+    _ = [event async for event in stream]
+    tracer_provider.force_flush()
+
+    spans = list(exporter.get_finished_spans())
+    steering_span = next(span for span in spans if span.name == STEERING_SPAN)
+    run_span = next(span for span in spans if span.name == RUN_SPAN)
+    assert steering_span.attributes
+    assert steering_span.attributes[STEERING_REQUEST_ID] == str(requested.id)
+    assert run_span.attributes
+    assert run_span.attributes[STEERING_APPLIED_COUNT] == 1
+    assert "PRIVATE-STEERING" not in repr(
+        [dict(span.attributes or {}) for span in spans]
+    )
     tracer_provider.shutdown()

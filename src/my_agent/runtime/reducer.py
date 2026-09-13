@@ -18,6 +18,7 @@ from my_agent.domain.models import (
     ConversationRun,
     RunState,
     RunStatus,
+    SteeringRequest,
     ToolCall,
 )
 from my_agent.runtime.invariants import validate_conversation_events, validate_run_events
@@ -66,6 +67,22 @@ def reduce_events(events: Iterable[AgentEvent], *, run_id: UUID | None = None) -
             state.output = content
         elif event.type == EventType.MESSAGE_DELTA:
             state.partial_output += str(payload.get("delta", ""))
+        elif event.type == EventType.STEERING_REQUESTED:
+            state.pending_steering.append(
+                SteeringRequest(
+                    request_event_id=event.id,
+                    content=str(payload["input"]),
+                )
+            )
+        elif event.type == EventType.STEERING_APPLIED:
+            applied_ids = {UUID(str(value)) for value in payload["request_event_ids"]}
+            remaining: list[SteeringRequest] = []
+            for request in state.pending_steering:
+                if request.request_event_id in applied_ids:
+                    state.items.append(ConversationItem.message("user", request.content))
+                else:
+                    remaining.append(request)
+            state.pending_steering = remaining
         elif event.type == EventType.TOOL_APPROVAL_REQUIRED:
             state.pending_tool_call = ToolCall.model_validate(payload["call"])
             state.pending_approval_id = event.approval_id or legacy_correlation_id(
@@ -208,21 +225,37 @@ def reduce_conversation(
             )
         )
         for event in run_events:
-            if event.type != EventType.MESSAGE_COMPLETED:
-                continue
-            raw_role = str(event.payload.get("role", "assistant"))
-            if raw_role not in {"user", "assistant"}:
-                continue
-            role = "user" if raw_role == "user" else "assistant"
-            projection.messages.append(
-                ConversationMessage(
-                    event_id=event.id,
-                    run_id=current_run_id,
-                    role=role,
-                    content=str(event.payload["content"]),
-                    occurred_at=event.occurred_at,
+            if event.type == EventType.MESSAGE_COMPLETED:
+                raw_role = str(event.payload.get("role", "assistant"))
+                if raw_role not in {"user", "assistant"}:
+                    continue
+                role = "user" if raw_role == "user" else "assistant"
+                projection.messages.append(
+                    ConversationMessage(
+                        event_id=event.id,
+                        run_id=current_run_id,
+                        role=role,
+                        content=str(event.payload["content"]),
+                        occurred_at=event.occurred_at,
+                    )
                 )
-            )
+            elif event.type == EventType.STEERING_APPLIED:
+                requested = {
+                    candidate.id: candidate
+                    for candidate in run_events
+                    if candidate.type == EventType.STEERING_REQUESTED
+                }
+                for raw_request_id in event.payload["request_event_ids"]:
+                    request = requested[UUID(str(raw_request_id))]
+                    projection.messages.append(
+                        ConversationMessage(
+                            event_id=request.id,
+                            run_id=current_run_id,
+                            role="user",
+                            content=str(request.payload["input"]),
+                            occurred_at=event.occurred_at,
+                        )
+                    )
     return projection
 
 

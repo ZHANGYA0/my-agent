@@ -261,3 +261,79 @@ async def test_cancel_rejects_active_tool_without_poisoning_run(tmp_path: Path) 
     assert state.status == RunStatus.COMPLETED
     assert state.output == "finished safely"
     assert EventType.RUN_CANCELLED not in [event.type for event in events]
+
+
+@pytest.mark.asyncio
+async def test_steering_waits_for_active_tool_result_before_application(
+    tmp_path: Path,
+) -> None:
+    provider = ScriptedProvider(
+        [
+            ModelResponse(
+                tool_calls=[ToolCall(call_id="blocking", name="blocking_read", arguments={})]
+            ),
+            ModelResponse(final_text="steered after tool"),
+        ]
+    )
+    tool = BlockingReadTool()
+    runtime, store = build_loop(tmp_path, provider, [tool])
+    running = asyncio.create_task(
+        collect(runtime.start("test", model="test", instructions="safe"))
+    )
+    await asyncio.wait_for(tool.started.wait(), timeout=1)
+    assert tool.run_id is not None
+
+    requested = await runtime.steer(tool.run_id, "use the completed result safely")
+    before_release = await store.load(tool.run_id)
+    assert before_release[-1].id == requested.id
+    assert EventType.STEERING_APPLIED not in [event.type for event in before_release]
+
+    tool.release.set()
+    await asyncio.wait_for(running, timeout=1)
+    events = await store.load(tool.run_id)
+    completed_index = next(
+        index for index, event in enumerate(events) if event.type == EventType.TOOL_COMPLETED
+    )
+    applied_index = next(
+        index for index, event in enumerate(events) if event.type == EventType.STEERING_APPLIED
+    )
+    assert completed_index < applied_index
+    assert provider.requests[1].items[-1].content == "use the completed result safely"
+
+
+@pytest.mark.asyncio
+async def test_steering_while_paused_does_not_approve_or_execute_tool(
+    tmp_path: Path,
+) -> None:
+    provider = ScriptedProvider(
+        [
+            ModelResponse(
+                tool_calls=[
+                    ToolCall(
+                        call_id="paused-steer",
+                        name="high_risk_echo",
+                        arguments={"text": "must remain gated"},
+                    )
+                ]
+            ),
+            ModelResponse(final_text="handled after denial"),
+        ]
+    )
+    runtime, store = build_loop(tmp_path, provider, [HighRiskEcho()])
+    paused_events = await collect(
+        runtime.start("test", model="test", instructions="safe")
+    )
+    run_id = paused_events[0].run_id
+
+    requested = await runtime.steer(run_id, "do not broaden permissions")
+    queued = await store.load(run_id)
+    queued_state = reduce_events(queued)
+    assert queued[-1].id == requested.id
+    assert queued_state.status == RunStatus.PAUSED
+    assert EventType.TOOL_APPROVED not in [event.type for event in queued]
+    assert EventType.TOOL_STARTED not in [event.type for event in queued]
+
+    await collect(runtime.resume(run_id, ApprovalDecision.DENY))
+    final = await store.load(run_id)
+    assert EventType.TOOL_STARTED not in [event.type for event in final]
+    assert provider.requests[1].items[-1].content == "do not broaden permissions"

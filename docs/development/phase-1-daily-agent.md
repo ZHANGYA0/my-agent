@@ -330,7 +330,90 @@ Provider 仍能完成。OpenAI/Anthropic fake-wire 契约分别验证 SDK 对象
 - 没有 Anthropic/OpenAI 真实凭据，其 stream 仅完成 fake-wire 验证，不能表述为真实 Provider 通过。
   Sandbox 路径未改，沿用 0B 证据。
 
+## 1.3b-1 下一安全点 Steering 与流式 Follow-up（已完成）
+
+### 功能与原理
+
+- `steer(run_id, input)` 将纠偏作为敏感 `steering.requested` 直接追加到目标 Run，不使用内存消息队列或
+  独立会话状态。运行态和审批暂停态都可排队；空输入、未知 Run 和终态 Run 明确拒绝。
+- Runtime 只在可重建安全点追加 `steering.applied`：当前模型轮先完整落下
+  `model.completed/message.completed/turn.completed`；若工具已经提出，则必须先经过既有 Policy、审批和
+  Tool Contract，并写入 `tool.completed/failed`。Steering 不会批准工具、终止已开始副作用或扩大权限。
+- 多条 Steering 按 `AgentEvent.sequence` 合并应用一次，每个 request event id 只能应用一次。applied 事件
+  只保存 ID、数量和安全点，不复制用户正文；Reducer 依据请求事实把用户消息加入下一次 ModelRequest。
+- `run.completed` 与并发 Steering 使用 `expected_sequence` 原子竞争：完成先落盘则 Steering 返回冲突；
+  Steering 先落盘则 Runtime 继续新一轮，避免终态遗留未应用纠偏。
+- 进程在模型流中断后，恢复路径先以原 model_call_id 写入 interrupted `model.failed`，再重放待处理
+  Steering 并创建新的 model_call。Conversation 投影只展示已经 applied 的 Steering，未应用请求仍保留
+  在事件时间线中但不会冒充已进入模型上下文的用户消息。
+- 新增 CLI `steer`、`POST /v1/runs/{run_id}/steer` 与
+  `POST /v1/conversations/{conversation_id}/messages/sse`。后者在返回流前先持久化新 Run 的首事件，因而
+  未知会话或并发 Follow-up 能返回明确 HTTP 错误；既有同步 Follow-up、Run SSE 和 NDJSON 保持兼容。
+
+### 事件、状态与兼容变化
+
+- `AgentEvent` schema version 提升到 6，新增 `steering.requested` 和 `steering.applied`；数据库表结构不变，
+  不新增无意义迁移，v1-v5 历史事件继续保守读取。
+- `steering.requested` 默认 sensitive，正文只存在于事件事实源；`steering.applied` 为 internal，通过
+  `request_event_ids` 关联请求。`RunState.pending_steering` 与 Conversation 都是可重建投影。
+- 事件不变量拒绝空 Steering、未知或重复 applied ID，以及携带待应用 Steering 的 `run.completed`。
+  cancelled/failed 可以保留未应用请求用于审计，恢复和新 Follow-up 不会暗中采用它们。
+
+### 可观测性、指标与脱敏
+
+- 新增 `agent.steering.request` Span，只记录 run_id、request event id、请求时状态和 operation；`agent.run`
+  记录本次推进实际应用的 Steering 数量。Steering 正文、Prompt、摘要和模型输出均不进入 Trace Attribute。
+- 定义 `steering_requested_total`、`steering_applied_total`、`steering_rejected_total`、
+  `steering_queue_latency_ms`、`steering_pending_count` 和 `follow_up_sse_started_total`。当前由事件序列和
+  回归测试计算；正式 Metrics exporter、告警和 SLO 仍在 1.10。
+
+### EvalCase、成功条件与失败复现
+
+版本化数据集 `tests/evals/phase1_steering_cases.json` 覆盖模型流中纠偏、多个请求顺序应用和中断恢复。
+成功条件是当前模型轮先闭合、request/applied ID 精确配对、每条纠偏只进入一次下一轮上下文、工具结果
+先于 applied、审批不被自动通过、终态无 pending Steering，且 SQLite 重开后仍得到相同投影。
+
+失败可按 `run_id → steering.requested.id → 前一 model_call/tool_call → steering.applied → 下一
+model_call_id` 定位；若完成竞争异常，可比较 requested 与 `run.completed` 的 sequence。复现只需要导入该
+Run 的 AgentEvent，不依赖 Trace、进程内队列或 Provider SDK 对象。
+
+### 明确排除项
+
+- 本切片不实现 WebSocket 双向通道、当前 Provider 调用的抢占式重启、retry/undo 或会话内模型切换；这些
+  进入 1.3b-2，并继续按独立语义和验收证据拆分。
+- Steering 不等同于审批决定或取消：等待审批时只排队，必须显式 approve/deny；已开始工具先完成并记录
+  结果。工具级可取消执行仍属于 1.6。
+- 不加入独立消息队列、Redis、worker 唤醒或第二事实源。没有活跃执行协程时，请求依靠现有 recover
+  入口继续；跨进程实时 worker 通知只有出现真实调度需求后才考虑。
+- Follow-up SSE 暂不包含断线续传、慢消费者 backpressure、WebSocket 或 UI；API 兼容、认证和完整客户端
+  产品化仍在 1.9。
+
+### 验收证据（2026-09-13）
+
+真实验证：
+
+- DeepSeek `deepseek-v4-pro` 真实 Responses stream 在首个 delta 后收到 Steering；当前模型轮完整落盘，
+  `steering.applied` 精确引用请求，第二个 model_call 按纠偏得到预登记结果。脚本仅输出状态和布尔值。
+- 同一脚本中的两轮连续会话、SQLite 进程重开、上下文回忆、流式文本重建、因果链、敏感分级和
+  model_call 关联继续全部通过。
+- SQLite 真实执行 pending Steering 持久化、关闭连接、重新打开数据库、标记中断 model_call、应用纠偏
+  并完成新模型轮；Follow-up SSE 也通过真实 ASGI/SQLite 集成路径。
+
+模拟与离线验证：
+
+- 完整常规套件 88 项通过；5 项依赖外部环境的测试跳过。
+- 3 个版本化 Steering EvalCase 全部通过；多个请求排序、完成竞争不变量、Conversation 投影、审批隔离、
+  工具安全点、REST/SSE/CLI 边界、Trace ID/计数与正文脱敏均有自动回归。
+- Ruff 通过；Pyright strict 为 0 error、0 warning。
+
+跳过或沿用证据：
+
+- 当前主机没有 Docker Desktop/本地 PostgreSQL；PostgreSQL 多进程 Steering 竞争与通知延迟明确未实测，
+  0B 的 PostgreSQL 恢复结果仅沿用，不作为本切片新证据。
+- 没有 Anthropic/OpenAI 真实凭据；本轮真实 Provider 只验证 DeepSeek。Provider adapter 和 Sandbox 均未
+  改变，沿用 1.3a fake-wire 与 0B Sandbox 证据。
+
 ## 后续状态
 
-下一子里程碑是 1.3b“Steering、重试与交互控制面”。将继续拆分安全点 steering/流式 Follow-up 与
-retry/undo，避免一次引入完整 Web 平台。Phase 1 仍为“进行中”。
+下一子里程碑是 1.3b-2“重试与双向交互控制面”。优先继续拆分 retry/undo 的事件语义，再决定 WebSocket
+和会话内模型切换的最小接口；不会一次引入完整 Web 平台。Phase 1 仍为“进行中”。

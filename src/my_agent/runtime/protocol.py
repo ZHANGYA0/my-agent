@@ -28,6 +28,8 @@ class AgentRuntime(Protocol):
 
     async def cancel(self, run_id: UUID) -> AgentEvent: ...
 
+    async def steer(self, run_id: UUID, user_input: str) -> AgentEvent: ...
+
     def follow_up(
         self,
         conversation_id: UUID,

@@ -1,0 +1,30 @@
+[
+  {
+    "task_id": "phase1-steering-mid-stream-v1",
+    "schema_version": 1,
+    "scenario": "mid_stream",
+    "success_conditions": [
+      "current model turn completes before steering is applied",
+      "steering becomes user context for the next model turn",
+      "run completes only after all steering requests are applied"
+    ]
+  },
+  {
+    "task_id": "phase1-steering-order-v1",
+    "schema_version": 1,
+    "scenario": "ordered_batch",
+    "success_conditions": [
+      "multiple requests preserve AgentEvent sequence order",
+      "each request is applied exactly once"
+    ]
+  },
+  {
+    "task_id": "phase1-steering-recovery-v1",
+    "schema_version": 1,
+    "scenario": "recovery",
+    "success_conditions": [
+      "pending steering survives runtime interruption",
+      "recovery closes the interrupted model call before applying steering"
+    ]
+  }
+]

@@ -43,6 +43,9 @@ from my_agent.observability.semantics import (
     RUN_ID,
     RUN_SPAN,
     RUN_STATUS,
+    STEERING_APPLIED_COUNT,
+    STEERING_REQUEST_ID,
+    STEERING_SPAN,
     TOOL_CALL_ID,
     TOOL_NAME,
     TOOL_RECOVERY,
@@ -254,6 +257,38 @@ class AgentLoop:
             self._cancel_requests.setdefault(run_id, asyncio.Event()).set()
             return event
 
+    async def steer(self, run_id: UUID, user_input: str) -> AgentEvent:
+        """持久化用户纠偏, 并由执行循环在下一安全点应用。"""
+
+        if not user_input.strip():
+            raise ValueError("Steering input cannot be empty.")
+        with self._observability.start_span(
+            STEERING_SPAN,
+            {RUN_ID: str(run_id), OPERATION: "steer"},
+        ) as steering_span:
+            while True:
+                events = await self._event_store.load(run_id)
+                if not events:
+                    raise KeyError(f"Run {run_id} was not found.")
+                state = reduce_events(events, run_id=run_id)
+                if state.status not in {RunStatus.RUNNING, RunStatus.PAUSED}:
+                    raise ValueError(
+                        f"Run {run_id} cannot accept steering from {state.status.value}."
+                    )
+                try:
+                    event = await self._event_store.append(
+                        run_id,
+                        EventType.STEERING_REQUESTED,
+                        {"input": user_input},
+                        expected_sequence=events[-1].sequence,
+                        conversation_id=events[0].resolved_conversation_id,
+                    )
+                except ConcurrencyError:
+                    continue
+                steering_span.set_attribute(STEERING_REQUEST_ID, str(event.id))
+                steering_span.set_attribute(RUN_STATUS, state.status.value)
+                return event
+
     async def follow_up(
         self,
         conversation_id: UUID,
@@ -323,8 +358,11 @@ class AgentLoop:
         ) as run_span:
             if latest_approval_id is not None:
                 run_span.set_attribute(APPROVAL_ID, str(latest_approval_id))
+            steering_applied_count = 0
             try:
                 async for event in self._continue_unobserved(run_id):
+                    if event.type == EventType.STEERING_APPLIED:
+                        steering_applied_count += int(event.payload.get("count", 0))
                     yield event
             except _RunCancelled:
                 pass
@@ -333,6 +371,7 @@ class AgentLoop:
                 raise
             state = reduce_events(await self._event_store.load(run_id), run_id=run_id)
             run_span.set_attribute(RUN_STATUS, state.status.value)
+            run_span.set_attribute(STEERING_APPLIED_COUNT, steering_applied_count)
             if state.status in {RunStatus.COMPLETED, RunStatus.FAILED, RunStatus.CANCELLED}:
                 self._cancel_requests.pop(run_id, None)
 
@@ -359,6 +398,20 @@ class AgentLoop:
             # 模型已经提出但还没有 tool_result 的调用必须优先处理. 这也让进程在
             # model.completed 后崩溃时, 重启后可以从未完成工具处继续.
             unresolved = unresolved_tool_calls(state)
+            if state.pending_steering and not unresolved:
+                yield await self._record(
+                    run_id,
+                    EventType.STEERING_APPLIED,
+                    {
+                        "request_event_ids": [
+                            str(request.request_event_id)
+                            for request in state.pending_steering
+                        ],
+                        "count": len(state.pending_steering),
+                        "safe_point": "before_model",
+                    },
+                )
+                continue
             if unresolved:
                 events, paused = await self._handle_call(run_id, unresolved[0])
                 for event in events:
@@ -517,10 +570,13 @@ class AgentLoop:
                     EventType.TURN_COMPLETED,
                     {"turn": state.turns, "outcome": "final_answer"},
                 )
-                yield await self._record(
-                    run_id, EventType.RUN_COMPLETED, {"output": response.final_text}
+                completed = await self._complete_if_no_pending_steering(
+                    run_id, response.final_text
                 )
-                return
+                if completed is not None:
+                    yield completed
+                    return
+                continue
 
             # 空响应不是有效停止条件. 明确失败比无声循环更容易诊断.
             error = "Model returned neither a final answer nor a tool call."
@@ -542,6 +598,31 @@ class AgentLoop:
         if response.final_text:
             yield ModelStreamEvent.text_delta(response.final_text)
         yield ModelStreamEvent.completed(response)
+
+    async def _complete_if_no_pending_steering(
+        self, run_id: UUID, output: str
+    ) -> AgentEvent | None:
+        """以乐观并发保证 Steering 请求与 run.completed 只有一个先发生。"""
+
+        events = await self._event_store.load(run_id)
+        state = reduce_events(events, run_id=run_id)
+        if state.pending_steering:
+            return None
+        try:
+            return await self._event_store.append(
+                run_id,
+                EventType.RUN_COMPLETED,
+                {"output": output},
+                expected_sequence=events[-1].sequence,
+                conversation_id=events[0].resolved_conversation_id,
+            )
+        except ConcurrencyError:
+            latest = await self._event_store.load(run_id)
+            if latest and latest[-1].type == EventType.RUN_CANCELLED:
+                raise _RunCancelled from None
+            if latest and latest[-1].type == EventType.STEERING_REQUESTED:
+                return None
+            raise
 
     async def _cancellation_requested(self, run_id: UUID) -> bool:
         signal = self._cancel_requests.get(run_id)
@@ -848,24 +929,27 @@ class AgentLoop:
     ) -> AgentEvent:
         """以乐观并发方式追加事件, 防止两个写者静默覆盖同一个 run."""
 
-        events = await self._event_store.load(run_id)
-        expected_sequence = events[-1].sequence if events else 0
-        conversation_id = events[0].resolved_conversation_id if events else run_id
-        try:
-            return await self._event_store.append(
-                run_id,
-                event_type,
-                payload,
-                expected_sequence=expected_sequence,
-                conversation_id=conversation_id,
-                model_call_id=model_call_id,
-                approval_id=approval_id,
-            )
-        except ConcurrencyError:
-            latest = await self._event_store.load(run_id)
-            if latest and latest[-1].type == EventType.RUN_CANCELLED:
-                raise _RunCancelled from None
-            raise
+        while True:
+            events = await self._event_store.load(run_id)
+            expected_sequence = events[-1].sequence if events else 0
+            conversation_id = events[0].resolved_conversation_id if events else run_id
+            try:
+                return await self._event_store.append(
+                    run_id,
+                    event_type,
+                    payload,
+                    expected_sequence=expected_sequence,
+                    conversation_id=conversation_id,
+                    model_call_id=model_call_id,
+                    approval_id=approval_id,
+                )
+            except ConcurrencyError:
+                latest = await self._event_store.load(run_id)
+                if latest and latest[-1].type == EventType.RUN_CANCELLED:
+                    raise _RunCancelled from None
+                if latest and latest[-1].type == EventType.STEERING_REQUESTED:
+                    continue
+                raise
 
     async def _prior_conversation_messages(self, run_id: UUID) -> list[ConversationItem]:
         """选择当前 Run 之前的原始用户/助手消息, 不跨 Run 携带工具或摘要。"""

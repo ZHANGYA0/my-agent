@@ -94,6 +94,26 @@ def recover(run_id: UUID) -> None:
     asyncio.run(execute())
 
 
+@app.command()
+def steer(
+    run_id: UUID,
+    prompt: str = typer.Argument(..., help="Correction to apply at the next safe point."),
+) -> None:
+    """向活动 Run 排队纠偏, 不改变工具审批或已开始的副作用。"""
+
+    async def execute() -> None:
+        container = await build_container()
+        try:
+            event = await container.service.steer(run_id, prompt)
+            typer.echo(f"run_id: {event.run_id}")
+            typer.echo(f"steering_request_id: {event.id}")
+            typer.echo("status: queued")
+        finally:
+            await container.close()
+
+    asyncio.run(execute())
+
+
 @app.command("follow-up")
 def follow_up(
     conversation_id: UUID,
@@ -130,7 +150,7 @@ def serve(
     port: int = 8000,
     reload: bool = False,
 ) -> None:
-    """启动 FastAPI 后端; 前端可通过 REST/NDJSON 独立连接."""
+    """启动 FastAPI 后端; 前端可通过 REST/NDJSON/SSE 独立连接."""
     import uvicorn
 
     uvicorn.run("my_agent.apps.api:app", host=host, port=port, reload=reload)

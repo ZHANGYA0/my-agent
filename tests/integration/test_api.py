@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 from pathlib import Path
+from uuid import uuid4
 
 import httpx
 import pytest
 
 from my_agent.apps.api import create_app
 from my_agent.composition.settings import Settings
+from my_agent.domain.events import EventType
 
 
 @pytest.mark.asyncio
@@ -107,3 +109,64 @@ async def test_cancel_endpoint_rejects_completed_run(tmp_path: Path) -> None:
             cancelled = await client.post(f"/v1/runs/{run_id}/cancel")
 
     assert cancelled.status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_follow_up_sse_streams_a_new_linked_run(tmp_path: Path) -> None:
+    app = create_app(
+        Settings(
+            provider="demo",
+            database_url=f"sqlite+aiosqlite:///{(tmp_path / 'follow-up-sse.db').as_posix()}",
+            workspace=tmp_path,
+        )
+    )
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            first = await client.post("/v1/runs", json={"input": "first"})
+            conversation_id = first.json()["state"]["conversation_id"]
+            response = await client.post(
+                f"/v1/conversations/{conversation_id}/messages/sse",
+                json={"input": "second"},
+            )
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+    assert "event: run.started\n" in response.text
+    assert "event: message.delta\n" in response.text
+    assert "event: run.completed\n" in response.text
+    assert f'"conversation_id":"{conversation_id}"' in response.text
+
+
+@pytest.mark.asyncio
+async def test_steer_endpoint_persists_sensitive_request_for_running_run(
+    tmp_path: Path,
+) -> None:
+    app = create_app(
+        Settings(
+            provider="demo",
+            database_url=f"sqlite+aiosqlite:///{(tmp_path / 'steer.db').as_posix()}",
+            workspace=tmp_path,
+        )
+    )
+    run_id = uuid4()
+    async with app.router.lifespan_context(app):
+        await app.state.container.event_store.append(
+            run_id,
+            EventType.RUN_STARTED,
+            {"input": "start", "model": "demo", "instructions": "safe"},
+            expected_sequence=0,
+            conversation_id=run_id,
+        )
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            response = await client.post(
+                f"/v1/runs/{run_id}/steer",
+                json={"input": "private correction"},
+            )
+
+    assert response.status_code == 200
+    event = response.json()
+    assert event["type"] == "steering.requested"
+    assert event["sensitivity"] == "sensitive"
+    assert event["payload"] == {"input": "private correction"}

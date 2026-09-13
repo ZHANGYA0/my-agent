@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from collections.abc import Iterable
 from itertools import pairwise
+from typing import Any, cast
 from uuid import UUID
 
 from my_agent.domain.events import AgentEvent, EventType, legacy_correlation_id
@@ -69,6 +70,7 @@ def _validate_correlations(events: list[AgentEvent]) -> None:
     active_model_call_id: UUID | None = None
     pending_approval_id: UUID | None = None
     approval_is_paused = False
+    pending_steering_ids: set[UUID] = set()
     for event in events:
         if event.type == EventType.RUN_CANCELLED:
             active_model_call_id = None
@@ -127,12 +129,42 @@ def _validate_correlations(events: list[AgentEvent]) -> None:
                 raise EventStreamInvariantError("Approval decision id does not match.")
             pending_approval_id = None
             approval_is_paused = False
+        elif event.type == EventType.STEERING_REQUESTED:
+            if event.schema_version >= 6 and not str(event.payload.get("input", "")).strip():
+                raise EventStreamInvariantError("steering.requested requires non-empty input.")
+            pending_steering_ids.add(event.id)
+        elif event.type == EventType.STEERING_APPLIED:
+            raw_ids = event.payload.get("request_event_ids")
+            if not isinstance(raw_ids, list) or not raw_ids:
+                raise EventStreamInvariantError(
+                    "steering.applied requires request_event_ids."
+                )
+            raw_ids = cast(list[Any], raw_ids)
+            try:
+                applied_ids = [UUID(str(value)) for value in raw_ids]
+            except ValueError as error:
+                raise EventStreamInvariantError(
+                    "steering.applied contains an invalid request event id."
+                ) from error
+            if len(set(applied_ids)) != len(applied_ids):
+                raise EventStreamInvariantError(
+                    "steering.applied cannot repeat a request event id."
+                )
+            if not set(applied_ids) <= pending_steering_ids:
+                raise EventStreamInvariantError(
+                    "steering.applied must reference pending steering requests."
+                )
+            pending_steering_ids.difference_update(applied_ids)
 
         if event.type in {EventType.RUN_COMPLETED, EventType.RUN_FAILED}:
             if active_model_call_id is not None:
                 raise EventStreamInvariantError("Terminal run cannot leave a model call active.")
             if pending_approval_id is not None:
                 raise EventStreamInvariantError("Terminal run cannot leave an approval pending.")
+            if event.type == EventType.RUN_COMPLETED and pending_steering_ids:
+                raise EventStreamInvariantError(
+                    "Completed run cannot leave steering requests pending."
+                )
 
 
 def validate_conversation_events(events: Iterable[AgentEvent]) -> list[AgentEvent]:

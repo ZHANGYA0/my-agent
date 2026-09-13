@@ -210,3 +210,50 @@ def test_legacy_pending_approval_gets_a_stable_projection_id() -> None:
     second = reduce_events([started, required, paused])
     assert first.pending_approval_id is not None
     assert first.pending_approval_id == second.pending_approval_id
+
+
+def test_completed_run_cannot_leave_steering_pending() -> None:
+    run_id = uuid4()
+    started = AgentEvent(
+        run_id=run_id,
+        sequence=1,
+        type=EventType.RUN_STARTED,
+        payload={"input": "start", "model": "test", "instructions": "safe"},
+    )
+    requested = AgentEvent(
+        run_id=run_id,
+        parent_event_id=started.id,
+        sequence=2,
+        type=EventType.STEERING_REQUESTED,
+        payload={"input": "change"},
+    )
+    completed = AgentEvent(
+        run_id=run_id,
+        parent_event_id=requested.id,
+        sequence=3,
+        type=EventType.RUN_COMPLETED,
+        payload={"output": "stale"},
+    )
+
+    with pytest.raises(EventStreamInvariantError, match="steering requests pending"):
+        validate_run_events([started, requested, completed])
+
+
+def test_steering_applied_must_reference_a_pending_request() -> None:
+    run_id = uuid4()
+    started = AgentEvent(
+        run_id=run_id,
+        sequence=1,
+        type=EventType.RUN_STARTED,
+        payload={"input": "start", "model": "test", "instructions": "safe"},
+    )
+    applied = AgentEvent(
+        run_id=run_id,
+        parent_event_id=started.id,
+        sequence=2,
+        type=EventType.STEERING_APPLIED,
+        payload={"request_event_ids": [str(uuid4())]},
+    )
+
+    with pytest.raises(EventStreamInvariantError, match="pending steering"):
+        validate_run_events([started, applied])

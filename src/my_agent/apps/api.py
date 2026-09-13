@@ -17,6 +17,7 @@ from pydantic import BaseModel
 from my_agent.application.service import AgentService, ConversationView, RunView
 from my_agent.composition.bootstrap import RuntimeContainer, build_container
 from my_agent.composition.settings import Settings
+from my_agent.domain.events import AgentEvent
 from my_agent.domain.models import ApprovalDecision
 from my_agent.storage.protocol import ConcurrencyError
 
@@ -41,6 +42,12 @@ class FollowUpRequest(BaseModel):
     input: str
     model: str | None = None
     instructions: str | None = None
+
+
+class SteerRunRequest(BaseModel):
+    """向活动 Run 排队一条下一安全点纠偏。"""
+
+    input: str
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -106,11 +113,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 model=body.model or container.settings.resolved_model,
                 instructions=body.instructions or container.settings.instructions,
             ):
-                yield (
-                    f"id: {event.id}\n"
-                    f"event: {event.type.value}\n"
-                    f"data: {event.model_dump_json()}\n\n"
-                )
+                yield _format_sse(event)
 
         return StreamingResponse(
             generate(),
@@ -163,6 +166,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except (ConcurrencyError, ValueError) as error:
             raise HTTPException(status_code=409, detail=str(error)) from error
 
+    @application.post("/v1/runs/{run_id}/steer", response_model=AgentEvent)
+    async def steer_run(
+        run_id: UUID,
+        body: SteerRunRequest,
+        service: Annotated[AgentService, Depends(_service)],
+    ) -> AgentEvent:
+        try:
+            return await service.steer(run_id, body.input)
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        except (ConcurrencyError, ValueError) as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+
     @application.get("/v1/conversations/{conversation_id}", response_model=ConversationView)
     async def get_conversation(
         conversation_id: UUID,
@@ -191,6 +207,38 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except (ConcurrencyError, ValueError) as error:
             raise HTTPException(status_code=409, detail=str(error)) from error
 
+    @application.post("/v1/conversations/{conversation_id}/messages/sse")
+    async def follow_up_sse(
+        conversation_id: UUID,
+        body: FollowUpRequest,
+        container: Annotated[RuntimeContainer, Depends(_container)],
+    ) -> StreamingResponse:
+        events = container.runtime.follow_up(
+            conversation_id,
+            body.input,
+            model=body.model or container.settings.resolved_model,
+            instructions=body.instructions or container.settings.instructions,
+        )
+        try:
+            first_event = await anext(events)
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        except (ConcurrencyError, ValueError) as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+        except StopAsyncIteration as error:
+            raise HTTPException(status_code=500, detail="Runtime emitted no events.") from error
+
+        async def generate() -> AsyncIterator[str]:
+            yield _format_sse(first_event)
+            async for event in events:
+                yield _format_sse(event)
+
+        return StreamingResponse(
+            generate(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
     return application
 
 
@@ -204,6 +252,16 @@ def _service(request: Request) -> AgentService:
     """FastAPI dependency, 隐藏容器中的其他基础设施对象."""
 
     return _container(request).service
+
+
+def _format_sse(event: AgentEvent) -> str:
+    """把稳定 AgentEvent 编码成标准 SSE frame。"""
+
+    return (
+        f"id: {event.id}\n"
+        f"event: {event.type.value}\n"
+        f"data: {event.model_dump_json()}\n\n"
+    )
 
 
 app = create_app()

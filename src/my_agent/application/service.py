@@ -67,6 +67,11 @@ class AgentService:
         await self._runtime.cancel(run_id)
         return await self.get(run_id)
 
+    async def steer(self, run_id: UUID, user_input: str) -> AgentEvent:
+        """向活动 Run 追加持久 Steering 请求, 不在应用层保存队列。"""
+
+        return await self._runtime.steer(run_id, user_input)
+
     async def follow_up(
         self, conversation_id: UUID, user_input: str, *, model: str, instructions: str
     ) -> RunView:

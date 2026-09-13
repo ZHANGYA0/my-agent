@@ -153,6 +153,13 @@ class RunStatus(StrEnum):
     CANCELLED = "cancelled"
 
 
+class SteeringRequest(BaseModel):
+    """由 steering.requested 重建的待应用用户纠偏。"""
+
+    request_event_id: UUID
+    content: str
+
+
 class RunState(BaseModel):
     """由事件重放得到的当前状态, 不是独立事实源."""
 
@@ -166,6 +173,7 @@ class RunState(BaseModel):
     pending_tool_call: ToolCall | None = None
     pending_model_call_id: UUID | None = None
     pending_approval_id: UUID | None = None
+    pending_steering: list[SteeringRequest] = []
     output: str | None = None
     partial_output: str = ""
     error: str | None = None

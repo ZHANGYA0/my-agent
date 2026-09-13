@@ -21,7 +21,7 @@
 |---|---|---|
 | Phase 0A：核心内核 | 已完成 | 最小 Agent 闭环、事件语义和模块边界成立 |
 | Phase 0B：技术验证闭环 | 已完成（风险接受） | 30 个真实模型任务、SDK 配对、PostgreSQL、容器和最小观测已验证；仅三真实 Provider 凭据风险保留 |
-| Phase 1：每天可用的单 Agent | 进行中 | 1.1、1.2 与 1.3a 已完成；其余产品级退出标准未满足 |
+| Phase 1：每天可用的单 Agent | 进行中 | 1.1、1.2、1.3a 与 1.3b-1 已完成；其余产品级退出标准未满足 |
 | Phase 2：个人化 | 未开始 | 只有长期记忆 Protocol |
 | Phase 3：长任务与主动性 | 未开始 | 尚无 scheduler/worker |
 | Phase 4：评测驱动的自我改进 | 未开始 | 尚无发布、实验和回滚闭环 |
@@ -191,7 +191,8 @@ paired eval 通过。完整 UI、SLO、Langfuse、统计治理和发布门禁不
 | 1.2a | 事件信封、因果链与基础不变量 | `parent_event_id`、敏感级别、v1/v2 保守读取、v3 数据迁移、Run/Conversation 因果链和终态写保护；不新增没有生产者的事件 | 已完成 |
 | 1.2b | 调用/审批关联与转换不变量 | model/approval ID、模型调用与审批配对、暂停/恢复转换校验；继续保持旧 Event/API 的兼容读取 | 已完成 |
 | 1.3a | 可取消的流式 Runtime | Provider 文本流、`message.delta`、`run.cancelled`、同步/NDJSON 兼容、HTTP SSE、模型生成态/暂停态取消、取消后 Follow-up；依赖 1.2 的关联语义 | 已完成 |
-| 1.3b | Steering、重试与交互控制面 | 下一安全点 steering、流式 Follow-up、WebSocket、retry/undo 和会话内模型切换；依赖 1.3a | 未开始 |
+| 1.3b-1 | 下一安全点 Steering 与流式 Follow-up | 持久 Steering 队列、安全点应用、恢复与 Conversation 投影、CLI/REST 控制和 Follow-up SSE；依赖 1.3a | 已完成 |
+| 1.3b-2 | 重试与双向交互控制面 | WebSocket、retry/undo 和会话内模型切换；依赖 1.3b-1，继续拆成独立验收切片 | 未开始 |
 | 1.4 | 预算、能力与模型路由 | 任务难度/能力/健康/预算路由、跨 Provider fallback、reasoning budget、Token/时间/费用硬上限、成本估算、prompt cache/capability 展示和无进展检测 | 未开始 |
 | 1.5 | 上下文引擎产品化 | 最小上下文和 Token budget、透明压缩回退、摘要来源/信任、避免摘要套摘要、增量投影/可重建快照，以及跨模型事实与指令漂移真实回归 | 未开始 |
 | 1.6 | 完整 Tool Contract 与五类工具 | 补齐输出 Schema、副作用类型、作用域、超时、并发、重试、风险、`tool.progress` 和结果上限；文件/Shell/Web/浏览器/MCP Client 的安全、错误、取消与恢复任务；local/container 同契约 | 未开始 |
