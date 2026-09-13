@@ -904,7 +904,81 @@ model.fallback* → model.completed.provider_metadata.routing 或 model.failed` 
 - 第二、第三真实 Provider 凭据继续作为已接受保留风险；不阻塞目录、选择、健康和 fallback 的确定性
   实施，但报告中持续明确真实/模拟边界。
 
+## 1.5a 摘要来源、信任与非嵌套压缩（已完成）
+
+### 功能与原理
+
+- `ConversationItem` 现在区分 `original` 与 `compacted_summary`，并把摘要标记为
+  `structure_validated_untrusted`。LLM 压缩只证明 JSON 结构通过校验，不证明其中每个事实为真。
+- 摘要作为 `user` 历史数据传给模型，即使某个 Compactor 返回 `system` 角色，Runtime 也会强制降级；
+  因此摘要中的文本不能覆盖系统指令、Policy、审批、Sandbox、幂等或权限。
+- 每次压缩只选择上一个摘要之后的原始项，并保持 tool call/result 边界；既有摘要不会再次成为压缩输入。
+  新摘要始终是深度 1，而不是“摘要的摘要”。来源项使用规范 JSON 计算 SHA-256，便于现场复现和核对。
+- 压缩异常继续写 `context.compaction_failed`，模型随后使用未替换的原始上下文运行；失败不会静默丢失事实。
+  本切片不删除或改写任何原始 AgentEvent，RunState 仍完全由 append-only 事件重建。
+
+这解决的是摘要可信边界与信息失真叠加问题，不等于让无限原文永久驻留模型窗口。当前同一 Run 的多个一级
+摘要仍会累积，跨 Run 仍选择有限原始消息；1.5b 将用有界活跃上下文和增量可重建投影解决长期会话的
+持续性与每轮完整事件重放。长期会话可持续的含义是按预算保留近期原文与可追溯压缩历史，而不是绕过
+Provider 的物理上下文上限。
+
+### 事件、状态与兼容变化
+
+- AgentEvent schema version 提升到 12。成功的 `context.compacted` 增加 `source.item_start`、
+  `item_end_exclusive`、`item_count`、`contains_summary=false`、`sha256`、`through_event_sequence`，以及顶层
+  `trust_level=structure_validated_untrusted`、`nesting_depth=1`。
+- `replacement` 必须是 user role，并携带 `context_origin=compacted_summary` 与不可信等级；schema 12
+  的事件重放会拒绝来源可能包含摘要、无 64 位来源指纹、嵌套深度不为 1 或冒充 system 权限的记录。
+- 新字段都有领域默认值，旧事件与旧 `ConversationItem` 仍按原始内容读取。摘要、RunState 与未来快照
+  只是可重建投影，不形成第二事实源。
+
+### 可观测性、指标与脱敏
+
+- 新增 `agent.context.compact` Span，只记录 `run_id`、来源项数、压缩前后估算 Token、信任等级、嵌套
+  深度和错误类型。Prompt、原文、摘要正文、工具参数、异常正文与凭据不进入 Trace。
+- 为 1.10 预定义 `context_compaction_total{result}`、`context_compaction_tokens_saved`、
+  `context_compaction_source_items`、`context_compaction_failed_total{error_type}`；本切片由事件与内存
+  exporter 验证字段和脱敏，不提前引入正式 Metrics 后端。
+
+### EvalCase、成功条件与失败复现
+
+版本化数据集 `tests/evals/phase1_context_integrity_cases.json` 覆盖摘要权限边界、重复压缩无嵌套和失败
+回退。成功条件是 Compactor 无法提升为 system 权限，每次来源均为 original 且有指纹/深度证据，失败时
+原始上下文仍进入下一模型调用并完成 Run。原有三项事实/指令字面保留回归继续执行。
+
+失败可按 `run_id → context.compacted/context.compaction_failed → source.through_event_sequence → sha256`
+定位；从该序号前的 AgentEvent 重建源项并重新计算指纹，再核对 compactor 名称、模型、Prompt 版本和
+validation。Trace 只用于定位耗时/错误类型，正文核查必须走有权限的敏感事件读取路径。
+
+### 明确排除项
+
+- 不在本切片引入跨 Run 摘要、无限上下文、语义/向量记忆或自动事实判定；不声称结构校验等于事实校验。
+- 不删除历史摘要或原始事件，不用快照替代事件；增量投影、可重建 checkpoint 和长期会话预算属于 1.5b。
+- 不引入 Redis、向量数据库、分布式工作流或新的 Provider 凭据；OpenAI Agents SDK 仍只用于评测对照。
+
+### 验收证据（2026-09-14）
+
+真实验证：
+
+- DeepSeek `deepseek-v4-pro` 真实生成固定 Schema 摘要，保留登记事实，输出 replacement 为 user role 并
+  携带不可信来源标记；验证脚本只输出布尔结果，不输出 Prompt、摘要正文或凭据。
+- 同一脚本的连续会话、跨进程 SQLite、Streaming/Steering、Retry/Undo、WebSocket、模型路由、预算能力
+  防线和上下文回忆全部继续通过。
+
+模拟与离线验证：
+
+- 3 个版本化 Context Integrity EvalCase 与原有 3 个事实/指令压缩回归全部通过；Runtime 重复压缩、
+  schema 12 不变量、失败回退和 Context Trace 脱敏均有独立测试。
+- 相关验证 48 项通过、1 项 PostgreSQL 环境测试跳过；完整常规套件 154 项通过、5 项依赖显式外部环境
+  的测试跳过；Ruff、format check 与 Pyright strict 通过。
+
+跳过或沿用证据：
+
+- 当前主机仍无 Docker Desktop/本地 PostgreSQL；本切片不改存储 schema，SQLite AgentEvent 重放已验证，
+  PostgreSQL 沿用共用 EventStore 契约并明确跳过真实实例测试。
+- 第二、第三真实 Provider 凭据仍是已接受风险。1.5a 的跨 Provider 差异由统一领域请求和确定性测试覆盖，
+  不能表述为第二、第三 Provider 的真实摘要证据。
+
 ## 后续状态
 
-下一子里程碑是 1.5“上下文引擎产品化”，重点处理摘要来源/信任、避免摘要套摘要和增量可重建投影，
-并回答长会话可持续但不保证无限原文驻留的问题。Phase 1 仍为“进行中”。
+下一子里程碑是 1.5b“有界长会话与增量可重建上下文”。Phase 1 仍为“进行中”。

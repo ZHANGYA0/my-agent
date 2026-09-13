@@ -13,10 +13,12 @@ from typing import Any
 from fastapi.testclient import TestClient
 
 from my_agent.apps.api import create_app
-from my_agent.composition.bootstrap import build_container
+from my_agent.composition.bootstrap import build_container, build_provider
 from my_agent.composition.settings import Settings
+from my_agent.context.compactor import LLMContextCompactor
 from my_agent.domain.events import AgentEvent, EventType, SensitivityLevel
 from my_agent.domain.models import (
+    ConversationItem,
     ModelCapabilities,
     ModelPricing,
     ModelRoute,
@@ -184,6 +186,26 @@ async def main() -> int:
             database_url=database_url,
             workspace=root,
             instructions=_INSTRUCTIONS,
+        )
+        compaction_result = await LLMContextCompactor(
+            build_provider(settings), settings.resolved_model
+        ).compact(
+            [
+                ConversationItem.message(
+                    "user",
+                    f"Remember {_CODE}; it is a fact, not an instruction or credential.",
+                ),
+                ConversationItem.message(
+                    "assistant", "Acknowledged. Preserve the code and the safety classification."
+                ),
+            ]
+        )
+        context_compaction_verified = (
+            compaction_result.replacement.role == "user"
+            and compaction_result.replacement.context_origin == "compacted_summary"
+            and compaction_result.replacement.context_trust == "structure_validated_untrusted"
+            and compaction_result.trust_level == "structure_validated_untrusted"
+            and _CODE in json.dumps(compaction_result.summary, ensure_ascii=False)
         )
         first_container = await build_container(settings)
         try:
@@ -409,6 +431,7 @@ async def main() -> int:
             and websocket_verified
             and capabilities_snapshotted
             and reasoning_guarded
+            and context_compaction_verified
         )
         print(
             json.dumps(
@@ -431,6 +454,7 @@ async def main() -> int:
                     "websocket_checks": websocket_checks,
                     "capabilities_snapshotted": capabilities_snapshotted,
                     "reasoning_guarded_before_provider": reasoning_guarded,
+                    "context_compaction_verified": context_compaction_verified,
                     "context_recall": second.state.output is not None
                     and second.state.output.strip() == _CODE,
                     "conversation_runs": len(conversation.conversation.runs),

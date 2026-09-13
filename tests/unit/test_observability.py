@@ -11,9 +11,11 @@ from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
 from my_agent.context.builder import DefaultContextBuilder
+from my_agent.context.protocol import ContextCompactionResult
 from my_agent.domain.events import EventType
 from my_agent.domain.models import (
     ApprovalDecision,
+    ConversationItem,
     ModelCapabilities,
     ModelPricing,
     ModelRequest,
@@ -33,6 +35,12 @@ from my_agent.observability.semantics import (
     BUDGET_DIMENSION,
     BUDGET_LIMIT,
     BUDGET_OBSERVED,
+    CONTEXT_NESTING_DEPTH,
+    CONTEXT_SOURCE_ITEMS,
+    CONTEXT_SPAN,
+    CONTEXT_TOKENS_AFTER,
+    CONTEXT_TOKENS_BEFORE,
+    CONTEXT_TRUST_LEVEL,
     CONVERSATION_ID,
     ERROR_TYPE,
     ESTIMATED_COST_USD,
@@ -164,6 +172,17 @@ class ReasoningCostProvider:
         )
 
 
+class TraceCompactor:
+    async def compact(self, items: list[ConversationItem]) -> ContextCompactionResult:
+        assert items
+        return ContextCompactionResult(
+            replacement=ConversationItem.message("user", "PRIVATE-SUMMARY"),
+            summary={"goal": "PRIVATE-SUMMARY"},
+            prompt_version="trace-v1",
+            compactor="trace",
+        )
+
+
 def build_observability() -> tuple[
     OpenTelemetryObservability, InMemorySpanExporter, TracerProvider
 ]:
@@ -206,7 +225,7 @@ async def test_runtime_emits_minimal_correlated_spans_without_content(tmp_path: 
     assert names.count(TOOL_SPAN) == 1
 
     run_span = next(span for span in spans if span.name == RUN_SPAN)
-    assert run_span.attributes and run_span.attributes[EVENT_SCHEMA_VERSION] == 11
+    assert run_span.attributes and run_span.attributes[EVENT_SCHEMA_VERSION] == 12
     child_spans = [span for span in spans if span.name != RUN_SPAN]
     assert all(span.context.trace_id == run_span.context.trace_id for span in child_spans)
     assert all(
@@ -562,4 +581,45 @@ async def test_model_route_trace_uses_low_cardinality_evidence_only(tmp_path: Pa
     assert model_span.attributes[MODEL_ROUTE_CATALOG_VERSION] == "catalog-v1"
     assert model_span.attributes[MODEL_FALLBACK_COUNT] == 0
     assert "PRIVATE" not in repr(dict(model_span.attributes))
+    tracer_provider.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_context_compaction_span_exposes_counts_and_trust_not_content(
+    tmp_path: Path,
+) -> None:
+    observability, exporter, tracer_provider = build_observability()
+    registry = ToolRegistry([EchoTool()])
+    runtime = AgentLoop(
+        provider=ScriptedProvider(),
+        context_builder=DefaultContextBuilder(),
+        context_compactor=TraceCompactor(),
+        registry=registry,
+        executor=DefaultToolExecutor(registry),
+        policy=DefaultPolicyEngine(),
+        event_store=InMemoryEventStore(),
+        options=RunOptions(
+            workspace=tmp_path,
+            compaction_threshold_tokens=1,
+            compaction_keep_recent_items=2,
+        ),
+        observability=observability,
+    )
+
+    _ = [
+        event
+        async for event in runtime.start(
+            "PRIVATE-CONTEXT-INPUT", model="test", instructions="PRIVATE-CONTEXT-INSTRUCTIONS"
+        )
+    ]
+    tracer_provider.force_flush()
+    span = next(span for span in exporter.get_finished_spans() if span.name == CONTEXT_SPAN)
+
+    assert span.attributes
+    assert span.attributes[CONTEXT_SOURCE_ITEMS] == 1
+    assert span.attributes[CONTEXT_TOKENS_BEFORE] > 0
+    assert span.attributes[CONTEXT_TOKENS_AFTER] > 0
+    assert span.attributes[CONTEXT_TRUST_LEVEL] == "structure_validated_untrusted"
+    assert span.attributes[CONTEXT_NESTING_DEPTH] == 1
+    assert "PRIVATE" not in repr(dict(span.attributes))
     tracer_provider.shutdown()

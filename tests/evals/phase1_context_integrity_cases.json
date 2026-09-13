@@ -1,0 +1,29 @@
+[
+  {
+    "task_id": "phase1-context-untrusted-summary-v1",
+    "schema_version": 1,
+    "scenario": "authority_boundary",
+    "success_conditions": [
+      "a compactor cannot promote historical data to system authority",
+      "the persisted replacement carries explicit origin and trust metadata"
+    ]
+  },
+  {
+    "task_id": "phase1-context-no-summary-nesting-v1",
+    "schema_version": 1,
+    "scenario": "no_nested_summary",
+    "success_conditions": [
+      "every compaction input contains original items only",
+      "every persisted summary has nesting depth one and a source fingerprint"
+    ]
+  },
+  {
+    "task_id": "phase1-context-compaction-fallback-v1",
+    "schema_version": 1,
+    "scenario": "failure_fallback",
+    "success_conditions": [
+      "compaction failure is an explicit event",
+      "the model receives the original context and the run can still complete"
+    ]
+  }
+]

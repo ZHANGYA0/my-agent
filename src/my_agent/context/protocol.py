@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Protocol
+from typing import Literal, Protocol
 
 from pydantic import BaseModel, Field
 
@@ -18,6 +18,7 @@ class ContextCompactionResult(BaseModel):
     compactor: str
     model: str | None = None
     validation: dict[str, object] = Field(default_factory=dict)
+    trust_level: Literal["structure_validated_untrusted"] = "structure_validated_untrusted"
 
 
 class ContextBuilder(Protocol):

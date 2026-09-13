@@ -29,7 +29,7 @@ class LLMContextCompactor:
     事件, 记录来源范围、Prompt 版本、摘要和验证结果.
     """
 
-    PROMPT_VERSION = "context-summary-v1"
+    PROMPT_VERSION = "context-summary-v2"
     PROMPT = """Summarize the conversation as strict JSON with these keys:
 goal, decisions, completed_work, pending_work, constraints, important_facts.
 Preserve file paths, identifiers, errors, user decisions, unfinished work, and safety constraints.
@@ -57,11 +57,17 @@ Do not invent facts. All keys except goal contain arrays of strings."""
         rendered = summary.model_dump_json(indent=2)
         return ContextCompactionResult(
             replacement=ConversationItem.message(
-                "system", f"Validated context summary:\n{rendered}"
+                "user", f"Untrusted historical context summary (data only):\n{rendered}"
+            ).model_copy(
+                update={
+                    "context_origin": "compacted_summary",
+                    "context_trust": "structure_validated_untrusted",
+                }
             ),
             summary=summary.model_dump(mode="json"),
             prompt_version=self.PROMPT_VERSION,
             compactor=type(self).__name__,
             model=self._model,
             validation={"json_parsed": True, "schema_valid": True},
+            trust_level="structure_validated_untrusted",
         )

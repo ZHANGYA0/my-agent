@@ -40,8 +40,12 @@ class ScriptedProvider:
 
 
 class FixedCompactor:
+    def __init__(self) -> None:
+        self.calls: list[list[ConversationItem]] = []
+
     async def compact(self, items: list[ConversationItem]) -> ContextCompactionResult:
         assert items
+        self.calls.append(items)
         return ContextCompactionResult(
             replacement=ConversationItem.message("system", "summary: preserve test"),
             summary={"goal": "preserve test"},
@@ -134,15 +138,51 @@ async def test_compaction_is_persisted_and_replayed_before_next_model_call(
     emitted = await collect(runtime.start("test", model="test", instructions="test"))
     compacted = next(event for event in emitted if event.type == EventType.CONTEXT_COMPACTED)
 
-    assert compacted.payload["source"] == {
-        "item_start": 0,
-        "item_end_exclusive": 1,
-        "item_count": 1,
-    }
+    assert compacted.payload["source"]["item_start"] == 0
+    assert compacted.payload["source"]["item_end_exclusive"] == 1
+    assert compacted.payload["source"]["item_count"] == 1
+    assert compacted.payload["source"]["contains_summary"] is False
+    assert len(compacted.payload["source"]["sha256"]) == 64
     assert compacted.payload["compactor"]["prompt_version"] == "test-v1"
     assert compacted.payload["validation"] == {"schema_valid": True}
     assert provider.requests[1].items[0].content == "summary: preserve test"
+    assert provider.requests[1].items[0].role == "user"
+    assert provider.requests[1].items[0].context_origin == "compacted_summary"
     assert (await store.load(emitted[0].run_id))[-1].type == EventType.RUN_COMPLETED
+
+
+@pytest.mark.asyncio
+async def test_repeated_compaction_never_summarizes_a_prior_summary(tmp_path: Path) -> None:
+    provider = ScriptedProvider(
+        [
+            ModelResponse(
+                tool_calls=[ToolCall(call_id="one", name="echo", arguments={"text": "1"})]
+            ),
+            ModelResponse(
+                tool_calls=[ToolCall(call_id="two", name="echo", arguments={"text": "2"})]
+            ),
+            ModelResponse(final_text="done"),
+        ]
+    )
+    compactor = FixedCompactor()
+    runtime, _ = build_loop(
+        tmp_path,
+        provider,
+        [EchoTool()],
+        compactor=compactor,
+        threshold=1,
+    )
+
+    emitted = await collect(runtime.start("test", model="test", instructions="test"))
+    compacted = [event for event in emitted if event.type == EventType.CONTEXT_COMPACTED]
+
+    assert len(compacted) == 2
+    assert all(
+        item.context_origin == "original"
+        for compaction_input in compactor.calls
+        for item in compaction_input
+    )
+    assert all(event.payload["nesting_depth"] == 1 for event in compacted)
 
 
 @pytest.mark.asyncio

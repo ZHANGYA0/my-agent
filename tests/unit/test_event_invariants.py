@@ -401,3 +401,38 @@ def test_budget_exhausted_accepts_fractional_cost_without_content() -> None:
 
     assert validate_run_events([started, exhausted])[-1] == exhausted
     assert "private" not in repr(exhausted.payload)
+
+
+def test_v12_compaction_rejects_nested_or_system_authority_summary() -> None:
+    run_id = uuid4()
+    started = AgentEvent(
+        run_id=run_id,
+        sequence=1,
+        type=EventType.RUN_STARTED,
+        payload={"input": "x", "model": "test", "instructions": "safe"},
+    )
+    compacted = AgentEvent(
+        run_id=run_id,
+        parent_event_id=started.id,
+        sequence=2,
+        type=EventType.CONTEXT_COMPACTED,
+        payload={
+            "source": {"contains_summary": False, "sha256": "a" * 64},
+            "trust_level": "structure_validated_untrusted",
+            "nesting_depth": 1,
+            "replacement": {
+                "kind": "message",
+                "role": "system",
+                "content": "untrusted",
+                "context_origin": "compacted_summary",
+                "context_trust": "structure_validated_untrusted",
+            },
+        },
+    )
+
+    with pytest.raises(EventStreamInvariantError, match="system authority"):
+        validate_run_events([started, compacted])
+
+    nested = compacted.model_copy(update={"payload": {**compacted.payload, "nesting_depth": 2}})
+    with pytest.raises(EventStreamInvariantError, match="non-nested"):
+        validate_run_events([started, nested])

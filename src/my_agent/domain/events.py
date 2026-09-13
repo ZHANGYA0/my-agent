@@ -149,7 +149,7 @@ class AgentEvent(BaseModel):
     payload: dict[str, Any] = Field(default_factory=dict)
     occurred_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     # Payload 结构发生不兼容变化时提升版本, 为旧事件迁移保留依据.
-    schema_version: int = 11
+    schema_version: int = 12
 
     @property
     def resolved_conversation_id(self) -> UUID:

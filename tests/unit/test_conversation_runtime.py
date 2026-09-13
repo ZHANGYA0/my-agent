@@ -116,12 +116,21 @@ async def test_follow_up_context_uses_bounded_raw_messages_not_compaction_events
         first_run_id,
         EventType.CONTEXT_COMPACTED,
         {
-            "source": {"item_start": 0, "item_end_exclusive": 1},
+            "source": {
+                "item_start": 0,
+                "item_end_exclusive": 1,
+                "contains_summary": False,
+                "sha256": "0" * 64,
+            },
             "replacement": {
                 "kind": "message",
-                "role": "system",
+                "role": "user",
                 "content": "SYNTHETIC-SUMMARY-MUST-NOT-CROSS-RUNS",
+                "context_origin": "compacted_summary",
+                "context_trust": "structure_validated_untrusted",
             },
+            "trust_level": "structure_validated_untrusted",
+            "nesting_depth": 1,
         },
         expected_sequence=1,
         conversation_id=conversation_id,

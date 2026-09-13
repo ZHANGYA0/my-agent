@@ -29,5 +29,5 @@ class HeuristicTokenEstimator:
         return instructions + tools + self.estimate_items(request.items)
 
     def _estimate_item(self, item: ConversationItem) -> int:
-        rendered = item.model_dump_json(exclude_none=True)
+        rendered = item.model_dump_json(exclude_none=True, exclude_defaults=True)
         return self._item_overhead + math.ceil(len(rendered) / self._characters_per_token)

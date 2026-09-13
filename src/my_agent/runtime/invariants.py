@@ -204,6 +204,41 @@ def _validate_correlations(events: list[AgentEvent]) -> None:
                 raise EventStreamInvariantError(
                     "conversation.undo_applied must match run.started undo_of_run_id."
                 )
+        elif event.type == EventType.CONTEXT_COMPACTED and event.schema_version >= 12:
+            source = event.payload.get("source")
+            replacement = event.payload.get("replacement")
+            if not isinstance(source, dict):
+                raise EventStreamInvariantError(
+                    "context.compacted must prove its source contains no summary."
+                )
+            source = cast(dict[str, Any], source)
+            if source.get("contains_summary") is not False:
+                raise EventStreamInvariantError(
+                    "context.compacted must prove its source contains no summary."
+                )
+            fingerprint = source.get("sha256")
+            if not isinstance(fingerprint, str) or len(fingerprint) != 64:
+                raise EventStreamInvariantError("context.compacted requires a source fingerprint.")
+            if (
+                event.payload.get("trust_level") != "structure_validated_untrusted"
+                or event.payload.get("nesting_depth") != 1
+            ):
+                raise EventStreamInvariantError(
+                    "context.compacted requires explicit untrusted non-nested semantics."
+                )
+            if not isinstance(replacement, dict):
+                raise EventStreamInvariantError(
+                    "context.compacted replacement cannot carry system authority."
+                )
+            replacement = cast(dict[str, Any], replacement)
+            if (
+                replacement.get("role") != "user"
+                or replacement.get("context_origin") != "compacted_summary"
+                or replacement.get("context_trust") != "structure_validated_untrusted"
+            ):
+                raise EventStreamInvariantError(
+                    "context.compacted replacement cannot carry system authority."
+                )
         elif event.type == EventType.RUN_BUDGET_EXHAUSTED and event.schema_version >= 9:
             if event.payload.get("dimension") not in {
                 "turns",

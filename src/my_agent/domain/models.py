@@ -67,6 +67,8 @@ class ConversationItem(BaseModel):
     name: str | None = None
     arguments: dict[str, Any] | None = None
     is_error: bool = False
+    context_origin: Literal["original", "compacted_summary"] = "original"
+    context_trust: Literal["original", "structure_validated_untrusted"] = "original"
 
     @classmethod
     def message(

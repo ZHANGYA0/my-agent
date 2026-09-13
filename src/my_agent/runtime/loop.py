@@ -7,6 +7,8 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from contextlib import aclosing, suppress
 from dataclasses import dataclass
@@ -44,6 +46,12 @@ from my_agent.observability.semantics import (
     BUDGET_DIMENSION,
     BUDGET_LIMIT,
     BUDGET_OBSERVED,
+    CONTEXT_NESTING_DEPTH,
+    CONTEXT_SOURCE_ITEMS,
+    CONTEXT_SPAN,
+    CONTEXT_TOKENS_AFTER,
+    CONTEXT_TOKENS_BEFORE,
+    CONTEXT_TRUST_LEVEL,
     CONVERSATION_ID,
     ESTIMATED_COST_USD,
     EVENT_SCHEMA_VERSION,
@@ -1488,20 +1496,46 @@ class AgentLoop:
         if before_tokens < threshold:
             return None
         source_end = max(0, len(state.items) - self._options.compaction_keep_recent_items)
+        prior_summary_indexes = [
+            index
+            for index, item in enumerate(state.items[:source_end])
+            if item.context_origin == "compacted_summary"
+        ]
+        source_start = max(prior_summary_indexes, default=-1) + 1
         if (
-            0 < source_end < len(state.items)
+            source_start < source_end < len(state.items)
             and state.items[source_end - 1].kind == "tool_call"
             and state.items[source_end].kind == "tool_result"
         ):
             source_end -= 1
-        if source_end == 0:
+        if (
+            source_start < source_end
+            and source_start > 0
+            and state.items[source_start - 1].kind == "tool_call"
+            and state.items[source_start].kind == "tool_result"
+        ):
+            source_start += 1
+        if source_start >= source_end:
             return None
-        source_items = list(state.items[:source_end])
+        source_items = list(state.items[source_start:source_end])
+        if any(item.context_origin != "original" for item in source_items):
+            raise ValueError("Compaction source cannot contain a prior summary.")
+        source_fingerprint = hashlib.sha256(
+            json.dumps(
+                [item.model_dump(mode="json") for item in source_items],
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest()
         base_payload: dict[str, Any] = {
             "source": {
-                "item_start": 0,
+                "item_start": source_start,
                 "item_end_exclusive": source_end,
                 "item_count": len(source_items),
+                "contains_summary": False,
+                "sha256": source_fingerprint,
+                "through_event_sequence": state.last_sequence,
             },
             "trigger": {
                 "reason": "estimated_tokens_at_or_above_threshold",
@@ -1512,21 +1546,40 @@ class AgentLoop:
                 "source": self._token_estimator.estimate_items(source_items),
             },
         }
-        try:
-            result = await self._context_compactor.compact(source_items)
-        except Exception as error:
-            return await self._record(
-                run_id,
-                EventType.CONTEXT_COMPACTION_FAILED,
-                {
-                    **base_payload,
-                    "error": f"{type(error).__name__}: {error}",
-                    "fallback": "full_context",
-                },
+        with self._observability.start_span(
+            CONTEXT_SPAN,
+            {
+                RUN_ID: str(run_id),
+                CONTEXT_SOURCE_ITEMS: len(source_items),
+                CONTEXT_TOKENS_BEFORE: before_tokens,
+                CONTEXT_TRUST_LEVEL: "structure_validated_untrusted",
+                CONTEXT_NESTING_DEPTH: 1,
+            },
+        ) as context_span:
+            try:
+                result = await self._context_compactor.compact(source_items)
+            except Exception as error:
+                context_span.set_error(type(error).__name__)
+                return await self._record(
+                    run_id,
+                    EventType.CONTEXT_COMPACTION_FAILED,
+                    {
+                        **base_payload,
+                        "error": f"{type(error).__name__}: {error}",
+                        "fallback": "full_context",
+                    },
+                )
+            replacement = result.replacement.model_copy(
+                update={
+                    "role": "user",
+                    "context_origin": "compacted_summary",
+                    "context_trust": "structure_validated_untrusted",
+                }
             )
-        after_items = [result.replacement, *state.items[source_end:]]
-        after_request = request.model_copy(update={"items": after_items})
-        base_payload["tokens"]["after"] = self._token_estimator.estimate_request(after_request)
+            after_items = [*state.items[:source_start], replacement, *state.items[source_end:]]
+            after_request = request.model_copy(update={"items": after_items})
+            base_payload["tokens"]["after"] = self._token_estimator.estimate_request(after_request)
+            context_span.set_attribute(CONTEXT_TOKENS_AFTER, base_payload["tokens"]["after"])
         return await self._record(
             run_id,
             EventType.CONTEXT_COMPACTED,
@@ -1538,8 +1591,10 @@ class AgentLoop:
                     "prompt_version": result.prompt_version,
                 },
                 "summary": result.summary,
-                "replacement": result.replacement.model_dump(mode="json"),
+                "replacement": replacement.model_dump(mode="json"),
                 "validation": result.validation,
+                "trust_level": result.trust_level,
+                "nesting_depth": 1,
             },
         )
 
