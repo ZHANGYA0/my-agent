@@ -5,13 +5,14 @@ from __future__ import annotations
 import asyncio
 import time
 from collections import deque
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
+from contextlib import aclosing
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
-from my_agent.domain.models import ModelRequest, ModelResponse
+from my_agent.domain.models import ModelRequest, ModelResponse, ModelStreamEvent
 from my_agent.models.errors import ModelProviderError, ProviderErrorKind
-from my_agent.models.protocol import ModelProvider
+from my_agent.models.protocol import ModelProvider, StreamingModelProvider
 
 
 @dataclass(frozen=True, slots=True)
@@ -104,6 +105,39 @@ class ModelGateway:
         if last_error is None:  # pragma: no cover
             raise RuntimeError("Model gateway executed no attempts.")
         raise last_error
+
+    async def stream(self, request: ModelRequest) -> AsyncIterator[ModelStreamEvent]:
+        """只在首个流事件前重试; 已交付 delta 后失败不得重放前缀."""
+
+        if not isinstance(self._provider, StreamingModelProvider):
+            response = await self.generate(request)
+            if response.final_text:
+                yield ModelStreamEvent.text_delta(response.final_text)
+            yield ModelStreamEvent.completed(response)
+            return
+
+        for attempt in range(1, self._options.max_attempts + 1):
+            await self._limiter.acquire()
+            emitted = False
+            try:
+                async with asyncio.timeout(self._options.timeout_seconds):
+                    provider_stream = self._provider.stream(request)
+                    async with aclosing(
+                        cast(AsyncGenerator[ModelStreamEvent, None], provider_stream)
+                    ) as stream:
+                        async for event in stream:
+                            emitted = True
+                            yield event
+                return
+            except Exception as error:
+                classified = classify_provider_error(error, attempts=attempt)
+                if emitted or not classified.retryable or attempt == self._options.max_attempts:
+                    raise classified from error
+                delay = min(
+                    self._options.initial_backoff_seconds * (2 ** (attempt - 1)),
+                    self._options.max_backoff_seconds,
+                )
+                await self._sleep(delay)
 
 
 def classify_provider_error(error: Exception, *, attempts: int) -> ModelProviderError:

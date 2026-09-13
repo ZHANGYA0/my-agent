@@ -249,8 +249,88 @@ Run 末事件；Conversation 可重建；旧事件缺少新字段时仍可读取
   0B/1.1 PostgreSQL 结果仅沿用，不作为本轮新证据。
 - 本切片没有修改 Sandbox；第二、第三个真实 Provider 凭据风险维持原接受结论。
 
+## 1.3a 可取消的流式 Runtime（已完成）
+
+### 功能与原理
+
+- 新增 Provider 无关的 `ModelStreamEvent(text_delta/completed)` 和可选 `StreamingModelProvider` 端口。
+  OpenAI-compatible/DeepSeek Responses 与 Anthropic Messages adapter 使用各自 SDK 真流；只实现旧
+  `generate()` 的 Provider 自动降级为一次 delta 加 completed，不破坏现有测试或自定义 adapter。
+- Runtime 在最终 `model.completed/message.completed` 之前逐条持久化 `message.delta`。`RunState` 只投影
+  `partial_output`，最终对话历史仍只采信 `message.completed`，因此断流片段不会冒充完整助手消息。
+- `cancel(run_id)` 追加唯一 `run.cancelled` 终态，重复调用返回同一事件。模型生成态和等待审批的暂停态
+  都能取消；取消会清除悬空 model/approval 投影，不能执行尚未批准的工具，取消后 Conversation 可创建
+  新的 Follow-up Run。工具一旦产生 `tool.started` 就必须先写入结果；此时取消会明确返回冲突，避免把
+  已发生的副作用变成不可恢复的悬空事实。
+- 同进程取消信号与等待 Provider 下一事件并发竞争，可立即关闭静默流；跨进程取消由 EventStore 事实
+  传播，在下一 Provider 事件或既有 Provider timeout 边界生效。取消不是删除历史，已产生 delta 保留审计。
+- ModelGateway 只允许在尚未交付任何流事件前重试。已经交付 delta 后发生错误不会自动重放前缀，避免
+  用户看到重复文本或事件流出现无法辨认的两次尝试。
+- 新增 `POST /v1/runs/sse` 标准 SSE；原同步 `POST /v1/runs` 和 NDJSON `/v1/runs/stream` 保持兼容。
+  `POST /v1/runs/{run_id}/cancel` 提供持久取消入口。
+
+### 事件、状态与兼容变化
+
+- `AgentEvent` schema version 提升到 5，新增 `message.delta` 与 `run.cancelled`，数据库表结构未变化，
+  因而不伪造 Alembic 迁移。v1-v4 事件继续按原语义读取。
+- `message.delta.payload` 只包含 delta 与 turn_id，级别固定为 sensitive；`run.cancelled` 只记录
+  `requested_by_user` 原因并标为 internal。二者都通过 `parent_event_id` 进入既有因果链。
+- completed/failed/cancelled 都是不可追加的终态；paused 仍可通过审批恢复或取消。取消事实允许关闭一个
+  尚未产生 result 的 model_call，这是主动取消与崩溃中断的语义区别。
+
+### 可观测性、指标与脱敏
+
+- 取消后的 `agent.run` Span 记录 `agent.run.status=cancelled`；model_call_id 继续关联流式 Provider 调用。
+  delta、累计 partial output、Prompt 和取消前正文不进入默认 Trace Attribute。
+- 定义 `model_stream_delta_total`、`model_stream_incomplete_total`、`run_cancelled_total`、
+  `cancel_effect_latency_ms`、`post_cancel_event_total` 和 `stream_retry_before_first_delta_total`。当前由事件和
+  回归测试计算；正式 Metrics exporter 与 SLO 在 1.10。
+
+### EvalCase、成功条件与失败复现
+
+版本化数据集 `tests/evals/phase1_streaming_cases.json` 覆盖 delta 顺序、取消安全点和旧 Provider fallback。
+成功条件是 delta 可按 sequence 重建最终文本、取消只产生一个终态、取消后的 delta/工具事件为零、旧
+Provider 仍能完成。OpenAI/Anthropic fake-wire 契约分别验证 SDK 对象不会进入领域事件。
+
+失败可按 `run_id → model_call_id → message.delta sequence → terminal event` 定位；对 stalled stream，
+`run.cancelled.occurred_at` 与最后 delta/Span 结束时间可测取消延迟。模型正文只留在 sensitive AgentEvent，
+默认 Trace 和验收脚本不输出正文。
+
+### 明确排除项
+
+- 本切片不包含运行中 steering、WebSocket 双向控制、流式 Follow-up HTTP 入口、retry/undo 或 UI；这些
+  进入 1.3b。
+- 不在工具执行中强行中断协程或外部进程；工具级取消、进度和可恢复中断进入 1.6。在此之前，已经写入
+  `tool.started` 的调用必须正常记录 completed/failed，取消请求返回 409，用户可在工具结束后重试。
+- 不实现跨进程主动打断底层 socket；跨进程取消状态立即持久化，但执行协程在下一流事件或 timeout 才
+  释放。后续若实测延迟不可接受，再增加数据库通知/worker 控制，不因此引入 Redis。
+- 不包含 delta 合并、慢消费者 backpressure、断线续传/`Last-Event-ID`、Token/时间/费用预算或 Tool
+  progress；分别留给 API 产品化、1.4 和 1.6。
+
+### 验收证据（2026-09-13）
+
+真实验证：
+
+- DeepSeek `deepseek-v4-pro` 两轮真实 Responses stream 通过；两个 Run 均产生非空 delta，按序拼接与最终
+  message 完全一致，连续会话回忆、因果链、敏感分级和 model_call 关联继续通过。脚本只输出布尔结果。
+- SQLite 上真实执行流式事件持久化、模型生成态/暂停态取消、重复取消、取消后 Follow-up、静默 Provider
+  立即关闭、SSE 和进程重开后的事件重放。
+
+模拟与离线验证：
+
+- 完整常规套件 73 项通过；5 项依赖外部环境的测试跳过。
+- 3 个版本化流式 EvalCase 全部通过；OpenAI/Anthropic SDK fake-wire、非流式 Provider fallback、取消
+  后零副作用、工具执行中安全拒绝取消、SSE 格式、终态写保护和 Trace 脱敏均有回归。
+- Ruff 通过；Pyright strict 为 0 error、0 warning。
+
+跳过或沿用证据：
+
+- 当前主机没有 Docker Desktop/本地 PostgreSQL。本切片无数据库 schema 迁移，SQLite 与共享
+  EventStore 契约已验证；PostgreSQL 跨进程取消延迟仍明确未实测。
+- 没有 Anthropic/OpenAI 真实凭据，其 stream 仅完成 fake-wire 验证，不能表述为真实 Provider 通过。
+  Sandbox 路径未改，沿用 0B 证据。
+
 ## 后续状态
 
-下一子里程碑是 1.3a“可取消的流式 Runtime 最小闭环”。先确定 Provider stream、`message.delta` 与
-`run.cancelled` 的安全点语义，再接 HTTP SSE；WebSocket steering、retry/undo 和完整 Web 控制面不会与
-首个流式切片捆绑。Phase 1 仍为“进行中”。
+下一子里程碑是 1.3b“Steering、重试与交互控制面”。将继续拆分安全点 steering/流式 Follow-up 与
+retry/undo，避免一次引入完整 Web 平台。Phase 1 仍为“进行中”。

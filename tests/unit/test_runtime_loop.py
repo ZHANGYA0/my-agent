@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -54,6 +55,29 @@ class HighRiskEcho:
     async def execute(self, arguments: dict[str, Any], context: ToolExecutionContext) -> str:
         del context
         return str(arguments["text"])
+
+
+class BlockingReadTool:
+    def __init__(self) -> None:
+        self.started = asyncio.Event()
+        self.release = asyncio.Event()
+        self.run_id: UUID | None = None
+
+    @property
+    def spec(self) -> ToolSpec:
+        return ToolSpec(
+            name="blocking_read",
+            description="Test-only blocking read.",
+            input_schema={"type": "object"},
+            risk_level=RiskLevel.R0_READ_ONLY,
+        )
+
+    async def execute(self, arguments: dict[str, Any], context: ToolExecutionContext) -> str:
+        del arguments
+        self.run_id = context.run_id
+        self.started.set()
+        await self.release.wait()
+        return "read complete"
 
 
 def build_loop(
@@ -180,3 +204,60 @@ async def test_denied_tool_becomes_error_result(tmp_path: Path) -> None:
 
     assert state.status == RunStatus.COMPLETED
     assert provider.requests[-1].items[-1].is_error is True
+
+
+@pytest.mark.asyncio
+async def test_cancel_paused_approval_never_executes_tool(tmp_path: Path) -> None:
+    provider = ScriptedProvider(
+        [
+            ModelResponse(
+                tool_calls=[
+                    ToolCall(
+                        call_id="cancel-risk",
+                        name="high_risk_echo",
+                        arguments={"text": "must not execute"},
+                    )
+                ]
+            )
+        ]
+    )
+    runtime, store = build_loop(tmp_path, provider, [HighRiskEcho()])
+    first = await collect(runtime.start("test", model="test", instructions="safe"))
+
+    await runtime.cancel(first[0].run_id)
+    events = await store.load(first[0].run_id)
+    state = reduce_events(events)
+
+    assert state.status == RunStatus.CANCELLED
+    assert state.pending_approval_id is None
+    assert EventType.TOOL_STARTED not in [event.type for event in events]
+
+
+@pytest.mark.asyncio
+async def test_cancel_rejects_active_tool_without_poisoning_run(tmp_path: Path) -> None:
+    provider = ScriptedProvider(
+        [
+            ModelResponse(
+                tool_calls=[ToolCall(call_id="blocking", name="blocking_read", arguments={})]
+            ),
+            ModelResponse(final_text="finished safely"),
+        ]
+    )
+    tool = BlockingReadTool()
+    runtime, store = build_loop(tmp_path, provider, [tool])
+    running = asyncio.create_task(
+        collect(runtime.start("test", model="test", instructions="safe"))
+    )
+    await asyncio.wait_for(tool.started.wait(), timeout=1)
+    assert tool.run_id is not None
+
+    with pytest.raises(ValueError, match="tool execution is active"):
+        await runtime.cancel(tool.run_id)
+
+    tool.release.set()
+    await asyncio.wait_for(running, timeout=1)
+    events = await store.load(tool.run_id)
+    state = reduce_events(events)
+    assert state.status == RunStatus.COMPLETED
+    assert state.output == "finished safely"
+    assert EventType.RUN_CANCELLED not in [event.type for event in events]

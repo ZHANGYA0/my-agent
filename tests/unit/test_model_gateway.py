@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from my_agent.domain.models import ModelRequest, ModelResponse
+from my_agent.domain.models import ModelRequest, ModelResponse, ModelStreamEvent
 from my_agent.models.errors import ModelProviderError, ProviderErrorKind
 from my_agent.models.gateway import ModelGateway, ModelGatewayOptions
 
@@ -70,3 +70,16 @@ async def test_gateway_does_not_retry_authentication_error() -> None:
     assert captured.value.retryable is False
     assert captured.value.attempts == 1
     assert provider.calls == 1
+
+
+@pytest.mark.asyncio
+async def test_gateway_adapts_non_streaming_provider_to_completed_stream() -> None:
+    provider = FlakyProvider([ModelResponse(final_text="whole")])
+    gateway = ModelGateway(provider)
+
+    events = [event async for event in gateway.stream(request())]
+
+    assert events == [
+        ModelStreamEvent.text_delta("whole"),
+        ModelStreamEvent.completed(ModelResponse(final_text="whole")),
+    ]

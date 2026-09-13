@@ -64,6 +64,8 @@ def reduce_events(events: Iterable[AgentEvent], *, run_id: UUID | None = None) -
             content = str(payload["content"])
             state.items.append(ConversationItem.message("assistant", content))
             state.output = content
+        elif event.type == EventType.MESSAGE_DELTA:
+            state.partial_output += str(payload.get("delta", ""))
         elif event.type == EventType.TOOL_APPROVAL_REQUIRED:
             state.pending_tool_call = ToolCall.model_validate(payload["call"])
             state.pending_approval_id = event.approval_id or legacy_correlation_id(
@@ -118,6 +120,11 @@ def reduce_events(events: Iterable[AgentEvent], *, run_id: UUID | None = None) -
         elif event.type == EventType.RUN_FAILED:
             state.status = RunStatus.FAILED
             state.error = str(payload.get("error", "Unknown runtime error."))
+        elif event.type == EventType.RUN_CANCELLED:
+            state.status = RunStatus.CANCELLED
+            state.pending_model_call_id = None
+            state.pending_tool_call = None
+            state.pending_approval_id = None
 
     return state
 

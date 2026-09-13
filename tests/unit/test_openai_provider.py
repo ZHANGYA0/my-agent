@@ -36,6 +36,42 @@ class FakeResponses:
         self.arguments = kwargs
         return FakeResponse()
 
+    def stream(self, **kwargs: Any) -> FakeStream:
+        self.arguments = kwargs
+        return FakeStream()
+
+
+class FakeDelta:
+    type = "response.output_text.delta"
+
+    def __init__(self, delta: str) -> None:
+        self.delta = delta
+
+
+class FakeStreamingResponse(FakeResponse):
+    output_text = "hello"
+
+
+class FakeStream:
+    async def __aenter__(self) -> FakeStream:
+        return self
+
+    async def __aexit__(self, *args: object) -> None:
+        del args
+
+    def __aiter__(self) -> FakeStream:
+        self._events = iter([FakeDelta("hel"), FakeDelta("lo")])
+        return self
+
+    async def __anext__(self) -> FakeDelta:
+        try:
+            return next(self._events)
+        except StopIteration as error:
+            raise StopAsyncIteration from error
+
+    async def get_final_response(self) -> FakeStreamingResponse:
+        return FakeStreamingResponse()
+
 
 class FakeClient:
     def __init__(self) -> None:
@@ -74,3 +110,20 @@ def test_openai_key_is_loaded_as_secret(monkeypatch: pytest.MonkeyPatch) -> None
     assert settings.openai_api_key is not None
     assert settings.openai_api_key.get_secret_value() == "test-openai-key"
     assert "test-openai-key" not in repr(settings)
+
+
+@pytest.mark.asyncio
+async def test_openai_adapter_normalizes_stream_without_sdk_types() -> None:
+    client = FakeClient()
+    provider = OpenAIResponsesProvider(cast(AsyncOpenAI, cast(object, client)))
+    events = [
+        event
+        async for event in provider.stream(
+            ModelRequest(model="test", instructions="safe", items=[])
+        )
+    ]
+
+    assert [event.delta for event in events[:-1]] == ["hel", "lo"]
+    assert events[-1].response is not None
+    assert events[-1].response.final_text == "hello"
+    assert client.responses.arguments["store"] is False

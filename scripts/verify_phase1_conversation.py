@@ -93,6 +93,16 @@ async def main() -> int:
             and all(model_call_id is not None for model_call_id in model_started_ids)
             and model_started_ids == model_result_ids
         )
+        streamed_text = all(
+            any(event.type == EventType.MESSAGE_DELTA for event in run.events)
+            and "".join(
+                str(event.payload["delta"])
+                for event in run.events
+                if event.type == EventType.MESSAGE_DELTA
+            )
+            == (run.state.output or "")
+            for run in (first, second)
+        )
         passed = (
             first.state.status == RunStatus.COMPLETED
             and second.state.status == RunStatus.COMPLETED
@@ -104,6 +114,7 @@ async def main() -> int:
             and causal_chain
             and content_is_sensitive
             and model_calls_correlated
+            and streamed_text
         )
         print(
             json.dumps(
@@ -117,6 +128,7 @@ async def main() -> int:
                     "causal_chain_complete": causal_chain,
                     "content_is_sensitive": content_is_sensitive,
                     "model_calls_correlated": model_calls_correlated,
+                    "streamed_text": streamed_text,
                     "context_recall": second.state.output is not None
                     and second.state.output.strip() == _CODE,
                     "conversation_runs": len(conversation.conversation.runs),

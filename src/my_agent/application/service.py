@@ -61,6 +61,12 @@ class AgentService:
             pass
         return await self.get(run_id)
 
+    async def cancel(self, run_id: UUID) -> RunView:
+        """请求取消并返回由 run.cancelled 重建的终态视图."""
+
+        await self._runtime.cancel(run_id)
+        return await self.get(run_id)
+
     async def follow_up(
         self, conversation_id: UUID, user_input: str, *, model: str, instructions: str
     ) -> RunView:

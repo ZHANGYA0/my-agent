@@ -26,6 +26,8 @@ class AgentRuntime(Protocol):
 
     def recover(self, run_id: UUID) -> AsyncIterator[AgentEvent]: ...
 
+    async def cancel(self, run_id: UUID) -> AgentEvent: ...
+
     def follow_up(
         self,
         conversation_id: UUID,

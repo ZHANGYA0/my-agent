@@ -189,6 +189,7 @@ class SqlAlchemyEventStore:
             if previous_row["type"] in {
                 EventType.RUN_COMPLETED.value,
                 EventType.RUN_FAILED.value,
+                EventType.RUN_CANCELLED.value,
             }:
                 raise ConcurrencyError(f"Run {run_id} is terminal and cannot accept new events.")
             previous_id = UUID(str(previous_row["id"]))

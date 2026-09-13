@@ -55,7 +55,7 @@ def validate_run_events(events: Iterable[AgentEvent]) -> list[AgentEvent]:
                 f"{previous.sequence} as parent."
             )
 
-    terminal_types = {EventType.RUN_COMPLETED, EventType.RUN_FAILED}
+    terminal_types = {EventType.RUN_COMPLETED, EventType.RUN_FAILED, EventType.RUN_CANCELLED}
     terminal_positions = [
         index for index, event in enumerate(ordered) if event.type in terminal_types
     ]
@@ -70,6 +70,10 @@ def _validate_correlations(events: list[AgentEvent]) -> None:
     pending_approval_id: UUID | None = None
     approval_is_paused = False
     for event in events:
+        if event.type == EventType.RUN_CANCELLED:
+            active_model_call_id = None
+            pending_approval_id = None
+            approval_is_paused = False
         if event.type == EventType.MODEL_STARTED:
             model_call_id = event.model_call_id
             if model_call_id is None:

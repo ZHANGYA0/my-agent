@@ -7,6 +7,7 @@ ModelResponse, 因此更换 Provider 不会改变核心状态机.
 from __future__ import annotations
 
 import json
+from collections.abc import AsyncIterator
 from typing import Any, cast
 
 from openai import AsyncOpenAI
@@ -16,6 +17,7 @@ from my_agent.domain.models import (
     ConversationItem,
     ModelRequest,
     ModelResponse,
+    ModelStreamEvent,
     TokenUsage,
     ToolCall,
 )
@@ -45,15 +47,36 @@ class OpenAIResponsesProvider:
     async def generate(self, request: ModelRequest) -> ModelResponse:
         """发起一次模型调用, 将输出归一化为文本、ToolCall 和 TokenUsage."""
 
+        response = cast(
+            Any, await self._client.responses.create(**self._request_arguments(request))
+        )
+        return self._normalize(response)
+
+    async def stream(self, request: ModelRequest) -> AsyncIterator[ModelStreamEvent]:
+        """把 SDK 文本 delta 和最终 Response 转成稳定领域事件."""
+
+        async with self._client.responses.stream(**self._request_arguments(request)) as stream:
+            async for event in stream:
+                if getattr(event, "type", None) != "response.output_text.delta":
+                    continue
+                delta = getattr(event, "delta", "")
+                if delta:
+                    yield ModelStreamEvent.text_delta(str(delta))
+            response = cast(Any, await stream.get_final_response())
+        yield ModelStreamEvent.completed(self._normalize(response))
+
+    def _request_arguments(self, request: ModelRequest) -> dict[str, Any]:
+        """构造 Responses API 参数, 流式和非流式路径保持完全一致."""
+
         # Responses API 接受 message、function_call 和 function_call_output 的混合输入.
-        response = await self._client.responses.create(
-            model=request.model,
-            instructions=request.instructions,
-            input=cast(
+        return {
+            "model": request.model,
+            "instructions": request.instructions,
+            "input": cast(
                 ResponseInputParam,
                 [self._to_openai_item(item) for item in request.items],
             ),
-            tools=[
+            "tools": [
                 {
                     "type": "function",
                     "name": tool.name,
@@ -63,18 +86,21 @@ class OpenAIResponsesProvider:
                 }
                 for tool in request.tools
             ],
-            parallel_tool_calls=False,
-            max_output_tokens=request.max_output_tokens,
-            store=False,
-        )
+            "parallel_tool_calls": False,
+            "max_output_tokens": request.max_output_tokens,
+            "store": False,
+        }
+
+    def _normalize(self, response: Any) -> ModelResponse:
+        """从最终 SDK Response 提取领域结果."""
+
         # model_dump 只在 adapter 内使用. 下面提取完字段后不再向外传播厂商对象.
-        raw = response.model_dump()
+        raw = cast(dict[str, Any], response.model_dump())
         calls: list[ToolCall] = []
         for item in raw.get("output", []):
             if item.get("type") != "function_call":
                 continue
             arguments = item.get("arguments", "{}")
-            # 厂商返回的 arguments 通常是 JSON 字符串, 领域层统一保存 dict.
             calls.append(
                 ToolCall(
                     call_id=item.get("call_id") or item.get("id") or "unknown-call",

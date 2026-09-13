@@ -95,6 +95,29 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         return StreamingResponse(generate(), media_type="application/x-ndjson")
 
+    @application.post("/v1/runs/sse")
+    async def stream_run_sse(
+        body: StartRunRequest,
+        container: Annotated[RuntimeContainer, Depends(_container)],
+    ) -> StreamingResponse:
+        async def generate() -> AsyncIterator[str]:
+            async for event in container.runtime.start(
+                body.input,
+                model=body.model or container.settings.resolved_model,
+                instructions=body.instructions or container.settings.instructions,
+            ):
+                yield (
+                    f"id: {event.id}\n"
+                    f"event: {event.type.value}\n"
+                    f"data: {event.model_dump_json()}\n\n"
+                )
+
+        return StreamingResponse(
+            generate(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
     @application.get("/v1/runs/{run_id}", response_model=RunView)
     async def get_run(
         run_id: UUID,
@@ -123,6 +146,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ) -> RunView:
         try:
             return await service.recover(run_id)
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        except (ConcurrencyError, ValueError) as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+
+    @application.post("/v1/runs/{run_id}/cancel", response_model=RunView)
+    async def cancel_run(
+        run_id: UUID,
+        service: Annotated[AgentService, Depends(_service)],
+    ) -> RunView:
+        try:
+            return await service.cancel(run_id)
         except KeyError as error:
             raise HTTPException(status_code=404, detail=str(error)) from error
         except (ConcurrencyError, ValueError) as error:

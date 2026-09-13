@@ -6,10 +6,12 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+import asyncio
+from collections.abc import AsyncGenerator, AsyncIterator
+from contextlib import aclosing, suppress
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from uuid import UUID, uuid4
 
 from my_agent.context.protocol import ContextBuilder, ContextCompactor, TokenEstimator
@@ -18,12 +20,14 @@ from my_agent.domain.events import AgentEvent, EventType
 from my_agent.domain.models import (
     ApprovalDecision,
     ConversationItem,
+    ModelRequest,
+    ModelStreamEvent,
     RunState,
     RunStatus,
     ToolCall,
 )
 from my_agent.models.errors import ModelProviderError
-from my_agent.models.protocol import ModelProvider
+from my_agent.models.protocol import ModelProvider, StreamingModelProvider
 from my_agent.observability.protocol import NoopObservability, Observability
 from my_agent.observability.semantics import (
     APPROVAL_ID,
@@ -47,7 +51,7 @@ from my_agent.observability.semantics import (
 )
 from my_agent.policy.protocol import PolicyEngine, PolicyOutcome
 from my_agent.runtime.reducer import reduce_conversation, reduce_events, unresolved_tool_calls
-from my_agent.storage.protocol import EventStore
+from my_agent.storage.protocol import ConcurrencyError, EventStore
 from my_agent.tools.executor import (
     DefaultToolExecutor,
     ToolArgumentsError,
@@ -55,6 +59,10 @@ from my_agent.tools.executor import (
 )
 from my_agent.tools.protocol import ToolExecutionContext
 from my_agent.tools.registry import ToolRegistry
+
+
+class _RunCancelled(Exception):
+    """内部控制流: 另一个写者已把 Run 置为 cancelled。"""
 
 
 @dataclass(frozen=True, slots=True)
@@ -104,6 +112,7 @@ class AgentLoop:
         self._context_compactor = context_compactor
         self._token_estimator = token_estimator or HeuristicTokenEstimator()
         self._observability = observability or NoopObservability()
+        self._cancel_requests: dict[UUID, asyncio.Event] = {}
 
     async def start(
         self,
@@ -211,6 +220,40 @@ class AgentLoop:
         async for event in self._continue(run_id, operation="recover"):
             yield event
 
+    async def cancel(self, run_id: UUID) -> AgentEvent:
+        """持久化用户取消; 重复取消返回同一事实, 不创建第二个终态."""
+
+        while True:
+            events = await self._event_store.load(run_id)
+            if not events:
+                self._cancel_requests.pop(run_id, None)
+                raise KeyError(f"Run {run_id} was not found.")
+            state = reduce_events(events, run_id=run_id)
+            if state.status == RunStatus.CANCELLED:
+                self._cancel_requests.setdefault(run_id, asyncio.Event()).set()
+                return next(
+                    event for event in reversed(events) if event.type == EventType.RUN_CANCELLED
+                )
+            if state.status in {RunStatus.COMPLETED, RunStatus.FAILED}:
+                self._cancel_requests.pop(run_id, None)
+                raise ValueError(f"Run {run_id} cannot be cancelled from {state.status.value}.")
+            if self._tool_execution_active(events):
+                raise ValueError(
+                    f"Run {run_id} cannot be cancelled while a tool execution is active."
+                )
+            try:
+                event = await self._event_store.append(
+                    run_id,
+                    EventType.RUN_CANCELLED,
+                    {"reason": "requested_by_user"},
+                    expected_sequence=events[-1].sequence,
+                    conversation_id=events[0].resolved_conversation_id,
+                )
+            except ConcurrencyError:
+                continue
+            self._cancel_requests.setdefault(run_id, asyncio.Event()).set()
+            return event
+
     async def follow_up(
         self,
         conversation_id: UUID,
@@ -227,7 +270,11 @@ class AgentLoop:
             raise KeyError(f"Conversation {conversation_id} was not found.")
         conversation = reduce_conversation(conversation_events, conversation_id=conversation_id)
         latest = conversation.latest_run
-        if latest.status not in {RunStatus.COMPLETED, RunStatus.FAILED}:
+        if latest.status not in {
+            RunStatus.COMPLETED,
+            RunStatus.FAILED,
+            RunStatus.CANCELLED,
+        }:
             raise ValueError(
                 f"Conversation {conversation_id} cannot accept a follow-up while its latest "
                 f"run is {latest.status.value}."
@@ -279,11 +326,15 @@ class AgentLoop:
             try:
                 async for event in self._continue_unobserved(run_id):
                     yield event
+            except _RunCancelled:
+                pass
             except Exception as error:
                 run_span.set_error(type(error).__name__)
                 raise
             state = reduce_events(await self._event_store.load(run_id), run_id=run_id)
             run_span.set_attribute(RUN_STATUS, state.status.value)
+            if state.status in {RunStatus.COMPLETED, RunStatus.FAILED, RunStatus.CANCELLED}:
+                self._cancel_requests.pop(run_id, None)
 
     async def _continue_unobserved(self, run_id: UUID) -> AsyncIterator[AgentEvent]:
         """推进状态机, 直到完成、失败或需要人工批准.
@@ -297,7 +348,12 @@ class AgentLoop:
             state = reduce_events(await self._event_store.load(run_id), run_id=run_id)
 
             # 终态和暂停态都不能偷偷继续执行. 恢复只能通过公开 resume 入口发生.
-            if state.status in {RunStatus.COMPLETED, RunStatus.FAILED, RunStatus.PAUSED}:
+            if state.status in {
+                RunStatus.COMPLETED,
+                RunStatus.FAILED,
+                RunStatus.CANCELLED,
+                RunStatus.PAUSED,
+            }:
                 return
 
             # 模型已经提出但还没有 tool_result 的调用必须优先处理. 这也让进程在
@@ -367,7 +423,29 @@ class AgentLoop:
                 },
             ) as model_span:
                 try:
-                    response = await self._provider.generate(request)
+                    response = None
+                    model_stream = self._stream_model(request)
+                    async with aclosing(model_stream) as stream:
+                        while True:
+                            cancelled, stream_event = await self._next_model_stream_event(
+                                run_id, stream
+                            )
+                            if cancelled:
+                                return
+                            if stream_event is None:
+                                break
+                            if stream_event.type == "text_delta":
+                                delta = stream_event.delta or ""
+                                if delta:
+                                    yield await self._record(
+                                        run_id,
+                                        EventType.MESSAGE_DELTA,
+                                        {"delta": delta, "turn_id": str(turn_id)},
+                                    )
+                            else:
+                                response = stream_event.response
+                except _RunCancelled:
+                    return
                 except Exception as error:
                     model_span.set_error(type(error).__name__)
                     # Provider 异常被规范化成领域事件, 避免 SDK 异常类型泄漏到 API 层.
@@ -385,6 +463,17 @@ class AgentLoop:
                         run_id,
                         EventType.MODEL_FAILED,
                         payload,
+                        model_call_id=model_call_id,
+                    )
+                    yield await self._record(run_id, EventType.RUN_FAILED, {"error": message})
+                    return
+                if response is None:
+                    message = "Model stream ended without a completed response."
+                    model_span.set_error("IncompleteModelStreamError")
+                    yield await self._record(
+                        run_id,
+                        EventType.MODEL_FAILED,
+                        {"error": message, "category": "incomplete_stream", "retryable": True},
                         model_call_id=model_call_id,
                     )
                     yield await self._record(run_id, EventType.RUN_FAILED, {"error": message})
@@ -437,6 +526,77 @@ class AgentLoop:
             error = "Model returned neither a final answer nor a tool call."
             yield await self._record(run_id, EventType.RUN_FAILED, {"error": error})
             return
+
+    async def _stream_model(self, request: ModelRequest) -> AsyncGenerator[ModelStreamEvent, None]:
+        """使用可选流式端口; 老 Provider 安全降级为单个 delta 加 completed."""
+
+        if isinstance(self._provider, StreamingModelProvider):
+            provider_stream = self._provider.stream(request)
+            async with aclosing(
+                cast(AsyncGenerator[ModelStreamEvent, None], provider_stream)
+            ) as stream:
+                async for event in stream:
+                    yield event
+            return
+        response = await self._provider.generate(request)
+        if response.final_text:
+            yield ModelStreamEvent.text_delta(response.final_text)
+        yield ModelStreamEvent.completed(response)
+
+    async def _cancellation_requested(self, run_id: UUID) -> bool:
+        signal = self._cancel_requests.get(run_id)
+        if signal is not None and signal.is_set():
+            return True
+        events = await self._event_store.load(run_id)
+        return bool(events and events[-1].type == EventType.RUN_CANCELLED)
+
+    @staticmethod
+    def _tool_execution_active(events: list[AgentEvent]) -> bool:
+        """已开始的工具必须先写入结果, 避免取消把副作用变成不可恢复的悬空事实。"""
+
+        started: set[str] = set()
+        finished: set[str] = set()
+        for event in events:
+            raw_call = event.payload.get("call")
+            if not isinstance(raw_call, dict):
+                continue
+            raw_call = cast(dict[str, Any], raw_call)
+            call_id = raw_call.get("call_id")
+            if not isinstance(call_id, str):
+                continue
+            if event.type == EventType.TOOL_STARTED:
+                started.add(call_id)
+            elif event.type in {EventType.TOOL_COMPLETED, EventType.TOOL_FAILED}:
+                finished.add(call_id)
+        return bool(started - finished)
+
+    async def _next_model_stream_event(
+        self,
+        run_id: UUID,
+        stream: AsyncGenerator[ModelStreamEvent, None],
+    ) -> tuple[bool, ModelStreamEvent | None]:
+        """让本进程取消信号抢占等待中的 Provider stream read."""
+
+        if await self._cancellation_requested(run_id):
+            return True, None
+        signal = self._cancel_requests.setdefault(run_id, asyncio.Event())
+        next_event = asyncio.create_task(anext(stream))
+        cancelled = asyncio.create_task(signal.wait())
+        done, _ = await asyncio.wait(
+            {next_event, cancelled}, return_when=asyncio.FIRST_COMPLETED
+        )
+        if cancelled in done and signal.is_set():
+            next_event.cancel()
+            with suppress(asyncio.CancelledError, StopAsyncIteration):
+                await next_event
+            return True, None
+        cancelled.cancel()
+        with suppress(asyncio.CancelledError):
+            await cancelled
+        try:
+            return False, next_event.result()
+        except StopAsyncIteration:
+            return False, None
 
     async def _handle_call(self, run_id: UUID, call: ToolCall) -> tuple[list[AgentEvent], bool]:
         """解析一个待处理工具调用, 返回本次产生的事件以及是否暂停.
@@ -691,15 +851,21 @@ class AgentLoop:
         events = await self._event_store.load(run_id)
         expected_sequence = events[-1].sequence if events else 0
         conversation_id = events[0].resolved_conversation_id if events else run_id
-        return await self._event_store.append(
-            run_id,
-            event_type,
-            payload,
-            expected_sequence=expected_sequence,
-            conversation_id=conversation_id,
-            model_call_id=model_call_id,
-            approval_id=approval_id,
-        )
+        try:
+            return await self._event_store.append(
+                run_id,
+                event_type,
+                payload,
+                expected_sequence=expected_sequence,
+                conversation_id=conversation_id,
+                model_call_id=model_call_id,
+                approval_id=approval_id,
+            )
+        except ConcurrencyError:
+            latest = await self._event_store.load(run_id)
+            if latest and latest[-1].type == EventType.RUN_CANCELLED:
+                raise _RunCancelled from None
+            raise
 
     async def _prior_conversation_messages(self, run_id: UUID) -> list[ConversationItem]:
         """选择当前 Run 之前的原始用户/助手消息, 不跨 Run 携带工具或摘要。"""

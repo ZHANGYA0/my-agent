@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from uuid import uuid4
 
-from my_agent.domain.models import ModelRequest, ModelResponse, ToolCall
+from my_agent.domain.models import ModelRequest, ModelResponse, ModelStreamEvent, ToolCall
 
 
 class DemoProvider:
@@ -40,3 +41,9 @@ class DemoProvider:
                 ]
             )
         return ModelResponse(final_text=f"演示模式收到: {last_user}")
+
+    async def stream(self, request: ModelRequest) -> AsyncIterator[ModelStreamEvent]:
+        response = await self.generate(request)
+        if response.final_text:
+            yield ModelStreamEvent.text_delta(response.final_text)
+        yield ModelStreamEvent.completed(response)

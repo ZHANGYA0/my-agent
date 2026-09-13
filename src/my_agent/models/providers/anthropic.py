@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from typing import Any, cast
 
 from anthropic import AsyncAnthropic
@@ -11,6 +12,7 @@ from my_agent.domain.models import (
     ConversationItem,
     ModelRequest,
     ModelResponse,
+    ModelStreamEvent,
     TokenUsage,
     ToolCall,
 )
@@ -34,6 +36,20 @@ class AnthropicMessagesProvider:
         return "anthropic"
 
     async def generate(self, request: ModelRequest) -> ModelResponse:
+        response = cast(
+            Any, await self._client.messages.create(**self._request_arguments(request))
+        )
+        return self._normalize(response)
+
+    async def stream(self, request: ModelRequest) -> AsyncIterator[ModelStreamEvent]:
+        async with self._client.messages.stream(**self._request_arguments(request)) as stream:
+            async for delta in stream.text_stream:
+                if delta:
+                    yield ModelStreamEvent.text_delta(delta)
+            response = cast(Any, await stream.get_final_message())
+        yield ModelStreamEvent.completed(self._normalize(response))
+
+    def _request_arguments(self, request: ModelRequest) -> dict[str, Any]:
         system, messages = self._to_anthropic_messages(request.instructions, request.items)
         tools = cast(
             list[ToolParam],
@@ -46,14 +62,16 @@ class AnthropicMessagesProvider:
                 for tool in request.tools
             ],
         )
-        response = await self._client.messages.create(
-            model=request.model,
-            max_tokens=request.max_output_tokens or 4_096,
-            system=system,
-            messages=messages,
-            tools=tools,
-        )
-        raw = response.model_dump()
+        return {
+            "model": request.model,
+            "max_tokens": request.max_output_tokens or 4_096,
+            "system": system,
+            "messages": messages,
+            "tools": tools,
+        }
+
+    def _normalize(self, response: Any) -> ModelResponse:
+        raw = cast(dict[str, Any], response.model_dump())
         text_parts: list[str] = []
         calls: list[ToolCall] = []
         for block in raw.get("content", []):

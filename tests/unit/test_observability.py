@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +15,7 @@ from my_agent.domain.models import (
     ApprovalDecision,
     ModelRequest,
     ModelResponse,
+    ModelStreamEvent,
     RiskLevel,
     ToolCall,
     ToolSpec,
@@ -28,6 +30,7 @@ from my_agent.observability.semantics import (
     MODEL_SPAN,
     RUN_ID,
     RUN_SPAN,
+    RUN_STATUS,
     TOOL_CALL_ID,
     TOOL_SPAN,
     TURN_ID,
@@ -96,6 +99,20 @@ class ApprovalTool:
         return "approved"
 
 
+class CancelStreamingProvider:
+    name = "streaming"
+
+    async def generate(self, request: ModelRequest) -> ModelResponse:
+        del request
+        return ModelResponse(final_text="unused")
+
+    async def stream(self, request: ModelRequest) -> AsyncIterator[ModelStreamEvent]:
+        del request
+        yield ModelStreamEvent.text_delta("PRIVATE-DELTA")
+        yield ModelStreamEvent.text_delta("must-not-persist")
+        yield ModelStreamEvent.completed(ModelResponse(final_text="unused"))
+
+
 def build_observability() -> tuple[
     OpenTelemetryObservability, InMemorySpanExporter, TracerProvider
 ]:
@@ -138,7 +155,7 @@ async def test_runtime_emits_minimal_correlated_spans_without_content(tmp_path: 
     assert names.count(TOOL_SPAN) == 1
 
     run_span = next(span for span in spans if span.name == RUN_SPAN)
-    assert run_span.attributes and run_span.attributes[EVENT_SCHEMA_VERSION] == 4
+    assert run_span.attributes and run_span.attributes[EVENT_SCHEMA_VERSION] == 5
     child_spans = [span for span in spans if span.name != RUN_SPAN]
     assert all(span.context.trace_id == run_span.context.trace_id for span in child_spans)
     assert all(
@@ -237,4 +254,34 @@ def test_adapter_drops_unknown_content_and_does_not_export_error_message() -> No
 
     assert attributes == {RUN_ID: "run-1", ERROR_TYPE: "ValueError"}
     assert not finished.events
+    tracer_provider.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_cancelled_run_span_records_status_without_delta_content(tmp_path: Path) -> None:
+    observability, exporter, tracer_provider = build_observability()
+    store = InMemoryEventStore()
+    registry = ToolRegistry()
+    runtime = AgentLoop(
+        provider=CancelStreamingProvider(),
+        context_builder=DefaultContextBuilder(),
+        registry=registry,
+        executor=DefaultToolExecutor(registry),
+        policy=DefaultPolicyEngine(),
+        event_store=store,
+        options=RunOptions(workspace=tmp_path),
+        observability=observability,
+    )
+    stream = runtime.start("private", model="test", instructions="private")
+    started = await anext(stream)
+    await anext(stream)
+    await anext(stream)
+    await anext(stream)
+    await runtime.cancel(started.run_id)
+    _ = [event async for event in stream]
+    tracer_provider.force_flush()
+
+    run_span = next(span for span in exporter.get_finished_spans() if span.name == RUN_SPAN)
+    assert run_span.attributes and run_span.attributes[RUN_STATUS] == "cancelled"
+    assert "PRIVATE-DELTA" not in repr(dict(run_span.attributes))
     tracer_provider.shutdown()

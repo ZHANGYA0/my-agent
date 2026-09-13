@@ -35,6 +35,35 @@ class FakeMessages:
         self.arguments = kwargs
         return FakeResponse()
 
+    def stream(self, **kwargs: Any) -> FakeMessageStream:
+        self.arguments = kwargs
+        return FakeMessageStream()
+
+
+class _TextStream:
+    def __aiter__(self) -> _TextStream:
+        self._parts = iter(["work", "ing"])
+        return self
+
+    async def __anext__(self) -> str:
+        try:
+            return next(self._parts)
+        except StopIteration as error:
+            raise StopAsyncIteration from error
+
+
+class FakeMessageStream:
+    text_stream = _TextStream()
+
+    async def __aenter__(self) -> FakeMessageStream:
+        return self
+
+    async def __aexit__(self, *args: object) -> None:
+        del args
+
+    async def get_final_message(self) -> FakeResponse:
+        return FakeResponse()
+
 
 class FakeClient:
     def __init__(self) -> None:
@@ -80,3 +109,19 @@ def test_anthropic_settings_use_secret_and_default_model() -> None:
 
     assert settings.resolved_model == ANTHROPIC_DEFAULT_MODEL
     assert "test-key" not in repr(settings)
+
+
+@pytest.mark.asyncio
+async def test_anthropic_adapter_normalizes_text_stream() -> None:
+    client = FakeClient()
+    provider = AnthropicMessagesProvider(client=cast(AsyncAnthropic, cast(object, client)))
+    events = [
+        event
+        async for event in provider.stream(
+            ModelRequest(model="test", instructions="safe", items=[])
+        )
+    ]
+
+    assert [event.delta for event in events[:-1]] == ["work", "ing"]
+    assert events[-1].response is not None
+    assert events[-1].response.final_text == "working"

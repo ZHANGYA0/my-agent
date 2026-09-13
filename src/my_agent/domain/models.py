@@ -126,6 +126,22 @@ class ModelResponse(BaseModel):
     provider_metadata: dict[str, Any] = Field(default_factory=dict)
 
 
+class ModelStreamEvent(BaseModel):
+    """Provider 无关的模型流事件; SDK 对象不得越过 adapter 边界."""
+
+    type: Literal["text_delta", "completed"]
+    delta: str | None = None
+    response: ModelResponse | None = None
+
+    @classmethod
+    def text_delta(cls, delta: str) -> ModelStreamEvent:
+        return cls(type="text_delta", delta=delta)
+
+    @classmethod
+    def completed(cls, response: ModelResponse) -> ModelStreamEvent:
+        return cls(type="completed", response=response)
+
+
 class RunStatus(StrEnum):
     """Run 的有限状态集合."""
 
@@ -134,6 +150,7 @@ class RunStatus(StrEnum):
     PAUSED = "paused"
     COMPLETED = "completed"
     FAILED = "failed"
+    CANCELLED = "cancelled"
 
 
 class RunState(BaseModel):
@@ -150,6 +167,7 @@ class RunState(BaseModel):
     pending_model_call_id: UUID | None = None
     pending_approval_id: UUID | None = None
     output: str | None = None
+    partial_output: str = ""
     error: str | None = None
     turns: int = 0
     last_sequence: int = 0

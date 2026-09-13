@@ -67,3 +67,43 @@ async def test_api_appends_follow_up_and_rebuilds_conversation(tmp_path: Path) -
         "second",
         "演示模式收到: second",
     ]
+
+
+@pytest.mark.asyncio
+async def test_sse_endpoint_emits_typed_model_deltas(tmp_path: Path) -> None:
+    app = create_app(
+        Settings(
+            provider="demo",
+            database_url=f"sqlite+aiosqlite:///{(tmp_path / 'sse.db').as_posix()}",
+            workspace=tmp_path,
+        )
+    )
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            response = await client.post("/v1/runs/sse", json={"input": "stream me"})
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+    assert "event: message.delta\n" in response.text
+    assert "event: run.completed\n" in response.text
+    assert "data: {" in response.text
+
+
+@pytest.mark.asyncio
+async def test_cancel_endpoint_rejects_completed_run(tmp_path: Path) -> None:
+    app = create_app(
+        Settings(
+            provider="demo",
+            database_url=f"sqlite+aiosqlite:///{(tmp_path / 'cancel.db').as_posix()}",
+            workspace=tmp_path,
+        )
+    )
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            started = await client.post("/v1/runs", json={"input": "already done"})
+            run_id = started.json()["state"]["run_id"]
+            cancelled = await client.post(f"/v1/runs/{run_id}/cancel")
+
+    assert cancelled.status_code == 409

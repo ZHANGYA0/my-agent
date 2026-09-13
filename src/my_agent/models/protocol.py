@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Protocol
+from collections.abc import AsyncIterator
+from typing import Protocol, runtime_checkable
 
-from my_agent.domain.models import ModelRequest, ModelResponse
+from my_agent.domain.models import ModelRequest, ModelResponse, ModelStreamEvent
 
 
 class ModelProvider(Protocol):
@@ -14,3 +15,10 @@ class ModelProvider(Protocol):
     def name(self) -> str: ...
 
     async def generate(self, request: ModelRequest) -> ModelResponse: ...
+
+
+@runtime_checkable
+class StreamingModelProvider(ModelProvider, Protocol):
+    """可逐步交付模型输出的可选端口; 非流式 Provider 仍可使用 generate."""
+
+    def stream(self, request: ModelRequest) -> AsyncIterator[ModelStreamEvent]: ...

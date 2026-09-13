@@ -1,0 +1,145 @@
+from __future__ import annotations
+
+import asyncio
+from collections.abc import AsyncIterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from my_agent.context.builder import DefaultContextBuilder
+from my_agent.domain.events import EventType, SensitivityLevel
+from my_agent.domain.models import ModelRequest, ModelResponse, ModelStreamEvent, RunStatus
+from my_agent.policy.default import DefaultPolicyEngine
+from my_agent.runtime.loop import AgentLoop, RunOptions
+from my_agent.runtime.reducer import reduce_events
+from my_agent.storage.memory import InMemoryEventStore
+from my_agent.tools.executor import DefaultToolExecutor
+from my_agent.tools.registry import ToolRegistry
+
+
+class StreamingProvider:
+    name = "streaming"
+
+    async def generate(self, request: ModelRequest) -> ModelResponse:
+        del request
+        return ModelResponse(final_text="unused")
+
+    async def stream(self, request: ModelRequest) -> AsyncIterator[ModelStreamEvent]:
+        del request
+        yield ModelStreamEvent.text_delta("first ")
+        yield ModelStreamEvent.text_delta("second")
+        yield ModelStreamEvent.completed(ModelResponse(final_text="first second"))
+
+
+class StalledStreamingProvider(StreamingProvider):
+    async def stream(self, request: ModelRequest) -> AsyncIterator[ModelStreamEvent]:
+        del request
+        yield ModelStreamEvent.text_delta("visible")
+        await asyncio.Event().wait()
+
+
+def build_runtime(
+    tmp_path: Path, provider: Any | None = None
+) -> tuple[AgentLoop, InMemoryEventStore]:
+    store = InMemoryEventStore()
+    registry = ToolRegistry()
+    return (
+        AgentLoop(
+            provider=provider or StreamingProvider(),
+            context_builder=DefaultContextBuilder(),
+            registry=registry,
+            executor=DefaultToolExecutor(registry),
+            policy=DefaultPolicyEngine(),
+            event_store=store,
+            options=RunOptions(workspace=tmp_path),
+        ),
+        store,
+    )
+
+
+@pytest.mark.asyncio
+async def test_runtime_persists_text_deltas_before_completed_message(tmp_path: Path) -> None:
+    runtime, store = build_runtime(tmp_path)
+    emitted = [
+        event
+        async for event in runtime.start("stream", model="test", instructions="safe")
+    ]
+    deltas = [event for event in emitted if event.type == EventType.MESSAGE_DELTA]
+
+    assert [event.payload["delta"] for event in deltas] == ["first ", "second"]
+    assert all(event.sensitivity == SensitivityLevel.SENSITIVE for event in deltas)
+    assert emitted.index(deltas[-1]) < next(
+        index for index, event in enumerate(emitted) if event.type == EventType.MESSAGE_COMPLETED
+    )
+    state = reduce_events(await store.load(emitted[0].run_id))
+    assert state.partial_output == "first second"
+    assert state.output == "first second"
+
+
+@pytest.mark.asyncio
+async def test_cancel_stops_stream_at_next_delta_safe_point(tmp_path: Path) -> None:
+    runtime, store = build_runtime(tmp_path)
+    stream = runtime.start("cancel", model="test", instructions="safe")
+    started = await anext(stream)
+    assert (await anext(stream)).type == EventType.TURN_STARTED
+    assert (await anext(stream)).type == EventType.MODEL_STARTED
+    first_delta = await anext(stream)
+    assert first_delta.payload["delta"] == "first "
+
+    cancelled = await runtime.cancel(started.run_id)
+    repeated = await runtime.cancel(started.run_id)
+    remaining = [event async for event in stream]
+
+    assert cancelled.id == repeated.id
+    assert remaining == []
+    events = await store.load(started.run_id)
+    assert events[-1].type == EventType.RUN_CANCELLED
+    assert sum(event.type == EventType.RUN_CANCELLED for event in events) == 1
+    assert all(event.payload.get("delta") != "second" for event in events)
+    state = reduce_events(events)
+    assert state.status == RunStatus.CANCELLED
+    assert state.partial_output == "first "
+    assert state.pending_model_call_id is None
+
+    follow_up = [
+        event
+        async for event in runtime.follow_up(
+            started.run_id,
+            "continue after cancel",
+            model="test",
+            instructions="safe",
+        )
+    ]
+    assert follow_up[0].parent_run_id == started.run_id
+    assert reduce_events(follow_up).status == RunStatus.COMPLETED
+
+
+@pytest.mark.asyncio
+async def test_completed_run_rejects_late_cancel(tmp_path: Path) -> None:
+    runtime, _ = build_runtime(tmp_path)
+    emitted = [
+        event async for event in runtime.start("done", model="test", instructions="safe")
+    ]
+
+    with pytest.raises(ValueError, match="cannot be cancelled"):
+        await runtime.cancel(emitted[0].run_id)
+
+
+@pytest.mark.asyncio
+async def test_local_cancel_closes_a_stalled_provider_stream(tmp_path: Path) -> None:
+    runtime, _ = build_runtime(tmp_path, StalledStreamingProvider())
+    stream = runtime.start("stalled", model="test", instructions="safe")
+    started = await anext(stream)
+    await anext(stream)
+    await anext(stream)
+    await anext(stream)
+
+    await runtime.cancel(started.run_id)
+    remaining = await asyncio.wait_for(_collect(stream), timeout=1)
+
+    assert remaining == []
+
+
+async def _collect(stream: AsyncIterator[Any]) -> list[Any]:
+    return [event async for event in stream]
