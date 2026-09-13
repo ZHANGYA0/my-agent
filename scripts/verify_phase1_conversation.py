@@ -56,7 +56,15 @@ async def main() -> int:
                 model=settings.resolved_model,
                 instructions=settings.instructions,
             )
-            conversation = await second_container.service.get_conversation(conversation_id)
+            second_before_retry = await second_container.event_store.load(
+                second.state.run_id
+            )
+            retried = await second_container.service.retry(second.state.run_id)
+            undo_view = await second_container.service.undo(conversation_id)
+            second_after_undo = await second_container.event_store.load(
+                second.state.run_id
+            )
+            conversation = undo_view
             steering_events: list[AgentEvent] = []
             steering_stream = second_container.runtime.start(
                 "Give the initial response now.",
@@ -87,6 +95,11 @@ async def main() -> int:
             and all(
                 current.parent_event_id == previous.id
                 for previous, current in pairwise(second.events)
+            )
+            and retried.events[0].parent_event_id == second.events[-1].id
+            and all(
+                current.parent_event_id == previous.id
+                for previous, current in pairwise(retried.events)
             )
         )
         content_types = {
@@ -176,6 +189,44 @@ async def main() -> int:
                 if event.type == EventType.MESSAGE_DELTA
             ).endswith(_STEERING_RESULT)
         )
+        retry_model_call_ids = [
+            event.model_call_id
+            for event in retried.events
+            if event.type == EventType.MODEL_STARTED
+        ]
+        source_model_call_ids = [
+            event.model_call_id
+            for event in second.events
+            if event.type == EventType.MODEL_STARTED
+        ]
+        retry_verified = (
+            retried.state.status == RunStatus.COMPLETED
+            and retried.state.output is not None
+            and retried.state.output.strip() == _CODE
+            and retried.state.retry_of_run_id == second.state.run_id
+            and retried.state.parent_run_id == second.state.run_id
+            and any(
+                event.type == EventType.RUN_RETRY_STARTED
+                and event.payload.get("source_run_id") == str(second.state.run_id)
+                for event in retried.events
+            )
+            and bool(retry_model_call_ids)
+            and set(retry_model_call_ids).isdisjoint(source_model_call_ids)
+        )
+        undo_verified = (
+            conversation.conversation.undone_run_ids == [retried.state.run_id]
+            and len(conversation.conversation.runs) == 4
+            and second_before_retry == second_after_undo
+            and all(
+                message.run_id != retried.state.run_id
+                for message in conversation.conversation.messages
+            )
+            and any(
+                event.type == EventType.CONVERSATION_UNDO_APPLIED
+                and event.payload.get("target_run_id") == str(retried.state.run_id)
+                for event in conversation.events
+            )
+        )
         passed = (
             first.state.status == RunStatus.COMPLETED
             and second.state.status == RunStatus.COMPLETED
@@ -183,12 +234,14 @@ async def main() -> int:
             and second.state.output.strip() == _CODE
             and second.state.run_id != first.state.run_id
             and second.state.parent_run_id == first.state.run_id
-            and len(conversation.conversation.runs) == 2
+            and len(conversation.conversation.runs) == 4
             and causal_chain
             and content_is_sensitive
             and model_calls_correlated
             and streamed_text
             and steering_applied
+            and retry_verified
+            and undo_verified
         )
         print(
             json.dumps(
@@ -205,6 +258,8 @@ async def main() -> int:
                     "streamed_text": streamed_text,
                     "steering_applied": steering_applied,
                     "steering_safe_point": steering_safe_point,
+                    "retry_verified": retry_verified,
+                    "undo_verified": undo_verified,
                     "context_recall": second.state.output is not None
                     and second.state.output.strip() == _CODE,
                     "conversation_runs": len(conversation.conversation.runs),

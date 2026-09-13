@@ -28,6 +28,7 @@ from my_agent.observability.semantics import (
     EVENT_SCHEMA_VERSION,
     MODEL_CALL_ID,
     MODEL_SPAN,
+    RETRY_SOURCE_RUN_ID,
     RUN_ID,
     RUN_SPAN,
     RUN_STATUS,
@@ -37,6 +38,8 @@ from my_agent.observability.semantics import (
     TOOL_CALL_ID,
     TOOL_SPAN,
     TURN_ID,
+    UNDO_SPAN,
+    UNDO_TARGET_RUN_ID,
 )
 from my_agent.policy.default import DefaultPolicyEngine
 from my_agent.runtime.loop import AgentLoop, RunOptions
@@ -95,9 +98,7 @@ class ApprovalTool:
             risk_level=RiskLevel.R2_EXTERNAL_OR_COMMAND,
         )
 
-    async def execute(
-        self, arguments: dict[str, Any], context: ToolExecutionContext
-    ) -> str:
+    async def execute(self, arguments: dict[str, Any], context: ToolExecutionContext) -> str:
         del arguments, context
         return "approved"
 
@@ -114,6 +115,14 @@ class CancelStreamingProvider:
         yield ModelStreamEvent.text_delta("PRIVATE-DELTA")
         yield ModelStreamEvent.text_delta("must-not-persist")
         yield ModelStreamEvent.completed(ModelResponse(final_text="unused"))
+
+
+class PlainProvider:
+    name = "plain"
+
+    async def generate(self, request: ModelRequest) -> ModelResponse:
+        del request
+        return ModelResponse(final_text="PRIVATE-ANSWER")
 
 
 def build_observability() -> tuple[
@@ -158,7 +167,7 @@ async def test_runtime_emits_minimal_correlated_spans_without_content(tmp_path: 
     assert names.count(TOOL_SPAN) == 1
 
     run_span = next(span for span in spans if span.name == RUN_SPAN)
-    assert run_span.attributes and run_span.attributes[EVENT_SCHEMA_VERSION] == 6
+    assert run_span.attributes and run_span.attributes[EVENT_SCHEMA_VERSION] == 7
     child_spans = [span for span in spans if span.name != RUN_SPAN]
     assert all(span.context.trace_id == run_span.context.trace_id for span in child_spans)
     assert all(
@@ -177,9 +186,7 @@ async def test_runtime_emits_minimal_correlated_spans_without_content(tmp_path: 
         if span.name == MODEL_SPAN and span.attributes
     } == turn_ids
     model_call_ids = {
-        str(event.model_call_id)
-        for event in emitted
-        if event.type == EventType.MODEL_STARTED
+        str(event.model_call_id) for event in emitted if event.type == EventType.MODEL_STARTED
     }
     assert {
         span.attributes[MODEL_CALL_ID]
@@ -214,20 +221,14 @@ async def test_resume_run_span_carries_approval_id_without_approval_content(
         observability=observability,
     )
     first = [
-        event
-        async for event in runtime.start("private", model="test", instructions="private")
+        event async for event in runtime.start("private", model="test", instructions="private")
     ]
     approval_id = next(
-        event.approval_id
-        for event in first
-        if event.type == EventType.TOOL_APPROVAL_REQUIRED
+        event.approval_id for event in first if event.type == EventType.TOOL_APPROVAL_REQUIRED
     )
     assert approval_id is not None
 
-    _ = [
-        event
-        async for event in runtime.resume(first[0].run_id, ApprovalDecision.APPROVE)
-    ]
+    _ = [event async for event in runtime.resume(first[0].run_id, ApprovalDecision.APPROVE)]
     tracer_provider.force_flush()
     resume_span = next(
         span
@@ -320,7 +321,50 @@ async def test_steering_spans_record_ids_and_counts_without_input(tmp_path: Path
     assert steering_span.attributes[STEERING_REQUEST_ID] == str(requested.id)
     assert run_span.attributes
     assert run_span.attributes[STEERING_APPLIED_COUNT] == 1
-    assert "PRIVATE-STEERING" not in repr(
-        [dict(span.attributes or {}) for span in spans]
+    assert "PRIVATE-STEERING" not in repr([dict(span.attributes or {}) for span in spans])
+    tracer_provider.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_retry_and_undo_spans_export_only_correlation_ids(tmp_path: Path) -> None:
+    observability, exporter, tracer_provider = build_observability()
+    store = InMemoryEventStore()
+    registry = ToolRegistry()
+    runtime = AgentLoop(
+        provider=PlainProvider(),
+        context_builder=DefaultContextBuilder(),
+        registry=registry,
+        executor=DefaultToolExecutor(registry),
+        policy=DefaultPolicyEngine(),
+        event_store=store,
+        options=RunOptions(workspace=tmp_path),
+        observability=observability,
     )
+    first = [
+        event
+        async for event in runtime.start(
+            "PRIVATE-INPUT", model="test", instructions="PRIVATE-INSTRUCTIONS"
+        )
+    ]
+    retried = [event async for event in runtime.retry(first[0].run_id)]
+    _ = [event async for event in runtime.undo(first[0].run_id)]
+    tracer_provider.force_flush()
+
+    spans = list(exporter.get_finished_spans())
+    retry_span = next(
+        span
+        for span in spans
+        if span.name == RUN_SPAN
+        and span.attributes
+        and span.attributes.get(RETRY_SOURCE_RUN_ID) == str(first[0].run_id)
+    )
+    undo_span = next(span for span in spans if span.name == UNDO_SPAN)
+    assert retry_span.attributes
+    assert retry_span.attributes[RETRY_SOURCE_RUN_ID] == str(first[0].run_id)
+    assert undo_span.attributes
+    assert undo_span.attributes[UNDO_TARGET_RUN_ID] == str(retried[0].run_id)
+    exported = repr([dict(span.attributes or {}) for span in spans])
+    assert "PRIVATE-INPUT" not in exported
+    assert "PRIVATE-INSTRUCTIONS" not in exported
+    assert "PRIVATE-ANSWER" not in exported
     tracer_provider.shutdown()

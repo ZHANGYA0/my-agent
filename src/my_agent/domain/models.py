@@ -166,6 +166,9 @@ class RunState(BaseModel):
     run_id: UUID
     conversation_id: UUID | None = None
     parent_run_id: UUID | None = None
+    operation: str = "start"
+    retry_of_run_id: UUID | None = None
+    undo_of_run_id: UUID | None = None
     status: RunStatus = RunStatus.NEW
     model: str = ""
     instructions: str = ""
@@ -203,6 +206,10 @@ class ConversationRun(BaseModel):
 
     run_id: UUID
     parent_run_id: UUID | None = None
+    operation: str = "start"
+    retry_of_run_id: UUID | None = None
+    undo_of_run_id: UUID | None = None
+    undone: bool = False
     status: RunStatus
     model: str
     output: str | None = None
@@ -215,6 +222,7 @@ class ConversationProjection(BaseModel):
     conversation_id: UUID
     runs: list[ConversationRun] = []
     messages: list[ConversationMessage] = []
+    undone_run_ids: list[UUID] = []
 
     @property
     def latest_run(self) -> ConversationRun:

@@ -170,3 +170,51 @@ async def test_steer_endpoint_persists_sensitive_request_for_running_run(
     assert event["type"] == "steering.requested"
     assert event["sensitivity"] == "sensitive"
     assert event["payload"] == {"input": "private correction"}
+
+
+@pytest.mark.asyncio
+async def test_retry_and_undo_endpoints_keep_history_append_only(tmp_path: Path) -> None:
+    app = create_app(
+        Settings(
+            provider="demo",
+            database_url=f"sqlite+aiosqlite:///{(tmp_path / 'retry-undo.db').as_posix()}",
+            workspace=tmp_path,
+        )
+    )
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            first_response = await client.post("/v1/runs", json={"input": "keep me"})
+            first = first_response.json()
+            source_run_id = first["state"]["run_id"]
+            conversation_id = first["state"]["conversation_id"]
+            source_before = await app.state.container.event_store.load(
+                first["state"]["run_id"]
+            )
+
+            retry_response = await client.post(f"/v1/runs/{source_run_id}/retry")
+            retry = retry_response.json()
+            undo_response = await client.post(
+                f"/v1/conversations/{conversation_id}/undo"
+            )
+            conversation_response = await client.get(
+                f"/v1/conversations/{conversation_id}"
+            )
+            source_after = await app.state.container.event_store.load(
+                first["state"]["run_id"]
+            )
+
+    assert first_response.status_code == 200
+    assert retry_response.status_code == 200
+    assert retry["state"]["operation"] == "retry"
+    assert retry["state"]["retry_of_run_id"] == source_run_id
+    assert retry["state"]["parent_run_id"] == source_run_id
+    assert any(event["type"] == "run.retry_started" for event in retry["events"])
+    assert undo_response.status_code == 200
+    conversation = conversation_response.json()["conversation"]
+    assert conversation["undone_run_ids"] == [retry["state"]["run_id"]]
+    assert [message["content"] for message in conversation["messages"]] == [
+        "keep me",
+        "演示模式收到: keep me",
+    ]
+    assert source_after == source_before

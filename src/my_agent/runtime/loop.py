@@ -40,6 +40,7 @@ from my_agent.observability.semantics import (
     OPERATION,
     OUTPUT_TOKENS,
     PROVIDER_NAME,
+    RETRY_SOURCE_RUN_ID,
     RUN_ID,
     RUN_SPAN,
     RUN_STATUS,
@@ -51,6 +52,8 @@ from my_agent.observability.semantics import (
     TOOL_RECOVERY,
     TOOL_SPAN,
     TURN_ID,
+    UNDO_SPAN,
+    UNDO_TARGET_RUN_ID,
 )
 from my_agent.policy.protocol import PolicyEngine, PolicyOutcome
 from my_agent.runtime.reducer import reduce_conversation, reduce_events, unresolved_tool_calls
@@ -275,6 +278,8 @@ class AgentLoop:
                     raise ValueError(
                         f"Run {run_id} cannot accept steering from {state.status.value}."
                     )
+                if state.operation == "undo":
+                    raise ValueError("Undo control runs cannot accept steering.")
                 try:
                     event = await self._event_store.append(
                         run_id,
@@ -288,6 +293,144 @@ class AgentLoop:
                 steering_span.set_attribute(STEERING_REQUEST_ID, str(event.id))
                 steering_span.set_attribute(RUN_STATUS, state.status.value)
                 return event
+
+    async def retry(
+        self, run_id: UUID, *, new_run_id: UUID | None = None
+    ) -> AsyncIterator[AgentEvent]:
+        """以相同输入和配置创建新的子 Run, 不改写或复用源 Run。"""
+
+        source_events = await self._event_store.load(run_id)
+        if not source_events:
+            raise KeyError(f"Run {run_id} was not found.")
+        source = reduce_events(source_events, run_id=run_id)
+        if source.status not in {
+            RunStatus.COMPLETED,
+            RunStatus.FAILED,
+            RunStatus.CANCELLED,
+        }:
+            raise ValueError(f"Run {run_id} cannot be retried from {source.status.value}.")
+        if source.operation == "undo":
+            raise ValueError("Undo control runs cannot be retried.")
+        self._reject_control_after_tool_execution(source_events, operation="retry")
+        if any(
+            event.type in {EventType.STEERING_REQUESTED, EventType.STEERING_APPLIED}
+            for event in source_events
+        ):
+            raise ValueError(
+                "Runs with steering cannot use same-input retry; submit a follow-up instead."
+            )
+        conversation_id = source_events[0].resolved_conversation_id
+        conversation = reduce_conversation(
+            await self._event_store.load_conversation(conversation_id),
+            conversation_id=conversation_id,
+        )
+        if conversation.latest_run.run_id != run_id:
+            raise ValueError("Only the latest conversation run can be retried.")
+        current_run_id = new_run_id or uuid4()
+        if await self._event_store.load(current_run_id):
+            raise ValueError(f"Run {current_run_id} already exists.")
+        started = await self._event_store.append(
+            current_run_id,
+            EventType.RUN_STARTED,
+            {
+                "input": str(source_events[0].payload["input"]),
+                "model": source.model,
+                "instructions": source.instructions,
+                "provider": self._provider.name,
+                "operation": "retry",
+                "retry_of_run_id": str(run_id),
+            },
+            expected_sequence=0,
+            conversation_id=conversation_id,
+            parent_run_id=run_id,
+        )
+        yield started
+        yield await self._record(
+            current_run_id,
+            EventType.RUN_RETRY_STARTED,
+            {"source_run_id": str(run_id)},
+        )
+        async for event in self._continue(current_run_id, operation="retry"):
+            yield event
+
+    async def undo(
+        self, conversation_id: UUID, *, new_run_id: UUID | None = None
+    ) -> AsyncIterator[AgentEvent]:
+        """追加上下文撤销控制 Run; 不删除历史, 也不声称回滚外部副作用。"""
+
+        conversation_events = await self._event_store.load_conversation(conversation_id)
+        if not conversation_events:
+            raise KeyError(f"Conversation {conversation_id} was not found.")
+        projection = reduce_conversation(
+            conversation_events, conversation_id=conversation_id
+        )
+        latest = projection.latest_run
+        if latest.status not in {
+            RunStatus.COMPLETED,
+            RunStatus.FAILED,
+            RunStatus.CANCELLED,
+        }:
+            raise ValueError(
+                f"Conversation {conversation_id} cannot be undone while its latest run is "
+                f"{latest.status.value}."
+            )
+        target = next(
+            (
+                run
+                for run in reversed(projection.runs)
+                if run.operation != "undo" and not run.undone
+            ),
+            None,
+        )
+        if target is None:
+            raise ValueError("Conversation has no remaining run to undo.")
+        target_events = await self._event_store.load(target.run_id)
+        self._reject_control_after_tool_execution(target_events, operation="undo")
+        target_state = reduce_events(target_events, run_id=target.run_id)
+        current_run_id = new_run_id or uuid4()
+        if await self._event_store.load(current_run_id):
+            raise ValueError(f"Run {current_run_id} already exists.")
+        with self._observability.start_span(
+            UNDO_SPAN,
+            {
+                RUN_ID: str(current_run_id),
+                CONVERSATION_ID: str(conversation_id),
+                UNDO_TARGET_RUN_ID: str(target.run_id),
+                OPERATION: "undo",
+            },
+        ):
+            started = await self._event_store.append(
+                current_run_id,
+                EventType.RUN_STARTED,
+                {
+                    "input": "",
+                    "model": target_state.model,
+                    "instructions": target_state.instructions,
+                    "provider": self._provider.name,
+                    "operation": "undo",
+                    "undo_of_run_id": str(target.run_id),
+                },
+                expected_sequence=0,
+                conversation_id=conversation_id,
+                parent_run_id=latest.run_id,
+            )
+            applied = await self._event_store.append(
+                current_run_id,
+                EventType.CONVERSATION_UNDO_APPLIED,
+                {"target_run_id": str(target.run_id), "scope": "conversation_context"},
+                expected_sequence=1,
+                conversation_id=conversation_id,
+            )
+            completed = await self._event_store.append(
+                current_run_id,
+                EventType.RUN_COMPLETED,
+                {"output": ""},
+                expected_sequence=2,
+                conversation_id=conversation_id,
+            )
+        yield started
+        yield applied
+        yield completed
 
     async def follow_up(
         self,
@@ -356,6 +499,9 @@ class AgentLoop:
                 PROVIDER_NAME: self._provider.name,
             },
         ) as run_span:
+            retry_source = initial_events[0].payload.get("retry_of_run_id")
+            if retry_source is not None:
+                run_span.set_attribute(RETRY_SOURCE_RUN_ID, str(retry_source))
             if latest_approval_id is not None:
                 run_span.set_attribute(APPROVAL_ID, str(latest_approval_id))
             steering_applied_count = 0
@@ -650,6 +796,16 @@ class AgentLoop:
             elif event.type in {EventType.TOOL_COMPLETED, EventType.TOOL_FAILED}:
                 finished.add(call_id)
         return bool(started - finished)
+
+    @staticmethod
+    def _reject_control_after_tool_execution(
+        events: list[AgentEvent], *, operation: str
+    ) -> None:
+        if any(event.type == EventType.TOOL_STARTED for event in events):
+            raise ValueError(
+                f"Run cannot {operation} after a tool execution; use a compensating "
+                "follow-up instead."
+            )
 
     async def _next_model_stream_event(
         self,
@@ -965,7 +1121,12 @@ class AgentLoop:
         run_order = [run.run_id for run in projection.runs]
         current_index = run_order.index(run_id)
         prior_run_ids = set(run_order[:current_index])
-        selected = [message for message in projection.messages if message.run_id in prior_run_ids]
+        state = reduce_events(run_events, run_id=run_id)
+        selected = [
+            message
+            for message in projection.messages
+            if message.run_id in prior_run_ids and message.run_id != state.retry_of_run_id
+        ]
         limit = self._options.conversation_history_max_messages
         if limit == 0:
             selected = []

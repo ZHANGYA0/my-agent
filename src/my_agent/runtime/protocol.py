@@ -30,6 +30,14 @@ class AgentRuntime(Protocol):
 
     async def steer(self, run_id: UUID, user_input: str) -> AgentEvent: ...
 
+    def retry(
+        self, run_id: UUID, *, new_run_id: UUID | None = None
+    ) -> AsyncIterator[AgentEvent]: ...
+
+    def undo(
+        self, conversation_id: UUID, *, new_run_id: UUID | None = None
+    ) -> AsyncIterator[AgentEvent]: ...
+
     def follow_up(
         self,
         conversation_id: UUID,

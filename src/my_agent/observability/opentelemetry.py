@@ -20,6 +20,7 @@ from my_agent.observability.semantics import (
     OPERATION,
     OUTPUT_TOKENS,
     PROVIDER_NAME,
+    RETRY_SOURCE_RUN_ID,
     RUN_ID,
     RUN_STATUS,
     STEERING_APPLIED_COUNT,
@@ -28,6 +29,7 @@ from my_agent.observability.semantics import (
     TOOL_NAME,
     TOOL_RECOVERY,
     TURN_ID,
+    UNDO_TARGET_RUN_ID,
 )
 
 _ALLOWED_ATTRIBUTES = frozenset(
@@ -40,6 +42,7 @@ _ALLOWED_ATTRIBUTES = frozenset(
         APPROVAL_ID,
         OPERATION,
         RUN_STATUS,
+        RETRY_SOURCE_RUN_ID,
         STEERING_REQUEST_ID,
         STEERING_APPLIED_COUNT,
         PROVIDER_NAME,
@@ -50,6 +53,7 @@ _ALLOWED_ATTRIBUTES = frozenset(
         TOOL_RECOVERY,
         ERROR_TYPE,
         EVENT_SCHEMA_VERSION,
+        UNDO_TARGET_RUN_ID,
     }
 )
 

@@ -1,0 +1,31 @@
+[
+  {
+    "task_id": "phase1-retry-context-isolation-v1",
+    "schema_version": 1,
+    "scenario": "retry_context_isolation",
+    "success_conditions": [
+      "retry creates a distinct child Run linked to its source",
+      "retry reuses the source input, model, and instructions",
+      "source output is excluded from retry model context"
+    ]
+  },
+  {
+    "task_id": "phase1-undo-projection-v1",
+    "schema_version": 1,
+    "scenario": "undo_projection",
+    "success_conditions": [
+      "undo appends a control Run without deleting target events",
+      "undone messages are excluded from future model context",
+      "conversation history still exposes the undone Run as evidence"
+    ]
+  },
+  {
+    "task_id": "phase1-control-side-effect-boundary-v1",
+    "schema_version": 1,
+    "scenario": "side_effect_boundary",
+    "success_conditions": [
+      "retry and undo reject a Run after tool execution started",
+      "rejection appends no control events and does not repeat the tool"
+    ]
+  }
+]

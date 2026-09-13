@@ -44,9 +44,15 @@ def reduce_events(events: Iterable[AgentEvent], *, run_id: UUID | None = None) -
             state.status = RunStatus.RUNNING
             state.conversation_id = event.resolved_conversation_id
             state.parent_run_id = event.parent_run_id
+            state.operation = str(payload.get("operation", "start"))
+            if payload.get("retry_of_run_id") is not None:
+                state.retry_of_run_id = UUID(str(payload["retry_of_run_id"]))
+            if payload.get("undo_of_run_id") is not None:
+                state.undo_of_run_id = UUID(str(payload["undo_of_run_id"]))
             state.model = str(payload["model"])
             state.instructions = str(payload["instructions"])
-            state.items.append(ConversationItem.message("user", str(payload["input"])))
+            if state.operation != "undo":
+                state.items.append(ConversationItem.message("user", str(payload["input"])))
         elif event.type == EventType.TURN_STARTED:
             state.turns += 1
         elif event.type == EventType.MODEL_STARTED:
@@ -83,6 +89,10 @@ def reduce_events(events: Iterable[AgentEvent], *, run_id: UUID | None = None) -
                 else:
                     remaining.append(request)
             state.pending_steering = remaining
+        elif event.type == EventType.RUN_RETRY_STARTED:
+            state.retry_of_run_id = UUID(str(payload["source_run_id"]))
+        elif event.type == EventType.CONVERSATION_UNDO_APPLIED:
+            state.undo_of_run_id = UUID(str(payload["target_run_id"]))
         elif event.type == EventType.TOOL_APPROVAL_REQUIRED:
             state.pending_tool_call = ToolCall.model_validate(payload["call"])
             state.pending_approval_id = event.approval_id or legacy_correlation_id(
@@ -201,6 +211,14 @@ def reduce_conversation(
         raise ValueError("Conversation run chain is disconnected.")
 
     projection = ConversationProjection(conversation_id=resolved_id)
+    undone_run_ids = {
+        UUID(str(event.payload["target_run_id"]))
+        for event in all_events
+        if event.type == EventType.CONVERSATION_UNDO_APPLIED
+    }
+    projection.undone_run_ids = [
+        run_id for run_id in ordered_run_ids if run_id in undone_run_ids
+    ]
     for current_run_id in ordered_run_ids:
         run_events = sorted(by_run[current_run_id], key=lambda item: item.sequence)
         state = reduce_events(run_events, run_id=current_run_id)
@@ -209,12 +227,18 @@ def reduce_conversation(
             ConversationRun(
                 run_id=current_run_id,
                 parent_run_id=start.parent_run_id,
+                operation=state.operation,
+                retry_of_run_id=state.retry_of_run_id,
+                undo_of_run_id=state.undo_of_run_id,
+                undone=current_run_id in undone_run_ids,
                 status=state.status,
                 model=state.model,
                 output=state.output,
                 error=state.error,
             )
         )
+        if state.operation == "undo" or current_run_id in undone_run_ids:
+            continue
         projection.messages.append(
             ConversationMessage(
                 event_id=start.id,

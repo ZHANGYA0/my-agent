@@ -71,6 +71,8 @@ def _validate_correlations(events: list[AgentEvent]) -> None:
     pending_approval_id: UUID | None = None
     approval_is_paused = False
     pending_steering_ids: set[UUID] = set()
+    retry_source_id: UUID | None = None
+    undo_target_id: UUID | None = None
     for event in events:
         if event.type == EventType.RUN_CANCELLED:
             active_model_call_id = None
@@ -155,6 +157,34 @@ def _validate_correlations(events: list[AgentEvent]) -> None:
                     "steering.applied must reference pending steering requests."
                 )
             pending_steering_ids.difference_update(applied_ids)
+        elif event.type == EventType.RUN_RETRY_STARTED:
+            if retry_source_id is not None:
+                raise EventStreamInvariantError("Run can declare retry only once.")
+            try:
+                retry_source_id = UUID(str(event.payload["source_run_id"]))
+            except (KeyError, ValueError) as error:
+                raise EventStreamInvariantError(
+                    "run.retry_started requires source_run_id."
+                ) from error
+            declared = events[0].payload.get("retry_of_run_id")
+            if declared is None or UUID(str(declared)) != retry_source_id:
+                raise EventStreamInvariantError(
+                    "run.retry_started must match run.started retry_of_run_id."
+                )
+        elif event.type == EventType.CONVERSATION_UNDO_APPLIED:
+            if undo_target_id is not None:
+                raise EventStreamInvariantError("Run can apply undo only once.")
+            try:
+                undo_target_id = UUID(str(event.payload["target_run_id"]))
+            except (KeyError, ValueError) as error:
+                raise EventStreamInvariantError(
+                    "conversation.undo_applied requires target_run_id."
+                ) from error
+            declared = events[0].payload.get("undo_of_run_id")
+            if declared is None or UUID(str(declared)) != undo_target_id:
+                raise EventStreamInvariantError(
+                    "conversation.undo_applied must match run.started undo_of_run_id."
+                )
 
         if event.type in {EventType.RUN_COMPLETED, EventType.RUN_FAILED}:
             if active_model_call_id is not None:
@@ -165,6 +195,21 @@ def _validate_correlations(events: list[AgentEvent]) -> None:
                 raise EventStreamInvariantError(
                     "Completed run cannot leave steering requests pending."
                 )
+
+    operation = str(events[0].payload.get("operation", "start"))
+    is_terminal = events[-1].type in {
+        EventType.RUN_COMPLETED,
+        EventType.RUN_FAILED,
+        EventType.RUN_CANCELLED,
+    }
+    if is_terminal and operation == "retry" and retry_source_id is None:
+        raise EventStreamInvariantError("Retry run must contain run.retry_started.")
+    if is_terminal and operation == "undo" and undo_target_id is None:
+        raise EventStreamInvariantError("Undo run must contain conversation.undo_applied.")
+    if retry_source_id is not None and operation != "retry":
+        raise EventStreamInvariantError("run.retry_started requires retry operation.")
+    if undo_target_id is not None and operation != "undo":
+        raise EventStreamInvariantError("conversation.undo_applied requires undo operation.")
 
 
 def validate_conversation_events(events: Iterable[AgentEvent]) -> list[AgentEvent]:
@@ -180,6 +225,7 @@ def validate_conversation_events(events: Iterable[AgentEvent]) -> list[AgentEven
         run_id: validate_run_events(run_events) for run_id, run_events in by_run.items()
     }
     starts = [run_events[0] for run_events in ordered_by_run.values() if run_events]
+    start_by_run = {start.run_id: start for start in starts}
     child_counts = Counter(start.parent_run_id for start in starts if start.parent_run_id)
     if any(count > 1 for count in child_counts.values()):
         raise EventStreamInvariantError("Conversation cannot branch from one parent run.")
@@ -193,4 +239,50 @@ def validate_conversation_events(events: Iterable[AgentEvent]) -> list[AgentEven
             raise EventStreamInvariantError(
                 "Follow-up parent_event_id must reference the parent run's latest event."
             )
+    undone_targets: set[UUID] = set()
+    for current_run_id, run_events in ordered_by_run.items():
+        start = run_events[0]
+        operation = str(start.payload.get("operation", "start"))
+        if operation == "retry":
+            try:
+                source_run_id = UUID(str(start.payload["retry_of_run_id"]))
+            except (KeyError, ValueError) as error:
+                raise EventStreamInvariantError(
+                    "Retry run must declare retry_of_run_id."
+                ) from error
+            if source_run_id != start.parent_run_id or source_run_id not in start_by_run:
+                raise EventStreamInvariantError(
+                    "Retry run must be a child of its source run."
+                )
+        if operation != "undo":
+            continue
+        applied = next(
+            (
+                event
+                for event in run_events
+                if event.type == EventType.CONVERSATION_UNDO_APPLIED
+            ),
+            None,
+        )
+        if applied is None:
+            continue
+        target_run_id = UUID(str(applied.payload["target_run_id"]))
+        ancestors: set[UUID] = set()
+        ancestor_id = start.parent_run_id
+        while ancestor_id is not None:
+            ancestors.add(ancestor_id)
+            ancestor_start = start_by_run.get(ancestor_id)
+            if ancestor_start is None:
+                raise EventStreamInvariantError(
+                    "Undo run references a missing conversation ancestor."
+                )
+            ancestor_id = ancestor_start.parent_run_id
+        if target_run_id == current_run_id or target_run_id not in ancestors:
+            raise EventStreamInvariantError("Undo target must be an earlier conversation run.")
+        if target_run_id in undone_targets:
+            raise EventStreamInvariantError("Conversation run cannot be undone twice.")
+        target_events = ordered_by_run[target_run_id]
+        if any(event.type == EventType.TOOL_STARTED for event in target_events):
+            raise EventStreamInvariantError("Run with tool execution cannot be context-undone.")
+        undone_targets.add(target_run_id)
     return copied

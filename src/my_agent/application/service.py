@@ -72,6 +72,26 @@ class AgentService:
 
         return await self._runtime.steer(run_id, user_input)
 
+    async def retry(self, run_id: UUID) -> RunView:
+        """以新 Run 重试最新终态任务, 保留原 Run 的不可变事实。"""
+
+        new_run_id: UUID | None = None
+        async for event in self._runtime.retry(run_id):
+            new_run_id = event.run_id
+        if new_run_id is None:
+            raise RuntimeError("Runtime emitted no retry events.")
+        return await self.get(new_run_id)
+
+    async def undo(self, conversation_id: UUID) -> ConversationView:
+        """追加上下文撤销控制 Run, 并返回重建后的 Conversation。"""
+
+        emitted = False
+        async for _ in self._runtime.undo(conversation_id):
+            emitted = True
+        if not emitted:
+            raise RuntimeError("Runtime emitted no undo events.")
+        return await self.get_conversation(conversation_id)
+
     async def follow_up(
         self, conversation_id: UUID, user_input: str, *, model: str, instructions: str
     ) -> RunView:

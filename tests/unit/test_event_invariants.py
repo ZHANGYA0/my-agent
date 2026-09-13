@@ -257,3 +257,78 @@ def test_steering_applied_must_reference_a_pending_request() -> None:
 
     with pytest.raises(EventStreamInvariantError, match="pending steering"):
         validate_run_events([started, applied])
+
+
+def test_retry_marker_must_match_started_source() -> None:
+    run_id = uuid4()
+    source_run_id = uuid4()
+    started = AgentEvent(
+        run_id=run_id,
+        sequence=1,
+        type=EventType.RUN_STARTED,
+        payload={
+            "input": "same",
+            "model": "test",
+            "instructions": "safe",
+            "operation": "retry",
+            "retry_of_run_id": str(source_run_id),
+        },
+    )
+    marker = AgentEvent(
+        run_id=run_id,
+        parent_event_id=started.id,
+        sequence=2,
+        type=EventType.RUN_RETRY_STARTED,
+        payload={"source_run_id": str(uuid4())},
+    )
+
+    with pytest.raises(EventStreamInvariantError, match="must match"):
+        validate_run_events([started, marker])
+
+
+def test_undo_target_must_be_an_ancestor() -> None:
+    conversation_id = uuid4()
+    root_run_id = uuid4()
+    unrelated_run_id = uuid4()
+    undo_run_id = uuid4()
+    root = AgentEvent(
+        run_id=root_run_id,
+        conversation_id=conversation_id,
+        sequence=1,
+        type=EventType.RUN_STARTED,
+        payload={"input": "root", "model": "test", "instructions": "safe"},
+    )
+    unrelated = AgentEvent(
+        run_id=unrelated_run_id,
+        conversation_id=conversation_id,
+        sequence=1,
+        type=EventType.RUN_STARTED,
+        payload={"input": "other", "model": "test", "instructions": "safe"},
+        schema_version=2,
+    )
+    undo_start = AgentEvent(
+        run_id=undo_run_id,
+        conversation_id=conversation_id,
+        parent_run_id=root_run_id,
+        parent_event_id=root.id,
+        sequence=1,
+        type=EventType.RUN_STARTED,
+        payload={
+            "input": "",
+            "model": "test",
+            "instructions": "safe",
+            "operation": "undo",
+            "undo_of_run_id": str(unrelated_run_id),
+        },
+    )
+    applied = AgentEvent(
+        run_id=undo_run_id,
+        conversation_id=conversation_id,
+        parent_event_id=undo_start.id,
+        sequence=2,
+        type=EventType.CONVERSATION_UNDO_APPLIED,
+        payload={"target_run_id": str(unrelated_run_id)},
+    )
+
+    with pytest.raises(EventStreamInvariantError, match="earlier conversation run"):
+        validate_conversation_events([root, unrelated, undo_start, applied])

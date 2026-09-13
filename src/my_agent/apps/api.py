@@ -179,6 +179,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except (ConcurrencyError, ValueError) as error:
             raise HTTPException(status_code=409, detail=str(error)) from error
 
+    @application.post("/v1/runs/{run_id}/retry", response_model=RunView)
+    async def retry_run(
+        run_id: UUID,
+        service: Annotated[AgentService, Depends(_service)],
+    ) -> RunView:
+        try:
+            return await service.retry(run_id)
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        except (ConcurrencyError, ValueError) as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+
     @application.get("/v1/conversations/{conversation_id}", response_model=ConversationView)
     async def get_conversation(
         conversation_id: UUID,
@@ -188,6 +200,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return await service.get_conversation(conversation_id)
         except KeyError as error:
             raise HTTPException(status_code=404, detail=str(error)) from error
+
+    @application.post(
+        "/v1/conversations/{conversation_id}/undo", response_model=ConversationView
+    )
+    async def undo_conversation(
+        conversation_id: UUID,
+        service: Annotated[AgentService, Depends(_service)],
+    ) -> ConversationView:
+        try:
+            return await service.undo(conversation_id)
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        except (ConcurrencyError, ValueError) as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
 
     @application.post("/v1/conversations/{conversation_id}/messages", response_model=RunView)
     async def follow_up(

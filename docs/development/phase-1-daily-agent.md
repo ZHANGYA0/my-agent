@@ -413,7 +413,87 @@ Run 的 AgentEvent，不依赖 Trace、进程内队列或 Provider SDK 对象。
 - 没有 Anthropic/OpenAI 真实凭据；本轮真实 Provider 只验证 DeepSeek。Provider adapter 和 Sandbox 均未
   改变，沿用 1.3a fake-wire 与 0B Sandbox 证据。
 
+## 1.3b-2a 保守 Retry 与上下文 Undo（已完成）
+
+### 功能与原理
+
+- `retry(run_id)` 只接受 Conversation 最新的终态 Run，以相同原始输入、模型和指令创建新的独立子 Run。
+  重试不是恢复或覆盖旧 Run；旧输出不进入新的 ModelRequest，新的模型调用和结果拥有独立事件及
+  `model_call_id`，原 Run 保持不可变。
+- `undo(conversation_id)` 追加一个无模型调用的控制 Run，标记当前最新、尚未撤销的业务 Run 不再进入
+  后续 Conversation 上下文。目标 Run 和正文事件仍完整保留并可审计；Conversation projection 现场重放
+  `conversation.undo_applied` 后决定哪些消息可见，因此没有建立可漂移的第二事实源。
+- Retry 或 Undo 的目标一旦产生 `tool.started` 就拒绝操作，避免把“上下文撤销”误报为文件、命令或外部
+  系统回滚，也避免重试重复副作用。发生过 Steering 的 Run 也拒绝同输入 Retry，因为其实际输入已经改变；
+  用户应创建明确的 Follow-up。工具级补偿仍留在 1.6。
+- 新增 CLI `retry`/`undo`、`POST /v1/runs/{run_id}/retry` 和
+  `POST /v1/conversations/{conversation_id}/undo`；同步服务、HTTP 和投影均调用同一 Runtime 端口。
+
+### 事件、状态与兼容变化
+
+- `AgentEvent` schema version 提升到 7，新增 internal 事件 `run.retry_started` 与
+  `conversation.undo_applied`。数据库表结构未变化，v1-v6 事件继续读取，因此没有伪造 Alembic 迁移。
+- Retry 的 `run.started` 声明 `operation=retry` 和 `retry_of_run_id`，随后
+  `run.retry_started.source_run_id` 必须精确匹配；Undo 控制 Run 同理声明 `undo_of_run_id`，并以
+  `conversation.undo_applied.target_run_id` 配对。Run 与 Conversation 不变量拒绝来源不匹配、非祖先目标、
+  重复撤销及工具已开始的目标。
+- `RunState`/`ConversationProjection` 增加 operation、retry/undo 关联和 `undone_run_ids`，全部由事件重建。
+  Undo 控制 Run 不产生用户消息；被撤销 Run 仍出现在 `runs` 证据列表，只从后续 `messages` 上下文排除。
+
+### 可观测性、指标与脱敏
+
+- Retry 继续使用 `agent.run` Span，并只增加 `agent.retry.source_run.id`；Undo 使用
+  `agent.conversation.undo`，只记录 run/conversation/target ID 和 operation。原始输入、指令、模型输出和
+  Undo 目标正文都不进入 Trace Attribute。
+- 定义 `run_retry_started_total`、`run_retry_rejected_total`、`conversation_undo_applied_total`、
+  `conversation_undo_rejected_total` 和 `post_control_tool_repeat_total`（目标为 0）。当前由事件、Trace
+  内存导出和回归测试计算；正式 Metrics exporter 与 SLO 仍在 1.10。
+
+### EvalCase、成功条件与失败复现
+
+版本化数据集 `tests/evals/phase1_retry_undo_cases.json` 覆盖同输入重试隔离、append-only 上下文撤销和
+副作用边界。成功条件是新 Run 与来源因果链接完整、配置相同而 model_call 不同、来源旧回答不进入重试
+上下文、撤销后目标事件完全不变且未来上下文不含目标消息，以及工具开始后两个控制操作都拒绝且不再次
+调用工具。
+
+失败可按 `conversation_id → source/target run_id → run.retry_started 或 conversation.undo_applied → 新
+model_call_id` 定位。只需导入 Conversation 的 AgentEvent 即可重建目标是否被撤销和重试实际采用的上下文；
+不依赖进程内栈、Trace 或数据库投影表。
+
+### 明确排除项
+
+- Undo 不是数据库、文件、命令或外部 API 的事务回滚，也不删除聊天历史；工具补偿、Artifact 版本恢复和
+  可逆副作用策略进入 1.6/1.8。
+- 不允许对非最新 Run 建分支重试，不允许重试已 Steering 的 changed-input Run，也不在本切片实现 retry
+  次数、Token、费用或时间预算；预算和 attempt 统计分别进入 1.4 与 1.11。
+- 本切片不实现 WebSocket、断线续传、会话内模型切换或 Web UI；它们继续进入 1.3b-2b/1.9。
+
+### 验收证据（2026-09-13）
+
+真实验证：
+
+- DeepSeek `deepseek-v4-pro` 真实连续会话中，对最新 Run 执行同输入 Retry，得到预登记结果；Retry 使用
+  新 run/model_call ID、保持来源配置与因果链接。随后 Undo 精确排除 Retry 消息，来源事件前后完全一致。
+  同一脚本中的两轮回忆、流式文本、Steering、安全点、敏感分级与关联验证继续全部通过，且脚本只输出
+  状态和布尔值。
+- SQLite 真实执行 start → 关闭连接 → retry → 关闭连接 → undo → 关闭连接 → follow-up，重开后上下文
+  只包含未撤销消息，原 Run 与 Retry Run 事件均未改写。REST/CLI 入口也经过真实 ASGI/SQLite 路径。
+
+模拟与离线验证：
+
+- 完整常规套件 100 项通过；5 项依赖显式外部环境的测试跳过。
+- 3 个版本化 Retry/Undo EvalCase 全部通过；事件配对与祖先不变量、工具副作用拒绝、上下文选择、
+  Conversation 投影、REST/CLI 和 Trace 脱敏均有自动回归。
+- Ruff 通过；Pyright strict 为 0 error、0 warning。
+
+跳过或沿用证据：
+
+- 当前主机没有 Docker Desktop/本地 PostgreSQL；本切片无数据库 schema 迁移，SQLite 跨连接恢复已实测，
+  PostgreSQL 多进程 Retry/Undo 竞争明确未实测，0B PostgreSQL 结果仅沿用。
+- 没有 Anthropic/OpenAI 真实凭据；本轮真实 Provider 只验证 DeepSeek。Provider adapter、Sandbox 与工具
+  执行路径均未改变，分别沿用 1.3a fake-wire 和 0B/1.3b-1 证据。
+
 ## 后续状态
 
-下一子里程碑是 1.3b-2“重试与双向交互控制面”。优先继续拆分 retry/undo 的事件语义，再决定 WebSocket
-和会话内模型切换的最小接口；不会一次引入完整 Web 平台。Phase 1 仍为“进行中”。
+下一子里程碑是 1.3b-2b“双向通道与会话内模型切换”：先让 WebSocket 复用现有 start/follow-up/
+steer/cancel/retry/undo 语义，再限定显式模型选择只影响新 Run，不更写历史。Phase 1 仍为“进行中”。

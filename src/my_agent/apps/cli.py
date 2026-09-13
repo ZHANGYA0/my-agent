@@ -114,6 +114,46 @@ def steer(
     asyncio.run(execute())
 
 
+@app.command()
+def retry(run_id: UUID) -> None:
+    """以相同输入、模型和指令创建新的安全重试 Run。"""
+
+    async def execute() -> None:
+        container = await build_container()
+        try:
+            view = await container.service.retry(run_id)
+            typer.echo(f"conversation_id: {view.state.conversation_id}")
+            typer.echo(f"run_id: {view.state.run_id}")
+            typer.echo(f"retry_of_run_id: {view.state.retry_of_run_id}")
+            typer.echo(f"status: {view.state.status.value}")
+            if view.state.output:
+                typer.echo(view.state.output)
+        finally:
+            await container.close()
+
+    asyncio.run(execute())
+
+
+@app.command()
+def undo(conversation_id: UUID) -> None:
+    """撤销最新无工具 Run 的后续上下文影响, 不删除历史。"""
+
+    async def execute() -> None:
+        container = await build_container()
+        try:
+            view = await container.service.undo(conversation_id)
+            typer.echo(f"conversation_id: {view.conversation.conversation_id}")
+            typer.echo(
+                "undone_run_id: "
+                f"{view.conversation.undone_run_ids[-1]}"
+            )
+            typer.echo("status: completed")
+        finally:
+            await container.close()
+
+    asyncio.run(execute())
+
+
 @app.command("follow-up")
 def follow_up(
     conversation_id: UUID,
