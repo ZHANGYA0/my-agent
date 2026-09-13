@@ -1,0 +1,29 @@
+[
+  {
+    "task_id": "phase1-event-envelope-new-run",
+    "schema_version": 1,
+    "scenario": "new_run",
+    "success_conditions": [
+      "all_v3_events_form_one_causal_chain",
+      "content_events_are_sensitive"
+    ]
+  },
+  {
+    "task_id": "phase1-event-envelope-follow-up",
+    "schema_version": 1,
+    "scenario": "follow_up",
+    "success_conditions": [
+      "follow_up_links_parent_run_latest_event",
+      "conversation_remains_rebuildable"
+    ]
+  },
+  {
+    "task_id": "phase1-event-envelope-legacy-read",
+    "schema_version": 1,
+    "scenario": "legacy_read",
+    "success_conditions": [
+      "v1_event_without_new_fields_is_readable",
+      "missing_sensitivity_defaults_to_sensitive"
+    ]
+  }
+]

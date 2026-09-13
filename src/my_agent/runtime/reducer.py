@@ -20,12 +20,13 @@ from my_agent.domain.models import (
     RunStatus,
     ToolCall,
 )
+from my_agent.runtime.invariants import validate_conversation_events, validate_run_events
 
 
 def reduce_events(events: Iterable[AgentEvent], *, run_id: UUID | None = None) -> RunState:
     """按 sequence 顺序应用事件, 得到当前可执行状态."""
 
-    ordered = sorted(events, key=lambda item: item.sequence)
+    ordered = validate_run_events(events)
     if not ordered and run_id is None:
         raise ValueError("run_id is required when reducing an empty event stream.")
     state = RunState(
@@ -119,7 +120,7 @@ def reduce_conversation(
     context.compacted 的摘要再次当作下一轮事实。
     """
 
-    all_events = list(events)
+    all_events = validate_conversation_events(events)
     if not all_events and conversation_id is None:
         raise ValueError("conversation_id is required when reducing an empty event stream.")
     resolved_id = conversation_id or all_events[0].resolved_conversation_id

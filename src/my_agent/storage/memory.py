@@ -7,7 +7,12 @@ from collections import defaultdict
 from typing import Any
 from uuid import UUID
 
-from my_agent.domain.events import AgentEvent, EventType
+from my_agent.domain.events import (
+    AgentEvent,
+    EventType,
+    SensitivityLevel,
+    default_sensitivity,
+)
 from my_agent.storage.protocol import ConcurrencyError
 
 
@@ -27,6 +32,8 @@ class InMemoryEventStore:
         expected_sequence: int | None = None,
         conversation_id: UUID | None = None,
         parent_run_id: UUID | None = None,
+        parent_event_id: UUID | None = None,
+        sensitivity: SensitivityLevel | None = None,
     ) -> AgentEvent:
         """原子地检查期望序号并追加事件."""
 
@@ -36,6 +43,11 @@ class InMemoryEventStore:
                 raise ConcurrencyError(
                     f"Run {run_id} expected sequence {expected_sequence}, actual {current}."
                 )
+            if current and self._events[run_id][-1].type in {
+                EventType.RUN_COMPLETED,
+                EventType.RUN_FAILED,
+            }:
+                raise ConcurrencyError(f"Run {run_id} is terminal and cannot accept new events.")
             if current and parent_run_id is not None:
                 raise ConcurrencyError("parent_run_id is only valid on the first run event.")
             if parent_run_id is not None and event_type != EventType.RUN_STARTED:
@@ -55,16 +67,53 @@ class InMemoryEventStore:
                 for event in events
             ):
                 raise ConcurrencyError(f"Parent run {parent_run_id} already has a follow-up.")
+            resolved_parent_event_id = self._resolve_parent_event_id(
+                run_id,
+                current=current,
+                parent_run_id=parent_run_id,
+                parent_event_id=parent_event_id,
+                conversation_id=resolved_conversation_id,
+            )
             event = AgentEvent(
                 run_id=run_id,
                 conversation_id=resolved_conversation_id,
                 parent_run_id=parent_run_id,
+                parent_event_id=resolved_parent_event_id,
                 sequence=current + 1,
                 type=event_type,
+                sensitivity=sensitivity or default_sensitivity(event_type),
                 payload=payload,
             )
             self._events[run_id].append(event)
             return event
+
+    def _resolve_parent_event_id(
+        self,
+        run_id: UUID,
+        *,
+        current: int,
+        parent_run_id: UUID | None,
+        parent_event_id: UUID | None,
+        conversation_id: UUID,
+    ) -> UUID | None:
+        if current:
+            previous = self._events[run_id][-1]
+            if parent_event_id is not None and parent_event_id != previous.id:
+                raise ConcurrencyError("parent_event_id must reference the previous run event.")
+            return previous.id
+        if parent_run_id is None:
+            if parent_event_id is not None:
+                raise ConcurrencyError("A root run cannot have parent_event_id.")
+            return None
+        parent_events = self._events.get(parent_run_id, [])
+        if not parent_events:
+            raise ConcurrencyError(f"Parent run {parent_run_id} was not found.")
+        parent = parent_events[-1]
+        if parent.resolved_conversation_id != conversation_id:
+            raise ConcurrencyError("Parent event must belong to the same conversation.")
+        if parent_event_id is not None and parent_event_id != parent.id:
+            raise ConcurrencyError("parent_event_id must reference the parent run's latest event.")
+        return parent.id
 
     async def load(self, run_id: UUID) -> list[AgentEvent]:
         """返回副本, 防止调用方修改存储内部列表."""

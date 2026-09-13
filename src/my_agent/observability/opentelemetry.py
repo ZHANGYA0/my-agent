@@ -12,6 +12,7 @@ from my_agent.observability.protocol import SpanHandle, TelemetryValue
 from my_agent.observability.semantics import (
     CONVERSATION_ID,
     ERROR_TYPE,
+    EVENT_SCHEMA_VERSION,
     INPUT_TOKENS,
     MODEL_NAME,
     OPERATION,
@@ -40,6 +41,7 @@ _ALLOWED_ATTRIBUTES = frozenset(
         TOOL_NAME,
         TOOL_RECOVERY,
         ERROR_TYPE,
+        EVENT_SCHEMA_VERSION,
     }
 )
 

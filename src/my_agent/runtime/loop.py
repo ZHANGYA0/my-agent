@@ -27,6 +27,7 @@ from my_agent.models.protocol import ModelProvider
 from my_agent.observability.protocol import NoopObservability, Observability
 from my_agent.observability.semantics import (
     CONVERSATION_ID,
+    EVENT_SCHEMA_VERSION,
     INPUT_TOKENS,
     MODEL_NAME,
     MODEL_SPAN,
@@ -230,6 +231,7 @@ class AgentLoop:
             {
                 RUN_ID: str(run_id),
                 CONVERSATION_ID: str(conversation_id),
+                EVENT_SCHEMA_VERSION: initial_events[-1].schema_version,
                 OPERATION: operation,
                 PROVIDER_NAME: self._provider.name,
             },

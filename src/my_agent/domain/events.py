@@ -38,6 +38,33 @@ class EventType(StrEnum):
     CONTEXT_COMPACTION_FAILED = "context.compaction_failed"
 
 
+class SensitivityLevel(StrEnum):
+    """事件内容的最小访问分级; 它描述数据, 不授予任何权限."""
+
+    PUBLIC = "public"
+    INTERNAL = "internal"
+    SENSITIVE = "sensitive"
+    RESTRICTED = "restricted"
+
+
+_INTERNAL_EVENT_TYPES = frozenset(
+    {
+        EventType.RUN_PAUSED,
+        EventType.TURN_STARTED,
+        EventType.TURN_COMPLETED,
+        EventType.MODEL_STARTED,
+    }
+)
+
+
+def default_sensitivity(event_type: EventType) -> SensitivityLevel:
+    """按事件语义给出保守默认值, 正文、参数、结果和错误一律视为敏感."""
+
+    if event_type in _INTERNAL_EVENT_TYPES:
+        return SensitivityLevel.INTERNAL
+    return SensitivityLevel.SENSITIVE
+
+
 class AgentEvent(BaseModel):
     """Runtime 产生的一条不可变事实.
 
@@ -53,12 +80,18 @@ class AgentEvent(BaseModel):
     # 仅 run.started 使用, 指向同一 Conversation 的前一个 Run。这个稳定链接既定义
     # 会话顺序, 也让存储层可以拒绝从同一父 Run 并发分叉的 Follow-up。
     parent_run_id: UUID | None = None
+    # 指向直接导致本事实的前一事件。Run 内形成线性链; Follow-up 的首事件指向
+    # 父 Run 的末事件。它只表达因果关系, 不替代 run/conversation 投影。
+    parent_event_id: UUID | None = None
     sequence: int = Field(ge=1)
     type: EventType
+    # 分级用于导出、检索和观测适配器做最小披露; 绝不能被解释成 capability。
+    # 缺少该字段的 v1/v2 事件按 sensitive 读取, 避免旧数据因升级被意外公开。
+    sensitivity: SensitivityLevel = SensitivityLevel.SENSITIVE
     payload: dict[str, Any] = Field(default_factory=dict)
     occurred_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     # Payload 结构发生不兼容变化时提升版本, 为旧事件迁移保留依据.
-    schema_version: int = 2
+    schema_version: int = 3
 
     @property
     def resolved_conversation_id(self) -> UUID:

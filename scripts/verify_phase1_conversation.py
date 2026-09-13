@@ -5,10 +5,12 @@ from __future__ import annotations
 import asyncio
 import json
 import tempfile
+from itertools import pairwise
 from pathlib import Path
 
 from my_agent.composition.bootstrap import build_container
 from my_agent.composition.settings import Settings
+from my_agent.domain.events import EventType, SensitivityLevel
 from my_agent.domain.models import RunStatus
 
 _CODE = "ORCHID-741"
@@ -53,6 +55,29 @@ async def main() -> int:
         finally:
             await second_container.close()
 
+        causal_chain = (
+            first.events[0].parent_event_id is None
+            and all(
+                current.parent_event_id == previous.id
+                for previous, current in pairwise(first.events)
+            )
+            and second.events[0].parent_event_id == first.events[-1].id
+            and all(
+                current.parent_event_id == previous.id
+                for previous, current in pairwise(second.events)
+            )
+        )
+        content_types = {
+            EventType.RUN_STARTED,
+            EventType.MODEL_COMPLETED,
+            EventType.MESSAGE_COMPLETED,
+            EventType.RUN_COMPLETED,
+        }
+        content_is_sensitive = all(
+            event.sensitivity == SensitivityLevel.SENSITIVE
+            for event in [*first.events, *second.events]
+            if event.type in content_types
+        )
         passed = (
             first.state.status == RunStatus.COMPLETED
             and second.state.status == RunStatus.COMPLETED
@@ -61,6 +86,8 @@ async def main() -> int:
             and second.state.run_id != first.state.run_id
             and second.state.parent_run_id == first.state.run_id
             and len(conversation.conversation.runs) == 2
+            and causal_chain
+            and content_is_sensitive
         )
         print(
             json.dumps(
@@ -71,6 +98,8 @@ async def main() -> int:
                     "same_conversation": second.state.conversation_id == conversation_id,
                     "distinct_runs": second.state.run_id != first.state.run_id,
                     "parent_linked": second.state.parent_run_id == first.state.run_id,
+                    "causal_chain_complete": causal_chain,
+                    "content_is_sensitive": content_is_sensitive,
                     "context_recall": second.state.output is not None
                     and second.state.output.strip() == _CODE,
                     "conversation_runs": len(conversation.conversation.runs),

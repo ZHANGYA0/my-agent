@@ -9,7 +9,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import text
 
-from my_agent.domain.events import EventType
+from my_agent.domain.events import EventType, SensitivityLevel
 from my_agent.storage.memory import InMemoryEventStore
 from my_agent.storage.protocol import ConcurrencyError, EventStore
 from my_agent.storage.sqlalchemy_store import SqlAlchemyEventStore
@@ -43,10 +43,18 @@ async def test_event_store_preserves_order_and_checks_sequence(event_store: Even
     loaded = await event_store.load(run_id)
     assert [event.id for event in loaded] == [first.id, second.id]
     assert [event.sequence for event in loaded] == [1, 2]
+    assert first.parent_event_id is None
+    assert second.parent_event_id == first.id
+    assert first.sensitivity == SensitivityLevel.SENSITIVE
+    assert second.schema_version == 3
 
     with pytest.raises(ConcurrencyError):
         await event_store.append(
             run_id, EventType.RUN_FAILED, {"error": "late writer"}, expected_sequence=1
+        )
+    with pytest.raises(ConcurrencyError, match="terminal"):
+        await event_store.append(
+            run_id, EventType.TURN_STARTED, {"turn": 2}, expected_sequence=2
         )
 
 
@@ -60,7 +68,7 @@ async def test_sql_store_records_alembic_revision(tmp_path: Path) -> None:
             revision = (
                 await connection.execute(text("SELECT version_num FROM alembic_version"))
             ).scalar_one()
-        assert revision == "0002"
+        assert revision == "0003"
     finally:
         await store.close()
 
@@ -91,6 +99,9 @@ async def test_event_store_loads_conversation_and_rejects_branches(
     loaded = await event_store.load_conversation(conversation_id)
     assert {event.run_id for event in loaded} == {root_run_id, child_run_id}
     assert all(event.conversation_id == conversation_id for event in loaded)
+    root = next(event for event in loaded if event.run_id == root_run_id)
+    child = next(event for event in loaded if event.run_id == child_run_id)
+    assert child.parent_event_id == root.id
 
     with pytest.raises(ConcurrencyError):
         await event_store.append(
@@ -136,15 +147,28 @@ async def test_migration_backfills_phase0_events_as_single_run_conversations(
                 "2026-01-01T00:00:00+00:00",
             ),
         )
+        completed_id = uuid4()
+        connection.execute(
+            "INSERT INTO agent_events VALUES (?, 2, ?, 'run.completed', ?, ?, 1)",
+            (
+                str(run_id),
+                str(completed_id),
+                '{"output":"legacy done"}',
+                "2026-01-01T00:00:01+00:00",
+            ),
+        )
 
     store = SqlAlchemyEventStore(f"sqlite+aiosqlite:///{database_path.as_posix()}")
     await store.initialize()
     try:
         events = await store.load_conversation(run_id)
-        assert len(events) == 1
+        assert len(events) == 2
         assert events[0].run_id == run_id
         assert events[0].conversation_id == run_id
         assert events[0].schema_version == 1
+        assert events[0].parent_event_id is None
+        assert events[1].parent_event_id == events[0].id
+        assert all(event.sensitivity == SensitivityLevel.SENSITIVE for event in events)
     finally:
         await store.close()
 

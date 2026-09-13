@@ -1,6 +1,6 @@
 # Phase 1 每天可用的单 Agent 实施记录
 
-最近更新：2026-09-10
+最近更新：2026-09-13
 
 本文记录 Phase 1 各渐进子里程碑的实现与证据。阶段范围、状态和退出标准仍以
 [项目路线图](roadmap.md)为唯一事实来源；本文不能单独把 Phase 1 标记为完成。
@@ -106,7 +106,82 @@ Trace；模型实际请求可由同一事件投影和版本化配置重新构造
 - 没有第二、第三个真实 Provider 凭据；该 Phase 0B 风险接受保持不变。本切片不依赖它们，也未将
   fake-wire contract 当作真实 Provider 验证。
 
+## 1.2a 事件信封、因果链与基础不变量（已完成）
+
+### 功能与原理
+
+- 每条 v3 `AgentEvent` 新增 `parent_event_id`。同一 Run 内自动指向前一事件；Follow-up 的
+  `run.started` 指向父 Run 的最后事件，因此可以从任意事实追溯直接原因，但事实源仍只有 append-only
+  AgentEvent。
+- EventStore 在追加时原子解析父事件，拒绝错误父链接、跨 Conversation 链接、终态后的继续写入和
+  Follow-up 分叉。Reducer 读取前再校验连续 sequence、唯一 `run.started`、终态位置及 v3 因果链，防止
+  被篡改或不完整的事件静默产生错误状态。
+- 新增 `public/internal/sensitive/restricted` 数据分级。该字段只描述最小披露等级，不是权限或
+  capability；Prompt、摘要和调用方不能借此扩大权限。包含用户/模型正文、工具参数/结果和错误的事件
+  默认 `sensitive`，纯生命周期元数据才可标为 `internal`。
+- v1/v2 JSON 缺少新字段时仍能直接解析，并保守回退为 `sensitive`。Alembic `0003` 为既有 SQLite 或
+  PostgreSQL 行补齐 Run 内及 Follow-up 跨 Run 因果链，同时保留原 `schema_version`，不会把历史事件
+  伪装成新事件。
+
+### 事件、API 与迁移语义
+
+- 新写入事件的 schema version 提升到 3，只增加信封字段，不改变现有 EventType 或 payload。
+  REST/CLI 继续返回同一 `AgentEvent` 结构，新增字段属于兼容性扩展；v1/v2 导出仍可读取。
+- 没有提前加入 `message.delta`、`run.cancelled`、`tool.progress` 或 `artifact.created`：它们分别由流式控制、
+  Tool Contract 和 Artifact 子里程碑的真实生产者落地，避免“枚举存在”被误报为功能完成。
+- 当前系统尚无 Checkpoint 领域对象，因此本切片的 Checkpoint 兼容项为“不适用”，不能用空模型或测试桩
+  冒充完成。未来 Checkpoint 只能引用事件序号/ID，并可由 AgentEvent 重建。
+
+### 可观测性、指标与脱敏
+
+- `agent.run` Span 新增低基数 `agent.event.schema_version=3`。`parent_event_id`、sensitivity 和任何正文
+  都不默认导出为 Trace Attribute；OpenTelemetry 白名单继续丢弃未知字段、Prompt、工具内容和完整错误。
+- 定义两个回归指标：`event_causal_link_completeness`（应为 100%）和
+  `event_sensitivity_missing_total`（应为 0）。当前由事件协议 Eval/契约测试计算，正式 Metrics exporter
+  仍由 1.10 统一实现，不能把测试计数表述成生产 SLO。
+
+### EvalCase、成功条件与失败复现
+
+版本化数据集 `tests/evals/phase1_event_protocol_cases.json` 包含新 Run 链、Follow-up 跨 Run 链和 v1 旧事件
+读取三类 Case。成功条件是：所有 v3 事件形成无断点因果链；内容事件均为 sensitive；Follow-up 指向父
+Run 末事件；Conversation 可重建；旧事件缺少新字段时仍可读取且不会被降级公开。
+
+失败可以通过 `conversation_id → run_id → sequence/id/parent_event_id` 定位首个断点，通过
+`schema_version + sensitivity + EventType` 重放分类决策。迁移问题可从旧库副本重新执行 `0002 → 0003`；
+测试和验收脚本只输出状态与布尔值，不输出正文、工具内容或凭据。
+
+### 明确排除项
+
+- model_call_id、approval_id 和更细的暂停/恢复配对不变量留给 1.2b；artifact_id 留给 1.8 的真实
+  Artifact 生命周期。
+- 流式 delta、取消、steering、retry/undo、Tool progress、Checkpoint、投影表、全文检索、Metrics 后端
+  和 Web 时间线均未在本切片实现。
+- sensitivity 不执行授权；真正的导出过滤、会话权限和 secret reference 由 1.7/1.8/1.9 实现。
+
+### 验收证据（2026-09-13）
+
+真实验证：
+
+- DeepSeek `deepseek-v4-pro` 连续会话验收再次通过：两次独立 Run completed、跨进程 SQLite 重开、精确
+  回忆、Conversation/parent-run 链、v3 event causal chain 与内容敏感级别全部通过。脚本未打印模型正文
+  或 Key。
+- 真实 SQLite 执行 `0001 → 0002 → 0003` 及 v1 数据回填、重开恢复、终态写保护通过。
+
+模拟与离线验证：
+
+- 完整常规套件 51 项通过；5 项依赖显式外部环境的测试在常规运行中跳过。
+- 3 个版本化事件协议 EvalCase 全部通过；内存/SQLite 契约、不变量篡改样本、v1 保守读取、Trace 白名单
+  和 Conversation 恢复均有自动回归。
+- Ruff 通过；Pyright strict 为 0 error、0 warning。
+
+跳过或沿用证据：
+
+- 当前主机没有 Docker Desktop 或本地 PostgreSQL，故 `0003` 的真实 PostgreSQL 升级及跨进程恢复本轮
+  明确跳过；1.1/0B 的真实 PostgreSQL 证据只能沿用，不能冒充 `0003` 已在 PostgreSQL 新验证。迁移使用
+  SQLAlchemy/Alembic 跨方言操作且 PostgreSQL 契约保留为显式环境测试，后续有环境时必须补跑。
+- Docker Sandbox 和第二、第三 Provider 本切片未改动，沿用 Phase 0B 风险结论，不计为本次新验证。
+
 ## 后续状态
 
-下一子里程碑是 1.2“事件协议与状态不变量”。在它完成前，不实现依赖未定语义的完整取消、delta、
-tool progress、retry/undo 或 WebSocket 控制面。Phase 1 仍为“进行中”。
+下一子里程碑是 1.2b“调用/审批关联与转换不变量”。在它完成前，不实现依赖未定关联语义的完整取消、
+delta、tool progress、retry/undo 或 WebSocket 控制面。Phase 1 仍为“进行中”。

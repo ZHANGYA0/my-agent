@@ -15,6 +15,7 @@ from my_agent.observability.opentelemetry import OpenTelemetryObservability
 from my_agent.observability.semantics import (
     CONVERSATION_ID,
     ERROR_TYPE,
+    EVENT_SCHEMA_VERSION,
     MODEL_SPAN,
     RUN_ID,
     RUN_SPAN,
@@ -94,6 +95,7 @@ async def test_runtime_emits_minimal_correlated_spans_without_content(tmp_path: 
     assert names.count(TOOL_SPAN) == 1
 
     run_span = next(span for span in spans if span.name == RUN_SPAN)
+    assert run_span.attributes and run_span.attributes[EVENT_SCHEMA_VERSION] == 3
     child_spans = [span for span in spans if span.name != RUN_SPAN]
     assert all(span.context.trace_id == run_span.context.trace_id for span in child_spans)
     assert all(

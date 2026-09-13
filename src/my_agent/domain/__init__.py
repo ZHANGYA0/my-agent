@@ -1,4 +1,4 @@
-from my_agent.domain.events import AgentEvent, EventType
+from my_agent.domain.events import AgentEvent, EventType, SensitivityLevel
 from my_agent.domain.models import (
     ApprovalDecision,
     ConversationItem,
@@ -27,6 +27,7 @@ __all__ = [
     "RiskLevel",
     "RunState",
     "RunStatus",
+    "SensitivityLevel",
     "ToolCall",
     "ToolSpec",
 ]

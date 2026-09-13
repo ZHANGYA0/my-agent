@@ -8,7 +8,7 @@ from __future__ import annotations
 from typing import Any, Protocol
 from uuid import UUID
 
-from my_agent.domain.events import AgentEvent, EventType
+from my_agent.domain.events import AgentEvent, EventType, SensitivityLevel
 
 
 class ConcurrencyError(RuntimeError):
@@ -29,6 +29,8 @@ class EventStore(Protocol):
         expected_sequence: int | None = None,
         conversation_id: UUID | None = None,
         parent_run_id: UUID | None = None,
+        parent_event_id: UUID | None = None,
+        sensitivity: SensitivityLevel | None = None,
     ) -> AgentEvent: ...
 
     async def load(self, run_id: UUID) -> list[AgentEvent]: ...

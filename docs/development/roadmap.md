@@ -21,7 +21,7 @@
 |---|---|---|
 | Phase 0A：核心内核 | 已完成 | 最小 Agent 闭环、事件语义和模块边界成立 |
 | Phase 0B：技术验证闭环 | 已完成（风险接受） | 30 个真实模型任务、SDK 配对、PostgreSQL、容器和最小观测已验证；仅三真实 Provider 凭据风险保留 |
-| Phase 1：每天可用的单 Agent | 进行中 | 1.1 持久连续会话与 Follow-up 已完成；其余产品级退出标准未满足 |
+| Phase 1：每天可用的单 Agent | 进行中 | 1.1 与 1.2a 已完成；其余产品级退出标准未满足 |
 | Phase 2：个人化 | 未开始 | 只有长期记忆 Protocol |
 | Phase 3：长任务与主动性 | 未开始 | 尚无 scheduler/worker |
 | Phase 4：评测驱动的自我改进 | 未开始 | 尚无发布、实验和回滚闭环 |
@@ -188,18 +188,19 @@ paired eval 通过。完整 UI、SLO、Langfuse、统计治理和发布门禁不
 | 顺序 | 子里程碑 | 最小交付与依赖 | 状态 |
 |---|---|---|---|
 | 1.1 | 持久连续会话与 Follow-up | Conversation/Run 边界、向已有会话追加用户消息、原始事件投影、有限历史选择、REST/CLI、迁移、Trace 关联和回归任务；复用 0B EventStore/Reducer/Context/Policy | 已完成 |
-| 1.2 | 事件协议与状态不变量 | parent event、model/approval/artifact ID、敏感级别、`run.cancelled`、`message.delta`、`tool.progress`、`artifact.created`，旧 Event/API/Checkpoint 兼容读取和显式迁移；建立 transition/invariant 验证 | 未开始 |
-| 1.3 | 流式交互与运行控制 | Provider 文本流、HTTP SSE/WebSocket、停止/取消、下一安全点 steering、follow-up 流、retry/undo 和模型切换；依赖 1.2 的事件语义 | 未开始 |
+| 1.2a | 事件信封、因果链与基础不变量 | `parent_event_id`、敏感级别、v1/v2 保守读取、v3 数据迁移、Run/Conversation 因果链和终态写保护；不新增没有生产者的事件 | 已完成 |
+| 1.2b | 调用/审批关联与转换不变量 | model/approval ID、模型调用与审批配对、暂停/恢复转换校验；继续保持旧 Event/API 的兼容读取 | 未开始 |
+| 1.3 | 流式交互与运行控制 | Provider 文本流、`message.delta`、`run.cancelled`、HTTP SSE/WebSocket、停止/取消、下一安全点 steering、follow-up 流、retry/undo 和模型切换；依赖 1.2 的事件语义 | 未开始 |
 | 1.4 | 预算、能力与模型路由 | 任务难度/能力/健康/预算路由、跨 Provider fallback、reasoning budget、Token/时间/费用硬上限、成本估算、prompt cache/capability 展示和无进展检测 | 未开始 |
 | 1.5 | 上下文引擎产品化 | 最小上下文和 Token budget、透明压缩回退、摘要来源/信任、避免摘要套摘要、增量投影/可重建快照，以及跨模型事实与指令漂移真实回归 | 未开始 |
-| 1.6 | 完整 Tool Contract 与五类工具 | 补齐输出 Schema、副作用类型、作用域、超时、并发、重试、风险和结果上限；文件/Shell/Web/浏览器/MCP Client 的安全、错误、取消与恢复任务；local/container 同契约 | 未开始 |
+| 1.6 | 完整 Tool Contract 与五类工具 | 补齐输出 Schema、副作用类型、作用域、超时、并发、重试、风险、`tool.progress` 和结果上限；文件/Shell/Web/浏览器/MCP Client 的安全、错误、取消与恢复任务；local/container 同契约 | 未开始 |
 | 1.7 | 会话权限与隔离 | R0–R3 会话授权、具体动作 preview/diff、R3 二次确认、secret reference、域名网络 allowlist、workspace mount 与提示注入防护 | 未开始 |
-| 1.8 | 数据投影、检索与 Artifact | PostgreSQL 可重建 run/message/tool/approval/eval 投影、SQLite 同语义、会话全文搜索、本地内容寻址 Artifact、完整性/去重/权限/预览/导出 | 未开始 |
+| 1.8 | 数据投影、检索与 Artifact | PostgreSQL 可重建 run/message/tool/approval/eval 投影、SQLite 同语义、会话全文搜索、本地内容寻址 Artifact、`artifact_id`/`artifact.created`、完整性/去重/权限/预览/导出 | 未开始 |
 | 1.9 | 版本化 API 与客户端闭环 | 认证、统一错误模型和兼容策略；HTTP/SSE/WebSocket、CLI 与 React/Vite Web 共用事件协议，展示审批、diff、Artifact 和运行时间线 | 未开始 |
 | 1.10 | 可观测性产品化 | turn/context/policy/approval/sandbox/storage Span、基础 Metrics、OTLP、资源/采样/日志关联、SLI/SLO、脱敏审计和面板；Langfuse 仅可选后端 | 未开始 |
 | 1.11 | Eval Repository、质量门禁与阶段退出 | Capability/Regression Case/Dataset/Run/Attempt/Grader/Failure 分类、版本/去重/冻结/迁移、CI 门禁；完成两次 30 个真实任务回归及全部兼容矩阵 | 未开始 |
 
-1.1 的范围、事件语义、排除项和验收证据见
+1.1 和已交付切片的范围、事件语义、排除项和验收证据见
 [Phase 1 实施记录](phase-1-daily-agent.md)。Phase 1 仍为“进行中”；一个子里程碑完成不能替代下方
 产品级退出标准。
 

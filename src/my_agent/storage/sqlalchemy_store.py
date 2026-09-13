@@ -14,7 +14,12 @@ from sqlalchemy import JSON, Column, DateTime, Integer, MetaData, String, Table,
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
-from my_agent.domain.events import AgentEvent, EventType
+from my_agent.domain.events import (
+    AgentEvent,
+    EventType,
+    SensitivityLevel,
+    default_sensitivity,
+)
 from my_agent.storage.migrations.runner import upgrade_database
 from my_agent.storage.protocol import ConcurrencyError
 
@@ -28,8 +33,10 @@ agent_events = Table(
     Column("sequence", Integer, primary_key=True),
     Column("conversation_id", String(36), nullable=False, index=True),
     Column("parent_run_id", String(36), nullable=True, unique=True),
+    Column("parent_event_id", String(36), nullable=True, unique=True),
     Column("id", String(36), nullable=False, unique=True),
     Column("type", String(80), nullable=False),
+    Column("sensitivity", String(20), nullable=False),
     Column("payload", JSON, nullable=False),
     Column("occurred_at", DateTime(timezone=True), nullable=False),
     Column("schema_version", Integer, nullable=False),
@@ -61,6 +68,8 @@ class SqlAlchemyEventStore:
         expected_sequence: int | None = None,
         conversation_id: UUID | None = None,
         parent_run_id: UUID | None = None,
+        parent_event_id: UUID | None = None,
+        sensitivity: SensitivityLevel | None = None,
     ) -> AgentEvent:
         """在一个事务内读取最新序号、检查并追加事件."""
 
@@ -100,12 +109,22 @@ class SqlAlchemyEventStore:
                 and resolved_conversation_id != existing_conversation_id
             ):
                 raise ConcurrencyError(f"Run {run_id} cannot change conversation_id.")
+            resolved_parent_event_id = await self._resolve_parent_event_id(
+                connection,
+                run_id,
+                current=current,
+                parent_run_id=parent_run_id,
+                parent_event_id=parent_event_id,
+                conversation_id=resolved_conversation_id,
+            )
             event = AgentEvent(
                 run_id=run_id,
                 conversation_id=resolved_conversation_id,
                 parent_run_id=parent_run_id,
+                parent_event_id=resolved_parent_event_id,
                 sequence=current + 1,
                 type=event_type,
+                sensitivity=sensitivity or default_sensitivity(event_type),
                 payload=payload,
             )
             try:
@@ -115,8 +134,12 @@ class SqlAlchemyEventStore:
                         sequence=event.sequence,
                         conversation_id=str(event.resolved_conversation_id),
                         parent_run_id=(str(event.parent_run_id) if event.parent_run_id else None),
+                        parent_event_id=(
+                            str(event.parent_event_id) if event.parent_event_id else None
+                        ),
                         id=str(event.id),
                         type=event.type.value,
+                        sensitivity=event.sensitivity.value,
                         payload=event.payload,
                         occurred_at=event.occurred_at,
                         schema_version=event.schema_version,
@@ -127,6 +150,55 @@ class SqlAlchemyEventStore:
                     f"Concurrent append detected for run {run_id} at sequence {current + 1}."
                 ) from error
             return event
+
+    async def _resolve_parent_event_id(
+        self,
+        connection: Any,
+        run_id: UUID,
+        *,
+        current: int,
+        parent_run_id: UUID | None,
+        parent_event_id: UUID | None,
+        conversation_id: UUID,
+    ) -> UUID | None:
+        if current:
+            previous_row = (
+                await connection.execute(
+                    select(agent_events.c.id, agent_events.c.type)
+                    .where(agent_events.c.run_id == str(run_id))
+                    .order_by(agent_events.c.sequence.desc())
+                    .limit(1)
+                )
+            ).mappings().one()
+            if previous_row["type"] in {
+                EventType.RUN_COMPLETED.value,
+                EventType.RUN_FAILED.value,
+            }:
+                raise ConcurrencyError(f"Run {run_id} is terminal and cannot accept new events.")
+            previous_id = UUID(str(previous_row["id"]))
+            if parent_event_id is not None and parent_event_id != previous_id:
+                raise ConcurrencyError("parent_event_id must reference the previous run event.")
+            return previous_id
+        if parent_run_id is None:
+            if parent_event_id is not None:
+                raise ConcurrencyError("A root run cannot have parent_event_id.")
+            return None
+        parent_row = (
+            await connection.execute(
+                select(agent_events.c.id, agent_events.c.conversation_id)
+                .where(agent_events.c.run_id == str(parent_run_id))
+                .order_by(agent_events.c.sequence.desc())
+                .limit(1)
+            )
+        ).mappings().one_or_none()
+        if parent_row is None:
+            raise ConcurrencyError(f"Parent run {parent_run_id} was not found.")
+        latest_id = UUID(str(parent_row["id"]))
+        if UUID(str(parent_row["conversation_id"])) != conversation_id:
+            raise ConcurrencyError("Parent event must belong to the same conversation.")
+        if parent_event_id is not None and parent_event_id != latest_id:
+            raise ConcurrencyError("parent_event_id must reference the parent run's latest event.")
+        return latest_id
 
     async def load(self, run_id: UUID) -> list[AgentEvent]:
         """按 sequence 读取完整事件流, 供 reducer 确定性重放."""
@@ -170,8 +242,10 @@ def _row_to_event(row: Any) -> AgentEvent:
         run_id=row["run_id"],
         conversation_id=row["conversation_id"],
         parent_run_id=row["parent_run_id"],
+        parent_event_id=row["parent_event_id"],
         sequence=row["sequence"],
         type=row["type"],
+        sensitivity=row["sensitivity"],
         payload=row["payload"],
         occurred_at=_as_datetime(row["occurred_at"]),
         schema_version=row["schema_version"],
