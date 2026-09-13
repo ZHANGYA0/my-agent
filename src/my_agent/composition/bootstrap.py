@@ -158,6 +158,8 @@ async def build_container(settings: Settings | None = None) -> RuntimeContainer:
             compaction_threshold_tokens=resolved.compaction_threshold_tokens,
             compaction_keep_recent_items=resolved.compaction_keep_recent_items,
             conversation_history_max_messages=resolved.conversation_history_max_messages,
+            conversation_summary_segment_messages=(resolved.conversation_summary_segment_messages),
+            conversation_summary_max_segments=resolved.conversation_summary_max_segments,
         ),
         context_compactor=(
             LLMContextCompactor(provider, resolved.resolved_model)

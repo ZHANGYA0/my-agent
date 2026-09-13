@@ -75,6 +75,7 @@ async def test_versioned_streaming_cases(tmp_path: Path) -> None:
     started = await anext(stream)
     await anext(stream)
     await anext(stream)
+    await anext(stream)
     first_delta = await anext(stream)
     await cancel_runtime.cancel(started.run_id)
     _ = [event async for event in stream]

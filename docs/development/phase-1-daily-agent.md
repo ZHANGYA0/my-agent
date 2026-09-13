@@ -979,6 +979,96 @@ validation。Trace 只用于定位耗时/错误类型，正文核查必须走有
 - 第二、第三真实 Provider 凭据仍是已接受风险。1.5a 的跨 Provider 差异由统一领域请求和确定性测试覆盖，
   不能表述为第二、第三 Provider 的真实摘要证据。
 
+## 1.5b 有界长会话与增量可重建上下文（已完成）
+
+### 功能与原理
+
+- 长会话上下文采用“一级分段摘要 + 近期原文”的有界窗口。默认每 20 条已离开近期窗口的原始消息形成
+  一个不可变摘要段，模型最多携带 20 个摘要段和最近 20 条原文；两个限额可独立配置。
+- 每个原始消息事件只进入一个有效摘要段，Compactor 永远接收原始 user/assistant 消息，不接收旧摘要。
+  摘要目录超过上限时只从模型活跃窗口淘汰最旧段，原始消息和摘要事件仍完整保留，可审计、搜索或重建。
+- 每次模型调用还按 `compaction_threshold_tokens` 从最旧的 prior item 开始裁剪，直到估算窗口低于阈值；
+  当前 Run 本身过大时仍由既有 Run 内压缩/预算处理，不伪称可以绕过 Provider 的物理窗口。
+- Undo 不删除摘要。选择器会核对摘要引用的全部 message event ID；任一来源 Run 被上下文撤销后，该摘要
+  自动失效且不再进入 Provider，原摘要事件继续作为历史证据。
+- Runtime 首次恢复完整重放 Run，之后通过 EventStore 的 `load_after(sequence)` 增量追赶并逐条应用事件；
+  乐观并发只读 `load_latest`。内存投影丢失后仍由完整 AgentEvent 重建，没有独立可写状态或第二事实源。
+
+因此会话可以持续追加而不要求所有原文永驻模型窗口，但“持续”不等于模型能无损记住无限历史。超过活跃
+摘要目录的最旧语义会离开当前 Prompt，事实仍在事件库；需要长期稳定召回的用户确认事实属于 Phase 2
+可治理记忆，而不是靠无限递归摘要制造虚假保证。
+
+### 事件、状态与兼容变化
+
+- AgentEvent schema version 提升到 13，新增 sensitive `context.conversation_compacted`。事件保存原始
+  message event ID 列表、数量、`contains_summary=false`、SHA-256、末来源 ID、Compactor/模型/Prompt
+  版本、结构校验、replacement、不可信等级和 `nesting_depth=1`。
+- 新增 internal `context.window_selected`，每个模型轮记录策略版本、可用/选中/丢弃 item 数、摘要段/原文
+  数、估算 Token、阈值和选择时的 Run event sequence，不保存消息、摘要或 Prompt 正文。
+- Conversation invariant 会从祖先 Run 的 `run.started`、`message.completed` 或已应用 steering 原始事件
+  重算指纹；引用摘要/控制事件、非祖先消息、system role 或篡改内容都会使重放失败。
+- EventStore 增加 `load_after` 和 `load_latest` 查询语义，内存、SQLite/PostgreSQL 共用契约；只增加查询，
+  不增加数据库表或迁移。`apply_run_event` 与全量 `reduce_events` 产出相同 RunState。
+
+### 可观测性、指标与脱敏
+
+- `agent.context.compact` 增加低基数 `agent.context.scope=run|conversation`；新增
+  `agent.context.select` Span，记录 run/turn ID、prior 可用/选中/丢弃数和选择后估算 Token。
+- Prompt、用户原文、摘要正文、来源 ID 列表、工具参数、异常正文和凭据不进入 Trace。事件正文仍按
+  sensitive 分级；窗口选择事件为 internal 且只含计数。
+- 为 1.10 预定义 `context_window_selected_total`、`context_window_dropped_items`、
+  `context_window_estimated_tokens`、`conversation_compaction_total{result}` 和
+  `run_projection_incremental_events`；本切片先以事件与内存 exporter 验证。
+
+### EvalCase、成功条件与失败复现
+
+版本化数据集 `tests/evals/phase1_long_context_cases.json` 覆盖原始分段唯一消费、有界窗口、增量重放和
+Compactor/目标模型切换后的事实漂移。成功条件是摘要输入全部为 original，来源 ID/指纹可重算，模型请求
+不超过配置的摘要段与近期原文上限，窗口事件计数一致，Runtime 每次运行只做一次初始完整重放，增量投影
+与全量重放完全相同，Provider-neutral replacement 在模型切换后仍保留登记事实和不可信标记。
+
+失败可从 `run_id → context.conversation_compacted → source.message_event_ids/sha256 →
+context.window_selected → model.started` 重放。摘要漂移先核对来源原文与 Compactor/Prompt 版本；窗口遗漏
+核对 Undo、段/原文上限与 Token 丢弃数；恢复差异用 `load_after` 首个 sequence 定位游标缺口并回退全量
+重建。压缩失败记录 `scope=conversation` 和 `fallback=bounded_recent_raw_context`，不会把超长旧原文静默
+塞回 Provider。
+
+### 明确排除项
+
+- 不保证无限历史的无损模型召回，不把摘要当事实真值，也不在 Phase 1 引入向量数据库、语义记忆或自动
+  长期记忆写入。用户确认事实的治理、纠错和遗忘属于 Phase 2。
+- 不持久化可写 checkpoint 或独立 projection 表；1.8 在真实查询需求下建设可重建数据库投影，Phase 3
+  durable checkpoint 仍只引用事件序号。
+- 不增加 Redis、Temporal、Restate、后台 worker 或复杂多 Agent。第二、第三真实 Provider 缺失不阻塞
+  Provider-neutral 协议与模拟切换验证，但不能声称完成真实跨 Provider 长上下文回归。
+
+### 验收证据（2026-09-14）
+
+真实验证：
+
+- DeepSeek `deepseek-v4-pro` 在 SQLite 中读取两个历史 Run，将最旧 user/assistant 原文生成一级分段摘要，
+  `context.conversation_compacted` 与 `context.window_selected` 完整记录；后续 Follow-up 只凭摘要和近期原文
+  精确召回登记代码。脚本只输出事件类型与布尔证据，不输出 Prompt、摘要正文或凭据。
+- 同一脚本的常规连续会话、跨进程重开、Streaming/Steering、Retry/Undo、WebSocket、路由、预算和敏感
+  分级继续通过。
+
+模拟与离线验证：
+
+- 4 个 Long Context EvalCase 全部通过；五轮会话证明三个互不重叠的原始段、摘要目录淘汰、Token 裁剪、
+  Undo 失效、失败回退、Trace 脱敏和全量/增量投影等价。
+- SQLite 关闭并重开两次后，既有摘要可从事件重建，下一原始段不会消费旧摘要；内存与 SQLite 的
+  `load_after/load_latest` 契约通过，PostgreSQL 同 adapter 查询路径纳入可选真实契约。
+- Ruff、format check 与 Pyright strict 通过；完整常规套件 163 项通过，5 项依赖显式外部环境的测试
+  跳过。
+
+跳过或沿用证据：
+
+- 当前主机无 Docker Desktop/本地 PostgreSQL，真实 PostgreSQL 增量查询测试因无 URL 跳过；SQLite
+  重开与共享 SQLAlchemy adapter 已真实执行。上下文选择不触碰 Sandbox 或副作用路径。
+- 第二、第三真实 Provider 凭据仍是已接受风险；跨模型/Provider 中立性由独立 Compactor 与 candidate
+  Provider 的确定性 Eval 覆盖，真实长上下文证据仅来自 DeepSeek。
+
 ## 后续状态
 
-下一子里程碑是 1.5b“有界长会话与增量可重建上下文”。Phase 1 仍为“进行中”。
+Phase 1.5“上下文引擎产品化”已完成。下一子里程碑是 1.6“完整 Tool Contract 与五类工具”；Phase 1
+仍为“进行中”。

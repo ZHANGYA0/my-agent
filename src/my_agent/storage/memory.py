@@ -135,6 +135,19 @@ class InMemoryEventStore:
         async with self._lock:
             return list(self._events.get(run_id, []))
 
+    async def load_after(self, run_id: UUID, sequence: int) -> list[AgentEvent]:
+        """只返回游标后的事实, 供可重建投影增量追赶."""
+
+        async with self._lock:
+            return [event for event in self._events.get(run_id, []) if event.sequence > sequence]
+
+    async def load_latest(self, run_id: UUID) -> AgentEvent | None:
+        """读取末事件, 避免只为乐观并发序号重放完整 Run."""
+
+        async with self._lock:
+            events = self._events.get(run_id, [])
+            return events[-1] if events else None
+
     async def load_conversation(self, conversation_id: UUID) -> list[AgentEvent]:
         """返回同一 Conversation 的全部事实; 顺序由投影中的父链接解释。"""
 

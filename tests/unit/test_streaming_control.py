@@ -79,6 +79,7 @@ async def test_cancel_stops_stream_at_next_delta_safe_point(tmp_path: Path) -> N
     runtime, store = build_runtime(tmp_path)
     stream = runtime.start("cancel", model="test", instructions="safe")
     started = await anext(stream)
+    assert (await anext(stream)).type == EventType.CONTEXT_WINDOW_SELECTED
     assert (await anext(stream)).type == EventType.TURN_STARTED
     assert (await anext(stream)).type == EventType.MODEL_STARTED
     first_delta = await anext(stream)

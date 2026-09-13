@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from collections import Counter, defaultdict
 from collections.abc import Iterable
 from itertools import pairwise
@@ -204,7 +206,14 @@ def _validate_correlations(events: list[AgentEvent]) -> None:
                 raise EventStreamInvariantError(
                     "conversation.undo_applied must match run.started undo_of_run_id."
                 )
-        elif event.type == EventType.CONTEXT_COMPACTED and event.schema_version >= 12:
+        elif (
+            event.type
+            in {
+                EventType.CONTEXT_COMPACTED,
+                EventType.CONVERSATION_CONTEXT_COMPACTED,
+            }
+            and event.schema_version >= 12
+        ):
             source = event.payload.get("source")
             replacement = event.payload.get("replacement")
             if not isinstance(source, dict):
@@ -219,6 +228,19 @@ def _validate_correlations(events: list[AgentEvent]) -> None:
             fingerprint = source.get("sha256")
             if not isinstance(fingerprint, str) or len(fingerprint) != 64:
                 raise EventStreamInvariantError("context.compacted requires a source fingerprint.")
+            if event.type == EventType.CONVERSATION_CONTEXT_COMPACTED:
+                source_ids = source.get("message_event_ids")
+                if not isinstance(source_ids, list) or not source_ids:
+                    raise EventStreamInvariantError(
+                        "context.conversation_compacted requires raw message source IDs."
+                    )
+                source_ids = cast(list[Any], source_ids)
+                if event.payload.get("scope") != "conversation" or source.get(
+                    "message_count"
+                ) != len(source_ids):
+                    raise EventStreamInvariantError(
+                        "context.conversation_compacted requires raw message source IDs."
+                    )
             if (
                 event.payload.get("trust_level") != "structure_validated_untrusted"
                 or event.payload.get("nesting_depth") != 1
@@ -238,6 +260,27 @@ def _validate_correlations(events: list[AgentEvent]) -> None:
             ):
                 raise EventStreamInvariantError(
                     "context.compacted replacement cannot carry system authority."
+                )
+        elif event.type == EventType.CONTEXT_WINDOW_SELECTED and event.schema_version >= 13:
+            counts = (
+                event.payload.get("prior_items_available"),
+                event.payload.get("prior_items_selected"),
+                event.payload.get("summary_segments_selected"),
+                event.payload.get("raw_messages_selected"),
+                event.payload.get("dropped_items"),
+            )
+            if event.payload.get("strategy") != "segmented_summary_recent_raw_v1" or any(
+                not isinstance(value, int) or value < 0 for value in counts
+            ):
+                raise EventStreamInvariantError(
+                    "context.window_selected requires consistent bounded item counts."
+                )
+            available, selected, summaries, raw, dropped = cast(
+                tuple[int, int, int, int, int], counts
+            )
+            if selected != summaries + raw or available != selected + dropped:
+                raise EventStreamInvariantError(
+                    "context.window_selected requires consistent bounded item counts."
                 )
         elif event.type == EventType.RUN_BUDGET_EXHAUSTED and event.schema_version >= 9:
             if event.payload.get("dimension") not in {
@@ -327,6 +370,59 @@ def validate_conversation_events(events: Iterable[AgentEvent]) -> list[AgentEven
             raise EventStreamInvariantError(
                 "Follow-up parent_event_id must reference the parent run's latest event."
             )
+    event_by_id = {event.id: event for event in copied}
+    for run_events in ordered_by_run.values():
+        ancestor_run_ids: set[UUID] = set()
+        ancestor_id = run_events[0].parent_run_id
+        while ancestor_id is not None:
+            ancestor_run_ids.add(ancestor_id)
+            ancestor = start_by_run.get(ancestor_id)
+            ancestor_id = ancestor.parent_run_id if ancestor is not None else None
+        for event in run_events:
+            if event.type != EventType.CONVERSATION_CONTEXT_COMPACTED or event.schema_version < 13:
+                continue
+            source = cast(dict[str, Any], event.payload["source"])
+            raw_ids = cast(list[Any], source["message_event_ids"])
+            canonical_sources: list[dict[str, str]] = []
+            for raw_id in raw_ids:
+                source_id = UUID(str(raw_id))
+                source_event = event_by_id.get(source_id)
+                if source_event is None or source_event.run_id not in ancestor_run_ids:
+                    raise EventStreamInvariantError(
+                        "Conversation context source must be an ancestor message event."
+                    )
+                if source_event.type == EventType.RUN_STARTED:
+                    role = "user"
+                    content = str(source_event.payload.get("input", ""))
+                elif source_event.type == EventType.MESSAGE_COMPLETED:
+                    role = str(source_event.payload.get("role", "assistant"))
+                    content = str(source_event.payload.get("content", ""))
+                elif source_event.type == EventType.STEERING_REQUESTED:
+                    role = "user"
+                    content = str(source_event.payload.get("input", ""))
+                else:
+                    raise EventStreamInvariantError(
+                        "Conversation context source cannot reference a summary or control event."
+                    )
+                if role not in {"user", "assistant"}:
+                    raise EventStreamInvariantError(
+                        "Conversation context source requires a user or assistant message."
+                    )
+                canonical_sources.append(
+                    {"event_id": str(source_id), "role": role, "content": content}
+                )
+            fingerprint = hashlib.sha256(
+                json.dumps(
+                    canonical_sources,
+                    ensure_ascii=False,
+                    sort_keys=True,
+                    separators=(",", ":"),
+                ).encode("utf-8")
+            ).hexdigest()
+            if fingerprint != source["sha256"]:
+                raise EventStreamInvariantError(
+                    "Conversation context source fingerprint does not match raw messages."
+                )
     undone_targets: set[UUID] = set()
     for current_run_id, run_events in ordered_by_run.items():
         start = run_events[0]

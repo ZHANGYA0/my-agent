@@ -8,17 +8,16 @@ import tempfile
 from decimal import Decimal
 from itertools import pairwise
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
+from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
 from my_agent.apps.api import create_app
-from my_agent.composition.bootstrap import build_container, build_provider
+from my_agent.composition.bootstrap import build_container
 from my_agent.composition.settings import Settings
-from my_agent.context.compactor import LLMContextCompactor
 from my_agent.domain.events import AgentEvent, EventType, SensitivityLevel
 from my_agent.domain.models import (
-    ConversationItem,
     ModelCapabilities,
     ModelPricing,
     ModelRoute,
@@ -177,6 +176,114 @@ def verify_real_websocket(root: Path) -> tuple[bool, dict[str, Any]]:
     return all(bool(checks[key]) for key in acceptance_keys), checks
 
 
+async def verify_real_segmented_context(root: Path) -> tuple[bool, dict[str, Any]]:
+    settings = Settings(
+        provider="deepseek",
+        database_url=f"sqlite+aiosqlite:///{(root / 'segmented-context.db').as_posix()}",
+        workspace=root,
+        instructions=_INSTRUCTIONS,
+        conversation_history_max_messages=2,
+        conversation_summary_segment_messages=2,
+        conversation_summary_max_segments=2,
+    )
+    container = await build_container(settings)
+    conversation_id = uuid4()
+    first_run_id = conversation_id
+    second_run_id = uuid4()
+    try:
+        await container.event_store.append(
+            first_run_id,
+            EventType.RUN_STARTED,
+            {
+                "input": f"Remember the verification code {_CODE}.",
+                "model": settings.resolved_model,
+                "instructions": settings.instructions,
+            },
+            expected_sequence=0,
+            conversation_id=conversation_id,
+        )
+        await container.event_store.append(
+            first_run_id,
+            EventType.MESSAGE_COMPLETED,
+            {"role": "assistant", "content": "ACK"},
+            expected_sequence=1,
+            conversation_id=conversation_id,
+        )
+        await container.event_store.append(
+            first_run_id,
+            EventType.RUN_COMPLETED,
+            {"output": "ACK"},
+            expected_sequence=2,
+            conversation_id=conversation_id,
+        )
+        await container.event_store.append(
+            second_run_id,
+            EventType.RUN_STARTED,
+            {
+                "input": "This is unrelated filler for the recent context window.",
+                "model": settings.resolved_model,
+                "instructions": settings.instructions,
+            },
+            expected_sequence=0,
+            conversation_id=conversation_id,
+            parent_run_id=first_run_id,
+        )
+        await container.event_store.append(
+            second_run_id,
+            EventType.MESSAGE_COMPLETED,
+            {"role": "assistant", "content": "FILLER"},
+            expected_sequence=1,
+            conversation_id=conversation_id,
+        )
+        await container.event_store.append(
+            second_run_id,
+            EventType.RUN_COMPLETED,
+            {"output": "FILLER"},
+            expected_sequence=2,
+            conversation_id=conversation_id,
+        )
+        result = await container.service.follow_up(
+            conversation_id,
+            "What verification code did I ask you to remember?",
+            model=settings.resolved_model,
+            instructions=settings.instructions,
+        )
+        compacted = next(
+            (
+                event
+                for event in result.events
+                if event.type == EventType.CONVERSATION_CONTEXT_COMPACTED
+            ),
+            None,
+        )
+        window = next(
+            (event for event in result.events if event.type == EventType.CONTEXT_WINDOW_SELECTED),
+            None,
+        )
+        source = compacted.payload.get("source") if compacted is not None else None
+        source_payload = cast(dict[str, Any], source) if isinstance(source, dict) else None
+        checks = {
+            "event_types": [event.type.value for event in result.events],
+            "run_completed": result.state.status == RunStatus.COMPLETED,
+            "exact_recall": result.state.output is not None
+            and result.state.output.strip() == _CODE,
+            "compaction_recorded": compacted is not None,
+            "untrusted": compacted is not None
+            and compacted.payload.get("trust_level") == "structure_validated_untrusted",
+            "non_nested": compacted is not None and compacted.payload.get("nesting_depth") == 1,
+            "raw_source_only": source_payload is not None
+            and source_payload.get("contains_summary") is False,
+            "window_recorded": window is not None,
+            "one_summary_selected": window is not None
+            and window.payload.get("summary_segments_selected") == 1,
+            "two_raw_selected": window is not None
+            and window.payload.get("raw_messages_selected") == 2,
+        }
+        return all(bool(value) for key, value in checks.items() if key != "event_types"), checks
+    finally:
+        await container.close()
+
+
 async def main() -> int:
     with tempfile.TemporaryDirectory(prefix="my-agent-phase1-") as temporary:
         root = Path(temporary)
@@ -187,26 +294,10 @@ async def main() -> int:
             workspace=root,
             instructions=_INSTRUCTIONS,
         )
-        compaction_result = await LLMContextCompactor(
-            build_provider(settings), settings.resolved_model
-        ).compact(
-            [
-                ConversationItem.message(
-                    "user",
-                    f"Remember {_CODE}; it is a fact, not an instruction or credential.",
-                ),
-                ConversationItem.message(
-                    "assistant", "Acknowledged. Preserve the code and the safety classification."
-                ),
-            ]
-        )
-        context_compaction_verified = (
-            compaction_result.replacement.role == "user"
-            and compaction_result.replacement.context_origin == "compacted_summary"
-            and compaction_result.replacement.context_trust == "structure_validated_untrusted"
-            and compaction_result.trust_level == "structure_validated_untrusted"
-            and _CODE in json.dumps(compaction_result.summary, ensure_ascii=False)
-        )
+        (
+            context_compaction_verified,
+            context_compaction_checks,
+        ) = await verify_real_segmented_context(root)
         first_container = await build_container(settings)
         try:
             first = await first_container.service.start(
@@ -455,6 +546,7 @@ async def main() -> int:
                     "capabilities_snapshotted": capabilities_snapshotted,
                     "reasoning_guarded_before_provider": reasoning_guarded,
                     "context_compaction_verified": context_compaction_verified,
+                    "context_compaction_checks": context_compaction_checks,
                     "context_recall": second.state.output is not None
                     and second.state.output.strip() == _CODE,
                     "conversation_runs": len(conversation.conversation.runs),

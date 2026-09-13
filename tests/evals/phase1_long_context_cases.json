@@ -1,0 +1,38 @@
+[
+  {
+    "task_id": "phase1-long-context-segmented-summary-v1",
+    "schema_version": 1,
+    "scenario": "segmented_summary",
+    "success_conditions": [
+      "each raw message segment is summarized once without consuming another summary",
+      "source IDs and fingerprints remain traceable to original AgentEvents"
+    ]
+  },
+  {
+    "task_id": "phase1-long-context-bounded-window-v1",
+    "schema_version": 1,
+    "scenario": "bounded_window",
+    "success_conditions": [
+      "the active model request contains bounded summary segments and recent raw messages",
+      "context.window_selected records selected and dropped counts without content"
+    ]
+  },
+  {
+    "task_id": "phase1-long-context-incremental-replay-v1",
+    "schema_version": 1,
+    "scenario": "incremental_replay",
+    "success_conditions": [
+      "Runtime performs one initial full replay and then reads only events after its cursor",
+      "incremental and full replay projections are identical"
+    ]
+  },
+  {
+    "task_id": "phase1-long-context-model-switch-drift-v1",
+    "schema_version": 1,
+    "scenario": "model_switch_drift",
+    "success_conditions": [
+      "a summary created through the compactor port remains provider-neutral",
+      "a later model request receives explicit untrusted provenance and retains registered facts"
+    ]
+  }
+]

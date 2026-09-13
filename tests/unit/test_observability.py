@@ -35,12 +35,17 @@ from my_agent.observability.semantics import (
     BUDGET_DIMENSION,
     BUDGET_LIMIT,
     BUDGET_OBSERVED,
+    CONTEXT_DROPPED_ITEMS,
     CONTEXT_NESTING_DEPTH,
+    CONTEXT_PRIOR_AVAILABLE,
+    CONTEXT_PRIOR_SELECTED,
+    CONTEXT_SCOPE,
     CONTEXT_SOURCE_ITEMS,
     CONTEXT_SPAN,
     CONTEXT_TOKENS_AFTER,
     CONTEXT_TOKENS_BEFORE,
     CONTEXT_TRUST_LEVEL,
+    CONTEXT_WINDOW_SPAN,
     CONVERSATION_ID,
     ERROR_TYPE,
     ESTIMATED_COST_USD,
@@ -225,11 +230,20 @@ async def test_runtime_emits_minimal_correlated_spans_without_content(tmp_path: 
     assert names.count(TOOL_SPAN) == 1
 
     run_span = next(span for span in spans if span.name == RUN_SPAN)
-    assert run_span.attributes and run_span.attributes[EVENT_SCHEMA_VERSION] == 12
+    assert run_span.attributes and run_span.attributes[EVENT_SCHEMA_VERSION] == 13
     child_spans = [span for span in spans if span.name != RUN_SPAN]
     assert all(span.context.trace_id == run_span.context.trace_id for span in child_spans)
     assert all(
         span.parent and span.parent.span_id == run_span.context.span_id for span in child_spans
+    )
+    window_spans = [span for span in child_spans if span.name == CONTEXT_WINDOW_SPAN]
+    assert len(window_spans) == 2
+    assert all(
+        span.attributes
+        and span.attributes[CONTEXT_PRIOR_AVAILABLE] == 0
+        and span.attributes[CONTEXT_PRIOR_SELECTED] == 0
+        and span.attributes[CONTEXT_DROPPED_ITEMS] == 0
+        for span in window_spans
     )
 
     run_id = str(emitted[0].run_id)
@@ -621,5 +635,6 @@ async def test_context_compaction_span_exposes_counts_and_trust_not_content(
     assert span.attributes[CONTEXT_TOKENS_AFTER] > 0
     assert span.attributes[CONTEXT_TRUST_LEVEL] == "structure_validated_untrusted"
     assert span.attributes[CONTEXT_NESTING_DEPTH] == 1
+    assert span.attributes[CONTEXT_SCOPE] == "run"
     assert "PRIVATE" not in repr(dict(span.attributes))
     tracer_provider.shutdown()

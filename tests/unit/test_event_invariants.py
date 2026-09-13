@@ -436,3 +436,61 @@ def test_v12_compaction_rejects_nested_or_system_authority_summary() -> None:
     nested = compacted.model_copy(update={"payload": {**compacted.payload, "nesting_depth": 2}})
     with pytest.raises(EventStreamInvariantError, match="non-nested"):
         validate_run_events([started, nested])
+
+
+def test_v13_conversation_compaction_rejects_control_event_as_summary_source() -> None:
+    conversation_id = uuid4()
+    root_run_id = uuid4()
+    child_run_id = uuid4()
+    root_started = AgentEvent(
+        run_id=root_run_id,
+        conversation_id=conversation_id,
+        sequence=1,
+        type=EventType.RUN_STARTED,
+        payload={"input": "raw", "model": "test", "instructions": "safe"},
+    )
+    root_completed = AgentEvent(
+        run_id=root_run_id,
+        conversation_id=conversation_id,
+        parent_event_id=root_started.id,
+        sequence=2,
+        type=EventType.RUN_COMPLETED,
+        payload={"output": "done"},
+    )
+    child_started = AgentEvent(
+        run_id=child_run_id,
+        conversation_id=conversation_id,
+        parent_run_id=root_run_id,
+        parent_event_id=root_completed.id,
+        sequence=1,
+        type=EventType.RUN_STARTED,
+        payload={"input": "next", "model": "test", "instructions": "safe"},
+    )
+    compacted = AgentEvent(
+        run_id=child_run_id,
+        conversation_id=conversation_id,
+        parent_event_id=child_started.id,
+        sequence=2,
+        type=EventType.CONVERSATION_CONTEXT_COMPACTED,
+        payload={
+            "scope": "conversation",
+            "source": {
+                "message_event_ids": [str(root_completed.id)],
+                "message_count": 1,
+                "contains_summary": False,
+                "sha256": "a" * 64,
+            },
+            "trust_level": "structure_validated_untrusted",
+            "nesting_depth": 1,
+            "replacement": {
+                "kind": "message",
+                "role": "user",
+                "content": "summary",
+                "context_origin": "compacted_summary",
+                "context_trust": "structure_validated_untrusted",
+            },
+        },
+    )
+
+    with pytest.raises(EventStreamInvariantError, match="summary or control"):
+        validate_conversation_events([root_started, root_completed, child_started, compacted])

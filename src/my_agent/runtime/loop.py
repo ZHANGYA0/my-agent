@@ -46,12 +46,17 @@ from my_agent.observability.semantics import (
     BUDGET_DIMENSION,
     BUDGET_LIMIT,
     BUDGET_OBSERVED,
+    CONTEXT_DROPPED_ITEMS,
     CONTEXT_NESTING_DEPTH,
+    CONTEXT_PRIOR_AVAILABLE,
+    CONTEXT_PRIOR_SELECTED,
+    CONTEXT_SCOPE,
     CONTEXT_SOURCE_ITEMS,
     CONTEXT_SPAN,
     CONTEXT_TOKENS_AFTER,
     CONTEXT_TOKENS_BEFORE,
     CONTEXT_TRUST_LEVEL,
+    CONTEXT_WINDOW_SPAN,
     CONVERSATION_ID,
     ESTIMATED_COST_USD,
     EVENT_SCHEMA_VERSION,
@@ -87,7 +92,12 @@ from my_agent.observability.semantics import (
     UNDO_TARGET_RUN_ID,
 )
 from my_agent.policy.protocol import PolicyEngine, PolicyOutcome
-from my_agent.runtime.reducer import reduce_conversation, reduce_events, unresolved_tool_calls
+from my_agent.runtime.reducer import (
+    apply_run_event,
+    reduce_conversation,
+    reduce_events,
+    unresolved_tool_calls,
+)
 from my_agent.storage.protocol import ConcurrencyError, EventStore
 from my_agent.tools.executor import (
     DefaultToolExecutor,
@@ -120,6 +130,8 @@ class RunOptions:
     compaction_threshold_tokens: int | None = 8_000
     compaction_keep_recent_items: int = 4
     conversation_history_max_messages: int = 20
+    conversation_summary_segment_messages: int = 20
+    conversation_summary_max_segments: int = 20
 
     def __post_init__(self) -> None:
         if self.max_turns < 1:
@@ -128,6 +140,12 @@ class RunOptions:
             raise ValueError("max_total_tokens must be at least 1 when configured.")
         if self.max_output_tokens_per_call is not None and self.max_output_tokens_per_call < 1:
             raise ValueError("max_output_tokens_per_call must be at least 1 when configured.")
+        if self.conversation_history_max_messages < 0:
+            raise ValueError("conversation_history_max_messages cannot be negative.")
+        if self.conversation_summary_segment_messages < 1:
+            raise ValueError("conversation_summary_segment_messages must be at least 1.")
+        if self.conversation_summary_max_segments < 0:
+            raise ValueError("conversation_summary_max_segments cannot be negative.")
         RunBudget(
             max_turns=self.max_turns,
             max_total_tokens=self.max_total_tokens,
@@ -230,7 +248,7 @@ class AgentLoop:
 
         current_run_id = run_id or uuid4()
         # 调用方可以指定 run_id 以便关联外部任务, 但绝不允许覆盖已有事件流.
-        if await self._event_store.load(current_run_id):
+        if await self._event_store.load_latest(current_run_id):
             raise ValueError(f"Run {current_run_id} already exists.")
 
         # run.started 保存恢复所需的最小输入. 进程退出后不依赖内存对象也能重建.
@@ -439,7 +457,7 @@ class AgentLoop:
         if conversation.latest_run.run_id != run_id:
             raise ValueError("Only the latest conversation run can be retried.")
         current_run_id = new_run_id or uuid4()
-        if await self._event_store.load(current_run_id):
+        if await self._event_store.load_latest(current_run_id):
             raise ValueError(f"Run {current_run_id} already exists.")
         started = await self._event_store.append(
             current_run_id,
@@ -502,7 +520,7 @@ class AgentLoop:
         self._reject_control_after_tool_execution(target_events, operation="undo")
         target_state = reduce_events(target_events, run_id=target.run_id)
         current_run_id = new_run_id or uuid4()
-        if await self._event_store.load(current_run_id):
+        if await self._event_store.load_latest(current_run_id):
             raise ValueError(f"Run {current_run_id} already exists.")
         with self._observability.start_span(
             UNDO_SPAN,
@@ -574,7 +592,7 @@ class AgentLoop:
             )
 
         current_run_id = run_id or uuid4()
-        if await self._event_store.load(current_run_id):
+        if await self._event_store.load_latest(current_run_id):
             raise ValueError(f"Run {current_run_id} already exists.")
         yield await self._event_store.append(
             current_run_id,
@@ -633,7 +651,7 @@ class AgentLoop:
                 run_span.set_attribute(APPROVAL_ID, str(latest_approval_id))
             steering_applied_count = 0
             try:
-                async for event in self._continue_unobserved(run_id):
+                async for event in self._continue_unobserved(run_id, initial_events=initial_events):
                     if event.type == EventType.STEERING_APPLIED:
                         steering_applied_count += int(event.payload.get("count", 0))
                     elif event.type == EventType.RUN_BUDGET_EXHAUSTED:
@@ -646,23 +664,38 @@ class AgentLoop:
             except Exception as error:
                 run_span.set_error(type(error).__name__)
                 raise
-            state = reduce_events(await self._event_store.load(run_id), run_id=run_id)
-            run_span.set_attribute(RUN_STATUS, state.status.value)
+            final_state = reduce_events(initial_events, run_id=run_id)
+            for event in await self._event_store.load_after(run_id, final_state.last_sequence):
+                apply_run_event(final_state, event)
+            run_span.set_attribute(RUN_STATUS, final_state.status.value)
             run_span.set_attribute(STEERING_APPLIED_COUNT, steering_applied_count)
-            if state.status in {RunStatus.COMPLETED, RunStatus.FAILED, RunStatus.CANCELLED}:
+            if final_state.status in {
+                RunStatus.COMPLETED,
+                RunStatus.FAILED,
+                RunStatus.CANCELLED,
+            }:
                 self._cancel_requests.pop(run_id, None)
 
-    async def _continue_unobserved(self, run_id: UUID) -> AsyncIterator[AgentEvent]:
+    async def _continue_unobserved(
+        self, run_id: UUID, *, initial_events: list[AgentEvent]
+    ) -> AsyncIterator[AgentEvent]:
         """推进状态机, 直到完成、失败或需要人工批准.
 
-        每次 while 都重新从 EventStore 构造状态. Phase 0 更重视正确性和可回放性;
-        后续若做状态快照, 快照也只能是事件流的缓存, 不能替代事件事实源.
+        首次从完整事件重建, 随后只读取游标后的新事实并增量应用。投影随时可丢弃并
+        从 AgentEvent 重建, 不成为第二事实源。
         """
 
-        prior_messages = await self._prior_conversation_messages(run_id)
+        run_events = list(initial_events)
+        state = reduce_events(run_events, run_id=run_id)
+        prior_messages, context_setup_events = await self._prior_conversation_messages(
+            run_id, run_events=run_events
+        )
+        for event in context_setup_events:
+            yield event
+        if context_setup_events:
+            await self._refresh_projection(run_id, state, run_events)
         while True:
-            run_events = await self._event_store.load(run_id)
-            state = reduce_events(run_events, run_id=run_id)
+            await self._refresh_projection(run_id, state, run_events)
 
             # 终态和暂停态都不能偷偷继续执行. 恢复只能通过公开 resume 入口发生.
             if state.status in {
@@ -768,11 +801,25 @@ class AgentLoop:
             compaction_event = await self._maybe_compact(run_id, state)
             if compaction_event is not None:
                 yield compaction_event
-                state = reduce_events(await self._event_store.load(run_id), run_id=run_id)
+                await self._refresh_projection(run_id, state, run_events)
 
             # ContextBuilder 决定模型能看到哪些历史, AgentLoop 不直接拼厂商消息格式.
-            context_state = state.model_copy(update={"items": [*prior_messages, *state.items]})
+            selected_prior_messages = list(prior_messages)
+            context_state = state.model_copy(
+                update={"items": [*selected_prior_messages, *state.items]}
+            )
             request = self._context_builder.build(context_state, self._registry.specs())
+            threshold = self._options.compaction_threshold_tokens
+            while (
+                selected_prior_messages
+                and threshold is not None
+                and self._token_estimator.estimate_request(request) >= threshold
+            ):
+                selected_prior_messages.pop(0)
+                context_state = state.model_copy(
+                    update={"items": [*selected_prior_messages, *state.items]}
+                )
+                request = self._context_builder.build(context_state, self._registry.specs())
             if budget.reasoning_effort is not None:
                 request = request.model_copy(update={"reasoning_effort": budget.reasoning_effort})
             output_cap = request.max_output_tokens
@@ -830,12 +877,46 @@ class AgentLoop:
 
             # 先记录 turn/model started, 再真正请求模型. 即使请求超时也能知道失败位置.
             turn_id = uuid4()
+            window_payload: dict[str, Any] = {
+                "turn": state.turns + 1,
+                "turn_id": str(turn_id),
+                "strategy": "segmented_summary_recent_raw_v1",
+                "prior_items_available": len(prior_messages),
+                "prior_items_selected": len(selected_prior_messages),
+                "summary_segments_selected": sum(
+                    item.context_origin == "compacted_summary" for item in selected_prior_messages
+                ),
+                "raw_messages_selected": sum(
+                    item.context_origin == "original" for item in selected_prior_messages
+                ),
+                "dropped_items": len(prior_messages) - len(selected_prior_messages),
+                "estimated_input_tokens": estimated_input,
+                "threshold_tokens": threshold,
+                "through_event_sequence": state.last_sequence,
+            }
+            with self._observability.start_span(
+                CONTEXT_WINDOW_SPAN,
+                {
+                    RUN_ID: str(run_id),
+                    TURN_ID: str(turn_id),
+                    CONTEXT_PRIOR_AVAILABLE: len(prior_messages),
+                    CONTEXT_PRIOR_SELECTED: len(selected_prior_messages),
+                    CONTEXT_DROPPED_ITEMS: (len(prior_messages) - len(selected_prior_messages)),
+                    CONTEXT_TOKENS_AFTER: estimated_input,
+                },
+            ):
+                yield await self._record(
+                    run_id,
+                    EventType.CONTEXT_WINDOW_SELECTED,
+                    window_payload,
+                )
+            await self._refresh_projection(run_id, state, run_events)
             yield await self._record(
                 run_id,
                 EventType.TURN_STARTED,
                 {"turn": state.turns + 1, "turn_id": str(turn_id)},
             )
-            state = reduce_events(await self._event_store.load(run_id), run_id=run_id)
+            await self._refresh_projection(run_id, state, run_events)
             model_call_id = uuid4()
             yield await self._record(
                 run_id,
@@ -849,8 +930,8 @@ class AgentLoop:
                     "reasoning_effort": request.reasoning_effort,
                     "item_count": len(request.items),
                     "conversation_history": {
-                        "strategy": "recent_completed_messages",
-                        "message_count": len(prior_messages),
+                        "strategy": "segmented_summary_recent_raw_v1",
+                        "message_count": len(selected_prior_messages),
                         "max_messages": self._options.conversation_history_max_messages,
                     },
                 },
@@ -1016,7 +1097,8 @@ class AgentLoop:
                 },
                 model_call_id=model_call_id,
             )
-            updated = reduce_events(await self._event_store.load(run_id), run_id=run_id)
+            await self._refresh_projection(run_id, state, run_events)
+            updated = state
             if (
                 budget.max_output_tokens_per_call is not None
                 and response.usage.output_tokens > budget.max_output_tokens_per_call
@@ -1073,7 +1155,12 @@ class AgentLoop:
                     EventType.TURN_COMPLETED,
                     {"turn": state.turns, "outcome": "final_answer"},
                 )
-                completed = await self._complete_if_no_pending_steering(run_id, response.final_text)
+                completed = await self._complete_if_no_pending_steering(
+                    run_id,
+                    response.final_text,
+                    state=state,
+                    run_events=run_events,
+                )
                 if completed is not None:
                     yield completed
                     return
@@ -1216,12 +1303,16 @@ class AgentLoop:
         yield ModelStreamEvent.completed(response)
 
     async def _complete_if_no_pending_steering(
-        self, run_id: UUID, output: str
+        self,
+        run_id: UUID,
+        output: str,
+        *,
+        state: RunState,
+        run_events: list[AgentEvent],
     ) -> AgentEvent | None:
         """以乐观并发保证 Steering 请求与 run.completed 只有一个先发生。"""
 
-        events = await self._event_store.load(run_id)
-        state = reduce_events(events, run_id=run_id)
+        await self._refresh_projection(run_id, state, run_events)
         if state.pending_steering:
             return None
         try:
@@ -1229,14 +1320,14 @@ class AgentLoop:
                 run_id,
                 EventType.RUN_COMPLETED,
                 {"output": output},
-                expected_sequence=events[-1].sequence,
-                conversation_id=events[0].resolved_conversation_id,
+                expected_sequence=state.last_sequence,
+                conversation_id=state.conversation_id,
             )
         except ConcurrencyError:
-            latest = await self._event_store.load(run_id)
-            if latest and latest[-1].type == EventType.RUN_CANCELLED:
+            latest = await self._event_store.load_latest(run_id)
+            if latest and latest.type == EventType.RUN_CANCELLED:
                 raise _RunCancelled from None
-            if latest and latest[-1].type == EventType.STEERING_REQUESTED:
+            if latest and latest.type == EventType.STEERING_REQUESTED:
                 return None
             raise
 
@@ -1244,8 +1335,8 @@ class AgentLoop:
         signal = self._cancel_requests.get(run_id)
         if signal is not None and signal.is_set():
             return True
-        events = await self._event_store.load(run_id)
-        return bool(events and events[-1].type == EventType.RUN_CANCELLED)
+        latest = await self._event_store.load_latest(run_id)
+        return latest is not None and latest.type == EventType.RUN_CANCELLED
 
     @staticmethod
     def _tool_execution_active(events: list[AgentEvent]) -> bool:
@@ -1554,6 +1645,7 @@ class AgentLoop:
                 CONTEXT_TOKENS_BEFORE: before_tokens,
                 CONTEXT_TRUST_LEVEL: "structure_validated_untrusted",
                 CONTEXT_NESTING_DEPTH: 1,
+                CONTEXT_SCOPE: "run",
             },
         ) as context_span:
             try:
@@ -1610,9 +1702,9 @@ class AgentLoop:
         """以乐观并发方式追加事件, 防止两个写者静默覆盖同一个 run."""
 
         while True:
-            events = await self._event_store.load(run_id)
-            expected_sequence = events[-1].sequence if events else 0
-            conversation_id = events[0].resolved_conversation_id if events else run_id
+            latest = await self._event_store.load_latest(run_id)
+            expected_sequence = latest.sequence if latest else 0
+            conversation_id = latest.resolved_conversation_id if latest else run_id
             try:
                 return await self._event_store.append(
                     run_id,
@@ -1624,28 +1716,44 @@ class AgentLoop:
                     approval_id=approval_id,
                 )
             except ConcurrencyError:
-                latest = await self._event_store.load(run_id)
-                if latest and latest[-1].type == EventType.RUN_CANCELLED:
+                latest = await self._event_store.load_latest(run_id)
+                if latest and latest.type == EventType.RUN_CANCELLED:
                     raise _RunCancelled from None
-                if latest and latest[-1].type == EventType.STEERING_REQUESTED:
+                if latest and latest.type == EventType.STEERING_REQUESTED:
                     continue
                 raise
 
-    async def _prior_conversation_messages(self, run_id: UUID) -> list[ConversationItem]:
-        """选择当前 Run 之前的原始用户/助手消息, 不跨 Run 携带工具或摘要。"""
+    async def _refresh_projection(
+        self,
+        run_id: UUID,
+        state: RunState,
+        collected_events: list[AgentEvent],
+    ) -> None:
+        """从当前 sequence 增量追赶; 游标状态可随时由完整事件重建。"""
 
-        run_events = await self._event_store.load(run_id)
-        if not run_events:
+        new_events = await self._event_store.load_after(run_id, state.last_sequence)
+        for event in new_events:
+            apply_run_event(state, event)
+        collected_events.extend(new_events)
+
+    async def _prior_conversation_messages(
+        self, run_id: UUID, *, run_events: list[AgentEvent] | None = None
+    ) -> tuple[list[ConversationItem], list[AgentEvent]]:
+        """选择近期原文和一级分段摘要, 并返回本次新写入的审计事件。"""
+
+        resolved_run_events = run_events or await self._event_store.load(run_id)
+        if not resolved_run_events:
             raise KeyError(f"Run {run_id} was not found.")
-        conversation_id = run_events[0].resolved_conversation_id
+        conversation_id = resolved_run_events[0].resolved_conversation_id
+        conversation_events = await self._event_store.load_conversation(conversation_id)
         projection = reduce_conversation(
-            await self._event_store.load_conversation(conversation_id),
+            conversation_events,
             conversation_id=conversation_id,
         )
         run_order = [run.run_id for run in projection.runs]
         current_index = run_order.index(run_id)
         prior_run_ids = set(run_order[:current_index])
-        state = reduce_events(run_events, run_id=run_id)
+        state = reduce_events(resolved_run_events, run_id=run_id)
         selected = [
             message
             for message in projection.messages
@@ -1653,7 +1761,150 @@ class AgentLoop:
         ]
         limit = self._options.conversation_history_max_messages
         if limit == 0:
-            selected = []
-        else:
-            selected = selected[-limit:]
-        return [ConversationItem.message(message.role, message.content) for message in selected]
+            return [], []
+
+        active_message_ids = {message.event_id for message in selected}
+        run_order_index = {
+            candidate.run_id: index for index, candidate in enumerate(projection.runs)
+        }
+        summary_events = sorted(
+            (
+                event
+                for event in conversation_events
+                if event.type == EventType.CONVERSATION_CONTEXT_COMPACTED
+                and event.run_id in prior_run_ids
+            ),
+            key=lambda event: (run_order_index[event.run_id], event.sequence),
+        )
+        valid_summaries: list[tuple[AgentEvent, ConversationItem]] = []
+        covered_ids: set[UUID] = set()
+        for event in summary_events:
+            source = event.payload.get("source")
+            replacement = event.payload.get("replacement")
+            if not isinstance(source, dict) or not isinstance(replacement, dict):
+                continue
+            source = cast(dict[str, Any], source)
+            replacement = cast(dict[str, Any], replacement)
+            raw_ids = source.get("message_event_ids")
+            if not isinstance(raw_ids, list):
+                continue
+            raw_ids = cast(list[Any], raw_ids)
+            try:
+                source_ids = {UUID(str(value)) for value in raw_ids}
+                item = ConversationItem.model_validate(replacement)
+            except (TypeError, ValueError):
+                continue
+            if (
+                source_ids
+                and source_ids <= active_message_ids
+                and item.context_origin == "compacted_summary"
+                and item.context_trust == "structure_validated_untrusted"
+                and item.role == "user"
+            ):
+                valid_summaries.append((event, item))
+                covered_ids.update(source_ids)
+
+        recent = selected[-limit:]
+        older = selected[:-limit]
+        uncovered = [message for message in older if message.event_id not in covered_ids]
+        emitted: list[AgentEvent] = []
+        segment_size = self._options.conversation_summary_segment_messages
+        if (
+            self._context_compactor is not None
+            and self._options.conversation_summary_max_segments > 0
+            and len(uncovered) >= segment_size
+        ):
+            segment = uncovered[:segment_size]
+            source_items = [
+                ConversationItem.message(message.role, message.content) for message in segment
+            ]
+            fingerprint = hashlib.sha256(
+                json.dumps(
+                    [
+                        {
+                            "event_id": str(message.event_id),
+                            "role": message.role,
+                            "content": message.content,
+                        }
+                        for message in segment
+                    ],
+                    ensure_ascii=False,
+                    sort_keys=True,
+                    separators=(",", ":"),
+                ).encode("utf-8")
+            ).hexdigest()
+            source_payload: dict[str, Any] = {
+                "message_event_ids": [str(message.event_id) for message in segment],
+                "message_count": len(segment),
+                "contains_summary": False,
+                "sha256": fingerprint,
+                "through_event_id": str(segment[-1].event_id),
+            }
+            before_tokens = self._token_estimator.estimate_items(source_items)
+            with self._observability.start_span(
+                CONTEXT_SPAN,
+                {
+                    RUN_ID: str(run_id),
+                    CONTEXT_SOURCE_ITEMS: len(source_items),
+                    CONTEXT_TOKENS_BEFORE: before_tokens,
+                    CONTEXT_TRUST_LEVEL: "structure_validated_untrusted",
+                    CONTEXT_NESTING_DEPTH: 1,
+                    CONTEXT_SCOPE: "conversation",
+                },
+            ) as context_span:
+                try:
+                    result = await self._context_compactor.compact(source_items)
+                except Exception as error:
+                    context_span.set_error(type(error).__name__)
+                    emitted.append(
+                        await self._record(
+                            run_id,
+                            EventType.CONTEXT_COMPACTION_FAILED,
+                            {
+                                "scope": "conversation",
+                                "source": source_payload,
+                                "error": f"{type(error).__name__}: {error}",
+                                "fallback": "bounded_recent_raw_context",
+                            },
+                        )
+                    )
+                else:
+                    replacement = result.replacement.model_copy(
+                        update={
+                            "role": "user",
+                            "context_origin": "compacted_summary",
+                            "context_trust": "structure_validated_untrusted",
+                        }
+                    )
+                    context_span.set_attribute(
+                        CONTEXT_TOKENS_AFTER,
+                        self._token_estimator.estimate_items([replacement]),
+                    )
+                    compacted = await self._record(
+                        run_id,
+                        EventType.CONVERSATION_CONTEXT_COMPACTED,
+                        {
+                            "scope": "conversation",
+                            "source": source_payload,
+                            "compactor": {
+                                "name": result.compactor,
+                                "model": result.model,
+                                "prompt_version": result.prompt_version,
+                            },
+                            "summary": result.summary,
+                            "replacement": replacement.model_dump(mode="json"),
+                            "validation": result.validation,
+                            "trust_level": result.trust_level,
+                            "nesting_depth": 1,
+                        },
+                    )
+                    emitted.append(compacted)
+                    valid_summaries.append((compacted, replacement))
+                    covered_ids.update(message.event_id for message in segment)
+
+        summary_limit = self._options.conversation_summary_max_segments
+        summary_items = (
+            [item for _, item in valid_summaries[-summary_limit:]] if summary_limit else []
+        )
+        raw_items = [ConversationItem.message(message.role, message.content) for message in recent]
+        return [*summary_items, *raw_items], emitted

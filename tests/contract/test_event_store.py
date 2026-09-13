@@ -46,7 +46,12 @@ async def test_event_store_preserves_order_and_checks_sequence(event_store: Even
     assert first.parent_event_id is None
     assert second.parent_event_id == first.id
     assert first.sensitivity == SensitivityLevel.SENSITIVE
-    assert second.schema_version == 12
+    assert second.schema_version == 13
+    assert [event.id for event in await event_store.load_after(run_id, 1)] == [second.id]
+    assert await event_store.load_after(run_id, 2) == []
+    latest = await event_store.load_latest(run_id)
+    assert latest is not None and latest.id == second.id
+    assert await event_store.load_latest(uuid4()) is None
 
     with pytest.raises(ConcurrencyError):
         await event_store.append(
@@ -232,6 +237,9 @@ async def test_real_postgres_implements_event_store_contract() -> None:
         )
 
         assert [event.id for event in await store.load(run_id)] == [first.id, second.id]
+        assert [event.id for event in await store.load_after(run_id, 1)] == [second.id]
+        latest = await store.load_latest(run_id)
+        assert latest is not None and latest.id == second.id
         with pytest.raises(ConcurrencyError):
             await store.append(
                 run_id,

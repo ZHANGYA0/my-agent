@@ -40,149 +40,148 @@ def reduce_events(events: Iterable[AgentEvent], *, run_id: UUID | None = None) -
     )
 
     for event in ordered:
-        # payload 是版本化 JSON 数据. reducer 是解释这些历史事实的唯一位置.
-        payload = event.payload
-        state.last_sequence = event.sequence
-
-        if event.type == EventType.RUN_STARTED:
-            state.status = RunStatus.RUNNING
-            state.conversation_id = event.resolved_conversation_id
-            state.parent_run_id = event.parent_run_id
-            state.operation = str(payload.get("operation", "start"))
-            if payload.get("retry_of_run_id") is not None:
-                state.retry_of_run_id = UUID(str(payload["retry_of_run_id"]))
-            if payload.get("undo_of_run_id") is not None:
-                state.undo_of_run_id = UUID(str(payload["undo_of_run_id"]))
-            state.model = str(payload["model"])
-            state.instructions = str(payload["instructions"])
-            raw_capabilities = payload.get("model_capabilities")
-            if isinstance(raw_capabilities, dict):
-                state.model_capabilities = ModelCapabilities.model_validate(raw_capabilities)
-            raw_budget = payload.get("budget")
-            if isinstance(raw_budget, dict):
-                state.budget = RunBudget.model_validate(raw_budget)
-            if state.operation != "undo":
-                state.items.append(ConversationItem.message("user", str(payload["input"])))
-        elif event.type == EventType.TURN_STARTED:
-            state.turns += 1
-        elif event.type == EventType.MODEL_STARTED:
-            state.pending_model_call_id = event.model_call_id or legacy_correlation_id(
-                "model_call", event.id
-            )
-        elif event.type == EventType.MODEL_COMPLETED:
-            # 这里只加入 tool_call. 最终文本由 message.completed 单独加入,
-            # 这样模型响应和用户可见消息是两个可审计事实.
-            for raw_call in payload.get("tool_calls", []):
-                state.items.append(ConversationItem.tool_call(ToolCall.model_validate(raw_call)))
-            usage = TokenUsage.model_validate(payload.get("usage", {}))
-            state.usage.input_tokens += usage.input_tokens
-            state.usage.output_tokens += usage.output_tokens
-            state.usage.total_tokens += usage.total_tokens or (
-                usage.input_tokens + usage.output_tokens
-            )
-            state.estimated_cost_usd += Decimal(str(payload.get("estimated_cost_usd", "0")))
-            state.pending_model_call_id = None
-        elif event.type == EventType.MODEL_FAILED:
-            state.pending_model_call_id = None
-        elif event.type in {EventType.MODEL_ROUTE_SELECTED, EventType.MODEL_FALLBACK}:
-            state.model_route_id = str(payload["route_id"])
-            state.model_route_provider = str(payload["provider"])
-            state.model_route_model = str(payload["model"])
-            if event.type == EventType.MODEL_FALLBACK:
-                state.model_fallback_count += 1
-        elif event.type == EventType.MESSAGE_COMPLETED:
-            content = str(payload["content"])
-            state.items.append(ConversationItem.message("assistant", content))
-            state.output = content
-        elif event.type == EventType.MESSAGE_DELTA:
-            state.partial_output += str(payload.get("delta", ""))
-        elif event.type == EventType.STEERING_REQUESTED:
-            state.pending_steering.append(
-                SteeringRequest(
-                    request_event_id=event.id,
-                    content=str(payload["input"]),
-                )
-            )
-        elif event.type == EventType.STEERING_APPLIED:
-            applied_ids = {UUID(str(value)) for value in payload["request_event_ids"]}
-            remaining: list[SteeringRequest] = []
-            for request in state.pending_steering:
-                if request.request_event_id in applied_ids:
-                    state.items.append(ConversationItem.message("user", request.content))
-                else:
-                    remaining.append(request)
-            state.pending_steering = remaining
-        elif event.type == EventType.RUN_RETRY_STARTED:
-            state.retry_of_run_id = UUID(str(payload["source_run_id"]))
-        elif event.type == EventType.CONVERSATION_UNDO_APPLIED:
-            state.undo_of_run_id = UUID(str(payload["target_run_id"]))
-        elif event.type == EventType.TOOL_APPROVAL_REQUIRED:
-            state.pending_tool_call = ToolCall.model_validate(payload["call"])
-            state.pending_approval_id = event.approval_id or legacy_correlation_id(
-                "approval", event.id
-            )
-        elif event.type == EventType.TOOL_APPROVED:
-            state.pending_tool_call = None
-            state.pending_approval_id = None
-            state.status = RunStatus.RUNNING
-        elif event.type == EventType.TOOL_DENIED:
-            call = ToolCall.model_validate(payload["call"])
-            # 拒绝也要形成 tool_result, 否则模型下一轮会看到一个没有结果的调用.
-            state.items.append(
-                ConversationItem.tool_result(
-                    call.call_id,
-                    call.name,
-                    str(payload.get("reason", "Tool execution was denied.")),
-                    is_error=True,
-                )
-            )
-            state.pending_tool_call = None
-            state.pending_approval_id = None
-            state.status = RunStatus.RUNNING
-        elif event.type in {EventType.TOOL_COMPLETED, EventType.TOOL_FAILED}:
-            call = ToolCall.model_validate(payload["call"])
-            # 成功和失败都进入对话历史, 区别由 is_error 明确表达.
-            state.items.append(
-                ConversationItem.tool_result(
-                    call.call_id,
-                    call.name,
-                    str(payload["output"]),
-                    is_error=event.type == EventType.TOOL_FAILED,
-                )
-            )
-            if state.pending_tool_call and state.pending_tool_call.call_id == call.call_id:
-                state.pending_tool_call = None
-        elif event.type == EventType.CONTEXT_COMPACTED:
-            source = payload["source"]
-            start = int(source["item_start"])
-            end = int(source["item_end_exclusive"])
-            if start < 0 or end > len(state.items) or start >= end:
-                raise ValueError(
-                    f"Invalid context.compacted range [{start}, {end}) for "
-                    f"{len(state.items)} items."
-                )
-            replacement = ConversationItem.model_validate(payload["replacement"])
-            state.items[start:end] = [replacement]
-        elif event.type == EventType.RUN_PAUSED:
-            state.status = RunStatus.PAUSED
-        elif event.type == EventType.RUN_COMPLETED:
-            state.status = RunStatus.COMPLETED
-        elif event.type == EventType.RUN_FAILED:
-            state.status = RunStatus.FAILED
-            state.error = str(payload.get("error", "Unknown runtime error."))
-        elif event.type == EventType.RUN_BUDGET_EXHAUSTED:
-            state.status = RunStatus.FAILED
-            state.error = f"Run budget exhausted: {payload.get('dimension', 'unknown')}."
-            state.pending_model_call_id = None
-            state.pending_tool_call = None
-            state.pending_approval_id = None
-        elif event.type == EventType.RUN_CANCELLED:
-            state.status = RunStatus.CANCELLED
-            state.pending_model_call_id = None
-            state.pending_tool_call = None
-            state.pending_approval_id = None
+        apply_run_event(state, event)
 
     return state
+
+
+def apply_run_event(state: RunState, event: AgentEvent) -> None:
+    """把一条新事实增量应用到投影; 丢失游标时调用方可用 reduce_events 重建。"""
+
+    if event.run_id != state.run_id:
+        raise ValueError(f"Event {event.id} does not belong to run {state.run_id}.")
+    if event.sequence != state.last_sequence + 1:
+        raise ValueError(
+            f"Projection expected sequence {state.last_sequence + 1}, got {event.sequence}."
+        )
+    payload = event.payload
+    state.last_sequence = event.sequence
+
+    if event.type == EventType.RUN_STARTED:
+        state.status = RunStatus.RUNNING
+        state.conversation_id = event.resolved_conversation_id
+        state.parent_run_id = event.parent_run_id
+        state.operation = str(payload.get("operation", "start"))
+        if payload.get("retry_of_run_id") is not None:
+            state.retry_of_run_id = UUID(str(payload["retry_of_run_id"]))
+        if payload.get("undo_of_run_id") is not None:
+            state.undo_of_run_id = UUID(str(payload["undo_of_run_id"]))
+        state.model = str(payload["model"])
+        state.instructions = str(payload["instructions"])
+        raw_capabilities = payload.get("model_capabilities")
+        if isinstance(raw_capabilities, dict):
+            state.model_capabilities = ModelCapabilities.model_validate(raw_capabilities)
+        raw_budget = payload.get("budget")
+        if isinstance(raw_budget, dict):
+            state.budget = RunBudget.model_validate(raw_budget)
+        if state.operation != "undo":
+            state.items.append(ConversationItem.message("user", str(payload["input"])))
+    elif event.type == EventType.TURN_STARTED:
+        state.turns += 1
+    elif event.type == EventType.MODEL_STARTED:
+        state.pending_model_call_id = event.model_call_id or legacy_correlation_id(
+            "model_call", event.id
+        )
+    elif event.type == EventType.MODEL_COMPLETED:
+        for raw_call in payload.get("tool_calls", []):
+            state.items.append(ConversationItem.tool_call(ToolCall.model_validate(raw_call)))
+        usage = TokenUsage.model_validate(payload.get("usage", {}))
+        state.usage.input_tokens += usage.input_tokens
+        state.usage.output_tokens += usage.output_tokens
+        state.usage.total_tokens += usage.total_tokens or (usage.input_tokens + usage.output_tokens)
+        state.estimated_cost_usd += Decimal(str(payload.get("estimated_cost_usd", "0")))
+        state.pending_model_call_id = None
+    elif event.type == EventType.MODEL_FAILED:
+        state.pending_model_call_id = None
+    elif event.type in {EventType.MODEL_ROUTE_SELECTED, EventType.MODEL_FALLBACK}:
+        state.model_route_id = str(payload["route_id"])
+        state.model_route_provider = str(payload["provider"])
+        state.model_route_model = str(payload["model"])
+        if event.type == EventType.MODEL_FALLBACK:
+            state.model_fallback_count += 1
+    elif event.type == EventType.MESSAGE_COMPLETED:
+        content = str(payload["content"])
+        state.items.append(ConversationItem.message("assistant", content))
+        state.output = content
+    elif event.type == EventType.MESSAGE_DELTA:
+        state.partial_output += str(payload.get("delta", ""))
+    elif event.type == EventType.STEERING_REQUESTED:
+        state.pending_steering.append(
+            SteeringRequest(request_event_id=event.id, content=str(payload["input"]))
+        )
+    elif event.type == EventType.STEERING_APPLIED:
+        applied_ids = {UUID(str(value)) for value in payload["request_event_ids"]}
+        remaining: list[SteeringRequest] = []
+        for request in state.pending_steering:
+            if request.request_event_id in applied_ids:
+                state.items.append(ConversationItem.message("user", request.content))
+            else:
+                remaining.append(request)
+        state.pending_steering = remaining
+    elif event.type == EventType.RUN_RETRY_STARTED:
+        state.retry_of_run_id = UUID(str(payload["source_run_id"]))
+    elif event.type == EventType.CONVERSATION_UNDO_APPLIED:
+        state.undo_of_run_id = UUID(str(payload["target_run_id"]))
+    elif event.type == EventType.TOOL_APPROVAL_REQUIRED:
+        state.pending_tool_call = ToolCall.model_validate(payload["call"])
+        state.pending_approval_id = event.approval_id or legacy_correlation_id("approval", event.id)
+    elif event.type == EventType.TOOL_APPROVED:
+        state.pending_tool_call = None
+        state.pending_approval_id = None
+        state.status = RunStatus.RUNNING
+    elif event.type == EventType.TOOL_DENIED:
+        call = ToolCall.model_validate(payload["call"])
+        state.items.append(
+            ConversationItem.tool_result(
+                call.call_id,
+                call.name,
+                str(payload.get("reason", "Tool execution was denied.")),
+                is_error=True,
+            )
+        )
+        state.pending_tool_call = None
+        state.pending_approval_id = None
+        state.status = RunStatus.RUNNING
+    elif event.type in {EventType.TOOL_COMPLETED, EventType.TOOL_FAILED}:
+        call = ToolCall.model_validate(payload["call"])
+        state.items.append(
+            ConversationItem.tool_result(
+                call.call_id,
+                call.name,
+                str(payload["output"]),
+                is_error=event.type == EventType.TOOL_FAILED,
+            )
+        )
+        if state.pending_tool_call and state.pending_tool_call.call_id == call.call_id:
+            state.pending_tool_call = None
+    elif event.type == EventType.CONTEXT_COMPACTED:
+        source = payload["source"]
+        start = int(source["item_start"])
+        end = int(source["item_end_exclusive"])
+        if start < 0 or end > len(state.items) or start >= end:
+            raise ValueError(
+                f"Invalid context.compacted range [{start}, {end}) for {len(state.items)} items."
+            )
+        replacement = ConversationItem.model_validate(payload["replacement"])
+        state.items[start:end] = [replacement]
+    elif event.type == EventType.RUN_PAUSED:
+        state.status = RunStatus.PAUSED
+    elif event.type == EventType.RUN_COMPLETED:
+        state.status = RunStatus.COMPLETED
+    elif event.type == EventType.RUN_FAILED:
+        state.status = RunStatus.FAILED
+        state.error = str(payload.get("error", "Unknown runtime error."))
+    elif event.type == EventType.RUN_BUDGET_EXHAUSTED:
+        state.status = RunStatus.FAILED
+        state.error = f"Run budget exhausted: {payload.get('dimension', 'unknown')}."
+        state.pending_model_call_id = None
+        state.pending_tool_call = None
+        state.pending_approval_id = None
+    elif event.type == EventType.RUN_CANCELLED:
+        state.status = RunStatus.CANCELLED
+        state.pending_model_call_id = None
+        state.pending_tool_call = None
+        state.pending_approval_id = None
 
 
 def reduce_conversation(
