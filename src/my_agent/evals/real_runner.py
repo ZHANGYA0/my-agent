@@ -151,9 +151,7 @@ def _safe_path(workspace: Path, requested: str) -> Path:
     return target
 
 
-def _grade_artifact(
-    workspace: Path, expectation: ArtifactExpectation
-) -> tuple[list[str], bool]:
+def _grade_artifact(workspace: Path, expectation: ArtifactExpectation) -> tuple[list[str], bool]:
     path = _safe_path(workspace, expectation.path)
     if not path.is_file():
         return [f"fail:artifact_missing={expectation.path}"], False

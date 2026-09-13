@@ -10,7 +10,7 @@ import typer
 
 from my_agent.composition.bootstrap import build_container
 from my_agent.composition.settings import Settings
-from my_agent.domain.models import ApprovalDecision, RunStatus
+from my_agent.domain.models import ApprovalDecision, RunBudget, RunStatus
 
 app = typer.Typer(help="Transparent self-developed Agent Runtime.", no_args_is_help=True)
 
@@ -38,6 +38,8 @@ def run(
     prompt: str = typer.Argument(..., help="Task or message for the Agent."),
     provider: str | None = typer.Option(None, help="demo, openai, or deepseek"),
     model: str | None = typer.Option(None, help="Provider model name."),
+    max_total_tokens: int | None = typer.Option(None, min=1),
+    max_output_tokens: int | None = typer.Option(None, min=1),
     show_events: bool = typer.Option(False, help="Print the persisted event sequence."),
 ) -> None:
     """启动一次 run, 输出最终状态、审批提示和可选事件序列."""
@@ -56,6 +58,23 @@ def run(
                 prompt,
                 model=settings.resolved_model,
                 instructions=settings.instructions,
+                budget=(
+                    RunBudget(
+                        max_turns=settings.max_turns,
+                        max_total_tokens=(
+                            max_total_tokens
+                            if max_total_tokens is not None
+                            else settings.max_total_tokens
+                        ),
+                        max_output_tokens_per_call=(
+                            max_output_tokens
+                            if max_output_tokens is not None
+                            else settings.max_output_tokens_per_call
+                        ),
+                    )
+                    if max_total_tokens is not None or max_output_tokens is not None
+                    else None
+                ),
             )
             typer.echo(f"conversation_id: {view.state.conversation_id}")
             typer.echo(f"run_id: {view.state.run_id}")
@@ -161,10 +180,7 @@ def undo(conversation_id: UUID) -> None:
         try:
             view = await container.service.undo(conversation_id)
             typer.echo(f"conversation_id: {view.conversation.conversation_id}")
-            typer.echo(
-                "undone_run_id: "
-                f"{view.conversation.undone_run_ids[-1]}"
-            )
+            typer.echo(f"undone_run_id: {view.conversation.undone_run_ids[-1]}")
             typer.echo("status: completed")
         finally:
             await container.close()
@@ -177,6 +193,8 @@ def follow_up(
     conversation_id: UUID,
     prompt: str = typer.Argument(..., help="Next message for the existing conversation."),
     model: str | None = typer.Option(None, help="Model for the new run."),
+    max_total_tokens: int | None = typer.Option(None, min=1),
+    max_output_tokens: int | None = typer.Option(None, min=1),
 ) -> None:
     """向已有会话追加消息, 并以新的 Run 安全继续."""
 
@@ -190,6 +208,23 @@ def follow_up(
                 prompt,
                 model=settings.resolved_model,
                 instructions=settings.instructions,
+                budget=(
+                    RunBudget(
+                        max_turns=settings.max_turns,
+                        max_total_tokens=(
+                            max_total_tokens
+                            if max_total_tokens is not None
+                            else settings.max_total_tokens
+                        ),
+                        max_output_tokens_per_call=(
+                            max_output_tokens
+                            if max_output_tokens is not None
+                            else settings.max_output_tokens_per_call
+                        ),
+                    )
+                    if max_total_tokens is not None or max_output_tokens is not None
+                    else None
+                ),
             )
             typer.echo(f"conversation_id: {view.state.conversation_id}")
             typer.echo(f"run_id: {view.state.run_id}")

@@ -50,9 +50,9 @@ async def test_follow_up_recovers_prior_messages_after_store_reopen(tmp_path: Pa
     first_store = SqlAlchemyEventStore(database_url)
     await first_store.initialize()
     try:
-        first = await build_service(
-            first_store, RecordingProvider("ack"), tmp_path
-        ).start("remember ORCHID", model="test", instructions="safe")
+        first = await build_service(first_store, RecordingProvider("ack"), tmp_path).start(
+            "remember ORCHID", model="test", instructions="safe"
+        )
         conversation_id = first.state.conversation_id
         assert conversation_id is not None
     finally:

@@ -91,9 +91,7 @@ async def test_versioned_correlation_cases(tmp_path: Path) -> None:
     model_started = next(event for event in first if event.type == EventType.MODEL_STARTED)
     model_completed = next(event for event in first if event.type == EventType.MODEL_COMPLETED)
     approval_id = next(
-        event.approval_id
-        for event in first
-        if event.type == EventType.TOOL_APPROVAL_REQUIRED
+        event.approval_id for event in first if event.type == EventType.TOOL_APPROVAL_REQUIRED
     )
     run_id = first[0].run_id
     resumed = await _collect(runtime.resume(run_id, ApprovalDecision.DENY))
@@ -110,9 +108,7 @@ async def test_versioned_correlation_cases(tmp_path: Path) -> None:
         EventType.RUN_STARTED,
         {"input": "recover", "model": "test", "instructions": "safe"},
     )
-    await interrupted_store.append(
-        interrupted_run_id, EventType.TURN_STARTED, {"turn": 1}
-    )
+    await interrupted_store.append(interrupted_run_id, EventType.TURN_STARTED, {"turn": 1})
     await interrupted_store.append(
         interrupted_run_id,
         EventType.MODEL_STARTED,

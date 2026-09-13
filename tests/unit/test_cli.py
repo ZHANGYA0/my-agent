@@ -179,3 +179,10 @@ def test_cli_capabilities_reports_only_declared_flags(
     assert "tool_calling: true" in result.stdout
     assert "reasoning_effort: false" in result.stdout
     assert container.closed is True
+
+
+def test_cli_rejects_non_positive_token_budget_before_building_container() -> None:
+    result = CliRunner().invoke(cli.app, ["run", "x", "--max-total-tokens", "0"])
+
+    assert result.exit_code == 2
+    assert "x>=1" in result.stderr

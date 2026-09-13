@@ -115,6 +115,14 @@ class ModelCapabilities(BaseModel):
     prompt_caching: bool = False
 
 
+class RunBudget(BaseModel):
+    """新 Run 持久化的模型循环预算; None 表示该维度尚未配置。"""
+
+    max_turns: int = Field(default=12, ge=1, le=100)
+    max_total_tokens: int | None = Field(default=None, ge=1)
+    max_output_tokens_per_call: int | None = Field(default=None, ge=1)
+
+
 class ModelRequest(BaseModel):
     """核心层发给任意 ModelProvider 的统一请求."""
 
@@ -182,6 +190,8 @@ class RunState(BaseModel):
     model: str = ""
     instructions: str = ""
     model_capabilities: ModelCapabilities | None = None
+    budget: RunBudget | None = None
+    usage: TokenUsage = Field(default_factory=TokenUsage)
     items: list[ConversationItem] = []
     pending_tool_call: ToolCall | None = None
     pending_model_call_id: UUID | None = None
@@ -223,6 +233,7 @@ class ConversationRun(BaseModel):
     status: RunStatus
     model: str
     model_capabilities: ModelCapabilities | None = None
+    budget: RunBudget | None = None
     output: str | None = None
     error: str | None = None
 

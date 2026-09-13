@@ -41,9 +41,7 @@ class AnthropicMessagesProvider:
         return ModelCapabilities(streaming=True, tool_calling=True)
 
     async def generate(self, request: ModelRequest) -> ModelResponse:
-        response = cast(
-            Any, await self._client.messages.create(**self._request_arguments(request))
-        )
+        response = cast(Any, await self._client.messages.create(**self._request_arguments(request)))
         return self._normalize(response)
 
     async def stream(self, request: ModelRequest) -> AsyncIterator[ModelStreamEvent]:

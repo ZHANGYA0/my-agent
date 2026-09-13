@@ -17,9 +17,11 @@ from my_agent.domain.models import (
     ConversationProjection,
     ConversationRun,
     ModelCapabilities,
+    RunBudget,
     RunState,
     RunStatus,
     SteeringRequest,
+    TokenUsage,
     ToolCall,
 )
 from my_agent.runtime.invariants import validate_conversation_events, validate_run_events
@@ -55,6 +57,9 @@ def reduce_events(events: Iterable[AgentEvent], *, run_id: UUID | None = None) -
             raw_capabilities = payload.get("model_capabilities")
             if isinstance(raw_capabilities, dict):
                 state.model_capabilities = ModelCapabilities.model_validate(raw_capabilities)
+            raw_budget = payload.get("budget")
+            if isinstance(raw_budget, dict):
+                state.budget = RunBudget.model_validate(raw_budget)
             if state.operation != "undo":
                 state.items.append(ConversationItem.message("user", str(payload["input"])))
         elif event.type == EventType.TURN_STARTED:
@@ -68,6 +73,12 @@ def reduce_events(events: Iterable[AgentEvent], *, run_id: UUID | None = None) -
             # 这样模型响应和用户可见消息是两个可审计事实.
             for raw_call in payload.get("tool_calls", []):
                 state.items.append(ConversationItem.tool_call(ToolCall.model_validate(raw_call)))
+            usage = TokenUsage.model_validate(payload.get("usage", {}))
+            state.usage.input_tokens += usage.input_tokens
+            state.usage.output_tokens += usage.output_tokens
+            state.usage.total_tokens += usage.total_tokens or (
+                usage.input_tokens + usage.output_tokens
+            )
             state.pending_model_call_id = None
         elif event.type == EventType.MODEL_FAILED:
             state.pending_model_call_id = None
@@ -151,6 +162,12 @@ def reduce_events(events: Iterable[AgentEvent], *, run_id: UUID | None = None) -
         elif event.type == EventType.RUN_FAILED:
             state.status = RunStatus.FAILED
             state.error = str(payload.get("error", "Unknown runtime error."))
+        elif event.type == EventType.RUN_BUDGET_EXHAUSTED:
+            state.status = RunStatus.FAILED
+            state.error = f"Run budget exhausted: {payload.get('dimension', 'unknown')}."
+            state.pending_model_call_id = None
+            state.pending_tool_call = None
+            state.pending_approval_id = None
         elif event.type == EventType.RUN_CANCELLED:
             state.status = RunStatus.CANCELLED
             state.pending_model_call_id = None
@@ -220,9 +237,7 @@ def reduce_conversation(
         for event in all_events
         if event.type == EventType.CONVERSATION_UNDO_APPLIED
     }
-    projection.undone_run_ids = [
-        run_id for run_id in ordered_run_ids if run_id in undone_run_ids
-    ]
+    projection.undone_run_ids = [run_id for run_id in ordered_run_ids if run_id in undone_run_ids]
     for current_run_id in ordered_run_ids:
         run_events = sorted(by_run[current_run_id], key=lambda item: item.sequence)
         state = reduce_events(run_events, run_id=current_run_id)
@@ -238,6 +253,7 @@ def reduce_conversation(
                 status=state.status,
                 model=state.model,
                 model_capabilities=state.model_capabilities,
+                budget=state.budget,
                 output=state.output,
                 error=state.error,
             )

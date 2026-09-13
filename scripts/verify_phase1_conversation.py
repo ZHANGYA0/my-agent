@@ -30,7 +30,7 @@ _STEERING_INSTRUCTIONS = (
 _WEBSOCKET_RESULT = "WEBSOCKET-OK"
 
 
-def verify_real_websocket(root: Path) -> bool:
+def verify_real_websocket(root: Path) -> tuple[bool, dict[str, bool]]:
     settings = Settings(
         provider="deepseek",
         database_url=f"sqlite+aiosqlite:///{(root / 'websocket.db').as_posix()}",
@@ -47,6 +47,11 @@ def verify_real_websocket(root: Path) -> bool:
                     "request_id": "real-websocket",
                     "action": "start",
                     "input": "Return the required verification response.",
+                    "budget": {
+                        "max_turns": 2,
+                        "max_total_tokens": 10000,
+                        "max_output_tokens_per_call": 32,
+                    },
                 }
             )
             while True:
@@ -55,17 +60,27 @@ def verify_real_websocket(root: Path) -> bool:
                 if frame["type"] in {"operation.completed", "error"}:
                     break
     events = [frame["event"] for frame in frames if frame["type"] == "event"]
-    completed = next(
-        (event for event in events if event["type"] == "run.completed"), None
-    )
-    return (
-        bool(events)
-        and frames[-1]["type"] == "operation.completed"
-        and any(event["type"] == "message.delta" for event in events)
-        and completed is not None
-        and str(completed["payload"].get("output", "")).strip()
-        == _WEBSOCKET_RESULT
-        and capability_view["provider"] == "deepseek"
+    completed = next((event for event in events if event["type"] == "run.completed"), None)
+    model_started = next((event for event in events if event["type"] == "model.started"), None)
+    model_completed = next((event for event in events if event["type"] == "model.completed"), None)
+    checks = {
+        "has_events": bool(events),
+        "transport_completed": frames[-1]["type"] == "operation.completed",
+        "has_delta": any(event["type"] == "message.delta" for event in events),
+        "run_completed": completed is not None,
+        "output_cap_forwarded": model_started is not None
+        and model_started["payload"].get("max_output_tokens") == 32,
+        "usage_within_total": model_completed is not None
+        and int(model_completed["payload"]["usage"].get("total_tokens", 0)) <= 10000,
+        "budget_snapshotted": events[0]["payload"].get("budget")
+        == {
+            "max_turns": 2,
+            "max_total_tokens": 10000,
+            "max_output_tokens_per_call": 32,
+        },
+        "expected_output": completed is not None
+        and str(completed["payload"].get("output", "")).strip() == _WEBSOCKET_RESULT,
+        "capability_view": capability_view["provider"] == "deepseek"
         and capability_view["capabilities"]
         == {
             "streaming": True,
@@ -74,8 +89,9 @@ def verify_real_websocket(root: Path) -> bool:
             "prompt_caching": False,
         }
         and events[0]["payload"].get("model_capabilities")
-        == capability_view["capabilities"]
-    )
+        == capability_view["capabilities"],
+    }
+    return all(checks.values()), checks
 
 
 async def main() -> int:
@@ -109,14 +125,10 @@ async def main() -> int:
                 model=settings.resolved_model,
                 instructions=settings.instructions,
             )
-            second_before_retry = await second_container.event_store.load(
-                second.state.run_id
-            )
+            second_before_retry = await second_container.event_store.load(second.state.run_id)
             retried = await second_container.service.retry(second.state.run_id)
             undo_view = await second_container.service.undo(conversation_id)
-            second_after_undo = await second_container.event_store.load(
-                second.state.run_id
-            )
+            second_after_undo = await second_container.event_store.load(second.state.run_id)
             conversation = undo_view
             steering_events: list[AgentEvent] = []
             steering_stream = second_container.runtime.start(
@@ -138,7 +150,7 @@ async def main() -> int:
         finally:
             await second_container.close()
 
-        websocket_verified = verify_real_websocket(root)
+        websocket_verified, websocket_checks = verify_real_websocket(root)
 
         causal_chain = (
             first.events[0].parent_event_id is None
@@ -194,11 +206,7 @@ async def main() -> int:
             for run in (first, second)
         )
         steering_applied_event = next(
-            (
-                event
-                for event in steering.events
-                if event.type == EventType.STEERING_APPLIED
-            ),
+            (event for event in steering.events if event.type == EventType.STEERING_APPLIED),
             None,
         )
         steering_model_starts = [
@@ -225,11 +233,7 @@ async def main() -> int:
             steering.state.status == RunStatus.COMPLETED
             and steering.state.output is not None
             and steering.state.output.strip() == _STEERING_RESULT
-            and sum(
-                event.type == EventType.STEERING_REQUESTED
-                for event in steering.events
-            )
-            == 1
+            and sum(event.type == EventType.STEERING_REQUESTED for event in steering.events) == 1
             and any(
                 event.type == EventType.STEERING_APPLIED
                 and event.payload.get("request_event_ids") == [str(steering_request.id)]
@@ -245,14 +249,10 @@ async def main() -> int:
             ).endswith(_STEERING_RESULT)
         )
         retry_model_call_ids = [
-            event.model_call_id
-            for event in retried.events
-            if event.type == EventType.MODEL_STARTED
+            event.model_call_id for event in retried.events if event.type == EventType.MODEL_STARTED
         ]
         source_model_call_ids = [
-            event.model_call_id
-            for event in second.events
-            if event.type == EventType.MODEL_STARTED
+            event.model_call_id for event in second.events if event.type == EventType.MODEL_STARTED
         ]
         retry_verified = (
             retried.state.status == RunStatus.COMPLETED
@@ -326,6 +326,7 @@ async def main() -> int:
                     "retry_verified": retry_verified,
                     "undo_verified": undo_verified,
                     "websocket_verified": websocket_verified,
+                    "websocket_checks": websocket_checks,
                     "capabilities_snapshotted": capabilities_snapshotted,
                     "context_recall": second.state.output is not None
                     and second.state.output.strip() == _CODE,

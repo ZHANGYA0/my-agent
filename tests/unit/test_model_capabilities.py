@@ -45,9 +45,7 @@ class _MutableCapabilityProvider(_LegacyProvider):
 
 def test_gateway_uses_explicit_capabilities_and_conservative_legacy_fallback() -> None:
     assert ModelGateway(_LegacyProvider()).capabilities == ModelCapabilities()
-    assert ModelGateway(_StreamingProvider()).capabilities == ModelCapabilities(
-        streaming=True
-    )
+    assert ModelGateway(_StreamingProvider()).capabilities == ModelCapabilities(streaming=True)
     assert ModelGateway(_MutableCapabilityProvider()).capabilities == ModelCapabilities(
         streaming=True, tool_calling=True
     )
@@ -69,10 +67,7 @@ async def test_each_run_snapshots_current_capabilities_without_rewriting_history
         event_store=store,
         options=RunOptions(workspace=tmp_path),
     )
-    first = [
-        event
-        async for event in runtime.start("first", model="a", instructions="safe")
-    ]
+    first = [event async for event in runtime.start("first", model="a", instructions="safe")]
     provider.tool_calling = False
     second = [
         event
@@ -90,9 +85,7 @@ async def test_each_run_snapshots_current_capabilities_without_rewriting_history
         await store.load_conversation(first[0].run_id),
         conversation_id=first[0].run_id,
     )
-    assert first_state.model_capabilities == ModelCapabilities(
-        streaming=True, tool_calling=True
-    )
+    assert first_state.model_capabilities == ModelCapabilities(streaming=True, tool_calling=True)
     assert second_state.model_capabilities == ModelCapabilities(streaming=True)
     assert projection.runs[0].model_capabilities == first_state.model_capabilities
     assert projection.runs[1].model_capabilities == second_state.model_capabilities

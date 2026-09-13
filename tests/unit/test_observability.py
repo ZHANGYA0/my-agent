@@ -24,6 +24,9 @@ from my_agent.domain.models import (
 from my_agent.observability.opentelemetry import OpenTelemetryObservability
 from my_agent.observability.semantics import (
     APPROVAL_ID,
+    BUDGET_DIMENSION,
+    BUDGET_LIMIT,
+    BUDGET_OBSERVED,
     CONVERSATION_ID,
     ERROR_TYPE,
     EVENT_SCHEMA_VERSION,
@@ -176,7 +179,7 @@ async def test_runtime_emits_minimal_correlated_spans_without_content(tmp_path: 
     assert names.count(TOOL_SPAN) == 1
 
     run_span = next(span for span in spans if span.name == RUN_SPAN)
-    assert run_span.attributes and run_span.attributes[EVENT_SCHEMA_VERSION] == 8
+    assert run_span.attributes and run_span.attributes[EVENT_SCHEMA_VERSION] == 9
     child_spans = [span for span in spans if span.name != RUN_SPAN]
     assert all(span.context.trace_id == run_span.context.trace_id for span in child_spans)
     assert all(
@@ -380,4 +383,72 @@ async def test_retry_and_undo_spans_export_only_correlation_ids(tmp_path: Path) 
     assert "PRIVATE-INPUT" not in exported
     assert "PRIVATE-INSTRUCTIONS" not in exported
     assert "PRIVATE-ANSWER" not in exported
+    tracer_provider.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_budget_terminal_span_records_numbers_without_content(tmp_path: Path) -> None:
+    observability, exporter, tracer_provider = build_observability()
+    store = InMemoryEventStore()
+    registry = ToolRegistry()
+    runtime = AgentLoop(
+        provider=PlainProvider(),
+        context_builder=DefaultContextBuilder(),
+        registry=registry,
+        executor=DefaultToolExecutor(registry),
+        policy=DefaultPolicyEngine(),
+        event_store=store,
+        options=RunOptions(workspace=tmp_path, max_total_tokens=1),
+        observability=observability,
+    )
+
+    _ = [
+        event
+        async for event in runtime.start(
+            "PRIVATE-BUDGET-INPUT", model="test", instructions="PRIVATE-INSTRUCTIONS"
+        )
+    ]
+    tracer_provider.force_flush()
+    span = next(span for span in exporter.get_finished_spans() if span.name == RUN_SPAN)
+
+    assert span.attributes
+    assert span.attributes[RUN_STATUS] == "failed"
+    assert span.attributes[BUDGET_DIMENSION] == "total_tokens"
+    assert span.attributes[BUDGET_LIMIT] == 1
+    assert span.attributes[BUDGET_OBSERVED] == 0
+    assert "PRIVATE-BUDGET-INPUT" not in repr(dict(span.attributes))
+    assert "PRIVATE-INSTRUCTIONS" not in repr(dict(span.attributes))
+    tracer_provider.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_budget_span_records_only_dimension_and_counts(tmp_path: Path) -> None:
+    observability, exporter, tracer_provider = build_observability()
+    store = InMemoryEventStore()
+    registry = ToolRegistry()
+    runtime = AgentLoop(
+        provider=PlainProvider(),
+        context_builder=DefaultContextBuilder(),
+        registry=registry,
+        executor=DefaultToolExecutor(registry),
+        policy=DefaultPolicyEngine(),
+        event_store=store,
+        options=RunOptions(workspace=tmp_path, max_total_tokens=1),
+        observability=observability,
+    )
+    _ = [
+        event
+        async for event in runtime.start(
+            "PRIVATE-BUDGET-INPUT", model="test", instructions="PRIVATE-INSTRUCTIONS"
+        )
+    ]
+    tracer_provider.force_flush()
+
+    run_span = next(span for span in exporter.get_finished_spans() if span.name == RUN_SPAN)
+    assert run_span.attributes
+    assert run_span.attributes[BUDGET_DIMENSION] == "total_tokens"
+    assert run_span.attributes[BUDGET_LIMIT] == 1
+    assert run_span.attributes[BUDGET_OBSERVED] == 0
+    assert run_span.attributes[RUN_STATUS] == "failed"
+    assert "PRIVATE" not in repr(dict(run_span.attributes))
     tracer_provider.shutdown()

@@ -179,17 +179,22 @@ class SqlAlchemyEventStore:
     ) -> UUID | None:
         if current:
             previous_row = (
-                await connection.execute(
-                    select(agent_events.c.id, agent_events.c.type)
-                    .where(agent_events.c.run_id == str(run_id))
-                    .order_by(agent_events.c.sequence.desc())
-                    .limit(1)
+                (
+                    await connection.execute(
+                        select(agent_events.c.id, agent_events.c.type)
+                        .where(agent_events.c.run_id == str(run_id))
+                        .order_by(agent_events.c.sequence.desc())
+                        .limit(1)
+                    )
                 )
-            ).mappings().one()
+                .mappings()
+                .one()
+            )
             if previous_row["type"] in {
                 EventType.RUN_COMPLETED.value,
                 EventType.RUN_FAILED.value,
                 EventType.RUN_CANCELLED.value,
+                EventType.RUN_BUDGET_EXHAUSTED.value,
             }:
                 raise ConcurrencyError(f"Run {run_id} is terminal and cannot accept new events.")
             previous_id = UUID(str(previous_row["id"]))
@@ -201,13 +206,17 @@ class SqlAlchemyEventStore:
                 raise ConcurrencyError("A root run cannot have parent_event_id.")
             return None
         parent_row = (
-            await connection.execute(
-                select(agent_events.c.id, agent_events.c.conversation_id)
-                .where(agent_events.c.run_id == str(parent_run_id))
-                .order_by(agent_events.c.sequence.desc())
-                .limit(1)
+            (
+                await connection.execute(
+                    select(agent_events.c.id, agent_events.c.conversation_id)
+                    .where(agent_events.c.run_id == str(parent_run_id))
+                    .order_by(agent_events.c.sequence.desc())
+                    .limit(1)
+                )
             )
-        ).mappings().one_or_none()
+            .mappings()
+            .one_or_none()
+        )
         if parent_row is None:
             raise ConcurrencyError(f"Parent run {parent_run_id} was not found.")
         latest_id = UUID(str(parent_row["id"]))

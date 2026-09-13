@@ -7,7 +7,7 @@ from typing import Protocol
 from uuid import UUID
 
 from my_agent.domain.events import AgentEvent
-from my_agent.domain.models import ApprovalDecision, ModelCapabilities
+from my_agent.domain.models import ApprovalDecision, ModelCapabilities, RunBudget
 
 
 class AgentRuntime(Protocol):
@@ -22,6 +22,7 @@ class AgentRuntime(Protocol):
         *,
         model: str,
         instructions: str,
+        budget: RunBudget | None = None,
         run_id: UUID | None = None,
     ) -> AsyncIterator[AgentEvent]: ...
 
@@ -48,5 +49,6 @@ class AgentRuntime(Protocol):
         *,
         model: str,
         instructions: str,
+        budget: RunBudget | None = None,
         run_id: UUID | None = None,
     ) -> AsyncIterator[AgentEvent]: ...

@@ -245,9 +245,7 @@ async def test_cancel_rejects_active_tool_without_poisoning_run(tmp_path: Path) 
     )
     tool = BlockingReadTool()
     runtime, store = build_loop(tmp_path, provider, [tool])
-    running = asyncio.create_task(
-        collect(runtime.start("test", model="test", instructions="safe"))
-    )
+    running = asyncio.create_task(collect(runtime.start("test", model="test", instructions="safe")))
     await asyncio.wait_for(tool.started.wait(), timeout=1)
     assert tool.run_id is not None
 
@@ -277,9 +275,7 @@ async def test_steering_waits_for_active_tool_result_before_application(
     )
     tool = BlockingReadTool()
     runtime, store = build_loop(tmp_path, provider, [tool])
-    running = asyncio.create_task(
-        collect(runtime.start("test", model="test", instructions="safe"))
-    )
+    running = asyncio.create_task(collect(runtime.start("test", model="test", instructions="safe")))
     await asyncio.wait_for(tool.started.wait(), timeout=1)
     assert tool.run_id is not None
 
@@ -320,9 +316,7 @@ async def test_steering_while_paused_does_not_approve_or_execute_tool(
         ]
     )
     runtime, store = build_loop(tmp_path, provider, [HighRiskEcho()])
-    paused_events = await collect(
-        runtime.start("test", model="test", instructions="safe")
-    )
+    paused_events = await collect(runtime.start("test", model="test", instructions="safe"))
     run_id = paused_events[0].run_id
 
     requested = await runtime.steer(run_id, "do not broaden permissions")

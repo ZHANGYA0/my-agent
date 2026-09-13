@@ -140,9 +140,7 @@ async def test_follow_up_context_uses_bounded_raw_messages_not_compaction_events
         expected_sequence=3,
         conversation_id=conversation_id,
     )
-    second = await service.follow_up(
-        conversation_id, "second", model="test", instructions="safe"
-    )
+    second = await service.follow_up(conversation_id, "second", model="test", instructions="safe")
 
     await service.follow_up(conversation_id, "third", model="test", instructions="safe")
 
@@ -170,9 +168,7 @@ async def test_follow_up_rejects_an_active_conversation(tmp_path: Path) -> None:
     )
 
     with pytest.raises(ValueError, match="latest run is running"):
-        await collect(
-            runtime.follow_up(run_id, "too soon", model="test", instructions="safe")
-        )
+        await collect(runtime.follow_up(run_id, "too soon", model="test", instructions="safe"))
 
 
 @pytest.mark.asyncio

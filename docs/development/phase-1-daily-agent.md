@@ -645,8 +645,85 @@ Steering、无效命令脱敏和断连边界。
 - 没有 Anthropic/OpenAI 真实凭据，其声明通过 adapter fake-wire 与契约验证，不能表述为真实 Provider
   通过。第二、第三真实 Provider 风险维持既有接受结论。
 
+## 1.4b-1 可重建的 Turn/Token 预算（已完成）
+
+### 功能与原理
+
+- 新增 `RunBudget(max_turns/max_total_tokens/max_output_tokens_per_call)`。每个 start/follow-up Run 把预算
+  写入 `run.started`；Retry 继承来源预算，即使新进程默认配置改变也不会悄悄放宽同输入重试。REST、
+  NDJSON、SSE、WebSocket 和 CLI 均可传入预算，未传时使用组合根 Settings。
+- 模型调用前用既有 `TokenEstimator` 估算本次输入：若累计实际 usage 加估算输入已无至少一个输出 Token
+  的空间，在调用 Provider 前停止；否则把剩余空间与 per-call 上限的较小值写入
+  `ModelRequest.max_output_tokens`。这是一条保守的编排边界，不把启发式估算冒充厂商计费 tokenizer。
+- 每个 `model.completed.usage` 累加到 `RunState.usage`。若 Provider 忽略输出上限或真实 usage 超过总预算，
+  Runtime 保存 model.completed 证据后直接进入预算终态，不产生 `message.completed/run.completed`，避免把
+  超限输出标成成功交付。
+- Turn 上限纳入同一预算语义。预算只在模型调用安全点检查；若模型已提出工具调用，既有 Policy、审批、
+  Sandbox 和 Tool Contract 先让 `tool.started` 得到 completed/failed，再在下一模型调用前停止，不悬空
+  已开始副作用。
+
+### 事件、状态与兼容变化
+
+- AgentEvent schema version 提升到 9，新增 internal 终态 `run.budget_exhausted`，payload 只含受支持的
+  dimension、正 limit、非负 observed 和可选 estimated_next_input。它本身就是单一失败终态，不再追加
+  第二个 `run.failed`，消除两条终态之间崩溃后可能继续执行的窗口。
+- EventStore 与不变量把预算事件视为不可追加终态，并拒绝未知维度、非法数字、悬空 model call/approval
+  或终态后事件。Reducer 将其投影为 `RunStatus.FAILED` 与稳定错误；失败后仍可 Follow-up 或保守 Retry。
+- `RunState` 增加预算快照和累计 TokenUsage，`ConversationRun` 展示预算；它们全由 AgentEvent 重建，
+  没有独立计数器或预算表。v1-v8 历史 Run 保持 budget=None，恢复时只沿用旧有 max-turn 行为。
+
+### 可观测性、指标与脱敏
+
+- `agent.run` Span 在预算停止时记录 `agent.budget.dimension/limit/observed` 和 failed 状态；模型 Span 继续
+  记录 Provider 返回的 input/output usage。估算输入数量可留在 internal 事件，但 Prompt、上下文、摘要、
+  delta 和超限正文不进入 Trace Attribute。
+- 定义 `run_budget_exhausted_total{dimension}`、`model_output_cap_applied_total`、
+  `model_budget_preflight_rejected_total`、`model_budget_postflight_overrun_total` 和
+  `post_budget_model_call_total`（目标为 0）。正式 Metrics exporter 与 SLO 仍在 1.10。
+
+### EvalCase、成功条件与失败复现
+
+版本化数据集 `tests/evals/phase1_token_budget_cases.json` 覆盖调用前拒绝、输出上限/Provider overrun 和工具
+安全点。成功条件是放不下输入时 Provider 调用数为零，输出 cap 确实到达 ModelRequest，超限响应没有完成
+助手消息，已开始工具先闭合且之后不再调用模型，预算终态可经 SQLite 重开得到相同状态和后续上下文。
+
+失败可按 `run_id → run.started.budget → model.started.max_output_tokens → model.completed.usage →
+run.budget_exhausted` 定位。预检争议同时查看 internal 的 estimated_next_input；计费差异必须以 Provider
+usage 为后验事实，不能修改历史估算或把超限 Run 改成 completed。
+
+### 明确排除项
+
+- 启发式 TokenEstimator 不是精确 tokenizer，无法保证 Provider 实际 input billing 在调用前绝不越界；
+  本切片通过保守预留与后验终态明确该误差。Provider 若忽略输出参数也只能后验发现，相关响应不算成功。
+- 不实现 wall-time、费用和 reasoning budget，也不实现重复工具/模型调用的无进展检测；这些进入 1.4b-2。
+- 不为价格、context window 或模型能力硬编码易过期数据；成本目录、健康路由与跨 Provider fallback 仍在
+  1.4c。预算不会批准工具或扩大权限。
+
+### 验收证据（2026-09-13）
+
+真实验证：
+
+- DeepSeek `deepseek-v4-pro` 经 WebSocket/SQLite 接收 max_turns=2、max_total_tokens=10000 和 per-call
+  output=32；`run.started` 快照、`model.started.max_output_tokens`、真实 usage 和 completed 终态全部满足
+  预登记条件。脚本只输出状态、预算检查布尔值和既有非敏感计数。
+- 同一真实脚本的连续会话、Steering、Retry/Undo、能力快照、因果链和脱敏回归继续通过。首次精确文本
+  断言波动后，以布尔诊断确认预算链路无结构失败并再次运行通过；未把失败尝试删除或冒充成功。
+
+模拟与离线验证：
+
+- 完整常规套件 125 项通过；5 项依赖显式外部环境的测试跳过。
+- 3 个版本化 Token budget EvalCase 全部通过；Provider 前零调用、输出 cap、overrun、工具安全点、Retry
+  预算继承、事件不变量、内存/SQLite store 终态、SQLite 重开、API/CLI 与 Trace 脱敏均有回归。
+- Ruff 通过；Pyright strict 为 0 error、0 warning。
+
+跳过或沿用证据：
+
+- 当前主机没有 Docker Desktop/本地 PostgreSQL；本切片无表结构迁移，SQLite 跨连接恢复和 EventStore
+  共用契约已验证，PostgreSQL 预算终态并发写明确未实测。
+- 没有 Anthropic/OpenAI 真实凭据；它们的 max-output wire 参数沿用 adapter fake-wire 测试，本轮真实
+  Provider 只验证 DeepSeek。工具安全点为内存/SQLite 模拟，Sandbox 实现未改并沿用既有证据。
+
 ## 后续状态
 
-下一子里程碑是 1.4b“硬预算与无进展检测”。它会复用现有 max turn、usage、Provider timeout 和能力
-快照，先定义不会中断已开始工具副作用的预算安全点，再实现 Token/时间/费用/reasoning 边界。Phase 1
-仍为“进行中”。
+下一子里程碑是 1.4b-2“时间/费用/Reasoning 预算与无进展停止”。会先把 wall-time 作为持久 deadline
+处理，并明确工具开始后只在结果落盘再终止；费用只接受显式、版本化价格配置。Phase 1 仍为“进行中”。

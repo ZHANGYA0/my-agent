@@ -332,3 +332,52 @@ def test_undo_target_must_be_an_ancestor() -> None:
 
     with pytest.raises(EventStreamInvariantError, match="earlier conversation run"):
         validate_conversation_events([root, unrelated, undo_start, applied])
+
+
+def test_budget_exhausted_is_a_validated_terminal_fact() -> None:
+    run_id = uuid4()
+    started = AgentEvent(
+        run_id=run_id,
+        sequence=1,
+        type=EventType.RUN_STARTED,
+        payload={"input": "x", "model": "test", "instructions": "safe"},
+    )
+    exhausted = AgentEvent(
+        run_id=run_id,
+        parent_event_id=started.id,
+        sequence=2,
+        type=EventType.RUN_BUDGET_EXHAUSTED,
+        payload={"dimension": "total_tokens", "limit": 10, "observed": 10},
+    )
+    late = AgentEvent(
+        run_id=run_id,
+        parent_event_id=exhausted.id,
+        sequence=3,
+        type=EventType.TURN_STARTED,
+        payload={"turn": 1},
+    )
+
+    assert validate_run_events([started, exhausted]) == [started, exhausted]
+    assert reduce_events([started, exhausted]).status.value == "failed"
+    with pytest.raises(EventStreamInvariantError, match="terminal event"):
+        validate_run_events([started, exhausted, late])
+
+
+def test_budget_exhausted_rejects_unknown_dimension() -> None:
+    run_id = uuid4()
+    started = AgentEvent(
+        run_id=run_id,
+        sequence=1,
+        type=EventType.RUN_STARTED,
+        payload={"input": "x", "model": "test", "instructions": "safe"},
+    )
+    exhausted = AgentEvent(
+        run_id=run_id,
+        parent_event_id=started.id,
+        sequence=2,
+        type=EventType.RUN_BUDGET_EXHAUSTED,
+        payload={"dimension": "money_guess", "limit": 1, "observed": 1},
+    )
+
+    with pytest.raises(EventStreamInvariantError, match="supported dimension"):
+        validate_run_events([started, exhausted])

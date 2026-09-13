@@ -119,9 +119,7 @@ async def test_steering_applies_after_current_model_turn_and_continues_run(
     state = reduce_events(events)
 
     applied = next(event for event in events if event.type == EventType.STEERING_APPLIED)
-    first_message = next(
-        event for event in events if event.type == EventType.MESSAGE_COMPLETED
-    )
+    first_message = next(event for event in events if event.type == EventType.MESSAGE_COMPLETED)
     assert requested.sensitivity == SensitivityLevel.SENSITIVE
     assert applied.sensitivity == SensitivityLevel.INTERNAL
     assert applied.payload["request_event_ids"] == [str(requested.id)]
@@ -218,9 +216,7 @@ async def test_steering_wins_atomic_race_with_run_completion(tmp_path: Path) -> 
     store = CompletionRaceStore()
     runtime, _ = build_runtime(tmp_path, provider, store)
 
-    emitted = [
-        event async for event in runtime.start("initial", model="test", instructions="safe")
-    ]
+    emitted = [event async for event in runtime.start("initial", model="test", instructions="safe")]
     state = reduce_events(await store.load(emitted[0].run_id))
 
     assert store.injected is True

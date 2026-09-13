@@ -85,9 +85,7 @@ async def test_undo_removes_latest_run_only_from_future_context(tmp_path: Path) 
         ]
     )
     runtime, store = build_runtime(tmp_path, provider)
-    first = [
-        event async for event in runtime.start("first", model="test", instructions="safe")
-    ]
+    first = [event async for event in runtime.start("first", model="test", instructions="safe")]
     second = [
         event
         async for event in runtime.follow_up(
@@ -144,9 +142,7 @@ async def test_retry_and_undo_reject_runs_that_started_a_tool(tmp_path: Path) ->
         ]
     )
     runtime, _ = build_runtime(tmp_path, provider, with_echo=True)
-    completed = [
-        event async for event in runtime.start("tool", model="test", instructions="safe")
-    ]
+    completed = [event async for event in runtime.start("tool", model="test", instructions="safe")]
 
     with pytest.raises(ValueError, match="cannot retry after a tool execution"):
         _ = [event async for event in runtime.retry(completed[0].run_id)]
@@ -165,9 +161,7 @@ async def test_retry_rejects_non_latest_and_steered_runs(tmp_path: Path) -> None
         ]
     )
     runtime, _ = build_runtime(tmp_path, provider)
-    first = [
-        event async for event in runtime.start("first", model="test", instructions="safe")
-    ]
+    first = [event async for event in runtime.start("first", model="test", instructions="safe")]
     _ = [
         event
         async for event in runtime.follow_up(

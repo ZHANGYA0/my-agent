@@ -11,6 +11,9 @@ from opentelemetry.trace import Span, Status, StatusCode, Tracer
 from my_agent.observability.protocol import SpanHandle, TelemetryValue
 from my_agent.observability.semantics import (
     APPROVAL_ID,
+    BUDGET_DIMENSION,
+    BUDGET_LIMIT,
+    BUDGET_OBSERVED,
     CONVERSATION_ID,
     ERROR_TYPE,
     EVENT_SCHEMA_VERSION,
@@ -48,6 +51,9 @@ _ALLOWED_ATTRIBUTES = frozenset(
         MODEL_CAPABILITY_PROMPT_CACHING,
         TOOL_CALL_ID,
         APPROVAL_ID,
+        BUDGET_DIMENSION,
+        BUDGET_LIMIT,
+        BUDGET_OBSERVED,
         OPERATION,
         RUN_STATUS,
         RETRY_SOURCE_RUN_ID,

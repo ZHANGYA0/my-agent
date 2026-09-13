@@ -57,6 +57,7 @@ class InMemoryEventStore:
                 EventType.RUN_COMPLETED,
                 EventType.RUN_FAILED,
                 EventType.RUN_CANCELLED,
+                EventType.RUN_BUDGET_EXHAUSTED,
             }:
                 raise ConcurrencyError(f"Run {run_id} is terminal and cannot accept new events.")
             if current and parent_run_id is not None:

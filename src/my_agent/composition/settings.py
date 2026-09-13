@@ -36,6 +36,8 @@ class Settings(BaseSettings):
     sandbox_container_image: str = "python:3.13-alpine"
     sandbox_container_runtime: str = "docker"
     max_turns: int = Field(default=12, ge=1, le=100)
+    max_total_tokens: int | None = Field(default=None, ge=1)
+    max_output_tokens_per_call: int | None = Field(default=None, ge=1)
     model_max_attempts: int = Field(default=3, ge=1, le=10)
     model_timeout_seconds: float = Field(default=60.0, gt=0, le=600)
     model_requests_per_minute: int = Field(default=0, ge=0)

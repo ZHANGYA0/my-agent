@@ -73,9 +73,9 @@ async def test_retry_and_undo_rebuild_after_sqlite_reopen(tmp_path: Path) -> Non
     undo_store = SqlAlchemyEventStore(database_url)
     await undo_store.initialize()
     try:
-        undone = await build_service(
-            undo_store, RecordingProvider("unused"), tmp_path
-        ).undo(conversation_id)
+        undone = await build_service(undo_store, RecordingProvider("unused"), tmp_path).undo(
+            conversation_id
+        )
     finally:
         await undo_store.close()
 

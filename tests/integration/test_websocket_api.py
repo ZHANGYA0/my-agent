@@ -68,9 +68,7 @@ def test_websocket_streams_follow_up_with_new_model_without_rewriting_history(
             }
         )
         follow_frames = _receive_operation(ws, "follow-1")
-        follow_events = [
-            frame["event"] for frame in follow_frames if frame["type"] == "event"
-        ]
+        follow_events = [frame["event"] for frame in follow_frames if frame["type"] == "event"]
 
     assert first_started["payload"]["model"] == "first-model"
     assert follow_events[0]["payload"]["model"] == "second-model"
@@ -140,9 +138,7 @@ def test_websocket_accepts_steering_while_events_are_streaming(
     exporter = InMemorySpanExporter()
     tracer_provider = TracerProvider()
     tracer_provider.add_span_processor(SimpleSpanProcessor(exporter))
-    observability = OpenTelemetryObservability(
-        tracer_provider.get_tracer("websocket-test")
-    )
+    observability = OpenTelemetryObservability(tracer_provider.get_tracer("websocket-test"))
     container = _container(tmp_path, provider, observability)
 
     async def fake_build_container(settings: Settings | None = None) -> RuntimeContainer:
@@ -152,9 +148,7 @@ def test_websocket_accepts_steering_while_events_are_streaming(
     monkeypatch.setattr(api, "build_container", fake_build_container)
     application = api.create_app(Settings(provider="demo", workspace=tmp_path))
     with TestClient(application) as client, client.websocket_connect("/v1/ws") as ws:
-        ws.send_json(
-            {"request_id": "start-live", "action": "start", "input": "private"}
-        )
+        ws.send_json({"request_id": "start-live", "action": "start", "input": "private"})
         start_frames: list[dict[str, Any]] = []
         run_id: str | None = None
         while True:
@@ -182,11 +176,7 @@ def test_websocket_accepts_steering_while_events_are_streaming(
             if frame["type"] == "operation.completed":
                 completed.add(frame["request_id"])
 
-    event_types = [
-        frame["event"]["type"]
-        for frame in start_frames
-        if frame["type"] == "event"
-    ]
+    event_types = [frame["event"]["type"] for frame in start_frames if frame["type"] == "event"]
     completed_outputs = [
         frame["event"]["payload"].get("output")
         for frame in start_frames
@@ -197,14 +187,10 @@ def test_websocket_accepts_steering_while_events_are_streaming(
     assert completed_outputs == ["REVISED"]
     tracer_provider.force_flush()
     websocket_spans = [
-        span
-        for span in exporter.get_finished_spans()
-        if span.name == WEBSOCKET_COMMAND_SPAN
+        span for span in exporter.get_finished_spans() if span.name == WEBSOCKET_COMMAND_SPAN
     ]
     assert {
-        span.attributes[OPERATION]
-        for span in websocket_spans
-        if span.attributes is not None
+        span.attributes[OPERATION] for span in websocket_spans if span.attributes is not None
     } == {"websocket.start", "websocket.steer"}
     assert "PRIVATE-CORRECTION" not in repr(
         [dict(span.attributes or {}) for span in websocket_spans]
@@ -268,9 +254,7 @@ def test_websocket_disconnect_does_not_falsely_cancel_the_run(
     run_id: UUID | None = None
     with TestClient(application) as client:
         with client.websocket_connect("/v1/ws") as ws:
-            ws.send_json(
-                {"request_id": "disconnect-1", "action": "start", "input": "private"}
-            )
+            ws.send_json({"request_id": "disconnect-1", "action": "start", "input": "private"})
             while True:
                 frame: dict[str, Any] = ws.receive_json()
                 if frame["type"] == "event":

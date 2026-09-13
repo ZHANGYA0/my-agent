@@ -56,9 +56,7 @@ async def test_pending_steering_recovers_after_sqlite_reopen(tmp_path: Path) -> 
     first_store = SqlAlchemyEventStore(database_url)
     await first_store.initialize()
     try:
-        first_runtime = build_runtime(
-            first_store, RecordingStreamProvider("interrupted"), tmp_path
-        )
+        first_runtime = build_runtime(first_store, RecordingStreamProvider("interrupted"), tmp_path)
         stream = first_runtime.start("initial", model="test", instructions="safe")
         started = await anext(stream)
         while (await anext(stream)).type != EventType.MESSAGE_DELTA:
@@ -82,9 +80,7 @@ async def test_pending_steering_recovers_after_sqlite_reopen(tmp_path: Path) -> 
         index for index, event in enumerate(recovered) if event.type == EventType.MODEL_FAILED
     )
     applied_index = next(
-        index
-        for index, event in enumerate(recovered)
-        if event.type == EventType.STEERING_APPLIED
+        index for index, event in enumerate(recovered) if event.type == EventType.STEERING_APPLIED
     )
     assert failed_index < applied_index
     assert recovered[applied_index].payload["request_event_ids"] == [str(requested.id)]

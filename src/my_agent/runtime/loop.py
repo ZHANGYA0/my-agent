@@ -23,6 +23,7 @@ from my_agent.domain.models import (
     ModelCapabilities,
     ModelRequest,
     ModelStreamEvent,
+    RunBudget,
     RunState,
     RunStatus,
     ToolCall,
@@ -36,6 +37,9 @@ from my_agent.models.protocol import (
 from my_agent.observability.protocol import NoopObservability, Observability
 from my_agent.observability.semantics import (
     APPROVAL_ID,
+    BUDGET_DIMENSION,
+    BUDGET_LIMIT,
+    BUDGET_OBSERVED,
     CONVERSATION_ID,
     EVENT_SCHEMA_VERSION,
     INPUT_TOKENS,
@@ -86,9 +90,19 @@ class RunOptions:
 
     workspace: Path
     max_turns: int = 12
+    max_total_tokens: int | None = None
+    max_output_tokens_per_call: int | None = None
     compaction_threshold_tokens: int | None = 8_000
     compaction_keep_recent_items: int = 4
     conversation_history_max_messages: int = 20
+
+    def __post_init__(self) -> None:
+        if self.max_turns < 1:
+            raise ValueError("max_turns must be at least 1.")
+        if self.max_total_tokens is not None and self.max_total_tokens < 1:
+            raise ValueError("max_total_tokens must be at least 1 when configured.")
+        if self.max_output_tokens_per_call is not None and self.max_output_tokens_per_call < 1:
+            raise ValueError("max_output_tokens_per_call must be at least 1 when configured.")
 
 
 class AgentLoop:
@@ -140,12 +154,24 @@ class AgentLoop:
     def _capability_snapshot(self) -> dict[str, bool]:
         return cast(dict[str, bool], self.model_capabilities.model_dump(mode="json"))
 
+    def _default_budget(self) -> RunBudget:
+        return RunBudget(
+            max_turns=self._options.max_turns,
+            max_total_tokens=self._options.max_total_tokens,
+            max_output_tokens_per_call=self._options.max_output_tokens_per_call,
+        )
+
+    @staticmethod
+    def _budget_snapshot(budget: RunBudget) -> dict[str, int | None]:
+        return cast(dict[str, int | None], budget.model_dump(mode="json"))
+
     async def start(
         self,
         user_input: str,
         *,
         model: str,
         instructions: str,
+        budget: RunBudget | None = None,
         run_id: UUID | None = None,
     ) -> AsyncIterator[AgentEvent]:
         """创建一个新 run, 写入首条事件后持续推进到终态或暂停态."""
@@ -165,6 +191,7 @@ class AgentLoop:
                 "instructions": instructions,
                 "provider": self._provider.name,
                 "model_capabilities": self._capability_snapshot(),
+                "budget": self._budget_snapshot(budget or self._default_budget()),
             },
             expected_sequence=0,
             conversation_id=current_run_id,
@@ -361,6 +388,7 @@ class AgentLoop:
                 "operation": "retry",
                 "retry_of_run_id": str(run_id),
                 "model_capabilities": self._capability_snapshot(),
+                "budget": self._budget_snapshot(source.budget or self._default_budget()),
             },
             expected_sequence=0,
             conversation_id=conversation_id,
@@ -383,9 +411,7 @@ class AgentLoop:
         conversation_events = await self._event_store.load_conversation(conversation_id)
         if not conversation_events:
             raise KeyError(f"Conversation {conversation_id} was not found.")
-        projection = reduce_conversation(
-            conversation_events, conversation_id=conversation_id
-        )
+        projection = reduce_conversation(conversation_events, conversation_id=conversation_id)
         latest = projection.latest_run
         if latest.status not in {
             RunStatus.COMPLETED,
@@ -461,6 +487,7 @@ class AgentLoop:
         *,
         model: str,
         instructions: str,
+        budget: RunBudget | None = None,
         run_id: UUID | None = None,
     ) -> AsyncIterator[AgentEvent]:
         """在已停止的 Conversation 尾部追加一条用户消息并启动独立 Run。"""
@@ -493,6 +520,7 @@ class AgentLoop:
                 "provider": self._provider.name,
                 "operation": "follow_up",
                 "model_capabilities": self._capability_snapshot(),
+                "budget": self._budget_snapshot(budget or self._default_budget()),
             },
             expected_sequence=0,
             conversation_id=conversation_id,
@@ -527,18 +555,12 @@ class AgentLoop:
                 run_span.set_attribute(RETRY_SOURCE_RUN_ID, str(retry_source))
             capabilities = reduce_events(initial_events, run_id=run_id).model_capabilities
             if capabilities is not None:
-                run_span.set_attribute(
-                    MODEL_CAPABILITY_STREAMING, capabilities.streaming
-                )
-                run_span.set_attribute(
-                    MODEL_CAPABILITY_TOOL_CALLING, capabilities.tool_calling
-                )
+                run_span.set_attribute(MODEL_CAPABILITY_STREAMING, capabilities.streaming)
+                run_span.set_attribute(MODEL_CAPABILITY_TOOL_CALLING, capabilities.tool_calling)
                 run_span.set_attribute(
                     MODEL_CAPABILITY_REASONING_EFFORT, capabilities.reasoning_effort
                 )
-                run_span.set_attribute(
-                    MODEL_CAPABILITY_PROMPT_CACHING, capabilities.prompt_caching
-                )
+                run_span.set_attribute(MODEL_CAPABILITY_PROMPT_CACHING, capabilities.prompt_caching)
             if latest_approval_id is not None:
                 run_span.set_attribute(APPROVAL_ID, str(latest_approval_id))
             steering_applied_count = 0
@@ -546,6 +568,10 @@ class AgentLoop:
                 async for event in self._continue_unobserved(run_id):
                     if event.type == EventType.STEERING_APPLIED:
                         steering_applied_count += int(event.payload.get("count", 0))
+                    elif event.type == EventType.RUN_BUDGET_EXHAUSTED:
+                        run_span.set_attribute(BUDGET_DIMENSION, str(event.payload["dimension"]))
+                        run_span.set_attribute(BUDGET_LIMIT, int(event.payload["limit"]))
+                        run_span.set_attribute(BUDGET_OBSERVED, int(event.payload["observed"]))
                     yield event
             except _RunCancelled:
                 pass
@@ -587,8 +613,7 @@ class AgentLoop:
                     EventType.STEERING_APPLIED,
                     {
                         "request_event_ids": [
-                            str(request.request_event_id)
-                            for request in state.pending_steering
+                            str(request.request_event_id) for request in state.pending_steering
                         ],
                         "count": len(state.pending_steering),
                         "safe_point": "before_model",
@@ -603,13 +628,17 @@ class AgentLoop:
                     return
                 continue
 
-            # turn 表示模型调用次数, 不等于工具调用次数. 这个硬上限避免死循环和费用失控.
-            if state.turns >= self._options.max_turns:
-                yield await self._record(
+            budget = state.budget or RunBudget(max_turns=self._options.max_turns)
+            # turn 表示模型调用次数, 不等于工具调用次数. 预算来自 run.started 快照,
+            # 恢复后不会被新的进程配置静默改变.
+            if state.turns >= budget.max_turns:
+                for event in await self._budget_exhausted(
                     run_id,
-                    EventType.RUN_FAILED,
-                    {"error": f"Maximum turn count ({self._options.max_turns}) reached."},
-                )
+                    dimension="turns",
+                    limit=budget.max_turns,
+                    observed=state.turns,
+                ):
+                    yield event
                 return
 
             # 压缩发生在模型轮次开始前, 不消耗 turn; 成功事件由 reducer 替换对应历史范围.
@@ -617,6 +646,33 @@ class AgentLoop:
             if compaction_event is not None:
                 yield compaction_event
                 state = reduce_events(await self._event_store.load(run_id), run_id=run_id)
+
+            # ContextBuilder 决定模型能看到哪些历史, AgentLoop 不直接拼厂商消息格式.
+            context_state = state.model_copy(update={"items": [*prior_messages, *state.items]})
+            request = self._context_builder.build(context_state, self._registry.specs())
+            output_cap = request.max_output_tokens
+            if budget.max_output_tokens_per_call is not None:
+                output_cap = min(
+                    output_cap or budget.max_output_tokens_per_call,
+                    budget.max_output_tokens_per_call,
+                )
+            if budget.max_total_tokens is not None:
+                estimated_input = self._token_estimator.estimate_request(request)
+                remaining = budget.max_total_tokens - state.usage.total_tokens
+                available_output = remaining - estimated_input
+                if available_output < 1:
+                    for event in await self._budget_exhausted(
+                        run_id,
+                        dimension="total_tokens",
+                        limit=budget.max_total_tokens,
+                        observed=state.usage.total_tokens,
+                        estimated_next_input=estimated_input,
+                    ):
+                        yield event
+                    return
+                output_cap = min(output_cap or available_output, available_output)
+            if output_cap is not None:
+                request = request.model_copy(update={"max_output_tokens": output_cap})
 
             # 先记录 turn/model started, 再真正请求模型. 即使请求超时也能知道失败位置.
             turn_id = uuid4()
@@ -626,9 +682,6 @@ class AgentLoop:
                 {"turn": state.turns + 1, "turn_id": str(turn_id)},
             )
             state = reduce_events(await self._event_store.load(run_id), run_id=run_id)
-            # ContextBuilder 决定模型能看到哪些历史, AgentLoop 不直接拼厂商消息格式.
-            context_state = state.model_copy(update={"items": [*prior_messages, *state.items]})
-            request = self._context_builder.build(context_state, self._registry.specs())
             model_call_id = uuid4()
             yield await self._record(
                 run_id,
@@ -638,6 +691,7 @@ class AgentLoop:
                     "turn_id": str(turn_id),
                     "provider": self._provider.name,
                     "model": request.model,
+                    "max_output_tokens": request.max_output_tokens,
                     "item_count": len(request.items),
                     "conversation_history": {
                         "strategy": "recent_completed_messages",
@@ -730,6 +784,31 @@ class AgentLoop:
                 },
                 model_call_id=model_call_id,
             )
+            updated = reduce_events(await self._event_store.load(run_id), run_id=run_id)
+            if (
+                budget.max_output_tokens_per_call is not None
+                and response.usage.output_tokens > budget.max_output_tokens_per_call
+            ):
+                for event in await self._budget_exhausted(
+                    run_id,
+                    dimension="output_tokens_per_call",
+                    limit=budget.max_output_tokens_per_call,
+                    observed=response.usage.output_tokens,
+                ):
+                    yield event
+                return
+            if (
+                budget.max_total_tokens is not None
+                and updated.usage.total_tokens > budget.max_total_tokens
+            ):
+                for event in await self._budget_exhausted(
+                    run_id,
+                    dimension="total_tokens",
+                    limit=budget.max_total_tokens,
+                    observed=updated.usage.total_tokens,
+                ):
+                    yield event
+                return
 
             if response.tool_calls:
                 # 工具不会在这个分支立即执行. 下一次 while 先从事件中找 unresolved call,
@@ -753,9 +832,7 @@ class AgentLoop:
                     EventType.TURN_COMPLETED,
                     {"turn": state.turns, "outcome": "final_answer"},
                 )
-                completed = await self._complete_if_no_pending_steering(
-                    run_id, response.final_text
-                )
+                completed = await self._complete_if_no_pending_steering(run_id, response.final_text)
                 if completed is not None:
                     yield completed
                     return
@@ -765,6 +842,27 @@ class AgentLoop:
             error = "Model returned neither a final answer nor a tool call."
             yield await self._record(run_id, EventType.RUN_FAILED, {"error": error})
             return
+
+    async def _budget_exhausted(
+        self,
+        run_id: UUID,
+        *,
+        dimension: str,
+        limit: int,
+        observed: int,
+        estimated_next_input: int | None = None,
+    ) -> list[AgentEvent]:
+        """在安全点记录单一预算终态, 不复制 Prompt 或输出正文。"""
+
+        payload: dict[str, Any] = {
+            "dimension": dimension,
+            "limit": limit,
+            "observed": observed,
+        }
+        if estimated_next_input is not None:
+            payload["estimated_next_input"] = estimated_next_input
+        exhausted = await self._record(run_id, EventType.RUN_BUDGET_EXHAUSTED, payload)
+        return [exhausted]
 
     async def _stream_model(self, request: ModelRequest) -> AsyncGenerator[ModelStreamEvent, None]:
         """使用可选流式端口; 老 Provider 安全降级为单个 delta 加 completed."""
@@ -835,9 +933,7 @@ class AgentLoop:
         return bool(started - finished)
 
     @staticmethod
-    def _reject_control_after_tool_execution(
-        events: list[AgentEvent], *, operation: str
-    ) -> None:
+    def _reject_control_after_tool_execution(events: list[AgentEvent], *, operation: str) -> None:
         if any(event.type == EventType.TOOL_STARTED for event in events):
             raise ValueError(
                 f"Run cannot {operation} after a tool execution; use a compensating "
@@ -856,9 +952,7 @@ class AgentLoop:
         signal = self._cancel_requests.setdefault(run_id, asyncio.Event())
         next_event = asyncio.create_task(anext(stream))
         cancelled = asyncio.create_task(signal.wait())
-        done, _ = await asyncio.wait(
-            {next_event, cancelled}, return_when=asyncio.FIRST_COMPLETED
-        )
+        done, _ = await asyncio.wait({next_event, cancelled}, return_when=asyncio.FIRST_COMPLETED)
         if cancelled in done and signal.is_set():
             next_event.cancel()
             with suppress(asyncio.CancelledError, StopAsyncIteration):

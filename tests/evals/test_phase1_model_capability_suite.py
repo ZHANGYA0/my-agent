@@ -61,10 +61,7 @@ async def test_versioned_model_capability_cases(tmp_path: Path) -> None:
         event_store=store,
         options=RunOptions(workspace=tmp_path),
     )
-    first = [
-        event
-        async for event in runtime.start("first", model="test", instructions="safe")
-    ]
+    first = [event async for event in runtime.start("first", model="test", instructions="safe")]
     provider.enabled = False
     second = [
         event
@@ -83,13 +80,11 @@ async def test_versioned_model_capability_cases(tmp_path: Path) -> None:
         == ModelCapabilities(streaming=True, tool_calling=False)
         and gateway.capabilities.reasoning_effort is False
         and gateway.capabilities.prompt_caching is False,
-        "run_snapshot": first_capabilities
-        == ModelCapabilities(streaming=True, tool_calling=True)
+        "run_snapshot": first_capabilities == ModelCapabilities(streaming=True, tool_calling=True)
         and second_capabilities == ModelCapabilities(streaming=True)
         and first[0].payload["model_capabilities"]["tool_calling"] is True,
         "legacy_fallback": ModelGateway(_Legacy()).capabilities == ModelCapabilities()
-        and ModelGateway(_StreamingLegacy()).capabilities
-        == ModelCapabilities(streaming=True),
+        and ModelGateway(_StreamingLegacy()).capabilities == ModelCapabilities(streaming=True),
     }
     assert len({case["task_id"] for case in cases}) == len(cases)
     assert all(case["schema_version"] == 1 for case in cases)

@@ -46,16 +46,34 @@ async def test_event_store_preserves_order_and_checks_sequence(event_store: Even
     assert first.parent_event_id is None
     assert second.parent_event_id == first.id
     assert first.sensitivity == SensitivityLevel.SENSITIVE
-    assert second.schema_version == 8
+    assert second.schema_version == 9
 
     with pytest.raises(ConcurrencyError):
         await event_store.append(
             run_id, EventType.RUN_FAILED, {"error": "late writer"}, expected_sequence=1
         )
     with pytest.raises(ConcurrencyError, match="terminal"):
-        await event_store.append(
-            run_id, EventType.TURN_STARTED, {"turn": 2}, expected_sequence=2
-        )
+        await event_store.append(run_id, EventType.TURN_STARTED, {"turn": 2}, expected_sequence=2)
+
+
+@pytest.mark.asyncio
+async def test_budget_exhaustion_is_a_store_terminal(event_store: EventStore) -> None:
+    run_id = uuid4()
+    await event_store.append(
+        run_id,
+        EventType.RUN_STARTED,
+        {"input": "x", "model": "test", "instructions": "safe"},
+        expected_sequence=0,
+    )
+    await event_store.append(
+        run_id,
+        EventType.RUN_BUDGET_EXHAUSTED,
+        {"dimension": "turns", "limit": 1, "observed": 1},
+        expected_sequence=1,
+    )
+
+    with pytest.raises(ConcurrencyError, match="terminal"):
+        await event_store.append(run_id, EventType.TURN_STARTED, {"turn": 2}, expected_sequence=2)
 
 
 @pytest.mark.asyncio

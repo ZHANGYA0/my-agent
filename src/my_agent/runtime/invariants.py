@@ -56,7 +56,12 @@ def validate_run_events(events: Iterable[AgentEvent]) -> list[AgentEvent]:
                 f"{previous.sequence} as parent."
             )
 
-    terminal_types = {EventType.RUN_COMPLETED, EventType.RUN_FAILED, EventType.RUN_CANCELLED}
+    terminal_types = {
+        EventType.RUN_COMPLETED,
+        EventType.RUN_FAILED,
+        EventType.RUN_CANCELLED,
+        EventType.RUN_BUDGET_EXHAUSTED,
+    }
     terminal_positions = [
         index for index, event in enumerate(ordered) if event.type in terminal_types
     ]
@@ -102,9 +107,7 @@ def _validate_correlations(events: list[AgentEvent]) -> None:
             approval_id = event.approval_id
             if approval_id is None:
                 if event.schema_version >= 4:
-                    raise EventStreamInvariantError(
-                        "tool.approval_required requires approval_id."
-                    )
+                    raise EventStreamInvariantError("tool.approval_required requires approval_id.")
                 approval_id = legacy_correlation_id("approval", event.id)
             if pending_approval_id is not None:
                 raise EventStreamInvariantError("A tool approval is already pending.")
@@ -138,9 +141,7 @@ def _validate_correlations(events: list[AgentEvent]) -> None:
         elif event.type == EventType.STEERING_APPLIED:
             raw_ids = event.payload.get("request_event_ids")
             if not isinstance(raw_ids, list) or not raw_ids:
-                raise EventStreamInvariantError(
-                    "steering.applied requires request_event_ids."
-                )
+                raise EventStreamInvariantError("steering.applied requires request_event_ids.")
             raw_ids = cast(list[Any], raw_ids)
             try:
                 applied_ids = [UUID(str(value)) for value in raw_ids]
@@ -185,8 +186,34 @@ def _validate_correlations(events: list[AgentEvent]) -> None:
                 raise EventStreamInvariantError(
                     "conversation.undo_applied must match run.started undo_of_run_id."
                 )
+        elif event.type == EventType.RUN_BUDGET_EXHAUSTED and event.schema_version >= 9:
+            if event.payload.get("dimension") not in {
+                "turns",
+                "total_tokens",
+                "output_tokens_per_call",
+            }:
+                raise EventStreamInvariantError(
+                    "run.budget_exhausted requires a supported dimension."
+                )
+            limit = event.payload.get("limit")
+            observed = event.payload.get("observed")
+            if (
+                not isinstance(limit, int)
+                or isinstance(limit, bool)
+                or limit < 1
+                or not isinstance(observed, int)
+                or isinstance(observed, bool)
+                or observed < 0
+            ):
+                raise EventStreamInvariantError(
+                    "run.budget_exhausted requires non-negative observed and positive limit."
+                )
 
-        if event.type in {EventType.RUN_COMPLETED, EventType.RUN_FAILED}:
+        if event.type in {
+            EventType.RUN_COMPLETED,
+            EventType.RUN_FAILED,
+            EventType.RUN_BUDGET_EXHAUSTED,
+        }:
             if active_model_call_id is not None:
                 raise EventStreamInvariantError("Terminal run cannot leave a model call active.")
             if pending_approval_id is not None:
@@ -201,6 +228,7 @@ def _validate_correlations(events: list[AgentEvent]) -> None:
         EventType.RUN_COMPLETED,
         EventType.RUN_FAILED,
         EventType.RUN_CANCELLED,
+        EventType.RUN_BUDGET_EXHAUSTED,
     }
     if is_terminal and operation == "retry" and retry_source_id is None:
         raise EventStreamInvariantError("Retry run must contain run.retry_started.")
@@ -251,17 +279,11 @@ def validate_conversation_events(events: Iterable[AgentEvent]) -> list[AgentEven
                     "Retry run must declare retry_of_run_id."
                 ) from error
             if source_run_id != start.parent_run_id or source_run_id not in start_by_run:
-                raise EventStreamInvariantError(
-                    "Retry run must be a child of its source run."
-                )
+                raise EventStreamInvariantError("Retry run must be a child of its source run.")
         if operation != "undo":
             continue
         applied = next(
-            (
-                event
-                for event in run_events
-                if event.type == EventType.CONVERSATION_UNDO_APPLIED
-            ),
+            (event for event in run_events if event.type == EventType.CONVERSATION_UNDO_APPLIED),
             None,
         )
         if applied is None:

@@ -57,16 +57,13 @@ async def test_versioned_event_protocol_cases(tmp_path: Path) -> None:
     first = await service.start("first", model="test", instructions="safe")
     conversation_id = first.state.conversation_id
     assert conversation_id is not None
-    second = await service.follow_up(
-        conversation_id, "second", model="test", instructions="safe"
-    )
+    second = await service.follow_up(conversation_id, "second", model="test", instructions="safe")
 
     results: dict[str, bool] = {}
     results["new_run"] = (
         first.events[0].parent_event_id is None
         and all(
-            current.parent_event_id == previous.id
-            for previous, current in pairwise(first.events)
+            current.parent_event_id == previous.id for previous, current in pairwise(first.events)
         )
         and all(
             event.sensitivity == SensitivityLevel.SENSITIVE
@@ -85,8 +82,7 @@ async def test_versioned_event_protocol_cases(tmp_path: Path) -> None:
     results["follow_up"] = (
         second.events[0].parent_event_id == first.events[-1].id
         and all(
-            current.parent_event_id == previous.id
-            for previous, current in pairwise(second.events)
+            current.parent_event_id == previous.id for previous, current in pairwise(second.events)
         )
         and len(projection.runs) == 2
     )
@@ -102,8 +98,7 @@ async def test_versioned_event_protocol_cases(tmp_path: Path) -> None:
         }
     )
     results["legacy_read"] = (
-        legacy.parent_event_id is None
-        and legacy.sensitivity == SensitivityLevel.SENSITIVE
+        legacy.parent_event_id is None and legacy.sensitivity == SensitivityLevel.SENSITIVE
     )
 
     assert all(case["success_conditions"] for case in cases)

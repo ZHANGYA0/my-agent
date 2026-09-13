@@ -19,7 +19,7 @@ from my_agent.application.service import AgentService, ConversationView, RunView
 from my_agent.composition.bootstrap import RuntimeContainer, build_container
 from my_agent.composition.settings import Settings
 from my_agent.domain.events import AgentEvent
-from my_agent.domain.models import ApprovalDecision, ModelCapabilities
+from my_agent.domain.models import ApprovalDecision, ModelCapabilities, RunBudget
 from my_agent.observability.semantics import (
     CONVERSATION_ID,
     OPERATION,
@@ -35,6 +35,7 @@ class StartRunRequest(BaseModel):
     input: str
     model: str | None = None
     instructions: str | None = None
+    budget: RunBudget | None = None
 
 
 class ResumeRunRequest(BaseModel):
@@ -49,6 +50,7 @@ class FollowUpRequest(BaseModel):
     input: str
     model: str | None = None
     instructions: str | None = None
+    budget: RunBudget | None = None
 
 
 class SteerRunRequest(BaseModel):
@@ -87,6 +89,7 @@ class WebSocketCommand(BaseModel):
     model: str | None = None
     instructions: str | None = None
     decision: ApprovalDecision | None = None
+    budget: RunBudget | None = None
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -133,6 +136,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             body.input,
             model=body.model or container.settings.resolved_model,
             instructions=body.instructions or container.settings.instructions,
+            budget=_resolve_budget(body.budget, container.settings),
         )
 
     @application.post("/v1/runs/stream")
@@ -146,6 +150,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 body.input,
                 model=body.model or container.settings.resolved_model,
                 instructions=body.instructions or container.settings.instructions,
+                budget=_resolve_budget(body.budget, container.settings),
             ):
                 yield event.model_dump_json() + "\n"
 
@@ -161,6 +166,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 body.input,
                 model=body.model or container.settings.resolved_model,
                 instructions=body.instructions or container.settings.instructions,
+                budget=_resolve_budget(body.budget, container.settings),
             ):
                 yield _format_sse(event)
 
@@ -250,9 +256,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except KeyError as error:
             raise HTTPException(status_code=404, detail=str(error)) from error
 
-    @application.post(
-        "/v1/conversations/{conversation_id}/undo", response_model=ConversationView
-    )
+    @application.post("/v1/conversations/{conversation_id}/undo", response_model=ConversationView)
     async def undo_conversation(
         conversation_id: UUID,
         service: Annotated[AgentService, Depends(_service)],
@@ -276,6 +280,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 body.input,
                 model=body.model or container.settings.resolved_model,
                 instructions=body.instructions or container.settings.instructions,
+                budget=_resolve_budget(body.budget, container.settings),
             )
         except KeyError as error:
             raise HTTPException(status_code=404, detail=str(error)) from error
@@ -293,6 +298,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             body.input,
             model=body.model or container.settings.resolved_model,
             instructions=body.instructions or container.settings.instructions,
+            budget=body.budget,
         )
         try:
             first_event = await anext(events)
@@ -369,9 +375,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         }
                     )
                     continue
-                active_task = asyncio.create_task(
-                    _stream_ws_operation(command, container, send)
-                )
+                active_task = asyncio.create_task(_stream_ws_operation(command, container, send))
                 active_task.add_done_callback(_consume_ws_task_result)
         except WebSocketDisconnect:
             if active_task is not None and not active_task.done():
@@ -397,11 +401,7 @@ def _service(request: Request) -> AgentService:
 def _format_sse(event: AgentEvent) -> str:
     """把稳定 AgentEvent 编码成标准 SSE frame。"""
 
-    return (
-        f"id: {event.id}\n"
-        f"event: {event.type.value}\n"
-        f"data: {event.model_dump_json()}\n\n"
-    )
+    return f"id: {event.id}\nevent: {event.type.value}\ndata: {event.model_dump_json()}\n\n"
 
 
 def _request_id_from_raw(raw: object) -> str:
@@ -427,6 +427,21 @@ def _required(value: object | None, field: str) -> object:
     return value
 
 
+def _resolve_budget(budget: RunBudget | None, settings: Settings) -> RunBudget | None:
+    """把请求中显式预算字段覆盖到组合根默认值, 防止缺省字段放宽限制。"""
+
+    if budget is None:
+        return None
+    values: dict[str, int | None] = {
+        "max_turns": settings.max_turns,
+        "max_total_tokens": settings.max_total_tokens,
+        "max_output_tokens_per_call": settings.max_output_tokens_per_call,
+    }
+    for field in budget.model_fields_set:
+        values[field] = getattr(budget, field)
+    return RunBudget.model_validate(values)
+
+
 async def _command_events(
     command: WebSocketCommand,
     container: RuntimeContainer,
@@ -439,6 +454,7 @@ async def _command_events(
             user_input,
             model=command.model or container.settings.resolved_model,
             instructions=command.instructions or container.settings.instructions,
+            budget=_resolve_budget(command.budget, container.settings),
         )
     elif command.action == "follow_up":
         conversation_id = _required(command.conversation_id, "conversation_id")
@@ -449,6 +465,7 @@ async def _command_events(
             user_input,
             model=command.model or container.settings.resolved_model,
             instructions=command.instructions or container.settings.instructions,
+            budget=_resolve_budget(command.budget, container.settings),
         )
     elif command.action == "retry":
         run_id = _required(command.run_id, "run_id")
@@ -487,9 +504,7 @@ async def _stream_ws_operation(
         attributes[RUN_ID] = str(command.run_id)
     if command.conversation_id is not None:
         attributes[CONVERSATION_ID] = str(command.conversation_id)
-    with container.observability.start_span(
-        WEBSOCKET_COMMAND_SPAN, attributes
-    ) as span:
+    with container.observability.start_span(WEBSOCKET_COMMAND_SPAN, attributes) as span:
         try:
             async for event in _command_events(command, container):
                 span.set_attribute(RUN_ID, str(event.run_id))
@@ -534,9 +549,7 @@ async def _handle_ws_control(
     attributes = {OPERATION: f"websocket.{command.action}"}
     if command.run_id is not None:
         attributes[RUN_ID] = str(command.run_id)
-    with container.observability.start_span(
-        WEBSOCKET_COMMAND_SPAN, attributes
-    ) as span:
+    with container.observability.start_span(WEBSOCKET_COMMAND_SPAN, attributes) as span:
         try:
             run_id = _required(command.run_id, "run_id")
             assert isinstance(run_id, UUID)

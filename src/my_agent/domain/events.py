@@ -23,6 +23,7 @@ class EventType(StrEnum):
     RUN_FAILED = "run.failed"
     RUN_CANCELLED = "run.cancelled"
     RUN_RETRY_STARTED = "run.retry_started"
+    RUN_BUDGET_EXHAUSTED = "run.budget_exhausted"
     CONVERSATION_UNDO_APPLIED = "conversation.undo_applied"
     STEERING_REQUESTED = "steering.requested"
     STEERING_APPLIED = "steering.applied"
@@ -58,6 +59,7 @@ _INTERNAL_EVENT_TYPES = frozenset(
         EventType.RUN_PAUSED,
         EventType.RUN_CANCELLED,
         EventType.RUN_RETRY_STARTED,
+        EventType.RUN_BUDGET_EXHAUSTED,
         EventType.CONVERSATION_UNDO_APPLIED,
         EventType.STEERING_APPLIED,
         EventType.TURN_STARTED,
@@ -75,9 +77,7 @@ def default_sensitivity(event_type: EventType) -> SensitivityLevel:
     return SensitivityLevel.SENSITIVE
 
 
-def legacy_correlation_id(
-    kind: Literal["model_call", "approval"], event_id: UUID
-) -> UUID:
+def legacy_correlation_id(kind: Literal["model_call", "approval"], event_id: UUID) -> UUID:
     """为缺少显式关联 ID 的旧事件生成稳定投影值, 不改写历史事实."""
 
     return uuid5(NAMESPACE_URL, f"my-agent:{kind}:{event_id}")
@@ -139,7 +139,7 @@ class AgentEvent(BaseModel):
     payload: dict[str, Any] = Field(default_factory=dict)
     occurred_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     # Payload 结构发生不兼容变化时提升版本, 为旧事件迁移保留依据.
-    schema_version: int = 8
+    schema_version: int = 9
 
     @property
     def resolved_conversation_id(self) -> UUID:

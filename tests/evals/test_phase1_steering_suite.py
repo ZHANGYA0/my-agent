@@ -76,9 +76,7 @@ async def test_versioned_steering_cases(tmp_path: Path) -> None:
     mid_request = await mid_runtime.steer(mid_started.run_id, "correct")
     _ = [event async for event in mid_stream]
     mid_events = await mid_store.load(mid_started.run_id)
-    mid_applied = next(
-        event for event in mid_events if event.type == EventType.STEERING_APPLIED
-    )
+    mid_applied = next(event for event in mid_events if event.type == EventType.STEERING_APPLIED)
 
     order_provider = _Provider(["draft", "final"])
     order_runtime, order_store = _runtime(tmp_path, order_provider)
@@ -88,9 +86,7 @@ async def test_versioned_steering_cases(tmp_path: Path) -> None:
     order_second = await order_runtime.steer(order_started.run_id, "second")
     _ = [event async for event in order_stream]
     order_events = await order_store.load(order_started.run_id)
-    order_applied = [
-        event for event in order_events if event.type == EventType.STEERING_APPLIED
-    ]
+    order_applied = [event for event in order_events if event.type == EventType.STEERING_APPLIED]
 
     recovery_provider = _Provider(["interrupted"])
     recovery_runtime, recovery_store = _runtime(tmp_path, recovery_provider)

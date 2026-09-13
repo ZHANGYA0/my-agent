@@ -67,9 +67,7 @@ async def test_versioned_streaming_cases(tmp_path: Path) -> None:
         event async for event in runtime.start("stream", model="test", instructions="safe")
     ]
     deltas = [
-        str(event.payload["delta"])
-        for event in completed
-        if event.type == EventType.MESSAGE_DELTA
+        str(event.payload["delta"]) for event in completed if event.type == EventType.MESSAGE_DELTA
     ]
 
     cancel_runtime, cancel_store = _runtime(tmp_path, _StreamingProvider())
@@ -86,9 +84,7 @@ async def test_versioned_streaming_cases(tmp_path: Path) -> None:
     fallback_runtime, _ = _runtime(tmp_path, _LegacyProvider())
     fallback = [
         event
-        async for event in fallback_runtime.start(
-            "fallback", model="test", instructions="safe"
-        )
+        async for event in fallback_runtime.start("fallback", model="test", instructions="safe")
     ]
 
     results = {

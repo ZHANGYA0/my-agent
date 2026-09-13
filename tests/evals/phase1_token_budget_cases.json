@@ -1,0 +1,29 @@
+[
+  {
+    "task_id": "phase1-token-budget-preflight-v1",
+    "schema_version": 1,
+    "scenario": "preflight",
+    "success_conditions": [
+      "estimated input that cannot fit stops before the Provider call",
+      "one internal run.budget_exhausted terminal fact records limit and observation"
+    ]
+  },
+  {
+    "task_id": "phase1-token-budget-output-cap-v1",
+    "schema_version": 1,
+    "scenario": "output_cap",
+    "success_conditions": [
+      "the configured output cap reaches ModelRequest.max_output_tokens",
+      "a Provider overrun does not become a completed assistant message"
+    ]
+  },
+  {
+    "task_id": "phase1-token-budget-tool-safe-point-v1",
+    "schema_version": 1,
+    "scenario": "tool_safe_point",
+    "success_conditions": [
+      "an already started tool records its result before budget termination",
+      "no subsequent model call begins after cumulative budget exhaustion"
+    ]
+  }
+]

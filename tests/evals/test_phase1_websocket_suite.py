@@ -44,9 +44,7 @@ def test_versioned_websocket_cases(tmp_path: Path) -> None:
         conversation_id = start_events[0]["conversation_id"]
         source_run_id = start_events[0]["run_id"]
 
-        ws.send_json(
-            {"request_id": "retry", "action": "retry", "run_id": source_run_id}
-        )
+        ws.send_json({"request_id": "retry", "action": "retry", "run_id": source_run_id})
         retry_frames = _receive(ws, "retry")
         retry_events = _events(retry_frames)
         retry_run_id = retry_events[0]["run_id"]
@@ -71,9 +69,7 @@ def test_versioned_websocket_cases(tmp_path: Path) -> None:
         )
         follow_frames = _receive(ws, "follow")
         follow_events = _events(follow_frames)
-        conversation = client.get(f"/v1/conversations/{conversation_id}").json()[
-            "conversation"
-        ]
+        conversation = client.get(f"/v1/conversations/{conversation_id}").json()["conversation"]
 
     results = {
         "event_envelope": bool(start_events)
@@ -81,13 +77,8 @@ def test_versioned_websocket_cases(tmp_path: Path) -> None:
         and start_frames[-1]["type"] == "operation.completed"
         and start_events[0]["type"] == "run.started"
         and start_events[-1]["type"] == "run.completed",
-        "control_round_trip": any(
-            event["type"] == "run.retry_started" for event in retry_events
-        )
-        and any(
-            event["type"] == "conversation.undo_applied"
-            for event in _events(undo_frames)
-        )
+        "control_round_trip": any(event["type"] == "run.retry_started" for event in retry_events)
+        and any(event["type"] == "conversation.undo_applied" for event in _events(undo_frames))
         and conversation["undone_run_ids"] == [retry_run_id],
         "model_switch": start_events[0]["payload"]["model"] == "model-a"
         and follow_events[0]["payload"]["model"] == "model-b"

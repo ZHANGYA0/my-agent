@@ -61,6 +61,41 @@ async def test_api_exposes_implemented_model_capabilities(tmp_path: Path) -> Non
 
 
 @pytest.mark.asyncio
+async def test_api_accepts_per_run_token_budget(tmp_path: Path) -> None:
+    app = create_app(
+        Settings(
+            provider="demo",
+            database_url=f"sqlite+aiosqlite:///{(tmp_path / 'budget-api.db').as_posix()}",
+            workspace=tmp_path,
+            max_turns=3,
+        )
+    )
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            response = await client.post(
+                "/v1/runs",
+                json={
+                    "input": "larger than one estimated token",
+                    "budget": {
+                        "max_total_tokens": 1,
+                        "max_output_tokens_per_call": 1,
+                    },
+                },
+            )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["state"]["status"] == "failed"
+    assert body["state"]["budget"]["max_turns"] == 3
+    assert body["state"]["budget"]["max_total_tokens"] == 1
+    assert [event["type"] for event in body["events"]] == [
+        "run.started",
+        "run.budget_exhausted",
+    ]
+
+
+@pytest.mark.asyncio
 async def test_api_appends_follow_up_and_rebuilds_conversation(tmp_path: Path) -> None:
     database = (tmp_path / "conversation-api.db").as_posix()
     app = create_app(
@@ -80,9 +115,7 @@ async def test_api_appends_follow_up_and_rebuilds_conversation(tmp_path: Path) -
                 f"/v1/conversations/{conversation_id}/messages",
                 json={"input": "second"},
             )
-            conversation_response = await client.get(
-                f"/v1/conversations/{conversation_id}"
-            )
+            conversation_response = await client.get(f"/v1/conversations/{conversation_id}")
 
     assert first_response.status_code == 200
     assert follow_up_response.status_code == 200
@@ -216,21 +249,13 @@ async def test_retry_and_undo_endpoints_keep_history_append_only(tmp_path: Path)
             first = first_response.json()
             source_run_id = first["state"]["run_id"]
             conversation_id = first["state"]["conversation_id"]
-            source_before = await app.state.container.event_store.load(
-                first["state"]["run_id"]
-            )
+            source_before = await app.state.container.event_store.load(first["state"]["run_id"])
 
             retry_response = await client.post(f"/v1/runs/{source_run_id}/retry")
             retry = retry_response.json()
-            undo_response = await client.post(
-                f"/v1/conversations/{conversation_id}/undo"
-            )
-            conversation_response = await client.get(
-                f"/v1/conversations/{conversation_id}"
-            )
-            source_after = await app.state.container.event_store.load(
-                first["state"]["run_id"]
-            )
+            undo_response = await client.post(f"/v1/conversations/{conversation_id}/undo")
+            conversation_response = await client.get(f"/v1/conversations/{conversation_id}")
+            source_after = await app.state.container.event_store.load(first["state"]["run_id"])
 
     assert first_response.status_code == 200
     assert retry_response.status_code == 200

@@ -10,7 +10,12 @@ from uuid import UUID
 from pydantic import BaseModel
 
 from my_agent.domain.events import AgentEvent
-from my_agent.domain.models import ApprovalDecision, ConversationProjection, RunState
+from my_agent.domain.models import (
+    ApprovalDecision,
+    ConversationProjection,
+    RunBudget,
+    RunState,
+)
 from my_agent.runtime.protocol import AgentRuntime
 from my_agent.runtime.reducer import reduce_conversation, reduce_events
 from my_agent.storage.protocol import EventStore
@@ -37,11 +42,20 @@ class AgentService:
         self._runtime = runtime
         self._event_store = event_store
 
-    async def start(self, user_input: str, *, model: str, instructions: str) -> RunView:
+    async def start(
+        self,
+        user_input: str,
+        *,
+        model: str,
+        instructions: str,
+        budget: RunBudget | None = None,
+    ) -> RunView:
         """启动 run, 等待其完成、失败或暂停后返回当前视图."""
 
         run_id: UUID | None = None
-        async for event in self._runtime.start(user_input, model=model, instructions=instructions):
+        async for event in self._runtime.start(
+            user_input, model=model, instructions=instructions, budget=budget
+        ):
             run_id = event.run_id
         if run_id is None:
             raise RuntimeError("Runtime emitted no events.")
@@ -93,7 +107,13 @@ class AgentService:
         return await self.get_conversation(conversation_id)
 
     async def follow_up(
-        self, conversation_id: UUID, user_input: str, *, model: str, instructions: str
+        self,
+        conversation_id: UUID,
+        user_input: str,
+        *,
+        model: str,
+        instructions: str,
+        budget: RunBudget | None = None,
     ) -> RunView:
         """向已有 Conversation 追加用户消息, 返回新 Run 的视图."""
 
@@ -103,6 +123,7 @@ class AgentService:
             user_input,
             model=model,
             instructions=instructions,
+            budget=budget,
         ):
             run_id = event.run_id
         if run_id is None:

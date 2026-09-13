@@ -61,10 +61,7 @@ def build_runtime(
 @pytest.mark.asyncio
 async def test_runtime_persists_text_deltas_before_completed_message(tmp_path: Path) -> None:
     runtime, store = build_runtime(tmp_path)
-    emitted = [
-        event
-        async for event in runtime.start("stream", model="test", instructions="safe")
-    ]
+    emitted = [event async for event in runtime.start("stream", model="test", instructions="safe")]
     deltas = [event for event in emitted if event.type == EventType.MESSAGE_DELTA]
 
     assert [event.payload["delta"] for event in deltas] == ["first ", "second"]
@@ -118,9 +115,7 @@ async def test_cancel_stops_stream_at_next_delta_safe_point(tmp_path: Path) -> N
 @pytest.mark.asyncio
 async def test_completed_run_rejects_late_cancel(tmp_path: Path) -> None:
     runtime, _ = build_runtime(tmp_path)
-    emitted = [
-        event async for event in runtime.start("done", model="test", instructions="safe")
-    ]
+    emitted = [event async for event in runtime.start("done", model="test", instructions="safe")]
 
     with pytest.raises(ValueError, match="cannot be cancelled"):
         await runtime.cancel(emitted[0].run_id)
