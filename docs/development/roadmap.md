@@ -21,7 +21,7 @@
 |---|---|---|
 | Phase 0A：核心内核 | 已完成 | 最小 Agent 闭环、事件语义和模块边界成立 |
 | Phase 0B：技术验证闭环 | 已完成（风险接受） | 30 个真实模型任务、SDK 配对、PostgreSQL、容器和最小观测已验证；仅三真实 Provider 凭据风险保留 |
-| Phase 1：每天可用的单 Agent | 进行中 | 1.1、1.2、1.3a 与 1.3b 全部切片已完成；其余产品级退出标准未满足 |
+| Phase 1：每天可用的单 Agent | 进行中 | 1.1、1.2、1.3 与 1.4a 已完成；其余产品级退出标准未满足 |
 | Phase 2：个人化 | 未开始 | 只有长期记忆 Protocol |
 | Phase 3：长任务与主动性 | 未开始 | 尚无 scheduler/worker |
 | Phase 4：评测驱动的自我改进 | 未开始 | 尚无发布、实验和回滚闭环 |
@@ -194,7 +194,9 @@ paired eval 通过。完整 UI、SLO、Langfuse、统计治理和发布门禁不
 | 1.3b-1 | 下一安全点 Steering 与流式 Follow-up | 持久 Steering 队列、安全点应用、恢复与 Conversation 投影、CLI/REST 控制和 Follow-up SSE；依赖 1.3a | 已完成 |
 | 1.3b-2a | 保守 Retry 与上下文 Undo | 同输入重试创建独立子 Run；Undo 追加控制 Run 并从后续上下文排除目标消息；工具已开始或 Steering 改变输入时安全拒绝；CLI/REST、Trace、恢复和 Eval | 已完成 |
 | 1.3b-2b | 双向通道与会话内模型切换 | WebSocket 复用既有事件/控制语义、连接生命周期和错误边界；显式模型切换只影响新 Run；依赖 1.3b-2a | 已完成 |
-| 1.4 | 预算、能力与模型路由 | 任务难度/能力/健康/预算路由、跨 Provider fallback、reasoning budget、Token/时间/费用硬上限、成本估算、prompt cache/capability 展示和无进展检测 | 未开始 |
+| 1.4a | 可复现的模型能力声明 | Provider adapter 声明当前真正实现的 stream/tool/reasoning/cache 能力；旧 adapter 保守推断；新 Run 保存能力快照；REST/CLI/Trace/Eval 展示 | 已完成 |
+| 1.4b | 硬预算与无进展检测 | Token/时间/费用/reasoning/turn 边界、Provider 输出上限、预算事件和重复调用/无进展停止；依赖 1.4a | 未开始 |
+| 1.4c | 健康、成本路由与受控 Fallback | 按任务难度、能力、健康和预算选择；成本估算、跨 Provider fallback、prompt cache 可用性与选择证据；依赖 1.4b | 未开始 |
 | 1.5 | 上下文引擎产品化 | 最小上下文和 Token budget、透明压缩回退、摘要来源/信任、避免摘要套摘要、增量投影/可重建快照，以及跨模型事实与指令漂移真实回归 | 未开始 |
 | 1.6 | 完整 Tool Contract 与五类工具 | 补齐输出 Schema、副作用类型、作用域、超时、并发、重试、风险、`tool.progress` 和结果上限；文件/Shell/Web/浏览器/MCP Client 的安全、错误、取消与恢复任务；local/container 同契约 | 未开始 |
 | 1.7 | 会话权限与隔离 | R0–R3 会话授权、具体动作 preview/diff、R3 二次确认、secret reference、域名网络 allowlist、workspace mount 与提示注入防护 | 未开始 |

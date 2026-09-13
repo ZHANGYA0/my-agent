@@ -16,6 +16,24 @@ app = typer.Typer(help="Transparent self-developed Agent Runtime.", no_args_is_h
 
 
 @app.command()
+def capabilities() -> None:
+    """显示当前 Provider adapter 已实际实现的模型能力。"""
+
+    async def execute() -> None:
+        container = await build_container()
+        try:
+            declared = container.runtime.model_capabilities
+            typer.echo(f"provider: {container.settings.provider}")
+            typer.echo(f"default_model: {container.settings.resolved_model}")
+            for name, enabled in declared.model_dump().items():
+                typer.echo(f"{name}: {str(enabled).lower()}")
+        finally:
+            await container.close()
+
+    asyncio.run(execute())
+
+
+@app.command()
 def run(
     prompt: str = typer.Argument(..., help="Task or message for the Agent."),
     provider: str | None = typer.Option(None, help="demo, openai, or deepseek"),

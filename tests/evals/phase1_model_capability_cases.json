@@ -1,0 +1,29 @@
+[
+  {
+    "task_id": "phase1-model-capability-explicit-v1",
+    "schema_version": 1,
+    "scenario": "explicit_declaration",
+    "success_conditions": [
+      "the runtime exposes only capabilities implemented by the active adapter",
+      "unsupported reasoning and prompt-cache controls remain false"
+    ]
+  },
+  {
+    "task_id": "phase1-model-capability-snapshot-v1",
+    "schema_version": 1,
+    "scenario": "run_snapshot",
+    "success_conditions": [
+      "run.started records the capability declaration used by that Run",
+      "a later declaration change does not rewrite an earlier Run"
+    ]
+  },
+  {
+    "task_id": "phase1-model-capability-legacy-v1",
+    "schema_version": 1,
+    "scenario": "legacy_fallback",
+    "success_conditions": [
+      "legacy providers are readable without adding a required SDK type",
+      "unknown capabilities default to false and streaming is only structurally detected"
+    ]
+  }
+]

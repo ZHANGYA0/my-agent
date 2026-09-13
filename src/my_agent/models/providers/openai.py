@@ -15,6 +15,7 @@ from openai.types.responses import ResponseInputParam
 
 from my_agent.domain.models import (
     ConversationItem,
+    ModelCapabilities,
     ModelRequest,
     ModelResponse,
     ModelStreamEvent,
@@ -43,6 +44,10 @@ class OpenAIResponsesProvider:
     @property
     def name(self) -> str:
         return self._provider_name
+
+    @property
+    def capabilities(self) -> ModelCapabilities:
+        return ModelCapabilities(streaming=True, tool_calling=True)
 
     async def generate(self, request: ModelRequest) -> ModelResponse:
         """发起一次模型调用, 将输出归一化为文本、ToolCall 和 TokenUsage."""

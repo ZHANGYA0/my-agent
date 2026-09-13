@@ -8,7 +8,7 @@ from typer.testing import CliRunner
 from my_agent.application.service import ConversationView, RunView
 from my_agent.apps import cli
 from my_agent.domain.events import AgentEvent, EventType
-from my_agent.domain.models import ConversationProjection, RunState, RunStatus
+from my_agent.domain.models import ConversationProjection, ModelCapabilities, RunState, RunStatus
 
 
 class _SteeringService:
@@ -138,4 +138,44 @@ def test_cli_undo_reports_target_without_message_content(
     assert service.undo_calls == [conversation_id]
     assert str(undone_run_id) in result.stdout
     assert "completed" in result.stdout
+    assert container.closed is True
+
+
+class _CapabilityRuntime:
+    model_capabilities = ModelCapabilities(streaming=True, tool_calling=True)
+
+
+class _CapabilitySettings:
+    provider = "demo"
+    resolved_model = "demo-model"
+
+
+class _CapabilityContainer:
+    runtime = _CapabilityRuntime()
+    settings = _CapabilitySettings()
+
+    def __init__(self) -> None:
+        self.closed = False
+
+    async def close(self) -> None:
+        self.closed = True
+
+
+def test_cli_capabilities_reports_only_declared_flags(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    container = _CapabilityContainer()
+
+    async def fake_build_container() -> _CapabilityContainer:
+        return container
+
+    monkeypatch.setattr(cli, "build_container", fake_build_container)
+    result = CliRunner().invoke(cli.app, ["capabilities"])
+
+    assert result.exit_code == 0
+    assert "provider: demo" in result.stdout
+    assert "default_model: demo-model" in result.stdout
+    assert "streaming: true" in result.stdout
+    assert "tool_calling: true" in result.stdout
+    assert "reasoning_effort: false" in result.stdout
     assert container.closed is True

@@ -10,9 +10,18 @@ from contextlib import aclosing
 from dataclasses import dataclass
 from typing import Any, cast
 
-from my_agent.domain.models import ModelRequest, ModelResponse, ModelStreamEvent
+from my_agent.domain.models import (
+    ModelCapabilities,
+    ModelRequest,
+    ModelResponse,
+    ModelStreamEvent,
+)
 from my_agent.models.errors import ModelProviderError, ProviderErrorKind
-from my_agent.models.protocol import ModelProvider, StreamingModelProvider
+from my_agent.models.protocol import (
+    CapabilityAwareModelProvider,
+    ModelProvider,
+    StreamingModelProvider,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,6 +89,14 @@ class ModelGateway:
     @property
     def provider_name(self) -> str:
         return self.name
+
+    @property
+    def capabilities(self) -> ModelCapabilities:
+        """透传显式声明; 旧 adapter 只保守推断可检测的 streaming。"""
+
+        if isinstance(self._provider, CapabilityAwareModelProvider):
+            return self._provider.capabilities
+        return ModelCapabilities(streaming=isinstance(self._provider, StreamingModelProvider))
 
     async def generate(self, request: ModelRequest) -> ModelResponse:
         """仅重试可恢复错误, 并在最终失败时给出稳定分类."""

@@ -7,11 +7,14 @@ from typing import Protocol
 from uuid import UUID
 
 from my_agent.domain.events import AgentEvent
-from my_agent.domain.models import ApprovalDecision
+from my_agent.domain.models import ApprovalDecision, ModelCapabilities
 
 
 class AgentRuntime(Protocol):
     """新建和恢复 run 都以异步事件流形式暴露."""
+
+    @property
+    def model_capabilities(self) -> ModelCapabilities: ...
 
     def start(
         self,

@@ -5,7 +5,12 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from typing import Protocol, runtime_checkable
 
-from my_agent.domain.models import ModelRequest, ModelResponse, ModelStreamEvent
+from my_agent.domain.models import (
+    ModelCapabilities,
+    ModelRequest,
+    ModelResponse,
+    ModelStreamEvent,
+)
 
 
 class ModelProvider(Protocol):
@@ -22,3 +27,11 @@ class StreamingModelProvider(ModelProvider, Protocol):
     """可逐步交付模型输出的可选端口; 非流式 Provider 仍可使用 generate."""
 
     def stream(self, request: ModelRequest) -> AsyncIterator[ModelStreamEvent]: ...
+
+
+@runtime_checkable
+class CapabilityAwareModelProvider(ModelProvider, Protocol):
+    """可显式声明当前 adapter 已实现能力的可选端口。"""
+
+    @property
+    def capabilities(self) -> ModelCapabilities: ...

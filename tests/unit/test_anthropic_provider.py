@@ -98,6 +98,10 @@ async def test_anthropic_adapter_round_trips_tool_history() -> None:
     assert messages[1]["content"][0]["type"] == "tool_use"
     assert messages[2]["content"][0]["type"] == "tool_result"
     assert client.messages.arguments["tools"][0]["input_schema"] == {"type": "object"}
+    assert provider.capabilities.streaming is True
+    assert provider.capabilities.tool_calling is True
+    assert provider.capabilities.reasoning_effort is False
+    assert provider.capabilities.prompt_caching is False
 
 
 def test_anthropic_settings_use_secret_and_default_model() -> None:

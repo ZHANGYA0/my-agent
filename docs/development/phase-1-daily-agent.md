@@ -570,7 +570,83 @@ Steering、无效命令脱敏和断连边界。
 - 没有 Anthropic/OpenAI 真实凭据；WebSocket 真实 Provider 只验证 DeepSeek，其他 Provider 的流式
   adapter 继续沿用 1.3a fake-wire 证据。Sandbox 与 Tool Contract 未改变，沿用既有安全验证。
 
+## 1.4a 可复现的模型能力声明（已完成）
+
+### 功能与原理
+
+- 新增 Provider 无关的 `ModelCapabilities`，只表达当前 adapter 已实现的 `streaming/tool_calling/
+  reasoning_effort/prompt_caching`，不根据模型名称、Prompt 或厂商营销材料猜测。Demo、OpenAI-compatible/
+  DeepSeek 和 Anthropic adapter 当前明确声明前两项；尚未实现的 reasoning/cache 控制保持 false。
+- `CapabilityAwareModelProvider` 是可选端口。`ModelGateway` 透传显式声明；旧自定义 Provider 不必修改，
+  只对可通过协议结构检测的 streaming 标 true，其余未知能力保守为 false。
+- 每个执行模型的新 Run 在 `run.started.model_capabilities` 保存当次声明快照。后续部署即使改变 adapter
+  能力，也只影响新 Run，历史 Run/Conversation 投影继续展示原快照。Retry 记录本次重新执行时的能力，
+  Undo 控制 Run 不伪造模型能力。
+- 新增 `GET /v1/capabilities` 与 CLI `capabilities`，展示组合根当前 Provider、默认模型和能力。领域层不
+  引用 FastAPI、Typer、SDK 或 OpenTelemetry 类型。
+
+### 事件、状态与兼容变化
+
+- AgentEvent schema version 提升到 8；没有新增事件类型，只扩展 `run.started` 的可选能力快照。v1-v7
+  历史事件读取时该字段为 unknown/None，不倒填当前能力，避免把今天的 adapter 状态伪造成历史事实。
+- `RunState` 与 `ConversationRun` 增加可选 `model_capabilities`，均由原始首事件重建；没有新增能力投影表
+  或可写“当前能力”状态。
+- 能力声明当前只用于展示、审计和后续选择输入，不授予工具、网络、文件或审批权限。模型/Payload 声称
+  的能力不能覆盖 adapter 声明，更不能扩大 Policy 和 Sandbox 权限。
+
+### 可观测性、指标与脱敏
+
+- `agent.run` Span 增加四个布尔 capability attribute；能力来自该 Run 的历史快照，恢复时不会采用新的
+  全局值。Provider 名和模型名继续使用已有白名单；Prompt、密钥、正文和 SDK metadata 不进入 Trace。
+- 定义 `model_capability_declared_total`、`model_capability_unknown_total`、
+  `model_capability_snapshot_missing_total` 和 `model_capability_mismatch_total`。当前由事件、adapter contract
+  和 Trace 测试计算；1.4c 才把能力用于路由拒绝/选择，1.10 提供正式 exporter。
+
+### EvalCase、成功条件与失败复现
+
+版本化数据集 `tests/evals/phase1_model_capability_cases.json` 覆盖显式声明、逐 Run 快照和旧 Provider 保守
+兼容。成功条件是公开视图只展示已实现能力，未实现 reasoning/cache 为 false，声明变化不改写旧 Run，
+旧 Provider 仍能运行且未知能力不被乐观开启。
+
+失败可按 `run_id → run.started.schema_version/model/provider/model_capabilities → agent.run capability attributes`
+定位。声明与真实 adapter 行为冲突时，使用对应 Provider contract/fake-wire 或真实任务复现；不能通过修改
+历史事件“修正”旧记录。
+
+### 明确排除项
+
+- 本切片不声称具体模型的上下文窗口、价格、地区可用性或厂商侧动态能力；这些需要版本化模型目录和
+  真实来源，进入 1.4c，不能用硬编码猜测冒充。
+- 不实现 reasoning budget 参数、Prompt cache 控制、Token/时间/费用上限、健康探测、智能路由或跨
+  Provider fallback；它们分别进入 1.4b/1.4c。
+- 能力声明不替代 Tool Registry/Contract；模型支持 tool calling 只说明 adapter 能传输调用，不代表任一
+  工具已注册、获批或可绕过 Sandbox。
+
+### 验收证据（2026-09-13）
+
+真实验证：
+
+- DeepSeek `deepseek-v4-pro` 真实 REST capability 视图与 WebSocket `run.started` 快照一致；声明的真实
+  streaming 在同一任务中产生 delta，tool calling 沿用 Phase 0B 真实工具任务证据。未实现的 reasoning/
+  prompt caching 保持 false。脚本只输出布尔状态。
+- 同一真实脚本中的连续会话、Steering、Retry/Undo、WebSocket、因果链、敏感分级与 model_call 关联继续
+  全部通过。
+
+模拟与离线验证：
+
+- 完整常规套件 110 项通过；5 项依赖显式外部环境的测试跳过。
+- 3 个版本化能力 EvalCase 全部通过；显式/旧 Provider、Gateway 透传、逐 Run/Conversation 投影、
+  REST/CLI、OpenAI/Anthropic adapter 声明和 Trace 白名单均有回归。
+- Ruff 通过；Pyright strict 为 0 error、0 warning。
+
+跳过或沿用证据：
+
+- 当前主机没有 Docker Desktop/本地 PostgreSQL；本切片无表结构迁移，能力快照随既有 JSON AgentEvent
+  存储，SQLite 已覆盖。PostgreSQL 沿用 0B EventStore 证据。
+- 没有 Anthropic/OpenAI 真实凭据，其声明通过 adapter fake-wire 与契约验证，不能表述为真实 Provider
+  通过。第二、第三真实 Provider 风险维持既有接受结论。
+
 ## 后续状态
 
-1.3 Runtime 交互闭环已全部完成。下一子里程碑按路线图进入 1.4“预算、能力与模型路由”，先拆出可独立
-验收的硬预算与能力声明，再渐进加入路由和 fallback；Phase 1 仍为“进行中”。
+下一子里程碑是 1.4b“硬预算与无进展检测”。它会复用现有 max turn、usage、Provider timeout 和能力
+快照，先定义不会中断已开始工具副作用的预算安全点，再实现 Token/时间/费用/reasoning 边界。Phase 1
+仍为“进行中”。

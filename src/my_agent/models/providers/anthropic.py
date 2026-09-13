@@ -10,6 +10,7 @@ from anthropic.types import MessageParam, ToolParam
 
 from my_agent.domain.models import (
     ConversationItem,
+    ModelCapabilities,
     ModelRequest,
     ModelResponse,
     ModelStreamEvent,
@@ -34,6 +35,10 @@ class AnthropicMessagesProvider:
     @property
     def name(self) -> str:
         return "anthropic"
+
+    @property
+    def capabilities(self) -> ModelCapabilities:
+        return ModelCapabilities(streaming=True, tool_calling=True)
 
     async def generate(self, request: ModelRequest) -> ModelResponse:
         response = cast(

@@ -19,7 +19,7 @@ from my_agent.application.service import AgentService, ConversationView, RunView
 from my_agent.composition.bootstrap import RuntimeContainer, build_container
 from my_agent.composition.settings import Settings
 from my_agent.domain.events import AgentEvent
-from my_agent.domain.models import ApprovalDecision
+from my_agent.domain.models import ApprovalDecision, ModelCapabilities
 from my_agent.observability.semantics import (
     CONVERSATION_ID,
     OPERATION,
@@ -55,6 +55,14 @@ class SteerRunRequest(BaseModel):
     """向活动 Run 排队一条下一安全点纠偏。"""
 
     input: str
+
+
+class RuntimeCapabilitiesView(BaseModel):
+    """当前组合根可实际提供的模型能力。"""
+
+    provider: str
+    default_model: str
+    capabilities: ModelCapabilities
 
 
 class WebSocketCommand(BaseModel):
@@ -104,6 +112,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @application.get("/health")
     async def health() -> dict[str, str]:
         return {"status": "ok"}
+
+    @application.get("/v1/capabilities", response_model=RuntimeCapabilitiesView)
+    async def capabilities(
+        container: Annotated[RuntimeContainer, Depends(_container)],
+    ) -> RuntimeCapabilitiesView:
+        return RuntimeCapabilitiesView(
+            provider=container.settings.provider,
+            default_model=container.settings.resolved_model,
+            capabilities=container.runtime.model_capabilities,
+        )
 
     @application.post("/v1/runs", response_model=RunView)
     async def start_run(

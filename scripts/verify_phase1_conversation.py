@@ -39,19 +39,21 @@ def verify_real_websocket(root: Path) -> bool:
     )
     application = create_app(settings)
     frames: list[dict[str, Any]] = []
-    with TestClient(application) as client, client.websocket_connect("/v1/ws") as ws:
-        ws.send_json(
-            {
-                "request_id": "real-websocket",
-                "action": "start",
-                "input": "Return the required verification response.",
-            }
-        )
-        while True:
-            frame: dict[str, Any] = ws.receive_json()
-            frames.append(frame)
-            if frame["type"] in {"operation.completed", "error"}:
-                break
+    with TestClient(application) as client:
+        capability_view = client.get("/v1/capabilities").json()
+        with client.websocket_connect("/v1/ws") as ws:
+            ws.send_json(
+                {
+                    "request_id": "real-websocket",
+                    "action": "start",
+                    "input": "Return the required verification response.",
+                }
+            )
+            while True:
+                frame: dict[str, Any] = ws.receive_json()
+                frames.append(frame)
+                if frame["type"] in {"operation.completed", "error"}:
+                    break
     events = [frame["event"] for frame in frames if frame["type"] == "event"]
     completed = next(
         (event for event in events if event["type"] == "run.completed"), None
@@ -63,6 +65,16 @@ def verify_real_websocket(root: Path) -> bool:
         and completed is not None
         and str(completed["payload"].get("output", "")).strip()
         == _WEBSOCKET_RESULT
+        and capability_view["provider"] == "deepseek"
+        and capability_view["capabilities"]
+        == {
+            "streaming": True,
+            "tool_calling": True,
+            "reasoning_effort": False,
+            "prompt_caching": False,
+        }
+        and events[0]["payload"].get("model_capabilities")
+        == capability_view["capabilities"]
     )
 
 
@@ -270,6 +282,14 @@ async def main() -> int:
                 for event in conversation.events
             )
         )
+        capabilities_snapshotted = all(
+            run.state.model_capabilities is not None
+            and run.state.model_capabilities.streaming
+            and run.state.model_capabilities.tool_calling
+            and not run.state.model_capabilities.reasoning_effort
+            and not run.state.model_capabilities.prompt_caching
+            for run in (first, second, retried, steering)
+        )
         passed = (
             first.state.status == RunStatus.COMPLETED
             and second.state.status == RunStatus.COMPLETED
@@ -286,6 +306,7 @@ async def main() -> int:
             and retry_verified
             and undo_verified
             and websocket_verified
+            and capabilities_snapshotted
         )
         print(
             json.dumps(
@@ -305,6 +326,7 @@ async def main() -> int:
                     "retry_verified": retry_verified,
                     "undo_verified": undo_verified,
                     "websocket_verified": websocket_verified,
+                    "capabilities_snapshotted": capabilities_snapshotted,
                     "context_recall": second.state.output is not None
                     and second.state.output.strip() == _CODE,
                     "conversation_runs": len(conversation.conversation.runs),

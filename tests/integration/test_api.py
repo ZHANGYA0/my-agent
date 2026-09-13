@@ -33,6 +33,34 @@ async def test_api_starts_offline_demo_run(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_api_exposes_implemented_model_capabilities(tmp_path: Path) -> None:
+    app = create_app(
+        Settings(
+            provider="demo",
+            database_url=f"sqlite+aiosqlite:///{(tmp_path / 'capabilities.db').as_posix()}",
+            workspace=tmp_path,
+            model="demo-model",
+        )
+    )
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            response = await client.get("/v1/capabilities")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "provider": "demo",
+        "default_model": "demo-model",
+        "capabilities": {
+            "streaming": True,
+            "tool_calling": True,
+            "reasoning_effort": False,
+            "prompt_caching": False,
+        },
+    }
+
+
+@pytest.mark.asyncio
 async def test_api_appends_follow_up_and_rebuilds_conversation(tmp_path: Path) -> None:
     database = (tmp_path / "conversation-api.db").as_posix()
     app = create_app(

@@ -16,6 +16,7 @@ from my_agent.domain.models import (
     ConversationMessage,
     ConversationProjection,
     ConversationRun,
+    ModelCapabilities,
     RunState,
     RunStatus,
     SteeringRequest,
@@ -51,6 +52,9 @@ def reduce_events(events: Iterable[AgentEvent], *, run_id: UUID | None = None) -
                 state.undo_of_run_id = UUID(str(payload["undo_of_run_id"]))
             state.model = str(payload["model"])
             state.instructions = str(payload["instructions"])
+            raw_capabilities = payload.get("model_capabilities")
+            if isinstance(raw_capabilities, dict):
+                state.model_capabilities = ModelCapabilities.model_validate(raw_capabilities)
             if state.operation != "undo":
                 state.items.append(ConversationItem.message("user", str(payload["input"])))
         elif event.type == EventType.TURN_STARTED:
@@ -233,6 +237,7 @@ def reduce_conversation(
                 undone=current_run_id in undone_run_ids,
                 status=state.status,
                 model=state.model,
+                model_capabilities=state.model_capabilities,
                 output=state.output,
                 error=state.error,
             )

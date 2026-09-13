@@ -13,6 +13,7 @@ from my_agent.context.builder import DefaultContextBuilder
 from my_agent.domain.events import EventType
 from my_agent.domain.models import (
     ApprovalDecision,
+    ModelCapabilities,
     ModelRequest,
     ModelResponse,
     ModelStreamEvent,
@@ -27,6 +28,10 @@ from my_agent.observability.semantics import (
     ERROR_TYPE,
     EVENT_SCHEMA_VERSION,
     MODEL_CALL_ID,
+    MODEL_CAPABILITY_PROMPT_CACHING,
+    MODEL_CAPABILITY_REASONING_EFFORT,
+    MODEL_CAPABILITY_STREAMING,
+    MODEL_CAPABILITY_TOOL_CALLING,
     MODEL_SPAN,
     RETRY_SOURCE_RUN_ID,
     RUN_ID,
@@ -120,6 +125,10 @@ class CancelStreamingProvider:
 class PlainProvider:
     name = "plain"
 
+    @property
+    def capabilities(self) -> ModelCapabilities:
+        return ModelCapabilities(streaming=True, tool_calling=True)
+
     async def generate(self, request: ModelRequest) -> ModelResponse:
         del request
         return ModelResponse(final_text="PRIVATE-ANSWER")
@@ -167,7 +176,7 @@ async def test_runtime_emits_minimal_correlated_spans_without_content(tmp_path: 
     assert names.count(TOOL_SPAN) == 1
 
     run_span = next(span for span in spans if span.name == RUN_SPAN)
-    assert run_span.attributes and run_span.attributes[EVENT_SCHEMA_VERSION] == 7
+    assert run_span.attributes and run_span.attributes[EVENT_SCHEMA_VERSION] == 8
     child_spans = [span for span in spans if span.name != RUN_SPAN]
     assert all(span.context.trace_id == run_span.context.trace_id for span in child_spans)
     assert all(
@@ -361,6 +370,10 @@ async def test_retry_and_undo_spans_export_only_correlation_ids(tmp_path: Path) 
     undo_span = next(span for span in spans if span.name == UNDO_SPAN)
     assert retry_span.attributes
     assert retry_span.attributes[RETRY_SOURCE_RUN_ID] == str(first[0].run_id)
+    assert retry_span.attributes[MODEL_CAPABILITY_STREAMING] is True
+    assert retry_span.attributes[MODEL_CAPABILITY_TOOL_CALLING] is True
+    assert retry_span.attributes[MODEL_CAPABILITY_REASONING_EFFORT] is False
+    assert retry_span.attributes[MODEL_CAPABILITY_PROMPT_CACHING] is False
     assert undo_span.attributes
     assert undo_span.attributes[UNDO_TARGET_RUN_ID] == str(retried[0].run_id)
     exported = repr([dict(span.attributes or {}) for span in spans])

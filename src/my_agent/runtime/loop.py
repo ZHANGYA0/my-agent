@@ -20,6 +20,7 @@ from my_agent.domain.events import AgentEvent, EventType
 from my_agent.domain.models import (
     ApprovalDecision,
     ConversationItem,
+    ModelCapabilities,
     ModelRequest,
     ModelStreamEvent,
     RunState,
@@ -27,7 +28,11 @@ from my_agent.domain.models import (
     ToolCall,
 )
 from my_agent.models.errors import ModelProviderError
-from my_agent.models.protocol import ModelProvider, StreamingModelProvider
+from my_agent.models.protocol import (
+    CapabilityAwareModelProvider,
+    ModelProvider,
+    StreamingModelProvider,
+)
 from my_agent.observability.protocol import NoopObservability, Observability
 from my_agent.observability.semantics import (
     APPROVAL_ID,
@@ -35,6 +40,10 @@ from my_agent.observability.semantics import (
     EVENT_SCHEMA_VERSION,
     INPUT_TOKENS,
     MODEL_CALL_ID,
+    MODEL_CAPABILITY_PROMPT_CACHING,
+    MODEL_CAPABILITY_REASONING_EFFORT,
+    MODEL_CAPABILITY_STREAMING,
+    MODEL_CAPABILITY_TOOL_CALLING,
     MODEL_NAME,
     MODEL_SPAN,
     OPERATION,
@@ -120,6 +129,17 @@ class AgentLoop:
         self._observability = observability or NoopObservability()
         self._cancel_requests: dict[UUID, asyncio.Event] = {}
 
+    @property
+    def model_capabilities(self) -> ModelCapabilities:
+        """返回当前 adapter 的保守能力声明。"""
+
+        if isinstance(self._provider, CapabilityAwareModelProvider):
+            return self._provider.capabilities
+        return ModelCapabilities(streaming=isinstance(self._provider, StreamingModelProvider))
+
+    def _capability_snapshot(self) -> dict[str, bool]:
+        return cast(dict[str, bool], self.model_capabilities.model_dump(mode="json"))
+
     async def start(
         self,
         user_input: str,
@@ -144,6 +164,7 @@ class AgentLoop:
                 "model": model,
                 "instructions": instructions,
                 "provider": self._provider.name,
+                "model_capabilities": self._capability_snapshot(),
             },
             expected_sequence=0,
             conversation_id=current_run_id,
@@ -339,6 +360,7 @@ class AgentLoop:
                 "provider": self._provider.name,
                 "operation": "retry",
                 "retry_of_run_id": str(run_id),
+                "model_capabilities": self._capability_snapshot(),
             },
             expected_sequence=0,
             conversation_id=conversation_id,
@@ -470,6 +492,7 @@ class AgentLoop:
                 "instructions": instructions,
                 "provider": self._provider.name,
                 "operation": "follow_up",
+                "model_capabilities": self._capability_snapshot(),
             },
             expected_sequence=0,
             conversation_id=conversation_id,
@@ -502,6 +525,20 @@ class AgentLoop:
             retry_source = initial_events[0].payload.get("retry_of_run_id")
             if retry_source is not None:
                 run_span.set_attribute(RETRY_SOURCE_RUN_ID, str(retry_source))
+            capabilities = reduce_events(initial_events, run_id=run_id).model_capabilities
+            if capabilities is not None:
+                run_span.set_attribute(
+                    MODEL_CAPABILITY_STREAMING, capabilities.streaming
+                )
+                run_span.set_attribute(
+                    MODEL_CAPABILITY_TOOL_CALLING, capabilities.tool_calling
+                )
+                run_span.set_attribute(
+                    MODEL_CAPABILITY_REASONING_EFFORT, capabilities.reasoning_effort
+                )
+                run_span.set_attribute(
+                    MODEL_CAPABILITY_PROMPT_CACHING, capabilities.prompt_caching
+                )
             if latest_approval_id is not None:
                 run_span.set_attribute(APPROVAL_ID, str(latest_approval_id))
             steering_applied_count = 0

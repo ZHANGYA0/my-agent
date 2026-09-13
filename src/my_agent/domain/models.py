@@ -106,6 +106,15 @@ class TokenUsage(BaseModel):
     total_tokens: int = 0
 
 
+class ModelCapabilities(BaseModel):
+    """当前 adapter 确实实现的能力, 不是厂商营销能力或授权声明。"""
+
+    streaming: bool = False
+    tool_calling: bool = False
+    reasoning_effort: bool = False
+    prompt_caching: bool = False
+
+
 class ModelRequest(BaseModel):
     """核心层发给任意 ModelProvider 的统一请求."""
 
@@ -172,6 +181,7 @@ class RunState(BaseModel):
     status: RunStatus = RunStatus.NEW
     model: str = ""
     instructions: str = ""
+    model_capabilities: ModelCapabilities | None = None
     items: list[ConversationItem] = []
     pending_tool_call: ToolCall | None = None
     pending_model_call_id: UUID | None = None
@@ -212,6 +222,7 @@ class ConversationRun(BaseModel):
     undone: bool = False
     status: RunStatus
     model: str
+    model_capabilities: ModelCapabilities | None = None
     output: str | None = None
     error: str | None = None
 
