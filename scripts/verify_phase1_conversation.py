@@ -16,7 +16,14 @@ from my_agent.apps.api import create_app
 from my_agent.composition.bootstrap import build_container
 from my_agent.composition.settings import Settings
 from my_agent.domain.events import AgentEvent, EventType, SensitivityLevel
-from my_agent.domain.models import ModelPricing, RunBudget, RunStatus
+from my_agent.domain.models import (
+    ModelCapabilities,
+    ModelPricing,
+    ModelRoute,
+    RunBudget,
+    RunStatus,
+)
+from my_agent.models.providers.deepseek import DEEPSEEK_DEFAULT_MODEL
 
 _CODE = "ORCHID-741"
 _INSTRUCTIONS = (
@@ -37,6 +44,21 @@ def verify_real_websocket(root: Path) -> tuple[bool, dict[str, Any]]:
         database_url=f"sqlite+aiosqlite:///{(root / 'websocket.db').as_posix()}",
         workspace=root,
         instructions=f"Reply exactly {_WEBSOCKET_RESULT} and nothing else.",
+        model_routes=[
+            ModelRoute(
+                route_id="deepseek-primary",
+                catalog_version="phase1-catalog-v1",
+                provider="deepseek",
+                model=DEEPSEEK_DEFAULT_MODEL,
+                capabilities=ModelCapabilities(streaming=True, tool_calling=True),
+                pricing=ModelPricing(
+                    version="phase1-verification-v1",
+                    input_usd_per_million_tokens=Decimal(1),
+                    output_usd_per_million_tokens=Decimal(1),
+                ),
+                max_task_difficulty="complex",
+            )
+        ],
     )
     application = create_app(settings)
     frames: list[dict[str, Any]] = []
@@ -71,6 +93,9 @@ def verify_real_websocket(root: Path) -> tuple[bool, dict[str, Any]]:
     completed = next((event for event in events if event["type"] == "run.completed"), None)
     model_started = next((event for event in events if event["type"] == "model.started"), None)
     model_completed = next((event for event in events if event["type"] == "model.completed"), None)
+    route_selected = next(
+        (event for event in events if event["type"] == "model.route_selected"), None
+    )
     model_failed = next((event for event in events if event["type"] == "model.failed"), None)
     failure_text = str(model_failed["payload"].get("error", "")) if model_failed else ""
     checks = {
@@ -116,9 +141,15 @@ def verify_real_websocket(root: Path) -> tuple[bool, dict[str, Any]]:
         "versioned_cost_recorded": model_completed is not None
         and Decimal(model_completed["payload"].get("estimated_cost_usd", "0")) > 0
         and events[0]["payload"]["budget"]["pricing"]["version"] == "phase1-verification-v1",
+        "route_selected": route_selected is not None
+        and model_started is not None
+        and route_selected["payload"].get("route_id") == "deepseek-primary"
+        and route_selected["payload"].get("catalog_version") == "phase1-catalog-v1"
+        and route_selected.get("model_call_id") == model_started.get("model_call_id"),
         "expected_output": completed is not None
         and str(completed["payload"].get("output", "")).strip() == _WEBSOCKET_RESULT,
-        "capability_view": capability_view["provider"] == "deepseek"
+        "capability_view": capability_view["provider"] == "router"
+        and capability_view["default_model"] == "auto"
         and capability_view["capabilities"]
         == {
             "streaming": True,
@@ -137,6 +168,7 @@ def verify_real_websocket(root: Path) -> tuple[bool, dict[str, Any]]:
         "usage_within_total",
         "budget_snapshotted",
         "versioned_cost_recorded",
+        "route_selected",
         "expected_output",
         "capability_view",
     }

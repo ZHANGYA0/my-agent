@@ -24,18 +24,24 @@ def _budget_override(
     max_wall_time_seconds: float | None,
     max_cost_usd: float | None,
     reasoning_effort: str | None,
+    task_difficulty: str | None,
+    require_prompt_caching: bool,
     max_repeated_tool_calls: int | None,
 ) -> RunBudget | None:
-    if all(
-        value is None
-        for value in (
-            max_total_tokens,
-            max_output_tokens,
-            max_wall_time_seconds,
-            max_cost_usd,
-            reasoning_effort,
-            max_repeated_tool_calls,
+    if (
+        all(
+            value is None
+            for value in (
+                max_total_tokens,
+                max_output_tokens,
+                max_wall_time_seconds,
+                max_cost_usd,
+                reasoning_effort,
+                task_difficulty,
+                max_repeated_tool_calls,
+            )
         )
+        and not require_prompt_caching
     ):
         return None
     pricing = None
@@ -57,6 +63,8 @@ def _budget_override(
         ),
         "pricing": pricing,
         "reasoning_effort": reasoning_effort or settings.reasoning_effort,
+        "task_difficulty": task_difficulty or settings.task_difficulty,
+        "require_prompt_caching": (require_prompt_caching or settings.require_prompt_caching),
         "max_repeated_tool_calls": max_repeated_tool_calls or settings.max_repeated_tool_calls,
     }
     return RunBudget.model_validate(values)
@@ -70,7 +78,12 @@ def capabilities() -> None:
         container = await build_container()
         try:
             declared = container.runtime.model_capabilities
-            typer.echo(f"provider: {container.settings.provider}")
+            provider_name = (
+                "router"
+                if getattr(container.settings, "model_routes", [])
+                else container.settings.provider
+            )
+            typer.echo(f"provider: {provider_name}")
             typer.echo(f"default_model: {container.settings.resolved_model}")
             for name, enabled in declared.model_dump().items():
                 typer.echo(f"{name}: {str(enabled).lower()}")
@@ -90,6 +103,8 @@ def run(
     max_wall_time_seconds: float | None = typer.Option(None, min=0.001),
     max_cost_usd: float | None = typer.Option(None, min=0.000001),
     reasoning_effort: str | None = typer.Option(None, help="minimal, low, medium, or high"),
+    task_difficulty: str | None = typer.Option(None, help="simple, standard, or complex"),
+    require_prompt_caching: bool = typer.Option(False),
     max_repeated_tool_calls: int | None = typer.Option(None, min=2, max=20),
     show_events: bool = typer.Option(False, help="Print the persisted event sequence."),
 ) -> None:
@@ -116,6 +131,8 @@ def run(
                     max_wall_time_seconds=max_wall_time_seconds,
                     max_cost_usd=max_cost_usd,
                     reasoning_effort=reasoning_effort,
+                    task_difficulty=task_difficulty,
+                    require_prompt_caching=require_prompt_caching,
                     max_repeated_tool_calls=max_repeated_tool_calls,
                 ),
             )
@@ -241,6 +258,8 @@ def follow_up(
     max_wall_time_seconds: float | None = typer.Option(None, min=0.001),
     max_cost_usd: float | None = typer.Option(None, min=0.000001),
     reasoning_effort: str | None = typer.Option(None, help="minimal, low, medium, or high"),
+    task_difficulty: str | None = typer.Option(None, help="simple, standard, or complex"),
+    require_prompt_caching: bool = typer.Option(False),
     max_repeated_tool_calls: int | None = typer.Option(None, min=2, max=20),
 ) -> None:
     """向已有会话追加消息, 并以新的 Run 安全继续."""
@@ -262,6 +281,8 @@ def follow_up(
                     max_wall_time_seconds=max_wall_time_seconds,
                     max_cost_usd=max_cost_usd,
                     reasoning_effort=reasoning_effort,
+                    task_difficulty=task_difficulty,
+                    require_prompt_caching=require_prompt_caching,
                     max_repeated_tool_calls=max_repeated_tool_calls,
                 ),
             )

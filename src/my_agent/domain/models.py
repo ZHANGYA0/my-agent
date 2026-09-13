@@ -124,6 +124,29 @@ class ModelPricing(BaseModel):
     output_usd_per_million_tokens: Decimal = Field(ge=0)
 
 
+class ModelRoute(BaseModel):
+    """显式版本化模型候选; 配置事实不包含凭据或 SDK 对象。"""
+
+    route_id: str = Field(min_length=1, max_length=100)
+    catalog_version: str = Field(min_length=1, max_length=100)
+    provider: str = Field(min_length=1, max_length=100)
+    model: str = Field(min_length=1, max_length=200)
+    capabilities: ModelCapabilities = Field(default_factory=ModelCapabilities)
+    pricing: ModelPricing | None = None
+    max_task_difficulty: Literal["simple", "standard", "complex"] = "standard"
+    priority: int = Field(default=100, ge=0, le=10_000)
+
+
+class ModelRouteSignal(BaseModel):
+    """Router 交给 Runtime 持久化的低敏选择事实。"""
+
+    route: ModelRoute
+    reason: Literal["selected", "fallback"]
+    estimated_cost_usd: Decimal | None = None
+    fallback_from_route_id: str | None = None
+    failure_category: str | None = None
+
+
 class RunBudget(BaseModel):
     """新 Run 持久化的模型循环预算; None 表示该维度尚未配置。"""
 
@@ -135,6 +158,8 @@ class RunBudget(BaseModel):
     max_cost_usd: Decimal | None = Field(default=None, gt=0)
     pricing: ModelPricing | None = None
     reasoning_effort: Literal["minimal", "low", "medium", "high"] | None = None
+    task_difficulty: Literal["simple", "standard", "complex"] | None = None
+    require_prompt_caching: bool = False
     max_repeated_tool_calls: int = Field(default=3, ge=2, le=20)
 
     @model_validator(mode="after")
@@ -157,6 +182,10 @@ class ModelRequest(BaseModel):
     tools: list[ToolSpec] = []
     max_output_tokens: int | None = None
     reasoning_effort: Literal["minimal", "low", "medium", "high"] | None = None
+    task_difficulty: Literal["simple", "standard", "complex"] = "standard"
+    require_prompt_caching: bool = False
+    estimated_input_tokens: int | None = Field(default=None, ge=0)
+    remaining_cost_usd: Decimal | None = Field(default=None, ge=0)
 
 
 class ModelResponse(BaseModel):
@@ -172,9 +201,10 @@ class ModelResponse(BaseModel):
 class ModelStreamEvent(BaseModel):
     """Provider 无关的模型流事件; SDK 对象不得越过 adapter 边界."""
 
-    type: Literal["text_delta", "completed"]
+    type: Literal["text_delta", "completed", "route_selected", "route_fallback"]
     delta: str | None = None
     response: ModelResponse | None = None
+    route_signal: ModelRouteSignal | None = None
 
     @classmethod
     def text_delta(cls, delta: str) -> ModelStreamEvent:
@@ -183,6 +213,11 @@ class ModelStreamEvent(BaseModel):
     @classmethod
     def completed(cls, response: ModelResponse) -> ModelStreamEvent:
         return cls(type="completed", response=response)
+
+    @classmethod
+    def routed(cls, signal: ModelRouteSignal) -> ModelStreamEvent:
+        event_type = "route_fallback" if signal.reason == "fallback" else "route_selected"
+        return cls(type=event_type, route_signal=signal)
 
 
 class RunStatus(StrEnum):
@@ -219,6 +254,10 @@ class RunState(BaseModel):
     budget: RunBudget | None = None
     usage: TokenUsage = Field(default_factory=TokenUsage)
     estimated_cost_usd: Decimal = Decimal(0)
+    model_route_id: str | None = None
+    model_route_provider: str | None = None
+    model_route_model: str | None = None
+    model_fallback_count: int = 0
     items: list[ConversationItem] = []
     pending_tool_call: ToolCall | None = None
     pending_model_call_id: UUID | None = None
@@ -261,6 +300,10 @@ class ConversationRun(BaseModel):
     model: str
     model_capabilities: ModelCapabilities | None = None
     budget: RunBudget | None = None
+    model_route_id: str | None = None
+    model_route_provider: str | None = None
+    model_route_model: str | None = None
+    model_fallback_count: int = 0
     output: str | None = None
     error: str | None = None
 

@@ -53,7 +53,11 @@ from my_agent.observability.semantics import (
     MODEL_CAPABILITY_REASONING_EFFORT,
     MODEL_CAPABILITY_STREAMING,
     MODEL_CAPABILITY_TOOL_CALLING,
+    MODEL_FALLBACK_COUNT,
     MODEL_NAME,
+    MODEL_ROUTE_CATALOG_VERSION,
+    MODEL_ROUTE_ID,
+    MODEL_ROUTE_PROVIDER,
     MODEL_SPAN,
     OPERATION,
     OUTPUT_TOKENS,
@@ -102,6 +106,8 @@ class RunOptions:
     max_cost_usd: Decimal | None = None
     pricing: ModelPricing | None = None
     reasoning_effort: Literal["minimal", "low", "medium", "high"] | None = None
+    task_difficulty: Literal["simple", "standard", "complex"] | None = None
+    require_prompt_caching: bool = False
     max_repeated_tool_calls: int = 3
     compaction_threshold_tokens: int | None = 8_000
     compaction_keep_recent_items: int = 4
@@ -122,6 +128,8 @@ class RunOptions:
             max_cost_usd=self.max_cost_usd,
             pricing=self.pricing,
             reasoning_effort=self.reasoning_effort,
+            task_difficulty=self.task_difficulty,
+            require_prompt_caching=self.require_prompt_caching,
             max_repeated_tool_calls=self.max_repeated_tool_calls,
         )
 
@@ -186,6 +194,8 @@ class AgentLoop:
             max_cost_usd=self._options.max_cost_usd,
             pricing=self._options.pricing,
             reasoning_effort=self._options.reasoning_effort,
+            task_difficulty=self._options.task_difficulty,
+            require_prompt_caching=self._options.require_prompt_caching,
             max_repeated_tool_calls=self._options.max_repeated_tool_calls,
         )
 
@@ -722,6 +732,17 @@ class AgentLoop:
                 ):
                     yield event
                 return
+            if budget.require_prompt_caching and not (
+                state.model_capabilities and state.model_capabilities.prompt_caching
+            ):
+                async for event in self._emit_budget_exhausted(
+                    run_id,
+                    dimension="prompt_cache_capability",
+                    limit=1,
+                    observed=0,
+                ):
+                    yield event
+                return
 
             # turn 表示模型调用次数, 不等于工具调用次数. 预算来自 run.started 快照,
             # 恢复后不会被新的进程配置静默改变.
@@ -768,6 +789,19 @@ class AgentLoop:
                     return
                 output_cap = min(output_cap or available_output, available_output)
             estimated_input = self._token_estimator.estimate_request(request)
+            request = request.model_copy(
+                update={
+                    "estimated_input_tokens": estimated_input,
+                    "remaining_cost_usd": (
+                        budget.max_cost_usd - state.estimated_cost_usd
+                        if budget.max_cost_usd is not None
+                        else None
+                    ),
+                    "task_difficulty": budget.task_difficulty
+                    or self._task_difficulty(estimated_input, budget.reasoning_effort),
+                    "require_prompt_caching": budget.require_prompt_caching,
+                }
+            )
             affordable_output = self._affordable_output_tokens(
                 budget, state, estimated_input=estimated_input
             )
@@ -832,6 +866,8 @@ class AgentLoop:
             ) as model_span:
                 try:
                     response = None
+                    fallback_count = 0
+                    active_pricing = budget.pricing
                     model_stream = self._stream_model(request)
                     async with asyncio.timeout(self._remaining_wall_time(budget)):
                         async with aclosing(model_stream) as stream:
@@ -843,7 +879,52 @@ class AgentLoop:
                                     return
                                 if stream_event is None:
                                     break
-                                if stream_event.type == "text_delta":
+                                if stream_event.type in {"route_selected", "route_fallback"}:
+                                    signal = stream_event.route_signal
+                                    if signal is None:
+                                        raise ValueError("Routing stream event omitted evidence.")
+                                    route = signal.route
+                                    active_pricing = route.pricing
+                                    if stream_event.type == "route_fallback":
+                                        fallback_count += 1
+                                    model_span.set_attribute(MODEL_ROUTE_ID, route.route_id)
+                                    model_span.set_attribute(MODEL_ROUTE_PROVIDER, route.provider)
+                                    model_span.set_attribute(
+                                        MODEL_ROUTE_CATALOG_VERSION, route.catalog_version
+                                    )
+                                    model_span.set_attribute(MODEL_FALLBACK_COUNT, fallback_count)
+                                    yield await self._record(
+                                        run_id,
+                                        (
+                                            EventType.MODEL_FALLBACK
+                                            if stream_event.type == "route_fallback"
+                                            else EventType.MODEL_ROUTE_SELECTED
+                                        ),
+                                        {
+                                            "route_id": route.route_id,
+                                            "catalog_version": route.catalog_version,
+                                            "provider": route.provider,
+                                            "model": route.model,
+                                            "capabilities": route.capabilities.model_dump(
+                                                mode="json"
+                                            ),
+                                            "pricing_version": (
+                                                route.pricing.version if route.pricing else None
+                                            ),
+                                            "estimated_cost_usd": (
+                                                str(signal.estimated_cost_usd)
+                                                if signal.estimated_cost_usd is not None
+                                                else None
+                                            ),
+                                            "fallback_from_route_id": (
+                                                signal.fallback_from_route_id
+                                            ),
+                                            "failure_category": signal.failure_category,
+                                            "task_difficulty": request.task_difficulty,
+                                        },
+                                        model_call_id=model_call_id,
+                                    )
+                                elif stream_event.type == "text_delta":
                                     delta = stream_event.delta or ""
                                     if delta:
                                         yield await self._record(
@@ -909,8 +990,8 @@ class AgentLoop:
                     return
                 model_span.set_attribute(INPUT_TOKENS, response.usage.input_tokens)
                 model_span.set_attribute(OUTPUT_TOKENS, response.usage.output_tokens)
-                response_cost = self._usage_cost(budget, response.usage)
-                if budget.pricing is not None:
+                response_cost = self._usage_cost(active_pricing, response.usage)
+                if active_pricing is not None:
                     model_span.set_attribute(ESTIMATED_COST_USD, float(response_cost))
 
             # 保存归一化响应和 usage, 不保存不可序列化的厂商 SDK 对象.
@@ -1037,6 +1118,17 @@ class AgentLoop:
     def _deadline_expired(self, budget: RunBudget) -> bool:
         return budget.deadline_at is not None and self._now() >= budget.deadline_at
 
+    @staticmethod
+    def _task_difficulty(
+        estimated_input: int,
+        reasoning_effort: Literal["minimal", "low", "medium", "high"] | None,
+    ) -> Literal["simple", "standard", "complex"]:
+        if reasoning_effort in {"medium", "high"} or estimated_input > 2_000:
+            return "complex"
+        if estimated_input <= 256 and reasoning_effort is None:
+            return "simple"
+        return "standard"
+
     def _remaining_wall_time(self, budget: RunBudget) -> float | None:
         if budget.deadline_at is None:
             return None
@@ -1049,13 +1141,13 @@ class AgentLoop:
         return max(0.0, (self._now() - started_at).total_seconds())
 
     @staticmethod
-    def _usage_cost(budget: RunBudget, usage: TokenUsage) -> Decimal:
-        if budget.pricing is None:
+    def _usage_cost(pricing: ModelPricing | None, usage: TokenUsage) -> Decimal:
+        if pricing is None:
             return Decimal(0)
         million = Decimal(1_000_000)
         return (
-            Decimal(usage.input_tokens) * budget.pricing.input_usd_per_million_tokens
-            + Decimal(usage.output_tokens) * budget.pricing.output_usd_per_million_tokens
+            Decimal(usage.input_tokens) * pricing.input_usd_per_million_tokens
+            + Decimal(usage.output_tokens) * pricing.output_usd_per_million_tokens
         ) / million
 
     @staticmethod

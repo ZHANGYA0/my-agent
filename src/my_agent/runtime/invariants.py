@@ -74,6 +74,7 @@ def validate_run_events(events: Iterable[AgentEvent]) -> list[AgentEvent]:
 
 def _validate_correlations(events: list[AgentEvent]) -> None:
     active_model_call_id: UUID | None = None
+    active_route_id: str | None = None
     pending_approval_id: UUID | None = None
     approval_is_paused = False
     pending_steering_ids: set[UUID] = set()
@@ -93,6 +94,21 @@ def _validate_correlations(events: list[AgentEvent]) -> None:
             if active_model_call_id is not None:
                 raise EventStreamInvariantError("A model call is already active.")
             active_model_call_id = model_call_id
+            active_route_id = None
+        elif event.type in {EventType.MODEL_ROUTE_SELECTED, EventType.MODEL_FALLBACK}:
+            if active_model_call_id is None or event.model_call_id != active_model_call_id:
+                raise EventStreamInvariantError(
+                    "Model route event must match the active model call."
+                )
+            route_id = event.payload.get("route_id")
+            if not isinstance(route_id, str) or not route_id:
+                raise EventStreamInvariantError("Model route event requires route_id.")
+            if event.type == EventType.MODEL_ROUTE_SELECTED:
+                if active_route_id is not None:
+                    raise EventStreamInvariantError("Model call can select its initial route once.")
+            elif active_route_id is None:
+                raise EventStreamInvariantError("Model fallback requires an initial route.")
+            active_route_id = route_id
         elif event.type in {EventType.MODEL_COMPLETED, EventType.MODEL_FAILED}:
             if event.model_call_id is None and event.schema_version >= 4:
                 raise EventStreamInvariantError(f"{event.type.value} requires model_call_id.")
@@ -104,6 +120,7 @@ def _validate_correlations(events: list[AgentEvent]) -> None:
                     "Model result does not match the active model call."
                 )
             active_model_call_id = None
+            active_route_id = None
         elif event.type == EventType.TOOL_APPROVAL_REQUIRED:
             approval_id = event.approval_id
             if approval_id is None:
@@ -195,6 +212,7 @@ def _validate_correlations(events: list[AgentEvent]) -> None:
                 "wall_time_seconds",
                 "cost_usd",
                 "reasoning_capability",
+                "prompt_cache_capability",
                 "repeated_tool_calls",
             }:
                 raise EventStreamInvariantError(

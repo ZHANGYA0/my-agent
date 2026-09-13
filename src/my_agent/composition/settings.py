@@ -9,6 +9,7 @@ from typing import Literal, Self
 from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from my_agent.domain.models import ModelRoute
 from my_agent.models.providers.anthropic import ANTHROPIC_DEFAULT_MODEL
 from my_agent.models.providers.deepseek import DEEPSEEK_DEFAULT_MODEL
 
@@ -45,7 +46,12 @@ class Settings(BaseSettings):
     input_usd_per_million_tokens: Decimal | None = Field(default=None, ge=0)
     output_usd_per_million_tokens: Decimal | None = Field(default=None, ge=0)
     reasoning_effort: Literal["minimal", "low", "medium", "high"] | None = None
+    task_difficulty: Literal["simple", "standard", "complex"] | None = None
+    require_prompt_caching: bool = False
     max_repeated_tool_calls: int = Field(default=3, ge=2, le=20)
+    model_routes: list[ModelRoute] = Field(default_factory=list[ModelRoute])
+    route_failure_threshold: int = Field(default=2, ge=1, le=20)
+    route_cooldown_seconds: float = Field(default=30.0, gt=0, le=3600)
     model_max_attempts: int = Field(default=3, ge=1, le=10)
     model_timeout_seconds: float = Field(default=60.0, gt=0, le=600)
     model_requests_per_minute: int = Field(default=0, ge=0)
@@ -82,6 +88,8 @@ class Settings(BaseSettings):
     def resolved_model(self) -> str:
         """显式 model 优先, 否则按 Provider 选择项目默认模型."""
 
+        if self.model_routes:
+            return "auto"
         if self.model:
             return self.model
         if self.provider == "deepseek":

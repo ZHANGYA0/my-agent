@@ -84,6 +84,12 @@ def reduce_events(events: Iterable[AgentEvent], *, run_id: UUID | None = None) -
             state.pending_model_call_id = None
         elif event.type == EventType.MODEL_FAILED:
             state.pending_model_call_id = None
+        elif event.type in {EventType.MODEL_ROUTE_SELECTED, EventType.MODEL_FALLBACK}:
+            state.model_route_id = str(payload["route_id"])
+            state.model_route_provider = str(payload["provider"])
+            state.model_route_model = str(payload["model"])
+            if event.type == EventType.MODEL_FALLBACK:
+                state.model_fallback_count += 1
         elif event.type == EventType.MESSAGE_COMPLETED:
             content = str(payload["content"])
             state.items.append(ConversationItem.message("assistant", content))
@@ -256,6 +262,10 @@ def reduce_conversation(
                 model=state.model,
                 model_capabilities=state.model_capabilities,
                 budget=state.budget,
+                model_route_id=state.model_route_id,
+                model_route_provider=state.model_route_provider,
+                model_route_model=state.model_route_model,
+                model_fallback_count=state.model_fallback_count,
                 output=state.output,
                 error=state.error,
             )

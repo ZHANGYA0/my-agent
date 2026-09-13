@@ -815,7 +815,96 @@ model.completed.usage/estimated_cost_usd 或 model.failed → tool.started/resul
 - 没有 OpenAI/Anthropic 真实凭据；OpenAI reasoning 参数通过 fake-wire，Anthropic 保守拒绝。真实费用
   链路只验证 DeepSeek usage 乘显式测试费率，未做账单对账。复杂语义无进展检测不适用。
 
+## 1.4c 健康、成本路由与受控 Fallback（已完成）
+
+### 功能与原理
+
+- 新增显式 `ModelRoute` 目录项，包含 route/catalog ID、Provider、模型、adapter 已实现能力、版本费率、
+  最大任务难度和稳定优先级，不含凭据。`model_routes` 为空时完全沿用原单 Provider Gateway；显式配置时
+  唯一组合根为每个候选构造既有 Gateway，再组合 `RoutedModelProvider`，没有第二套 Runtime。
+- `model=auto` 时，Router 先按模型约束、任务难度、reasoning/prompt-cache 能力、健康熔断和剩余费用过滤，
+  再按可计算的最小估算成本、优先级和 route ID 确定顺序。任务难度可由 Run 明确指定；未指定时只用
+  版本化的简单规则（输入估算与 reasoning 强度）推导，不让 Prompt 自称“复杂”来扩大权限。
+- 每个候选仍先使用 Phase 0B Gateway 完成单 Provider 超时、限流与重试。只有最终错误可重试且尚未交付
+  任何文本 delta 时，Router 才尝试下一候选；invalid request、权限/认证类不可重试错误以及已交付正文
+  后的失败都不 fallback，防止重复前缀、重复工具语义和掩盖配置错误。
+- 可重试失败达到阈值后打开有界冷却熔断，后续选择临时跳过该路线；成功会清零本进程健康状态。健康
+  状态只是可丢弃运行观测，实际选择/fallback 均写 AgentEvent。最终 usage 按最终路线的版本费率计算，
+  不会在 fallback 后误用初始候选或全局保守费率。
+- prompt cache 是显式 capability/约束：目录和能力 API 可展示；若 Run 要求但组合候选均未实现，会在
+  Provider 前停止。当前三个已接入的非 OpenAI 路径均不伪称已实现缓存控制。
+
+### 事件、状态与兼容变化
+
+- AgentEvent schema version 提升到 11，新增 internal `model.route_selected` 和 `model.fallback`。两者必须
+  位于活动 model call 内并复用同一 `model_call_id`；首选只能有一次，fallback 必须在首选之后。payload
+  保存 route/catalog/provider/model、能力、费率版本、估算成本、任务难度和失败分类，不保存 Prompt、
+  凭据或完整异常。
+- `model.completed.provider_metadata.routing` 保存最终 route、catalog、Provider、模型、fallback 次数和费率
+  版本；`RunState/ConversationRun` 从原始事件投影当前 route 与 fallback 数量。目录、熔断内存和 API 视图
+  都不能替代 AgentEvent，也不能反向改写历史选择。
+- Run 预算增加可选 `task_difficulty/require_prompt_caching`；REST/WebSocket 的独立输入模型允许只覆盖一个
+  字段，在与 Settings 合并后才执行完整费用约束验证。CLI 提供相同开关。路由只改变模型调用目标，不
+  改变 Tool Contract、Policy、审批、Sandbox、幂等键或权限。
+
+### 可观测性、指标与脱敏
+
+- `agent.model.generate` 增加 `agent.model.route.id/provider/catalog_version/fallback_count` 白名单属性；模型
+  Span 最终反映实际路线。已有 Provider/model、usage、费用和错误类型继续保留，Prompt、响应、工具参数、
+  SDK 异常正文、密钥和高基数健康历史均不进入 Trace。
+- 定义 `model_route_selected_total{route_id}`、`model_fallback_total{from,to,category}`、
+  `model_route_unhealthy_total{route_id}`、`model_route_no_candidate_total{reason}` 和
+  `model_route_estimated_cost_usd`。本切片通过事件和内存 exporter 计算；1.10 再提供正式 Metrics、窗口与
+  面板。route/catalog ID 必须来自受控配置，避免用户正文形成高基数维度。
+
+### EvalCase、成功条件与失败复现
+
+版本化数据集 `tests/evals/phase1_model_routing_cases.json` 覆盖成本/能力/难度选择、首字节前 fallback、
+首个 delta 后禁止 fallback 和健康熔断。成功条件是最便宜的合格健康路线被选中，fallback 有完整分类与
+最终路线证据，正文交付后 backup 调用数为零，达到阈值后下一次选择跳过故障路线；组合根/API 和 Route
+Trace 另有集成回归。
+
+失败可按 `run_id → run.started(model/budget/capabilities) → model.started → model.route_selected →
+model.fallback* → model.completed.provider_metadata.routing 或 model.failed` 重放。没有候选时核对目录版本、
+任务难度、要求能力、剩余预算与健康时钟；重复输出问题核对首个 delta 是否早于失败。完整错误正文仍只
+留在敏感事件，不复制到 Trace 或选择 payload。
+
+### 明确排除项
+
+- 不自动抓取厂商价格、模型清单或营销能力，也不把测试费率称作实际账单；目录由部署方显式版本化。
+  实时价格同步、折扣/缓存计费和账单对账需要真实来源后再建设。
+- 熔断状态当前是单进程有界缓存，不新增 Redis 或分布式协调；跨进程仍以各 Run 的 route/fallback 事件
+  审计。Phase 3 worker 出现前不提前建设全局健康服务。
+- 当前没有 OpenAI/Anthropic 真实凭据，不能声称真实跨 Provider fallback；该路径由独立 fake Provider
+  契约、流式边界、组合根和 Eval 验证。OpenAI adapter reasoning wire 有 fake-wire 证据，prompt cache
+  仍未实现，不会乐观开启。
+
+### 验收证据（2026-09-14）
+
+真实验证：
+
+- DeepSeek `deepseek-v4-pro` 通过真实版本化单候选目录、组合根、FastAPI WebSocket 与 SQLite 执行；
+  `model.route_selected(route=deepseek-primary,catalog=phase1-catalog-v1)` 与 model started/completed 共享关联
+  ID，真实 delta、usage、测试费率成本和精确输出全部通过。测试费率只证明路由/计算链路。
+- 同一脚本的连续会话、Steering、Retry/Undo、reasoning preflight、能力快照、因果链和敏感分级继续通过；
+  输出只含事件类型、稳定 ID/分类和布尔/数值证据，不输出 Prompt、异常正文或密钥。
+
+模拟与离线验证：
+
+- 4 个版本化路由 EvalCase 全部通过；成本/能力/难度过滤、prompt cache 约束、首字节前跨 Provider
+  fallback、delta 后禁止 fallback、熔断/冷却、最终路线费率、事件不变量、投影、REST/WebSocket/CLI
+  合并、组合根和 Trace 脱敏均有回归。
+- 完整常规套件 150 项通过；5 项依赖显式外部环境的测试跳过。Ruff（含 format check）和
+  Pyright strict 同时通过。
+
+跳过或沿用证据：
+
+- 当前主机没有 Docker Desktop/本地 PostgreSQL；路由不改数据库 schema，JSON AgentEvent 使用 SQLite
+  已验证，PostgreSQL 存储沿用 0B 共用契约。容器与工具执行路径未改变。
+- 第二、第三真实 Provider 凭据继续作为已接受保留风险；不阻塞目录、选择、健康和 fallback 的确定性
+  实施，但报告中持续明确真实/模拟边界。
+
 ## 后续状态
 
-下一子里程碑是 1.4c“健康、成本路由与受控 Fallback”。它将只消费能力、预算、显式模型目录与可观测
-健康证据，不把路由决策或 Provider 远端状态变成第二事实源。Phase 1 仍为“进行中”。
+下一子里程碑是 1.5“上下文引擎产品化”，重点处理摘要来源/信任、避免摘要套摘要和增量可重建投影，
+并回答长会话可持续但不保证无限原文驻留的问题。Phase 1 仍为“进行中”。

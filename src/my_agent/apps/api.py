@@ -40,6 +40,8 @@ class RunBudgetInput(BaseModel):
     max_cost_usd: Decimal | None = Field(default=None, gt=0)
     pricing: ModelPricing | None = None
     reasoning_effort: Literal["minimal", "low", "medium", "high"] | None = None
+    task_difficulty: Literal["simple", "standard", "complex"] | None = None
+    require_prompt_caching: bool = False
     max_repeated_tool_calls: int = Field(default=3, ge=2, le=20)
 
 
@@ -135,7 +137,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         container: Annotated[RuntimeContainer, Depends(_container)],
     ) -> RuntimeCapabilitiesView:
         return RuntimeCapabilitiesView(
-            provider=container.settings.provider,
+            provider="router" if container.settings.model_routes else container.settings.provider,
             default_model=container.settings.resolved_model,
             capabilities=container.runtime.model_capabilities,
         )
@@ -461,6 +463,8 @@ def _resolve_budget(budget: RunBudgetInput | None, settings: Settings) -> RunBud
         "max_cost_usd": settings.max_cost_usd,
         "pricing": pricing,
         "reasoning_effort": settings.reasoning_effort,
+        "task_difficulty": settings.task_difficulty,
+        "require_prompt_caching": settings.require_prompt_caching,
         "max_repeated_tool_calls": settings.max_repeated_tool_calls,
     }
     for field in budget.model_fields_set:

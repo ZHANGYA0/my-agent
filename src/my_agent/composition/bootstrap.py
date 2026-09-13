@@ -22,6 +22,11 @@ from my_agent.models.providers.anthropic import AnthropicMessagesProvider
 from my_agent.models.providers.deepseek import DeepSeekResponsesProvider
 from my_agent.models.providers.demo import DemoProvider
 from my_agent.models.providers.openai import OpenAIResponsesProvider
+from my_agent.models.routing import (
+    RouteCandidate,
+    RoutedModelProvider,
+    RouterOptions,
+)
 from my_agent.observability.opentelemetry import OpenTelemetryObservability
 from my_agent.observability.protocol import NoopObservability, Observability
 from my_agent.policy.default import DefaultPolicyEngine
@@ -62,15 +67,43 @@ async def build_container(settings: Settings | None = None) -> RuntimeContainer:
     # 本地默认 SQLite; 将 URL 换成 postgresql+asyncpg 即可复用同一端口.
     event_store = SqlAlchemyEventStore(resolved.database_url)
     await event_store.initialize()
-    raw_provider = build_provider(resolved)
-    provider = ModelGateway(
-        raw_provider,
-        ModelGatewayOptions(
-            max_attempts=resolved.model_max_attempts,
-            timeout_seconds=resolved.model_timeout_seconds,
-            requests_per_minute=resolved.model_requests_per_minute,
-        ),
+    gateway_options = ModelGatewayOptions(
+        max_attempts=resolved.model_max_attempts,
+        timeout_seconds=resolved.model_timeout_seconds,
+        requests_per_minute=resolved.model_requests_per_minute,
     )
+    if resolved.model_routes:
+        candidates: list[RouteCandidate] = []
+        supported_providers = {"demo", "openai", "deepseek", "anthropic"}
+        for route in resolved.model_routes:
+            if route.provider not in supported_providers:
+                raise ValueError(f"Unsupported route provider: {route.provider}.")
+            route_settings = resolved.model_copy(
+                update={"provider": route.provider, "model": route.model}
+            )
+            gateway = ModelGateway(build_provider(route_settings), gateway_options)
+            declared = gateway.capabilities
+            requested = route.capabilities
+            unsupported = [
+                name
+                for name, enabled in requested.model_dump().items()
+                if enabled and not getattr(declared, name)
+            ]
+            if unsupported:
+                raise ValueError(
+                    f"Route {route.route_id} declares unsupported adapter capabilities: "
+                    + ", ".join(unsupported)
+                )
+            candidates.append(RouteCandidate(route, gateway))
+        provider: ModelProvider = RoutedModelProvider(
+            candidates,
+            RouterOptions(
+                failure_threshold=resolved.route_failure_threshold,
+                cooldown_seconds=resolved.route_cooldown_seconds,
+            ),
+        )
+    else:
+        provider = ModelGateway(build_provider(resolved), gateway_options)
 
     # 工具、权限和 Sandbox 在这里组合, AgentLoop 不直接 new 具体实现.
     sandbox: SandboxBackend
@@ -119,6 +152,8 @@ async def build_container(settings: Settings | None = None) -> RuntimeContainer:
             max_cost_usd=resolved.max_cost_usd,
             pricing=pricing,
             reasoning_effort=resolved.reasoning_effort,
+            task_difficulty=resolved.task_difficulty,
+            require_prompt_caching=resolved.require_prompt_caching,
             max_repeated_tool_calls=resolved.max_repeated_tool_calls,
             compaction_threshold_tokens=resolved.compaction_threshold_tokens,
             compaction_keep_recent_items=resolved.compaction_keep_recent_items,

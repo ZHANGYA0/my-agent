@@ -18,6 +18,7 @@ from my_agent.domain.models import (
     ModelPricing,
     ModelRequest,
     ModelResponse,
+    ModelRoute,
     ModelStreamEvent,
     RiskLevel,
     RunBudget,
@@ -25,6 +26,7 @@ from my_agent.domain.models import (
     ToolCall,
     ToolSpec,
 )
+from my_agent.models.routing import RouteCandidate, RoutedModelProvider
 from my_agent.observability.opentelemetry import OpenTelemetryObservability
 from my_agent.observability.semantics import (
     APPROVAL_ID,
@@ -40,6 +42,10 @@ from my_agent.observability.semantics import (
     MODEL_CAPABILITY_REASONING_EFFORT,
     MODEL_CAPABILITY_STREAMING,
     MODEL_CAPABILITY_TOOL_CALLING,
+    MODEL_FALLBACK_COUNT,
+    MODEL_ROUTE_CATALOG_VERSION,
+    MODEL_ROUTE_ID,
+    MODEL_ROUTE_PROVIDER,
     MODEL_SPAN,
     REASONING_EFFORT,
     RETRY_SOURCE_RUN_ID,
@@ -200,7 +206,7 @@ async def test_runtime_emits_minimal_correlated_spans_without_content(tmp_path: 
     assert names.count(TOOL_SPAN) == 1
 
     run_span = next(span for span in spans if span.name == RUN_SPAN)
-    assert run_span.attributes and run_span.attributes[EVENT_SCHEMA_VERSION] == 10
+    assert run_span.attributes and run_span.attributes[EVENT_SCHEMA_VERSION] == 11
     child_spans = [span for span in spans if span.name != RUN_SPAN]
     assert all(span.context.trace_id == run_span.context.trace_id for span in child_spans)
     assert all(
@@ -515,5 +521,45 @@ async def test_reasoning_and_estimated_cost_are_traced_without_content(tmp_path:
     assert model_span.attributes
     assert model_span.attributes[REASONING_EFFORT] == "low"
     assert model_span.attributes[ESTIMATED_COST_USD] == 5.0
+    assert "PRIVATE" not in repr(dict(model_span.attributes))
+    tracer_provider.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_model_route_trace_uses_low_cardinality_evidence_only(tmp_path: Path) -> None:
+    observability, exporter, tracer_provider = build_observability()
+    route = ModelRoute(
+        route_id="safe-route",
+        catalog_version="catalog-v1",
+        provider="plain",
+        model="plain-model",
+        capabilities=ModelCapabilities(streaming=True, tool_calling=True),
+    )
+    registry = ToolRegistry()
+    runtime = AgentLoop(
+        provider=RoutedModelProvider([RouteCandidate(route, PlainProvider())]),
+        context_builder=DefaultContextBuilder(),
+        registry=registry,
+        executor=DefaultToolExecutor(registry),
+        policy=DefaultPolicyEngine(),
+        event_store=InMemoryEventStore(),
+        options=RunOptions(workspace=tmp_path),
+        observability=observability,
+    )
+
+    _ = [
+        event
+        async for event in runtime.start(
+            "PRIVATE-ROUTE-PROMPT", model="auto", instructions="PRIVATE-ROUTE-INSTRUCTIONS"
+        )
+    ]
+    tracer_provider.force_flush()
+    model_span = next(span for span in exporter.get_finished_spans() if span.name == MODEL_SPAN)
+
+    assert model_span.attributes
+    assert model_span.attributes[MODEL_ROUTE_ID] == "safe-route"
+    assert model_span.attributes[MODEL_ROUTE_PROVIDER] == "plain"
+    assert model_span.attributes[MODEL_ROUTE_CATALOG_VERSION] == "catalog-v1"
+    assert model_span.attributes[MODEL_FALLBACK_COUNT] == 0
     assert "PRIVATE" not in repr(dict(model_span.attributes))
     tracer_provider.shutdown()

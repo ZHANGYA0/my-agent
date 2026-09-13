@@ -1,0 +1,38 @@
+[
+  {
+    "task_id": "phase1-route-cost-capability-v1",
+    "schema_version": 1,
+    "scenario": "selection",
+    "success_conditions": [
+      "selection uses an explicit catalog version",
+      "the cheapest healthy candidate satisfying difficulty and capability is selected"
+    ]
+  },
+  {
+    "task_id": "phase1-route-controlled-fallback-v1",
+    "schema_version": 1,
+    "scenario": "fallback",
+    "success_conditions": [
+      "retryable failure before content produces fallback evidence",
+      "the completed response identifies the final route"
+    ]
+  },
+  {
+    "task_id": "phase1-route-no-post-delta-fallback-v1",
+    "schema_version": 1,
+    "scenario": "delivery_boundary",
+    "success_conditions": [
+      "failure after a text delta is surfaced",
+      "no backup Provider is called after content delivery"
+    ]
+  },
+  {
+    "task_id": "phase1-route-health-circuit-v1",
+    "schema_version": 1,
+    "scenario": "health",
+    "success_conditions": [
+      "the configured failure threshold opens a temporary circuit",
+      "a subsequent selection skips the unhealthy route"
+    ]
+  }
+]

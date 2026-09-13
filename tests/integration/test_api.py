@@ -10,6 +10,7 @@ import pytest
 from my_agent.apps.api import create_app
 from my_agent.composition.settings import Settings
 from my_agent.domain.events import EventType
+from my_agent.domain.models import ModelCapabilities, ModelPricing, ModelRoute
 
 
 @pytest.mark.asyncio
@@ -131,6 +132,71 @@ async def test_api_merges_new_budget_dimensions_and_rejects_reasoning_preflight(
     assert body["state"]["budget"]["pricing"]["version"] == "api-test-v1"
     assert body["events"][-1]["payload"]["dimension"] == "reasoning_capability"
     assert all(event["type"] != "model.started" for event in body["events"])
+
+
+@pytest.mark.asyncio
+async def test_api_routes_with_explicit_versioned_catalog(tmp_path: Path) -> None:
+    capabilities = ModelCapabilities(streaming=True, tool_calling=True)
+    routes = [
+        ModelRoute(
+            route_id="costly",
+            catalog_version="api-catalog-v1",
+            provider="demo",
+            model="demo-costly",
+            capabilities=capabilities,
+            pricing=ModelPricing(
+                version="api-price-v1",
+                input_usd_per_million_tokens=Decimal(10),
+                output_usd_per_million_tokens=Decimal(10),
+            ),
+        ),
+        ModelRoute(
+            route_id="cheap",
+            catalog_version="api-catalog-v1",
+            provider="demo",
+            model="demo-cheap",
+            capabilities=capabilities,
+            pricing=ModelPricing(
+                version="api-price-v1",
+                input_usd_per_million_tokens=Decimal(1),
+                output_usd_per_million_tokens=Decimal(1),
+            ),
+        ),
+    ]
+    app = create_app(
+        Settings(
+            provider="demo",
+            database_url=f"sqlite+aiosqlite:///{(tmp_path / 'routing-api.db').as_posix()}",
+            workspace=tmp_path,
+            max_output_tokens_per_call=32,
+            model_routes=routes,
+        )
+    )
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            capability_response = await client.get("/v1/capabilities")
+            response = await client.post("/v1/runs", json={"input": "route this"})
+
+    assert response.status_code == 200
+    body = response.json()
+    selected_events = [event for event in body["events"] if event["type"] == "model.route_selected"]
+    assert selected_events, [
+        (
+            event["type"],
+            event["payload"].get("category"),
+            event["payload"].get("dimension"),
+            event["payload"].get("model"),
+        )
+        for event in body["events"]
+    ]
+    selected = selected_events[0]
+    assert selected["payload"]["route_id"] == "cheap"
+    assert selected["payload"]["catalog_version"] == "api-catalog-v1"
+    assert body["state"]["model_route_id"] == "cheap"
+    assert body["state"]["model_route_model"] == "demo-cheap"
+    assert capability_response.json()["provider"] == "router"
+    assert capability_response.json()["default_model"] == "auto"
 
 
 @pytest.mark.asyncio

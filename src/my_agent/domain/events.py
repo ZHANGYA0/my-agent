@@ -34,6 +34,8 @@ class EventType(StrEnum):
     MODEL_STARTED = "model.started"
     MODEL_COMPLETED = "model.completed"
     MODEL_FAILED = "model.failed"
+    MODEL_ROUTE_SELECTED = "model.route_selected"
+    MODEL_FALLBACK = "model.fallback"
     TOOL_PROPOSED = "tool.proposed"
     TOOL_APPROVAL_REQUIRED = "tool.approval_required"
     TOOL_APPROVED = "tool.approved"
@@ -65,6 +67,8 @@ _INTERNAL_EVENT_TYPES = frozenset(
         EventType.TURN_STARTED,
         EventType.TURN_COMPLETED,
         EventType.MODEL_STARTED,
+        EventType.MODEL_ROUTE_SELECTED,
+        EventType.MODEL_FALLBACK,
     }
 )
 
@@ -91,7 +95,13 @@ def correlation_field_error(
 ) -> str | None:
     """返回新事件关联字段的语义错误; None 表示可以写入."""
 
-    model_events = {EventType.MODEL_STARTED, EventType.MODEL_COMPLETED, EventType.MODEL_FAILED}
+    model_events = {
+        EventType.MODEL_STARTED,
+        EventType.MODEL_COMPLETED,
+        EventType.MODEL_FAILED,
+        EventType.MODEL_ROUTE_SELECTED,
+        EventType.MODEL_FALLBACK,
+    }
     if event_type in model_events and model_call_id is None:
         return f"{event_type.value} requires model_call_id."
     if event_type not in model_events and model_call_id is not None:
@@ -139,7 +149,7 @@ class AgentEvent(BaseModel):
     payload: dict[str, Any] = Field(default_factory=dict)
     occurred_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     # Payload 结构发生不兼容变化时提升版本, 为旧事件迁移保留依据.
-    schema_version: int = 10
+    schema_version: int = 11
 
     @property
     def resolved_conversation_id(self) -> UUID:
