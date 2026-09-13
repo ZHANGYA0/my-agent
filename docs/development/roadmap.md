@@ -21,7 +21,7 @@
 |---|---|---|
 | Phase 0A：核心内核 | 已完成 | 最小 Agent 闭环、事件语义和模块边界成立 |
 | Phase 0B：技术验证闭环 | 已完成（风险接受） | 30 个真实模型任务、SDK 配对、PostgreSQL、容器和最小观测已验证；仅三真实 Provider 凭据风险保留 |
-| Phase 1：每天可用的单 Agent | 进行中 | 1.1 至 1.5、1.6a 已完成；五类工具中的 Web/浏览器/MCP 及其余产品级退出标准未满足 |
+| Phase 1：每天可用的单 Agent | 进行中 | 1.1 至 1.6 已完成；会话权限、数据/Artifact、客户端、观测产品化和质量门禁尚未完成 |
 | Phase 2：个人化 | 未开始 | 只有长期记忆 Protocol |
 | Phase 3：长任务与主动性 | 未开始 | 尚无 scheduler/worker |
 | Phase 4：评测驱动的自我改进 | 未开始 | 尚无发布、实验和回滚闭环 |
@@ -201,7 +201,7 @@ paired eval 通过。完整 UI、SLO、Langfuse、统计治理和发布门禁不
 | 1.5a | 摘要来源、信任与非嵌套压缩 | 摘要显式标记来源与不可信等级；只压缩原始项、保存来源范围/指纹、禁止摘要获得 system 权限；压缩失败保留完整上下文；Context Trace、版本化 Eval 和真实 Provider 摘要回归 | 已完成 |
 | 1.5b | 有界长会话与增量可重建上下文 | 用 AgentEvent 重建跨 Run 的有界活跃上下文，消除每轮完整事件重放；快照/checkpoint 只作可校验缓存；事实/指令漂移和长期会话真实回归 | 已完成 |
 | 1.6a | 完整 Tool Contract、进度与大型结果 | 补齐输出 Schema、版本、副作用类型、作用域、幂等、超时、并发、重试、风险、`tool.progress` 和结果上限；文件/Shell 沿用统一执行边界，大型结果保存原文并由同 Run 有界读取；local 契约与真实进程任务 | 已完成 |
-| 1.6b | Web、浏览器、MCP 与安全调度 | 在 1.6a 契约上增加 Web、真实浏览器和 MCP Client；五类工具的安全、错误、取消与恢复任务，按副作用与依赖安全串行/并行，local/container 同契约 | 未开始 |
+| 1.6b | Web、浏览器、MCP 与安全调度 | 在 1.6a 契约上增加 Web、真实浏览器和 MCP Client；五类工具的安全、错误、取消与恢复任务，按副作用与依赖安全串行/并行，local/container 同契约 | 已完成 |
 | 1.7 | 会话权限与隔离 | R0–R3 会话授权、具体动作 preview/diff、R3 二次确认、secret reference、域名网络 allowlist、workspace mount 与提示注入防护 | 未开始 |
 | 1.8 | 数据投影、检索与 Artifact | PostgreSQL 可重建 run/message/tool/approval/eval 投影、SQLite 同语义、会话全文搜索、本地内容寻址 Artifact、`artifact_id`/`artifact.created`、完整性/去重/权限/预览/导出 | 未开始 |
 | 1.9 | 版本化 API 与客户端闭环 | 认证、统一错误模型和兼容策略；HTTP/SSE/WebSocket、CLI 与 React/Vite Web 共用事件协议，展示审批、diff、Artifact 和运行时间线 | 未开始 |

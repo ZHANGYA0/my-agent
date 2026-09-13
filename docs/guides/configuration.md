@@ -13,6 +13,9 @@
 | `MY_AGENT_SANDBOX_BACKEND` | `local` | `local` 或 `container`；后者要求 Docker-compatible CLI |
 | `MY_AGENT_SANDBOX_CONTAINER_IMAGE` | `python:3.13-alpine` | container backend 使用的固定镜像 |
 | `MY_AGENT_SANDBOX_CONTAINER_RUNTIME` | `docker` | Docker-compatible CLI 名称或绝对路径 |
+| `MY_AGENT_ALLOW_PRIVATE_NETWORK_TOOLS` | `false` | 是否允许 Web/浏览器访问回环或私网；启用代表部署方显式接受风险 |
+| `MY_AGENT_BROWSER_EXECUTABLE` | 自动发现 | Chrome/Chromium/Edge 可执行文件；container 模式需显式配置镜像内路径 |
+| `MY_AGENT_MCP_SERVERS` | `[]` | JSON 数组；预先配置 MCP server 名、executable、arguments、cwd、timeout 和协议版本 |
 | `MY_AGENT_MAX_TURNS` | `12` | 一次 run 最多模型轮数 |
 | `MY_AGENT_MODEL_MAX_ATTEMPTS` | `3` | 可恢复 Provider 错误的最大尝试次数 |
 | `MY_AGENT_MODEL_TIMEOUT_SECONDS` | `60` | 单次 Provider 调用超时 |
@@ -46,6 +49,10 @@ MY_AGENT_SANDBOX_CONTAINER_RUNTIME=docker
 
 `workspace/` 与源码目录分离。文件工具和命令工具不能通过 `..` 访问该目录之外的内容；目录中的
 运行产物默认被 Git 忽略。
+
+Web 与浏览器只接受 HTTP(S)，默认拒绝私网目标且每次调用均为 R2 审批。MCP server 不能由模型动态
+指定，只能从 `MY_AGENT_MCP_SERVERS` 选择；默认协议版本为 `2026-07-28`，旧 server 可显式配置例如
+`2025-11-25`。环境变量中的 JSON 配置不得包含明文 secret；凭据引用在 1.7 建设。
 
 ## PostgreSQL
 

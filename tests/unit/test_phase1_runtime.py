@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
@@ -19,6 +20,7 @@ from my_agent.domain.models import (
     ToolSpec,
 )
 from my_agent.policy.default import DefaultPolicyEngine
+from my_agent.policy.protocol import PolicyDecision, PolicyOutcome
 from my_agent.runtime.loop import AgentLoop, RunOptions
 from my_agent.runtime.reducer import reduce_events
 from my_agent.sandbox.protocol import CommandRequest, CommandResult
@@ -91,6 +93,54 @@ class RecordingSandbox:
     async def execute(self, request: CommandRequest) -> CommandResult:
         self.requests.append(request)
         return CommandResult(exit_code=0, stdout="ok", stderr="")
+
+
+class ParallelReadTool:
+    def __init__(self) -> None:
+        self.active = 0
+        self.max_active = 0
+        self.release = asyncio.Event()
+
+    @property
+    def spec(self) -> ToolSpec:
+        return ToolSpec(
+            name="parallel_read",
+            description="Read concurrently for testing.",
+            input_schema={
+                "type": "object",
+                "properties": {"value": {"type": "string"}},
+                "required": ["value"],
+                "additionalProperties": False,
+            },
+            output_schema={"type": "string"},
+            risk_level=RiskLevel.R0_READ_ONLY,
+            max_concurrency=2,
+        )
+
+    async def execute(self, arguments: dict[str, Any], context: ToolExecutionContext) -> str:
+        del context
+        self.active += 1
+        self.max_active = max(self.max_active, self.active)
+        if self.active == 2:
+            self.release.set()
+        try:
+            await asyncio.wait_for(self.release.wait(), timeout=1)
+            return str(arguments["value"])
+        finally:
+            self.active -= 1
+
+
+class PauseSecondPolicy:
+    async def evaluate(
+        self, spec: ToolSpec, call: ToolCall, context: ToolExecutionContext
+    ) -> PolicyDecision:
+        del spec, context
+        if call.call_id == "second":
+            return PolicyDecision(
+                outcome=PolicyOutcome.REQUIRE_APPROVAL,
+                reason="session policy requires approval",
+            )
+        return PolicyDecision(outcome=PolicyOutcome.ALLOW, reason="allowed")
 
 
 def build_loop(
@@ -266,6 +316,59 @@ async def test_approved_command_streams_correlated_progress_with_contract_snapsh
 
 
 @pytest.mark.asyncio
+async def test_independent_r0_calls_execute_in_parallel_with_ordered_events(
+    tmp_path: Path,
+) -> None:
+    tool = ParallelReadTool()
+    provider = ScriptedProvider(
+        [
+            ModelResponse(
+                tool_calls=[
+                    ToolCall(call_id="first", name="parallel_read", arguments={"value": "a"}),
+                    ToolCall(call_id="second", name="parallel_read", arguments={"value": "b"}),
+                ]
+            ),
+            ModelResponse(final_text="done"),
+        ]
+    )
+    runtime, store = build_loop(tmp_path, provider, [tool])
+
+    emitted = await collect(runtime.start("test", model="test", instructions="safe"))
+    persisted = await store.load(emitted[0].run_id)
+
+    assert tool.max_active == 2
+    assert [event.sequence for event in emitted] == sorted(event.sequence for event in emitted)
+    assert sum(event.type == EventType.TOOL_STARTED for event in emitted) == 2
+    assert sum(event.type == EventType.TOOL_COMPLETED for event in emitted) == 2
+    assert persisted[-1].type == EventType.RUN_COMPLETED
+
+
+@pytest.mark.asyncio
+async def test_parallel_candidates_all_pass_policy_before_any_tool_starts(
+    tmp_path: Path,
+) -> None:
+    tool = ParallelReadTool()
+    provider = ScriptedProvider(
+        [
+            ModelResponse(
+                tool_calls=[
+                    ToolCall(call_id="first", name="parallel_read", arguments={"value": "a"}),
+                    ToolCall(call_id="second", name="parallel_read", arguments={"value": "b"}),
+                ]
+            )
+        ]
+    )
+    runtime, _ = build_loop(tmp_path, provider, [tool])
+    runtime._policy = PauseSecondPolicy()
+
+    emitted = await collect(runtime.start("test", model="test", instructions="safe"))
+
+    assert emitted[-1].type == EventType.RUN_PAUSED
+    assert EventType.TOOL_STARTED not in [event.type for event in emitted]
+    assert tool.max_active == 0
+
+
+@pytest.mark.asyncio
 async def test_recovery_suppresses_duplicate_non_idempotent_side_effect(
     tmp_path: Path,
 ) -> None:
@@ -301,19 +404,7 @@ async def test_recovery_suppresses_duplicate_non_idempotent_side_effect(
         {
             "call": call.model_dump(mode="json"),
             "idempotency_key": f"{run_id}:charge-1",
-            "contract": {
-                "name": "charge",
-                "version": "test-v1",
-                "risk_level": "r0_read_only",
-                "side_effect_type": "none",
-                "resource_scopes": [],
-                "idempotency": "none",
-                "timeout_seconds": 30,
-                "max_concurrency": 1,
-                "retry": {"max_attempts": 1, "backoff_seconds": 0},
-                "max_result_bytes": 65_536,
-                "output_schema_sha256": "a" * 64,
-            },
+            "contract": runtime._tool_contract_snapshot(tool.spec),
         },
         expected_sequence=3,
     )
@@ -323,6 +414,51 @@ async def test_recovery_suppresses_duplicate_non_idempotent_side_effect(
 
     assert suppressed.payload["error_code"] == "duplicate_execution_suppressed"
     assert suppressed.payload["idempotency_key"] == f"{run_id}:charge-1"
+    assert tool.executions == 0
+
+
+@pytest.mark.asyncio
+async def test_recovery_stops_when_effective_tool_contract_changed(tmp_path: Path) -> None:
+    tool = NonIdempotentSideEffectTool()
+    provider = ScriptedProvider([ModelResponse(final_text="manual review required")])
+    runtime, store = build_loop(tmp_path, provider, [tool])
+    run_id: UUID = uuid4()
+    model_call_id = uuid4()
+    call = ToolCall(call_id="charge-drift", name="charge", arguments={"amount": 10})
+    contract = runtime._tool_contract_snapshot(tool.spec)
+    contract["version"] = "older-contract"
+    await store.append(
+        run_id,
+        EventType.RUN_STARTED,
+        {"input": "charge", "model": "test", "instructions": "test"},
+    )
+    await store.append(
+        run_id,
+        EventType.MODEL_STARTED,
+        {"turn": 1, "provider": "test", "model": "test"},
+        model_call_id=model_call_id,
+    )
+    await store.append(
+        run_id,
+        EventType.MODEL_COMPLETED,
+        {"tool_calls": [call.model_dump(mode="json")]},
+        model_call_id=model_call_id,
+    )
+    await store.append(
+        run_id,
+        EventType.TOOL_STARTED,
+        {
+            "call": call.model_dump(mode="json"),
+            "idempotency_key": f"{run_id}:charge-drift",
+            "contract": contract,
+        },
+    )
+
+    emitted = await collect(runtime.recover(run_id))
+    failed = next(event for event in emitted if event.type == EventType.TOOL_FAILED)
+
+    assert failed.payload["error_code"] == "contract_changed_on_recovery"
+    assert failed.payload["prior_started_event_id"]
     assert tool.executions == 0
 
 

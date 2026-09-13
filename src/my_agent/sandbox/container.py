@@ -45,6 +45,13 @@ class DockerContainerSandbox:
         self._user = user
         self._max_output_bytes = max_output_bytes
 
+    def workspace_path(self, path: Path) -> str:
+        resolved = path.resolve()
+        if not resolved.is_relative_to(self._workspace):
+            raise PermissionError(f"Path escapes workspace: {resolved}")
+        relative = resolved.relative_to(self._workspace)
+        return PurePosixPath("/workspace", *relative.parts).as_posix()
+
     async def execute(self, request: CommandRequest) -> CommandResult:
         """执行一次无 shell 命令, 超时或取消时强制移除容器."""
 
@@ -67,6 +74,7 @@ class DockerContainerSandbox:
             "--rm",
             "--name",
             container_name,
+            *(["-i"] if request.stdin is not None else []),
             "--network",
             self._network,
             "--memory",
@@ -99,8 +107,14 @@ class DockerContainerSandbox:
             stderr=asyncio.subprocess.PIPE,
         )
         try:
+            communication = (
+                process.communicate(request.stdin.encode("utf-8"))
+                if request.stdin is not None
+                else process.communicate()
+            )
             stdout, stderr = await asyncio.wait_for(
-                process.communicate(), timeout=request.timeout_seconds
+                communication,
+                timeout=request.timeout_seconds,
             )
             timed_out = False
         except TimeoutError:

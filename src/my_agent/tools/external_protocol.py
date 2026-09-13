@@ -1,0 +1,60 @@
+"""Web、浏览器和 MCP 的项目自有端口; 不暴露第三方 SDK 类型。"""
+
+from __future__ import annotations
+
+from typing import Any, Protocol
+
+from pydantic import BaseModel, Field
+
+from my_agent.tools.protocol import ToolExecutionContext
+
+
+class WebFetchResult(BaseModel):
+    url: str
+    status_code: int
+    content_type: str
+    body: str
+    truncated: bool = False
+
+
+class WebClient(Protocol):
+    async def fetch(
+        self, url: str, *, timeout_seconds: float, max_bytes: int
+    ) -> WebFetchResult: ...
+
+
+class BrowserPage(BaseModel):
+    url: str
+    html: str
+    stderr: str = ""
+    truncated: bool = False
+
+
+class BrowserBackend(Protocol):
+    async def render(
+        self,
+        url: str,
+        *,
+        timeout_seconds: float,
+        context: ToolExecutionContext,
+    ) -> BrowserPage: ...
+
+
+class McpServerDefinition(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    executable: str = Field(min_length=1)
+    arguments: list[str] = Field(default_factory=list[str])
+    cwd: str = "."
+    timeout_seconds: float = Field(default=30, gt=0, le=120)
+    protocol_version: str = Field(default="2026-07-28", min_length=10, max_length=20)
+
+
+class McpClient(Protocol):
+    async def request(
+        self,
+        server: McpServerDefinition,
+        *,
+        method: str,
+        params: dict[str, Any],
+        context: ToolExecutionContext,
+    ) -> dict[str, Any]: ...

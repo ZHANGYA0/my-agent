@@ -91,7 +91,8 @@ class OpenAIResponsesProvider:
                 }
                 for tool in request.tools
             ],
-            "parallel_tool_calls": False,
+            # Runtime 会逐个完成参数/Policy 检查; 只并行执行 R0 无副作用调用。
+            "parallel_tool_calls": True,
             "max_output_tokens": request.max_output_tokens,
             "store": False,
         }

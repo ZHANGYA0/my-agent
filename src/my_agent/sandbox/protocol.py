@@ -15,6 +15,7 @@ class CommandRequest(BaseModel):
     arguments: list[str] = Field(default_factory=list)
     cwd: Path
     environment: dict[str, str] = Field(default_factory=dict)
+    stdin: str | None = None
     timeout_seconds: float = Field(default=30, gt=0, le=600)
 
 
@@ -30,5 +31,7 @@ class CommandResult(BaseModel):
 
 class SandboxBackend(Protocol):
     """本地进程、容器或微虚拟机 backend 共用的执行协议."""
+
+    def workspace_path(self, path: Path) -> str: ...
 
     async def execute(self, request: CommandRequest) -> CommandResult: ...

@@ -72,6 +72,8 @@ class ToolSpec(BaseModel):
 
     @model_validator(mode="after")
     def synchronize_legacy_idempotency_flags(self) -> ToolSpec:
+        if self.side_effect_type != ToolSideEffect.NONE:
+            self.has_side_effects = True
         if self.supports_idempotency and self.idempotency == ToolIdempotency.NONE:
             self.idempotency = ToolIdempotency.KEYED
         elif self.idempotency != ToolIdempotency.NONE:

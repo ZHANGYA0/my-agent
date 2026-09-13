@@ -23,6 +23,12 @@ class LocalProcessSandbox:
         self._workspace = workspace.resolve()
         self._max_output_bytes = max_output_bytes
 
+    def workspace_path(self, path: Path) -> str:
+        resolved = path.resolve()
+        if not resolved.is_relative_to(self._workspace):
+            raise PermissionError(f"Path escapes workspace: {resolved}")
+        return str(resolved)
+
     async def execute(self, request: CommandRequest) -> CommandResult:
         """校验边界后执行程序, 超时则终止并返回结构化结果."""
 
@@ -44,12 +50,19 @@ class LocalProcessSandbox:
             *request.arguments,
             cwd=cwd,
             env=environment,
+            stdin=asyncio.subprocess.PIPE if request.stdin is not None else None,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
         try:
+            communication = (
+                process.communicate(request.stdin.encode("utf-8"))
+                if request.stdin is not None
+                else process.communicate()
+            )
             stdout, stderr = await asyncio.wait_for(
-                process.communicate(), timeout=request.timeout_seconds
+                communication,
+                timeout=request.timeout_seconds,
             )
             timed_out = False
         except TimeoutError:

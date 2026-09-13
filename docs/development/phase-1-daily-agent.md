@@ -1151,7 +1151,106 @@ tool.completed/tool.failed` 定位；输出不匹配检查 output Schema 指纹�
 - 第二、第三真实 Provider 凭据继续是已接受风险；Tool Runtime 不依赖这些凭据，不能把本地真实进程证据
   表述为真实跨 Provider 工具选择证据。
 
+## 1.6b Web、浏览器、MCP 与安全调度（已完成）
+
+### 功能与原理
+
+- 新增 `web_fetch`：只接受无内嵌凭据的 HTTP(S) URL，手动逐跳校验 redirect，默认拒绝回环、私网、
+  link-local 和其他非公网解析结果，关闭环境代理继承，并在下载过程中限制正文大小。它通过项目自有
+  `WebClient` port 注入 HTTPX adapter，Runtime/领域协议不出现 HTTPX 类型。
+- 新增 `browser_render`：真实 Chromium/Chrome/Edge 以 headless 模式运行，通过既有 `SandboxBackend`
+  执行且使用每 Run 独立 workspace profile。Sandbox 新增工作区路径映射，使 local 使用宿主绝对路径、
+  container 使用 `/workspace` 路径，而 Browser Tool Contract 不感知 backend。
+- 新增 `mcp_list_tools` 与 `mcp_call`：模型只能选择组合根明确配置的 server 名，不能提供 executable、
+  cwd 或启动参数。stdio JSON-RPC 进程经 Sandbox 启动，stdin/stdout 均有超时、取消、环境和结果边界。
+  默认显式使用 [MCP 2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28) 的无 handshake、
+  per-request `_meta` 语义；配置旧版本时保留 2025-era initialize/initialized 兼容路径。
+- Web、浏览器和 MCP 均按 R2 处理，每个具体调用都先暂停并要求批准。网络读取也保守标记为可能有外部
+  影响，避免 GET、页面脚本或未知 MCP tool 在恢复时被自动重放；中断在 `tool.started` 后的非幂等调用
+  直接写 `duplicate_execution_suppressed`，不再重复审批后才发现不可重放。
+- 同一个模型响应内的多个调用先逐个完成参数校验和 Policy。只有全部候选均为 R0 且无副作用时才并行，
+  每工具 semaphore 继续限制并发；只要包含 File 写、Shell、Web、浏览器、MCP、未知工具或审批，Runtime
+  就按原顺序串行推进。并行任务共用单 Run 事件写锁，流式输出按 sequence 重排，AgentEvent 仍是唯一事实源。
+- OpenAI-compatible adapter 允许 Provider 返回多个工具调用，但是否并行完全由上述 Runtime 规则决定。
+  任务难度估算排除工具目录本身的固定 Token，避免注册更多工具后把简单用户任务误判为 complex；预算
+  和费用估算仍包含完整工具 Schema。
+
+### 事件、状态与兼容变化
+
+- 本切片复用 schema 14 的 `tool.proposed/approval_required/started/progress/completed/failed`，没有增加
+  无生产者事件。Web、浏览器、MCP 的实际版本、风险、副作用、作用域、超时和 output Schema 指纹均由
+  `tool.started.contract` 固化。
+- 一个 Run 可同时存在多个已开始的安全读取 call；每个 progress/completed/failed 必须按 call ID 闭合，
+  终态前活动集合必须为空。并行只改变执行时间重叠，不改变 Reducer、tool_result 顺序或恢复事实来源。
+- 恢复发现已有 `tool.started` 时不重新走一次 proposal/approval；非幂等副作用直接抑制，幂等工具才可按
+  原 key 恢复。若当前注册契约与启动事件快照不同，写 `contract_changed_on_recovery` 并停止执行，防止升级
+  后的实现借旧批准运行新语义。
+- `CommandRequest` 增加可选 stdin，local/container adapter 共用同一字段；旧调用缺省为 `None`，API、
+  数据库和旧事件不需迁移。MCP server 定义属于 composition 配置，不进入 AgentEvent 或模型参数。
+
+### 可观测性、指标与脱敏
+
+- 三类工具沿用 `agent.tool.execute` 的 tool/version/risk/side-effect/limit/recovery 属性和 run/call 关联；
+  并行调用产生同一 Run Trace 下的独立 Tool Span。URL、页面正文、MCP 参数/结果、server executable、
+  stderr、stdin、redirect、工作区路径和凭据不进入默认 Trace。
+- 为 1.10 预定义 `tool_parallel_group_total{size}`、`tool_parallel_execution_total{tool}`、
+  `web_request_total{result}`、`browser_render_total{result}`、`mcp_request_total{server,result}` 和各自
+  duration/timeout/recovery 指标。server 名只能来自受控配置；URL/host 不作为默认指标 label。
+
+### EvalCase、成功条件与失败复现
+
+版本化数据集 `tests/evals/phase1_external_tool_cases.json` 的 6 个 Case 覆盖 Web 私网/大小边界、浏览器
+Sandbox 契约、MCP server allowlist 与新旧协议、安全并行、混合风险串行，以及三类外部工具的崩溃恢复
+防重。成功条件包括 R2 具体审批、私网默认拒绝、配置外 MCP server 不可调用、两个独立 R0 调用真实重叠、
+包含风险调用时先完成安全调用再暂停，以及 Web/浏览器/MCP 的 started 悬空事实均不重复执行。
+
+失败可按 `run_id → model.completed.tool_calls → tool.proposed/approval → tool.started.contract → progress →
+tool.completed/failed` 重放。Web 先核对逐跳 URL/解析地址/状态/大小，浏览器核对 Sandbox 映射、exit/timeout，
+MCP 核对 server 配置、协议版本、JSON-RPC id 与受限 stderr；并行问题按事件 sequence 和每个 call 的生命周期
+定位。正文与参数只在受权限保护的敏感事件中核查，不复制到 Trace。
+
+### 明确排除项
+
+- 1.6b 不提供会话级域名 allowlist、临时 capability token、secret reference、redirect 后真实连接 IP 固定、
+  浏览器 egress proxy 或页面级提示注入信任标记；这些属于紧接着的 1.7。当前默认私网禁用不能替代完整
+  网络治理，开启 `allow_private_network_tools` 是部署方的显式风险决定。
+- MCP 只实现 configured stdio client 的 tools/list 与 tools/call；远程 HTTP auth、resources/prompts、
+  sampling、elicitation/MRTR、Tasks、MCP Apps 和 server-to-client 能力没有当前需求，不提前实现。
+- Browser 当前提供页面 DOM 获取，不做点击、输入、下载、登录态复用或视觉定位；这些能力必须在具体用户
+  任务和 1.7 权限模型下渐进增加。
+- 不新增 Redis、分布式锁、worker、A2A、微服务或第三方 Agent Runtime。安全并行不推测跨模型轮依赖，
+  只处理同一响应中天然独立且无副作用的 R0 调用。
+
+### 验收证据（2026-09-14）
+
+真实验证：
+
+- 在本机真实 loopback HTTP server 上，HTTPX Web adapter 完成有界读取，并通过 Runtime 的 R2 暂停、批准、
+  progress、completed 与最终回答闭环。
+- 自动发现已安装的 Chrome/Edge，真实 headless 进程经 `LocalProcessSandbox` 渲染动态分配端口的页面；
+  DOM 标记在直接 adapter 和完整审批 Runtime 两条路径均命中，profile 保持在 workspace。
+- 真实 Python stdio server 分别以 MCP 2026-07-28 per-request metadata 和 2025-11-25 initialize 兼容路径完成
+  tools/list 与 tools/call，结构化结果为 42；`mcp_call` 再通过 R2 Runtime 闭环。
+
+模拟与离线验证：
+
+- 6 个 External Tool EvalCase 全部通过；HTTP redirect/正文限制、私网和 file URL 拒绝、server allowlist、
+  Sandbox stdin、workspace 映射、两个 R0 调用真实并行、混合风险串行、事件单调顺序、三类恢复防重和
+  契约漂移停止均有回归。
+- local/container 的 stdin 与隔离参数共用契约测试通过；原有文件、Shell、超时、容器网络禁止、取消和
+  大结果测试继续通过。Ruff、format check、Pyright strict 及完整套件通过：188 项通过、5 项跳过。
+
+跳过或沿用证据：
+
+- Docker Desktop CLI 存在，但本轮启动后 Linux engine pipe 仍不可用；新增 container stdin 路径完成模拟
+  adapter contract，真实容器网络/超时/取消 3 项明确跳过。Phase 0B 已有真实容器隔离证据，但不能替代
+  本次增量复验；Phase 1 总退出兼容矩阵仍需在可用 Docker engine 上再跑。
+- 本机没有 PostgreSQL URL；本切片不改 EventStore schema，SQLite 完整 Runtime 已真实执行，PostgreSQL
+  恢复沿用共用事件路径并跳过环境测试。
+- 第二、第三真实 Provider 凭据仍是已接受风险。安全并行由 Scripted Provider 和 OpenAI fake-wire 验证；
+  真实三 Provider 多工具并行不能据此声称完成。
+
 ## 后续状态
 
-Phase 1.6a“完整 Tool Contract、进度与大型结果”已完成。下一子里程碑是 1.6b“Web、浏览器、MCP 与
-安全调度”；Phase 1 仍为“进行中”。
+Phase 1.6“完整 Tool Contract 与五类工具”已完成。下一子里程碑是 1.7“会话权限与隔离”；Phase 1
+仍为“进行中”。

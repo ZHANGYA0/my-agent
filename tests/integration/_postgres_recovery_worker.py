@@ -159,19 +159,7 @@ async def run_phase(phase: str, run_id: UUID, marker: Path) -> None:
                 {
                     "call": call.model_dump(mode="json"),
                     "idempotency_key": f"{run_id}:marker-call",
-                    "contract": {
-                        "name": "marker",
-                        "version": "test-v1",
-                        "risk_level": "r0_read_only",
-                        "side_effect_type": "none",
-                        "resource_scopes": [],
-                        "idempotency": "none",
-                        "timeout_seconds": 30,
-                        "max_concurrency": 1,
-                        "retry": {"max_attempts": 1, "backoff_seconds": 0},
-                        "max_result_bytes": 65_536,
-                        "output_schema_sha256": "a" * 64,
-                    },
+                    "contract": runtime._tool_contract_snapshot(runtime.tool_specs[0]),
                 },
                 expected_sequence=3,
             )

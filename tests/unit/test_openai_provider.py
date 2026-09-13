@@ -100,7 +100,7 @@ async def test_openai_adapter_normalizes_tool_call_without_remote_state() -> Non
     assert response.tool_calls[0].arguments == {"text": "hello"}
     assert response.usage.total_tokens == 15
     assert client.responses.arguments["store"] is False
-    assert client.responses.arguments["parallel_tool_calls"] is False
+    assert client.responses.arguments["parallel_tool_calls"] is True
     assert provider.capabilities.streaming is True
     assert provider.capabilities.tool_calling is True
     assert provider.capabilities.reasoning_effort is True

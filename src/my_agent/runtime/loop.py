@@ -119,6 +119,14 @@ class _RunCancelled(Exception):
     """内部控制流: 另一个写者已把 Run 置为 cancelled。"""
 
 
+@dataclass(slots=True)
+class _PreparedToolCall:
+    call: ToolCall
+    events: list[AgentEvent]
+    ready: bool
+    paused: bool = False
+
+
 @dataclass(frozen=True, slots=True)
 class RunOptions:
     """单次运行的确定性边界, 防止 Agent 无限制执行."""
@@ -206,6 +214,7 @@ class AgentLoop:
         self._observability = observability or NoopObservability()
         self._now = now or (lambda: datetime.now(UTC))
         self._cancel_requests: dict[UUID, asyncio.Event] = {}
+        self._record_locks: dict[UUID, asyncio.Lock] = {}
 
     @property
     def model_capabilities(self) -> ModelCapabilities:
@@ -214,6 +223,12 @@ class AgentLoop:
         if isinstance(self._provider, CapabilityAwareModelProvider):
             return self._provider.capabilities
         return ModelCapabilities(streaming=isinstance(self._provider, StreamingModelProvider))
+
+    @property
+    def tool_specs(self) -> list[ToolSpec]:
+        """返回组合根实际注册的公开 Tool Contract 快照。"""
+
+        return self._registry.specs()
 
     def _capability_snapshot(self) -> dict[str, bool]:
         return cast(dict[str, bool], self.model_capabilities.model_dump(mode="json"))
@@ -765,18 +780,38 @@ class AgentLoop:
                     ):
                         yield event
                     return
-                repeats = self._consecutive_tool_call_count(run_events, unresolved[0])
-                if not tool_active and repeats >= budget.max_repeated_tool_calls:
+                repeat_counts = (
+                    (call, self._consecutive_tool_call_count(run_events, call))
+                    for call in unresolved
+                )
+                repeated = next(
+                    (
+                        (call, repeats)
+                        for call, repeats in repeat_counts
+                        if repeats >= budget.max_repeated_tool_calls
+                    ),
+                    None,
+                )
+                if not tool_active and repeated is not None:
                     async for event in self._emit_budget_exhausted(
                         run_id,
                         dimension="repeated_tool_calls",
                         limit=budget.max_repeated_tool_calls,
-                        observed=repeats,
+                        observed=repeated[1],
                     ):
                         yield event
                     return
                 paused = False
-                async for event, event_paused in self._handle_call(run_id, unresolved[0]):
+                calls = (
+                    unresolved
+                    if (
+                        not tool_active
+                        and len(unresolved) > 1
+                        and self._parallel_execution_safe(unresolved)
+                    )
+                    else [unresolved[0]]
+                )
+                async for event, event_paused in self._handle_calls(run_id, calls):
                     yield event
                     paused = paused or event_paused
                 if paused:
@@ -875,6 +910,9 @@ class AgentLoop:
                     return
                 output_cap = min(output_cap or available_output, available_output)
             estimated_input = self._token_estimator.estimate_request(request)
+            difficulty_input = self._token_estimator.estimate_request(
+                request.model_copy(update={"tools": []})
+            )
             request = request.model_copy(
                 update={
                     "estimated_input_tokens": estimated_input,
@@ -884,7 +922,7 @@ class AgentLoop:
                         else None
                     ),
                     "task_difficulty": budget.task_difficulty
-                    or self._task_difficulty(estimated_input, budget.reasoning_effort),
+                    or self._task_difficulty(difficulty_input, budget.reasoning_effort),
                     "require_prompt_caching": budget.require_prompt_caching,
                 }
             )
@@ -1442,33 +1480,51 @@ class AgentLoop:
         此方法只做工具存在性和权限判断. 真正执行统一委托给 `_execute_call`.
         """
 
-        # proposed 表示模型提出了调用, 不代表系统已经授权或开始执行.
-        yield (
+        prior_events = await self._event_store.load(run_id)
+        if any(
+            event.type == EventType.TOOL_STARTED
+            and event.payload.get("call", {}).get("call_id") == call.call_id
+            for event in prior_events
+        ):
+            async for event in self._execute_call(run_id, call):
+                yield event, False
+            return
+
+        prepared = await self._prepare_call(run_id, call)
+        for event in prepared.events:
+            yield event, event.type == EventType.RUN_PAUSED
+        if not prepared.ready:
+            return
+        async for event in self._execute_call(run_id, call):
+            yield event, False
+
+    async def _prepare_call(self, run_id: UUID, call: ToolCall) -> _PreparedToolCall:
+        """串行完成 proposal、参数校验和 Policy; 此后才允许考虑并行执行。"""
+
+        events = [
             await self._record(
                 run_id,
                 EventType.TOOL_PROPOSED,
                 {"call": call.model_dump(mode="json")},
-            ),
-            False,
-        )
+            )
+        ]
         try:
             spec = self._registry.get(call.name).spec
         except KeyError as error:
             # 模型可能编造工具名. 将错误作为 tool_result 回填, 允许模型自我修正.
-            yield (
+            events.append(
                 await self._record(
                     run_id,
                     EventType.TOOL_FAILED,
                     {"call": call.model_dump(mode="json"), "output": str(error)},
-                ),
-                False,
+                )
             )
-            return
+            return _PreparedToolCall(call=call, events=events, ready=False)
 
         try:
             self._executor.validate(call)
         except ToolArgumentsError as error:
-            yield (
+            events.append(
                 await self._record(
                     run_id,
                     EventType.TOOL_FAILED,
@@ -1478,15 +1534,14 @@ class AgentLoop:
                         "error_code": "invalid_arguments",
                         "contract": self._tool_contract_snapshot(spec),
                     },
-                ),
-                False,
+                )
             )
-            return
+            return _PreparedToolCall(call=call, events=events, ready=False)
 
         context = ToolExecutionContext(run_id=run_id, workspace=self._options.workspace)
         decision = await self._policy.evaluate(spec, call, context)
         if decision.outcome == PolicyOutcome.DENY:
-            yield (
+            events.append(
                 await self._record(
                     run_id,
                     EventType.TOOL_DENIED,
@@ -1495,14 +1550,13 @@ class AgentLoop:
                         "reason": decision.reason,
                         "contract": self._tool_contract_snapshot(spec),
                     },
-                ),
-                False,
+                )
             )
-            return
+            return _PreparedToolCall(call=call, events=events, ready=False)
         if decision.outcome == PolicyOutcome.REQUIRE_APPROVAL:
             # approval_required 保存待审批调用详情, run.paused 明确阻止循环继续.
             approval_id = uuid4()
-            yield (
+            events.append(
                 await self._record(
                     run_id,
                     EventType.TOOL_APPROVAL_REQUIRED,
@@ -1513,34 +1567,136 @@ class AgentLoop:
                         "contract": self._tool_contract_snapshot(spec),
                     },
                     approval_id=approval_id,
-                ),
-                False,
+                )
             )
-            yield (
+            events.append(
                 await self._record(
                     run_id,
                     EventType.RUN_PAUSED,
                     {"reason": "tool_approval_required", "call_id": call.call_id},
                     approval_id=approval_id,
-                ),
-                True,
+                )
             )
+            return _PreparedToolCall(
+                call=call,
+                events=events,
+                ready=False,
+                paused=True,
+            )
+        return _PreparedToolCall(call=call, events=events, ready=True)
+
+    def _parallel_execution_safe(self, calls: list[ToolCall]) -> bool:
+        """只有已知的 R0 无副作用调用才进入并行授权/执行路径。"""
+
+        for call in calls:
+            try:
+                spec = self._registry.get(call.name).spec
+            except KeyError:
+                return False
+            if spec.risk_level.value != "r0_read_only" or spec.has_side_effects:
+                return False
+        return True
+
+    async def _handle_calls(
+        self, run_id: UUID, calls: list[ToolCall]
+    ) -> AsyncIterator[tuple[AgentEvent, bool]]:
+        if len(calls) == 1:
+            async for item in self._handle_call(run_id, calls[0]):
+                yield item
             return
 
-        async for event in self._execute_call(run_id, call):
-            yield event, False
+        prepared: list[_PreparedToolCall] = []
+        for call in calls:
+            item = await self._prepare_call(run_id, call)
+            prepared.append(item)
+            for event in item.events:
+                yield event, event.type == EventType.RUN_PAUSED
+            if item.paused:
+                return
+
+        ready = [item.call for item in prepared if item.ready]
+        if len(ready) == 1:
+            async for event in self._execute_call(run_id, ready[0]):
+                yield event, False
+            return
+        if not ready:
+            return
+
+        queue: asyncio.Queue[AgentEvent | Exception | None] = asyncio.Queue()
+
+        async def execute(call: ToolCall) -> None:
+            try:
+                async for event in self._execute_call(run_id, call):
+                    await queue.put(event)
+            except Exception as error:
+                await queue.put(error)
+            finally:
+                await queue.put(None)
+
+        latest = await self._event_store.load_latest(run_id)
+        next_sequence = (latest.sequence if latest else 0) + 1
+        buffered: dict[int, AgentEvent] = {}
+        tasks = [asyncio.create_task(execute(call)) for call in ready]
+        finished = 0
+        try:
+            while finished < len(tasks):
+                item = await queue.get()
+                if item is None:
+                    finished += 1
+                    continue
+                if isinstance(item, Exception):
+                    raise item
+                buffered[item.sequence] = item
+                while next_sequence in buffered:
+                    yield buffered.pop(next_sequence), False
+                    next_sequence += 1
+            for sequence in sorted(buffered):
+                yield buffered[sequence], False
+        finally:
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
 
     async def _execute_call(self, run_id: UUID, call: ToolCall) -> AsyncIterator[AgentEvent]:
         """执行已经获准的工具, 并把成功或失败统一转换成领域事件."""
 
         spec = self._registry.get(call.name).spec
         prior_events = await self._event_store.load(run_id)
-        recovery = any(
-            event.type == EventType.TOOL_STARTED
-            and event.payload.get("call", {}).get("call_id") == call.call_id
-            for event in prior_events
+        prior_started = next(
+            (
+                event
+                for event in reversed(prior_events)
+                if event.type == EventType.TOOL_STARTED
+                and event.payload.get("call", {}).get("call_id") == call.call_id
+            ),
+            None,
         )
+        recovery = prior_started is not None
         idempotency_key = f"{run_id}:{call.call_id}"
+        current_contract = self._tool_contract_snapshot(spec)
+        if (
+            prior_started is not None
+            and prior_started.schema_version >= 14
+            and prior_started.payload.get("contract") != current_contract
+        ):
+            yield await self._record(
+                run_id,
+                EventType.TOOL_FAILED,
+                {
+                    "call": call.model_dump(mode="json"),
+                    "output": (
+                        "Recovery stopped because the registered tool contract differs "
+                        "from the contract that began execution."
+                    ),
+                    "error_code": "contract_changed_on_recovery",
+                    "prior_started_event_id": str(prior_started.id),
+                    "idempotency_key": idempotency_key,
+                    "recovery": True,
+                    "contract": current_contract,
+                },
+            )
+            return
         if recovery and spec.has_side_effects and not spec.supports_idempotency:
             yield await self._record(
                 run_id,
@@ -1555,7 +1711,7 @@ class AgentLoop:
                     "error_code": "duplicate_execution_suppressed",
                     "idempotency_key": idempotency_key,
                     "recovery": True,
-                    "contract": self._tool_contract_snapshot(spec),
+                    "contract": current_contract,
                 },
             )
             return
@@ -1566,7 +1722,7 @@ class AgentLoop:
                 "call": call.model_dump(mode="json"),
                 "idempotency_key": idempotency_key,
                 "recovery": recovery,
-                "contract": self._tool_contract_snapshot(spec),
+                "contract": current_contract,
             },
         )
         progress_queue: asyncio.Queue[AgentEvent | None] = asyncio.Queue()
@@ -1788,27 +1944,29 @@ class AgentLoop:
     ) -> AgentEvent:
         """以乐观并发方式追加事件, 防止两个写者静默覆盖同一个 run."""
 
-        while True:
-            latest = await self._event_store.load_latest(run_id)
-            expected_sequence = latest.sequence if latest else 0
-            conversation_id = latest.resolved_conversation_id if latest else run_id
-            try:
-                return await self._event_store.append(
-                    run_id,
-                    event_type,
-                    payload,
-                    expected_sequence=expected_sequence,
-                    conversation_id=conversation_id,
-                    model_call_id=model_call_id,
-                    approval_id=approval_id,
-                )
-            except ConcurrencyError:
+        lock = self._record_locks.setdefault(run_id, asyncio.Lock())
+        async with lock:
+            while True:
                 latest = await self._event_store.load_latest(run_id)
-                if latest and latest.type == EventType.RUN_CANCELLED:
-                    raise _RunCancelled from None
-                if latest and latest.type == EventType.STEERING_REQUESTED:
-                    continue
-                raise
+                expected_sequence = latest.sequence if latest else 0
+                conversation_id = latest.resolved_conversation_id if latest else run_id
+                try:
+                    return await self._event_store.append(
+                        run_id,
+                        event_type,
+                        payload,
+                        expected_sequence=expected_sequence,
+                        conversation_id=conversation_id,
+                        model_call_id=model_call_id,
+                        approval_id=approval_id,
+                    )
+                except ConcurrencyError:
+                    latest = await self._event_store.load_latest(run_id)
+                    if latest and latest.type == EventType.RUN_CANCELLED:
+                        raise _RunCancelled from None
+                    if latest and latest.type == EventType.STEERING_REQUESTED:
+                        continue
+                    raise
 
     async def _refresh_projection(
         self,

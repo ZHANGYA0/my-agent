@@ -6,7 +6,9 @@ Protocol, 因此替换 adapter 时不需要修改 AgentLoop.
 
 from __future__ import annotations
 
+import shutil
 from dataclasses import dataclass
+from pathlib import Path
 
 from opentelemetry import trace
 
@@ -36,11 +38,18 @@ from my_agent.sandbox.local import LocalProcessSandbox
 from my_agent.sandbox.protocol import SandboxBackend
 from my_agent.storage.protocol import EventStore
 from my_agent.storage.sqlalchemy_store import SqlAlchemyEventStore
+from my_agent.tools.adapters.httpx_web import HttpxWebClient
+from my_agent.tools.adapters.sandbox_browser import SandboxedChromiumBrowser
+from my_agent.tools.adapters.stdio_mcp import StdioMcpClient
+from my_agent.tools.builtin.browser import BrowserRenderTool
 from my_agent.tools.builtin.command import RunCommandTool
 from my_agent.tools.builtin.echo import EchoTool
 from my_agent.tools.builtin.files import ReadTextFileTool, WriteTextFileTool
+from my_agent.tools.builtin.mcp import McpCallTool, McpListToolsTool
 from my_agent.tools.builtin.results import ReadToolResultTool
+from my_agent.tools.builtin.web import WebFetchTool
 from my_agent.tools.executor import DefaultToolExecutor
+from my_agent.tools.protocol import AgentTool
 from my_agent.tools.registry import ToolRegistry
 from my_agent.tools.results import LocalToolResultStore
 
@@ -118,15 +127,34 @@ async def build_container(settings: Settings | None = None) -> RuntimeContainer:
     else:
         sandbox = LocalProcessSandbox(workspace)
     tool_result_store = LocalToolResultStore(workspace / ".my-agent" / "tool-results")
-    registry = ToolRegistry(
-        [
-            EchoTool(),
-            ReadTextFileTool(),
-            WriteTextFileTool(),
-            RunCommandTool(sandbox),
-            ReadToolResultTool(tool_result_store),
-        ]
-    )
+    tools: list[AgentTool] = [
+        EchoTool(),
+        ReadTextFileTool(),
+        WriteTextFileTool(),
+        RunCommandTool(sandbox),
+        ReadToolResultTool(tool_result_store),
+        WebFetchTool(HttpxWebClient(allow_private_networks=resolved.allow_private_network_tools)),
+    ]
+    browser_executable = _resolve_browser_executable(resolved)
+    if browser_executable is not None:
+        tools.append(
+            BrowserRenderTool(
+                SandboxedChromiumBrowser(
+                    sandbox,
+                    browser_executable,
+                    allow_private_networks=resolved.allow_private_network_tools,
+                )
+            )
+        )
+    if resolved.mcp_servers:
+        mcp_client = StdioMcpClient(sandbox)
+        tools.extend(
+            [
+                McpListToolsTool(mcp_client, resolved.mcp_servers),
+                McpCallTool(mcp_client, resolved.mcp_servers),
+            ]
+        )
+    registry = ToolRegistry(tools)
     executor = DefaultToolExecutor(registry, result_store=tool_result_store)
     observability = _build_observability(resolved)
     pricing = None
@@ -217,3 +245,20 @@ def _build_observability(settings: Settings) -> Observability:
     if not settings.telemetry_enabled:
         return NoopObservability()
     return OpenTelemetryObservability(trace.get_tracer("my_agent.runtime"))
+
+
+def _resolve_browser_executable(settings: Settings) -> str | None:
+    if settings.browser_executable:
+        return settings.browser_executable
+    if settings.sandbox_backend != "local":
+        return None
+    for name in ("chrome", "chromium", "msedge"):
+        if executable := shutil.which(name):
+            return executable
+    for candidate in (
+        Path(r"C:\Program Files\Google\Chrome\Application\chrome.exe"),
+        Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"),
+    ):
+        if candidate.is_file():
+            return str(candidate)
+    return None

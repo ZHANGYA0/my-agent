@@ -1,0 +1,56 @@
+[
+  {
+    "task_id": "phase1-web-boundary-v1",
+    "schema_version": 1,
+    "scenario": "web_boundary",
+    "success_conditions": [
+      "Web reads require R2 approval and have an explicit network-read scope",
+      "private targets are denied by default and response bodies are bounded"
+    ]
+  },
+  {
+    "task_id": "phase1-browser-boundary-v1",
+    "schema_version": 1,
+    "scenario": "browser_boundary",
+    "success_conditions": [
+      "browser navigation uses an injected Sandbox-backed adapter",
+      "browser execution is classified R2 with browser and network scopes"
+    ]
+  },
+  {
+    "task_id": "phase1-mcp-client-boundary-v1",
+    "schema_version": 1,
+    "scenario": "mcp_boundary",
+    "success_conditions": [
+      "the model can select only an explicitly configured MCP server",
+      "the client defaults to the current protocol and retains a configured legacy path"
+    ]
+  },
+  {
+    "task_id": "phase1-safe-parallel-read-v1",
+    "schema_version": 1,
+    "scenario": "safe_parallel",
+    "success_conditions": [
+      "multiple calls from one model response execute concurrently only when all are R0 and side-effect free",
+      "persisted and streamed AgentEvents remain in monotonically increasing order"
+    ]
+  },
+  {
+    "task_id": "phase1-unsafe-tool-serial-v1",
+    "schema_version": 1,
+    "scenario": "unsafe_serial",
+    "success_conditions": [
+      "a batch containing an external or side-effecting call is not executed in parallel",
+      "the risky call pauses for its own concrete approval after prior safe work completes"
+    ]
+  },
+  {
+    "task_id": "phase1-external-tool-recovery-v1",
+    "schema_version": 1,
+    "scenario": "external_recovery",
+    "success_conditions": [
+      "an interrupted non-idempotent Web, browser, or MCP execution is not repeated",
+      "each suppressed call closes with a reproducible tool.failed fact"
+    ]
+  }
+]

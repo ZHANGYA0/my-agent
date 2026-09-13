@@ -13,6 +13,7 @@ from my_agent.domain.models import (
     ToolCall,
     ToolIdempotency,
     ToolRetryPolicy,
+    ToolSideEffect,
     ToolSpec,
 )
 from my_agent.sandbox.container import DockerContainerSandbox
@@ -107,11 +108,13 @@ async def test_container_sandbox_applies_isolation_and_mounts_workspace(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     commands: list[tuple[Any, ...]] = []
+    stdin_values: list[bytes | None] = []
 
     class FakeProcess:
         returncode = 0
 
-        async def communicate(self) -> tuple[bytes, bytes]:
+        async def communicate(self, value: bytes | None = None) -> tuple[bytes, bytes]:
+            stdin_values.append(value)
             return b"ok", b""
 
     async def fake_subprocess(*arguments: Any, **kwargs: Any) -> FakeProcess:
@@ -128,11 +131,14 @@ async def test_container_sandbox_applies_isolation_and_mounts_workspace(
             arguments=["-c", "print('ok')"],
             cwd=tmp_path,
             environment={"CASE_ID": "sandbox-contract"},
+            stdin="request-body",
         )
     )
 
     command = commands[0]
     assert result.stdout == "ok"
+    assert stdin_values == [b"request-body"]
+    assert "-i" in command
     assert command[:2] == ("docker-test", "run")
     assert ("--network", "none") == command[command.index("--network") :][:2]
     assert "--read-only" in command
@@ -188,6 +194,17 @@ def test_registry_rejects_retry_for_non_idempotent_side_effect() -> None:
 
     with pytest.raises(ValueError, match="cannot retry"):
         ToolRegistry([unsafe])
+
+
+def test_explicit_side_effect_type_enables_conservative_execution_flags() -> None:
+    spec = ToolSpec(
+        name="network",
+        description="Network read.",
+        input_schema={"type": "object"},
+        side_effect_type=ToolSideEffect.NETWORK_READ,
+    )
+
+    assert spec.has_side_effects is True
 
 
 @pytest.mark.asyncio

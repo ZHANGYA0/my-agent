@@ -36,3 +36,22 @@ def test_complete_cost_configuration_is_accepted() -> None:
     )
 
     assert settings.pricing_version == "catalog-2026-09"
+
+
+def test_external_tool_settings_are_explicit_and_default_private_network_off() -> None:
+    settings = Settings(
+        browser_executable="browser-test",
+        mcp_servers=[
+            {
+                "name": "local-fixture",
+                "executable": "python",
+                "arguments": ["server.py"],
+                "protocol_version": "2025-11-25",
+            }
+        ],
+    )
+
+    assert settings.allow_private_network_tools is False
+    assert settings.browser_executable == "browser-test"
+    assert settings.mcp_servers[0].name == "local-fixture"
+    assert settings.mcp_servers[0].protocol_version == "2025-11-25"

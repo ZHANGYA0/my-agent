@@ -11,7 +11,12 @@
 - 工作目录必须位于配置的 workspace 内。
 - 只继承运行所需的少量环境变量，并允许显式添加。
 - 有执行超时和输出截断。
+- 支持受限 stdin，供 configured stdio MCP 等无 shell 协议使用。
+- 提供 workspace 路径映射，使同一工具在 local/container 中使用各自可见路径。
 - `run_command` 被标为 R2，执行前必须由用户批准。
+
+Web 使用专用网络 adapter 完成 URL、解析地址、redirect 和正文大小边界；真实浏览器与 stdio MCP 进程
+仍通过 SandboxBackend。三者均为 R2，Prompt 和工具返回内容不能跳过逐次审批。
 
 容器 backend 额外提供：
 
