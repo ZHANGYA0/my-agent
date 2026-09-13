@@ -5,20 +5,27 @@ HTTP 层只负责输入校验、状态码和序列化. Agent 行为由 Applicati
 
 from __future__ import annotations
 
-from collections.abc import AsyncGenerator, AsyncIterator
-from contextlib import asynccontextmanager
-from typing import Annotated
+import asyncio
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager, suppress
+from typing import Annotated, Literal, cast
 from uuid import UUID
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 
 from my_agent.application.service import AgentService, ConversationView, RunView
 from my_agent.composition.bootstrap import RuntimeContainer, build_container
 from my_agent.composition.settings import Settings
 from my_agent.domain.events import AgentEvent
 from my_agent.domain.models import ApprovalDecision
+from my_agent.observability.semantics import (
+    CONVERSATION_ID,
+    OPERATION,
+    RUN_ID,
+    WEBSOCKET_COMMAND_SPAN,
+)
 from my_agent.storage.protocol import ConcurrencyError
 
 
@@ -48,6 +55,30 @@ class SteerRunRequest(BaseModel):
     """向活动 Run 排队一条下一安全点纠偏。"""
 
     input: str
+
+
+class WebSocketCommand(BaseModel):
+    """客户端双向控制命令; 正文只传给 Runtime, 不进入错误或 Trace。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    request_id: str = Field(min_length=1, max_length=128)
+    action: Literal[
+        "start",
+        "follow_up",
+        "steer",
+        "cancel",
+        "retry",
+        "undo",
+        "resume",
+        "recover",
+    ]
+    input: str | None = None
+    run_id: UUID | None = None
+    conversation_id: UUID | None = None
+    model: str | None = None
+    instructions: str | None = None
+    decision: ApprovalDecision | None = None
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -265,6 +296,71 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
 
+    @application.websocket("/v1/ws")
+    async def runtime_websocket(websocket: WebSocket) -> None:
+        """在一条连接上流式输出事件, 并并发接收 Steering/Cancel 控制。"""
+
+        await websocket.accept()
+        container: RuntimeContainer = websocket.app.state.container
+        send_lock = asyncio.Lock()
+        active_task: asyncio.Task[None] | None = None
+        seen_request_ids: set[str] = set()
+
+        async def send(payload: dict[str, object]) -> None:
+            async with send_lock:
+                await websocket.send_json(payload)
+
+        try:
+            while True:
+                raw = await websocket.receive_json()
+                try:
+                    command = WebSocketCommand.model_validate(raw)
+                except ValueError:
+                    await send(
+                        {
+                            "type": "error",
+                            "request_id": _request_id_from_raw(raw),
+                            "code": "invalid_command",
+                            "message": "Command shape or field type is invalid.",
+                        }
+                    )
+                    continue
+
+                if command.request_id in seen_request_ids:
+                    await send(
+                        {
+                            "type": "error",
+                            "request_id": command.request_id,
+                            "code": "duplicate_request_id",
+                            "message": "request_id must be unique within one connection.",
+                        }
+                    )
+                    continue
+                seen_request_ids.add(command.request_id)
+
+                if command.action in {"steer", "cancel"}:
+                    await _handle_ws_control(command, container, send)
+                    continue
+                if active_task is not None and not active_task.done():
+                    await send(
+                        {
+                            "type": "error",
+                            "request_id": command.request_id,
+                            "code": "operation_in_progress",
+                            "message": "Wait for the active streaming operation to finish.",
+                        }
+                    )
+                    continue
+                active_task = asyncio.create_task(
+                    _stream_ws_operation(command, container, send)
+                )
+                active_task.add_done_callback(_consume_ws_task_result)
+        except WebSocketDisconnect:
+            if active_task is not None and not active_task.done():
+                active_task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await active_task
+
     return application
 
 
@@ -288,6 +384,179 @@ def _format_sse(event: AgentEvent) -> str:
         f"event: {event.type.value}\n"
         f"data: {event.model_dump_json()}\n\n"
     )
+
+
+def _request_id_from_raw(raw: object) -> str:
+    """尽力关联无效命令, 但不回显其他原始字段。"""
+
+    if isinstance(raw, dict):
+        request_id = cast(dict[str, object], raw).get("request_id")
+        if isinstance(request_id, str):
+            return request_id
+    return "unknown"
+
+
+def _consume_ws_task_result(task: asyncio.Task[None]) -> None:
+    """读取后台发送任务结果, 避免断连竞态产生未检索异常。"""
+
+    with suppress(asyncio.CancelledError, Exception):
+        task.result()
+
+
+def _required(value: object | None, field: str) -> object:
+    if value is None:
+        raise ValueError(f"Command requires {field}.")
+    return value
+
+
+async def _command_events(
+    command: WebSocketCommand,
+    container: RuntimeContainer,
+) -> AsyncIterator[AgentEvent]:
+    """把边界命令映射到既有 Runtime 事件流, 不产生旁路状态。"""
+
+    if command.action == "start":
+        user_input = str(_required(command.input, "input"))
+        events = container.runtime.start(
+            user_input,
+            model=command.model or container.settings.resolved_model,
+            instructions=command.instructions or container.settings.instructions,
+        )
+    elif command.action == "follow_up":
+        conversation_id = _required(command.conversation_id, "conversation_id")
+        assert isinstance(conversation_id, UUID)
+        user_input = str(_required(command.input, "input"))
+        events = container.runtime.follow_up(
+            conversation_id,
+            user_input,
+            model=command.model or container.settings.resolved_model,
+            instructions=command.instructions or container.settings.instructions,
+        )
+    elif command.action == "retry":
+        run_id = _required(command.run_id, "run_id")
+        assert isinstance(run_id, UUID)
+        events = container.runtime.retry(run_id)
+    elif command.action == "undo":
+        conversation_id = _required(command.conversation_id, "conversation_id")
+        assert isinstance(conversation_id, UUID)
+        events = container.runtime.undo(conversation_id)
+    elif command.action == "resume":
+        run_id = _required(command.run_id, "run_id")
+        decision = _required(command.decision, "decision")
+        assert isinstance(run_id, UUID)
+        assert isinstance(decision, ApprovalDecision)
+        events = container.runtime.resume(run_id, decision)
+    elif command.action == "recover":
+        run_id = _required(command.run_id, "run_id")
+        assert isinstance(run_id, UUID)
+        events = container.runtime.recover(run_id)
+    else:
+        raise ValueError(f"Action {command.action} is not a streaming operation.")
+
+    async for event in events:
+        yield event
+
+
+async def _stream_ws_operation(
+    command: WebSocketCommand,
+    container: RuntimeContainer,
+    send: Callable[[dict[str, object]], Awaitable[None]],
+) -> None:
+    """发送稳定事件信封; 失败帧不包含 Prompt、摘要或 Provider 正文。"""
+
+    attributes: dict[str, str] = {OPERATION: f"websocket.{command.action}"}
+    if command.run_id is not None:
+        attributes[RUN_ID] = str(command.run_id)
+    if command.conversation_id is not None:
+        attributes[CONVERSATION_ID] = str(command.conversation_id)
+    with container.observability.start_span(
+        WEBSOCKET_COMMAND_SPAN, attributes
+    ) as span:
+        try:
+            async for event in _command_events(command, container):
+                span.set_attribute(RUN_ID, str(event.run_id))
+                span.set_attribute(CONVERSATION_ID, str(event.resolved_conversation_id))
+                await send(
+                    {
+                        "type": "event",
+                        "request_id": command.request_id,
+                        "event": event.model_dump(mode="json"),
+                    }
+                )
+            await send({"type": "operation.completed", "request_id": command.request_id})
+        except (KeyError, ConcurrencyError, ValueError) as error:
+            span.set_error(type(error).__name__)
+            await send(
+                {
+                    "type": "error",
+                    "request_id": command.request_id,
+                    "code": "operation_rejected",
+                    "message": str(error),
+                }
+            )
+        except Exception as error:
+            span.set_error(type(error).__name__)
+            await send(
+                {
+                    "type": "error",
+                    "request_id": command.request_id,
+                    "code": "internal_error",
+                    "message": "The operation failed; inspect its events by run id.",
+                }
+            )
+
+
+async def _handle_ws_control(
+    command: WebSocketCommand,
+    container: RuntimeContainer,
+    send: Callable[[dict[str, object]], Awaitable[None]],
+) -> None:
+    """Steering/Cancel 可在流式操作进行时进入同一 append-only 事件流。"""
+
+    attributes = {OPERATION: f"websocket.{command.action}"}
+    if command.run_id is not None:
+        attributes[RUN_ID] = str(command.run_id)
+    with container.observability.start_span(
+        WEBSOCKET_COMMAND_SPAN, attributes
+    ) as span:
+        try:
+            run_id = _required(command.run_id, "run_id")
+            assert isinstance(run_id, UUID)
+            if command.action == "steer":
+                user_input = str(_required(command.input, "input"))
+                event = await container.service.steer(run_id, user_input)
+            else:
+                view = await container.service.cancel(run_id)
+                event = view.events[-1]
+            span.set_attribute(CONVERSATION_ID, str(event.resolved_conversation_id))
+            await send(
+                {
+                    "type": "event",
+                    "request_id": command.request_id,
+                    "event": event.model_dump(mode="json"),
+                }
+            )
+            await send({"type": "operation.completed", "request_id": command.request_id})
+        except (KeyError, ConcurrencyError, ValueError) as error:
+            span.set_error(type(error).__name__)
+            await send(
+                {
+                    "type": "error",
+                    "request_id": command.request_id,
+                    "code": "operation_rejected",
+                    "message": str(error),
+                }
+            )
+        except Exception as error:
+            span.set_error(type(error).__name__)
+            await send(
+                {
+                    "type": "error",
+                    "request_id": command.request_id,
+                    "code": "internal_error",
+                    "message": "The control operation failed; inspect events by run id.",
+                }
+            )
 
 
 app = create_app()

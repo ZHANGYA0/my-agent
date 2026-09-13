@@ -7,7 +7,11 @@ import json
 import tempfile
 from itertools import pairwise
 from pathlib import Path
+from typing import Any
 
+from fastapi.testclient import TestClient
+
+from my_agent.apps.api import create_app
 from my_agent.composition.bootstrap import build_container
 from my_agent.composition.settings import Settings
 from my_agent.domain.events import AgentEvent, EventType, SensitivityLevel
@@ -23,6 +27,43 @@ _STEERING_INSTRUCTIONS = (
     "Follow the most recent user message. For the initial request reply exactly DRAFT. "
     f"If the user corrects the request, reply exactly {_STEERING_RESULT}."
 )
+_WEBSOCKET_RESULT = "WEBSOCKET-OK"
+
+
+def verify_real_websocket(root: Path) -> bool:
+    settings = Settings(
+        provider="deepseek",
+        database_url=f"sqlite+aiosqlite:///{(root / 'websocket.db').as_posix()}",
+        workspace=root,
+        instructions=f"Reply exactly {_WEBSOCKET_RESULT} and nothing else.",
+    )
+    application = create_app(settings)
+    frames: list[dict[str, Any]] = []
+    with TestClient(application) as client, client.websocket_connect("/v1/ws") as ws:
+        ws.send_json(
+            {
+                "request_id": "real-websocket",
+                "action": "start",
+                "input": "Return the required verification response.",
+            }
+        )
+        while True:
+            frame: dict[str, Any] = ws.receive_json()
+            frames.append(frame)
+            if frame["type"] in {"operation.completed", "error"}:
+                break
+    events = [frame["event"] for frame in frames if frame["type"] == "event"]
+    completed = next(
+        (event for event in events if event["type"] == "run.completed"), None
+    )
+    return (
+        bool(events)
+        and frames[-1]["type"] == "operation.completed"
+        and any(event["type"] == "message.delta" for event in events)
+        and completed is not None
+        and str(completed["payload"].get("output", "")).strip()
+        == _WEBSOCKET_RESULT
+    )
 
 
 async def main() -> int:
@@ -84,6 +125,8 @@ async def main() -> int:
             steering = await second_container.service.get(steering_events[0].run_id)
         finally:
             await second_container.close()
+
+        websocket_verified = verify_real_websocket(root)
 
         causal_chain = (
             first.events[0].parent_event_id is None
@@ -242,6 +285,7 @@ async def main() -> int:
             and steering_applied
             and retry_verified
             and undo_verified
+            and websocket_verified
         )
         print(
             json.dumps(
@@ -260,6 +304,7 @@ async def main() -> int:
                     "steering_safe_point": steering_safe_point,
                     "retry_verified": retry_verified,
                     "undo_verified": undo_verified,
+                    "websocket_verified": websocket_verified,
                     "context_recall": second.state.output is not None
                     and second.state.output.strip() == _CODE,
                     "conversation_runs": len(conversation.conversation.runs),

@@ -45,6 +45,7 @@ class RuntimeContainer:
     service: AgentService
     runtime: AgentLoop
     event_store: EventStore
+    observability: Observability
 
     async def close(self) -> None:
         await self.event_store.close()
@@ -89,6 +90,7 @@ async def build_container(settings: Settings | None = None) -> RuntimeContainer:
         ]
     )
     executor = DefaultToolExecutor(registry)
+    observability = _build_observability(resolved)
     runtime = AgentLoop(
         provider=provider,
         context_builder=DefaultContextBuilder(),
@@ -111,7 +113,7 @@ async def build_container(settings: Settings | None = None) -> RuntimeContainer:
             else None
         ),
         token_estimator=HeuristicTokenEstimator(),
-        observability=_build_observability(resolved),
+        observability=observability,
     )
     service = AgentService(runtime, event_store)
     return RuntimeContainer(
@@ -119,6 +121,7 @@ async def build_container(settings: Settings | None = None) -> RuntimeContainer:
         service=service,
         runtime=runtime,
         event_store=event_store,
+        observability=observability,
     )
 
 

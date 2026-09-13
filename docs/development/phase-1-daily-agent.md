@@ -493,7 +493,84 @@ model_call_id` 定位。只需导入 Conversation 的 AgentEvent 即可重建目
 - 没有 Anthropic/OpenAI 真实凭据；本轮真实 Provider 只验证 DeepSeek。Provider adapter、Sandbox 与工具
   执行路径均未改变，分别沿用 1.3a fake-wire 和 0B/1.3b-1 证据。
 
+## 1.3b-2b 双向通道与会话内模型切换（已完成）
+
+### 功能与原理
+
+- 新增 `/v1/ws`，同一连接既接收 `start/follow_up/resume/recover/retry/undo` 流式操作，也可在模型事件
+  仍在输出时并发接收 `steer/cancel`。服务端逐条返回既有 AgentEvent，并以客户端 `request_id` 关联
+  `event/operation.completed/error` 传输帧；传输层不复制 Runtime 状态或发明第二套领域事件。
+- 每条连接只允许一个会产生连续事件的主操作，Steering/Cancel 仍可并发进入；重复 request ID、第二个
+  主操作和无效字段得到稳定错误码。断开连接只停止该连接的后台发送任务，不伪造 `run.cancelled`；已经
+  落下的 AgentEvent 仍可查询，Provider 不完整结束则由既有 model/run failed 语义记录。
+- 会话内模型切换通过 `start` 或 `follow_up` 命令的显式 `model` 完成，只影响新创建的 Run。选择结果继续
+  写入该 Run 的 `run.started`，旧 Run 的模型、输出和事件不变；不存在可漂移的“当前会话模型”旁路字段。
+- WebSocket 只位于 FastAPI adapter；Runtime/Application 端口、Provider SDK 和核心模型均不依赖 FastAPI
+  或 WebSocket 类型。HTTP、SSE、CLI 与 WebSocket 共享唯一 composition root 和同一 Runtime。
+
+### 事件、状态与兼容变化
+
+- 本切片不新增 AgentEvent 类型，也不提升 schema version；WebSocket 完整复用 schema v7 的
+  `run.started`、模型/消息 delta、Steering、Cancel、Retry、Undo、审批和终态事件。传输帧不是事实源，
+  断线后以 EventStore 中的 AgentEvent 为准。
+- 模型切换无需 `model.switched` 事件：新 Run 的 `run.started.payload.model` 已是精确事实。为旧 Run 追加
+  switch 事件会破坏终态不可追加约束，也会错误暗示历史调用被改变。
+- `RuntimeContainer` 公开项目自有 Observability 端口供 API adapter 使用，仍不暴露 OpenTelemetry 类型；
+  组合根只构造一个观测实例供 Runtime 与传输边界共享。
+
+### 可观测性、指标与脱敏
+
+- 新增 `agent.websocket.command` Span，记录 operation，并在已知时记录 run/conversation ID；底层 run/model/
+  steering Span 保持父子关联。request ID、输入、指令、摘要、delta、模型输出和异常正文不进入 Trace。
+- 定义 `websocket_command_total`、`websocket_command_rejected_total`、`websocket_active_operations`、
+  `websocket_disconnect_total`、`websocket_event_delivery_total` 和 `conversation_model_switch_total`。当前由
+  传输帧、事件与 Trace 测试计算；正式 Metrics exporter、连接面板与 SLO 留在 1.10。
+
+### EvalCase、成功条件与失败复现
+
+版本化数据集 `tests/evals/phase1_websocket_cases.json` 覆盖事件信封、控制命令往返和新 Run 模型切换。
+成功条件是每个操作都有 request ID 关联的完整事件序列和完成帧，Retry/Undo 经 WebSocket 后能由普通
+Conversation API 重建，Follow-up 使用显式新模型而来源 Run 保留旧模型。集成测试另覆盖模型 delta 期间
+Steering、无效命令脱敏和断连边界。
+
+传输失败先按 `request_id → operation → run_id/conversation_id → AgentEvent.sequence` 定位；如果完成帧
+丢失，客户端必须以 Run/Conversation 查询结果为准，不能自行推断成功或重放副作用。服务端内部错误帧
+不含异常正文，详细复现使用事件序列、既有 model_call/tool_call ID 和脱敏 Trace。
+
+### 明确排除项
+
+- 不实现 WebSocket 断线续传、`Last-Event-ID`、跨实例连接迁移、慢消费者背压/缓冲上限、认证或 Web UI；
+  这些属于 1.9。当前断线不自动 Cancel，用户必须发显式 cancel 命令。
+- 不允许在正在执行的 Run 中热替换 Provider/model；显式模型选择只适用于新 start/follow-up Run。智能
+  路由、fallback、预算和 Provider 能力展示进入 1.4。
+- 不引入 Redis Pub/Sub、消息代理、Worker 或 WebSocket 专用事件表。跨进程实时唤醒仍依赖未来真实调度
+  需求；现阶段 EventStore 保持唯一事实源。
+
+### 验收证据（2026-09-13）
+
+真实验证：
+
+- DeepSeek `deepseek-v4-pro` 经真实 FastAPI WebSocket/SQLite 路径完成预登记文本任务，连接收到
+  `run.started`、真实 `message.delta`、完整终态事件和 `operation.completed`；脚本只输出状态和布尔值。
+- 同一真实脚本中的连续会话、Steering、Retry/Undo、上下文回忆、因果链、model_call 关联和敏感分级
+  继续全部通过。
+
+模拟与离线验证：
+
+- 完整常规套件 105 项通过；5 项依赖显式外部环境的测试跳过。
+- 3 个版本化 WebSocket EvalCase 全部通过；真实 ASGI/SQLite 验证事件帧、Retry/Undo 控制往返和模型
+  切换，慢流模拟验证同连接中途 Steering，断连和错误帧验证无伪取消及正文不回显。
+- `agent.websocket.command` Span 的 operation/run/conversation 关联和正文脱敏通过内存 exporter 验证。
+  Ruff 通过；Pyright strict 为 0 error、0 warning。
+
+跳过或沿用证据：
+
+- 当前主机没有 Docker Desktop/本地 PostgreSQL；本切片无 schema 迁移，SQLite/ASGI 已实测，跨进程
+  WebSocket worker 通知和 PostgreSQL 连接竞争明确未实测。
+- 没有 Anthropic/OpenAI 真实凭据；WebSocket 真实 Provider 只验证 DeepSeek，其他 Provider 的流式
+  adapter 继续沿用 1.3a fake-wire 证据。Sandbox 与 Tool Contract 未改变，沿用既有安全验证。
+
 ## 后续状态
 
-下一子里程碑是 1.3b-2b“双向通道与会话内模型切换”：先让 WebSocket 复用现有 start/follow-up/
-steer/cancel/retry/undo 语义，再限定显式模型选择只影响新 Run，不更写历史。Phase 1 仍为“进行中”。
+1.3 Runtime 交互闭环已全部完成。下一子里程碑按路线图进入 1.4“预算、能力与模型路由”，先拆出可独立
+验收的硬预算与能力声明，再渐进加入路由和 fallback；Phase 1 仍为“进行中”。

@@ -1,0 +1,29 @@
+[
+  {
+    "task_id": "phase1-websocket-event-envelope-v1",
+    "schema_version": 1,
+    "scenario": "event_envelope",
+    "success_conditions": [
+      "one command streams typed AgentEvent envelopes with its request id",
+      "the command ends with an explicit operation.completed frame"
+    ]
+  },
+  {
+    "task_id": "phase1-websocket-control-round-trip-v1",
+    "schema_version": 1,
+    "scenario": "control_round_trip",
+    "success_conditions": [
+      "retry and undo commands reuse the existing Runtime event semantics",
+      "control results can be rebuilt through the ordinary Conversation API"
+    ]
+  },
+  {
+    "task_id": "phase1-conversation-model-switch-v1",
+    "schema_version": 1,
+    "scenario": "model_switch",
+    "success_conditions": [
+      "an explicit model selection applies to the new follow-up Run",
+      "the preceding Run retains its originally recorded model"
+    ]
+  }
+]

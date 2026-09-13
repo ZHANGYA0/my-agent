@@ -8,6 +8,7 @@ MODEL_SPAN = "agent.model.generate"
 TOOL_SPAN = "agent.tool.execute"
 STEERING_SPAN = "agent.steering.request"
 UNDO_SPAN = "agent.conversation.undo"
+WEBSOCKET_COMMAND_SPAN = "agent.websocket.command"
 
 RUN_ID = "agent.run.id"
 CONVERSATION_ID = "agent.conversation.id"
