@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -14,10 +15,13 @@ from my_agent.domain.events import EventType
 from my_agent.domain.models import (
     ApprovalDecision,
     ModelCapabilities,
+    ModelPricing,
     ModelRequest,
     ModelResponse,
     ModelStreamEvent,
     RiskLevel,
+    RunBudget,
+    TokenUsage,
     ToolCall,
     ToolSpec,
 )
@@ -29,6 +33,7 @@ from my_agent.observability.semantics import (
     BUDGET_OBSERVED,
     CONVERSATION_ID,
     ERROR_TYPE,
+    ESTIMATED_COST_USD,
     EVENT_SCHEMA_VERSION,
     MODEL_CALL_ID,
     MODEL_CAPABILITY_PROMPT_CACHING,
@@ -36,6 +41,7 @@ from my_agent.observability.semantics import (
     MODEL_CAPABILITY_STREAMING,
     MODEL_CAPABILITY_TOOL_CALLING,
     MODEL_SPAN,
+    REASONING_EFFORT,
     RETRY_SOURCE_RUN_ID,
     RUN_ID,
     RUN_SPAN,
@@ -137,6 +143,21 @@ class PlainProvider:
         return ModelResponse(final_text="PRIVATE-ANSWER")
 
 
+class ReasoningCostProvider:
+    name = "reasoning-cost"
+
+    @property
+    def capabilities(self) -> ModelCapabilities:
+        return ModelCapabilities(reasoning_effort=True)
+
+    async def generate(self, request: ModelRequest) -> ModelResponse:
+        assert request.reasoning_effort == "low"
+        return ModelResponse(
+            final_text="PRIVATE-COST-ANSWER",
+            usage=TokenUsage(input_tokens=2, output_tokens=3),
+        )
+
+
 def build_observability() -> tuple[
     OpenTelemetryObservability, InMemorySpanExporter, TracerProvider
 ]:
@@ -179,7 +200,7 @@ async def test_runtime_emits_minimal_correlated_spans_without_content(tmp_path: 
     assert names.count(TOOL_SPAN) == 1
 
     run_span = next(span for span in spans if span.name == RUN_SPAN)
-    assert run_span.attributes and run_span.attributes[EVENT_SCHEMA_VERSION] == 9
+    assert run_span.attributes and run_span.attributes[EVENT_SCHEMA_VERSION] == 10
     child_spans = [span for span in spans if span.name != RUN_SPAN]
     assert all(span.context.trace_id == run_span.context.trace_id for span in child_spans)
     assert all(
@@ -451,4 +472,48 @@ async def test_budget_span_records_only_dimension_and_counts(tmp_path: Path) -> 
     assert run_span.attributes[BUDGET_OBSERVED] == 0
     assert run_span.attributes[RUN_STATUS] == "failed"
     assert "PRIVATE" not in repr(dict(run_span.attributes))
+    tracer_provider.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_reasoning_and_estimated_cost_are_traced_without_content(tmp_path: Path) -> None:
+    observability, exporter, tracer_provider = build_observability()
+    registry = ToolRegistry()
+    runtime = AgentLoop(
+        provider=ReasoningCostProvider(),
+        context_builder=DefaultContextBuilder(),
+        registry=registry,
+        executor=DefaultToolExecutor(registry),
+        policy=DefaultPolicyEngine(),
+        event_store=InMemoryEventStore(),
+        options=RunOptions(workspace=tmp_path),
+        observability=observability,
+    )
+    pricing = ModelPricing(
+        version="trace-v1",
+        input_usd_per_million_tokens=Decimal(1_000_000),
+        output_usd_per_million_tokens=Decimal(1_000_000),
+    )
+
+    _ = [
+        event
+        async for event in runtime.start(
+            "PRIVATE-COST-PROMPT",
+            model="test",
+            instructions="PRIVATE-COST-INSTRUCTIONS",
+            budget=RunBudget(
+                max_output_tokens_per_call=10,
+                max_cost_usd=Decimal(100),
+                pricing=pricing,
+                reasoning_effort="low",
+            ),
+        )
+    ]
+    tracer_provider.force_flush()
+    model_span = next(span for span in exporter.get_finished_spans() if span.name == MODEL_SPAN)
+
+    assert model_span.attributes
+    assert model_span.attributes[REASONING_EFFORT] == "low"
+    assert model_span.attributes[ESTIMATED_COST_USD] == 5.0
+    assert "PRIVATE" not in repr(dict(model_span.attributes))
     tracer_provider.shutdown()

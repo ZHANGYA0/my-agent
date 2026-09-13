@@ -1,0 +1,38 @@
+[
+  {
+    "task_id": "phase1-wall-time-deadline-v1",
+    "schema_version": 1,
+    "scenario": "wall_time",
+    "success_conditions": [
+      "model generation is interrupted at the persisted deadline",
+      "model.failed closes correlation before run.budget_exhausted"
+    ]
+  },
+  {
+    "task_id": "phase1-versioned-cost-v1",
+    "schema_version": 1,
+    "scenario": "cost",
+    "success_conditions": [
+      "only explicit versioned rates participate in cost governance",
+      "the affordable output cap reaches the provider request"
+    ]
+  },
+  {
+    "task_id": "phase1-reasoning-capability-v1",
+    "schema_version": 1,
+    "scenario": "reasoning",
+    "success_conditions": [
+      "unsupported reasoning effort is rejected before provider execution",
+      "the terminal event identifies reasoning capability without prompt content"
+    ]
+  },
+  {
+    "task_id": "phase1-no-progress-tool-loop-v1",
+    "schema_version": 1,
+    "scenario": "no_progress",
+    "success_conditions": [
+      "three consecutive identical calls terminate the run",
+      "the third duplicate side effect is not started"
+    ]
+  }
+]

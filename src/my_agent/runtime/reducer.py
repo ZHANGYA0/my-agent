@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Iterable
+from decimal import Decimal
 from uuid import UUID
 
 from my_agent.domain.events import AgentEvent, EventType, legacy_correlation_id
@@ -79,6 +80,7 @@ def reduce_events(events: Iterable[AgentEvent], *, run_id: UUID | None = None) -
             state.usage.total_tokens += usage.total_tokens or (
                 usage.input_tokens + usage.output_tokens
             )
+            state.estimated_cost_usd += Decimal(str(payload.get("estimated_cost_usd", "0")))
             state.pending_model_call_id = None
         elif event.type == EventType.MODEL_FAILED:
             state.pending_model_call_id = None

@@ -381,3 +381,23 @@ def test_budget_exhausted_rejects_unknown_dimension() -> None:
 
     with pytest.raises(EventStreamInvariantError, match="supported dimension"):
         validate_run_events([started, exhausted])
+
+
+def test_budget_exhausted_accepts_fractional_cost_without_content() -> None:
+    run_id = uuid4()
+    started = AgentEvent(
+        run_id=run_id,
+        sequence=1,
+        type=EventType.RUN_STARTED,
+        payload={"input": "private", "model": "test", "instructions": "safe"},
+    )
+    exhausted = AgentEvent(
+        run_id=run_id,
+        parent_event_id=started.id,
+        sequence=2,
+        type=EventType.RUN_BUDGET_EXHAUSTED,
+        payload={"dimension": "cost_usd", "limit": 0.01, "observed": 0.011},
+    )
+
+    assert validate_run_events([started, exhausted])[-1] == exhausted
+    assert "private" not in repr(exhausted.payload)

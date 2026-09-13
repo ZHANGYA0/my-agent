@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from openai import AsyncOpenAI
 
+from my_agent.domain.models import ModelCapabilities
 from my_agent.models.providers.openai import OpenAIResponsesProvider
 
 # Endpoint 和模型名不是秘密, 固定在源码中方便复用和审查.
@@ -21,3 +22,7 @@ class DeepSeekResponsesProvider(OpenAIResponsesProvider):
         # 只复用官方 OpenAI Python client 的传输和数据模型, 不复用 Agents SDK 循环.
         resolved_client = client or AsyncOpenAI(api_key=api_key, base_url=DEEPSEEK_BASE_URL)
         super().__init__(resolved_client, provider_name="deepseek")
+
+    @property
+    def capabilities(self) -> ModelCapabilities:
+        return ModelCapabilities(streaming=True, tool_calling=True)

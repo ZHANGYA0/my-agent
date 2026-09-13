@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
+from decimal import Decimal
 from typing import Annotated, Literal, cast
 from uuid import UUID
 
@@ -19,7 +20,7 @@ from my_agent.application.service import AgentService, ConversationView, RunView
 from my_agent.composition.bootstrap import RuntimeContainer, build_container
 from my_agent.composition.settings import Settings
 from my_agent.domain.events import AgentEvent
-from my_agent.domain.models import ApprovalDecision, ModelCapabilities, RunBudget
+from my_agent.domain.models import ApprovalDecision, ModelCapabilities, ModelPricing, RunBudget
 from my_agent.observability.semantics import (
     CONVERSATION_ID,
     OPERATION,
@@ -29,13 +30,26 @@ from my_agent.observability.semantics import (
 from my_agent.storage.protocol import ConcurrencyError
 
 
+class RunBudgetInput(BaseModel):
+    """允许请求只覆盖单个维度, 完整约束在与 Settings 合并后验证。"""
+
+    max_turns: int = Field(default=12, ge=1, le=100)
+    max_total_tokens: int | None = Field(default=None, ge=1)
+    max_output_tokens_per_call: int | None = Field(default=None, ge=1)
+    max_wall_time_seconds: float | None = Field(default=None, gt=0)
+    max_cost_usd: Decimal | None = Field(default=None, gt=0)
+    pricing: ModelPricing | None = None
+    reasoning_effort: Literal["minimal", "low", "medium", "high"] | None = None
+    max_repeated_tool_calls: int = Field(default=3, ge=2, le=20)
+
+
 class StartRunRequest(BaseModel):
     """创建 run 的公开请求体; model 和 instructions 可按请求覆盖默认值."""
 
     input: str
     model: str | None = None
     instructions: str | None = None
-    budget: RunBudget | None = None
+    budget: RunBudgetInput | None = None
 
 
 class ResumeRunRequest(BaseModel):
@@ -50,7 +64,7 @@ class FollowUpRequest(BaseModel):
     input: str
     model: str | None = None
     instructions: str | None = None
-    budget: RunBudget | None = None
+    budget: RunBudgetInput | None = None
 
 
 class SteerRunRequest(BaseModel):
@@ -89,7 +103,7 @@ class WebSocketCommand(BaseModel):
     model: str | None = None
     instructions: str | None = None
     decision: ApprovalDecision | None = None
-    budget: RunBudget | None = None
+    budget: RunBudgetInput | None = None
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -298,7 +312,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             body.input,
             model=body.model or container.settings.resolved_model,
             instructions=body.instructions or container.settings.instructions,
-            budget=body.budget,
+            budget=_resolve_budget(body.budget, container.settings),
         )
         try:
             first_event = await anext(events)
@@ -427,15 +441,27 @@ def _required(value: object | None, field: str) -> object:
     return value
 
 
-def _resolve_budget(budget: RunBudget | None, settings: Settings) -> RunBudget | None:
+def _resolve_budget(budget: RunBudgetInput | None, settings: Settings) -> RunBudget | None:
     """把请求中显式预算字段覆盖到组合根默认值, 防止缺省字段放宽限制。"""
 
     if budget is None:
         return None
-    values: dict[str, int | None] = {
+    pricing = None
+    if settings.pricing_version is not None:
+        pricing = {
+            "version": settings.pricing_version,
+            "input_usd_per_million_tokens": settings.input_usd_per_million_tokens,
+            "output_usd_per_million_tokens": settings.output_usd_per_million_tokens,
+        }
+    values: dict[str, object] = {
         "max_turns": settings.max_turns,
         "max_total_tokens": settings.max_total_tokens,
         "max_output_tokens_per_call": settings.max_output_tokens_per_call,
+        "max_wall_time_seconds": settings.max_wall_time_seconds,
+        "max_cost_usd": settings.max_cost_usd,
+        "pricing": pricing,
+        "reasoning_effort": settings.reasoning_effort,
+        "max_repeated_tool_calls": settings.max_repeated_tool_calls,
     }
     for field in budget.model_fields_set:
         values[field] = getattr(budget, field)

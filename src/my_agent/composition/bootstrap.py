@@ -15,6 +15,7 @@ from my_agent.composition.settings import Settings
 from my_agent.context.builder import DefaultContextBuilder
 from my_agent.context.compactor import LLMContextCompactor
 from my_agent.context.tokens import HeuristicTokenEstimator
+from my_agent.domain.models import ModelPricing
 from my_agent.models.gateway import ModelGateway, ModelGatewayOptions
 from my_agent.models.protocol import ModelProvider
 from my_agent.models.providers.anthropic import AnthropicMessagesProvider
@@ -91,6 +92,15 @@ async def build_container(settings: Settings | None = None) -> RuntimeContainer:
     )
     executor = DefaultToolExecutor(registry)
     observability = _build_observability(resolved)
+    pricing = None
+    if resolved.pricing_version is not None:
+        assert resolved.input_usd_per_million_tokens is not None
+        assert resolved.output_usd_per_million_tokens is not None
+        pricing = ModelPricing(
+            version=resolved.pricing_version,
+            input_usd_per_million_tokens=resolved.input_usd_per_million_tokens,
+            output_usd_per_million_tokens=resolved.output_usd_per_million_tokens,
+        )
     runtime = AgentLoop(
         provider=provider,
         context_builder=DefaultContextBuilder(),
@@ -105,6 +115,11 @@ async def build_container(settings: Settings | None = None) -> RuntimeContainer:
             max_turns=resolved.max_turns,
             max_total_tokens=resolved.max_total_tokens,
             max_output_tokens_per_call=resolved.max_output_tokens_per_call,
+            max_wall_time_seconds=resolved.max_wall_time_seconds,
+            max_cost_usd=resolved.max_cost_usd,
+            pricing=pricing,
+            reasoning_effort=resolved.reasoning_effort,
+            max_repeated_tool_calls=resolved.max_repeated_tool_calls,
             compaction_threshold_tokens=resolved.compaction_threshold_tokens,
             compaction_keep_recent_items=resolved.compaction_keep_recent_items,
             conversation_history_max_messages=resolved.conversation_history_max_messages,

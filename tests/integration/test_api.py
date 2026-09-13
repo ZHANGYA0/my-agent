@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from decimal import Decimal
 from pathlib import Path
 from uuid import uuid4
 
@@ -93,6 +94,43 @@ async def test_api_accepts_per_run_token_budget(tmp_path: Path) -> None:
         "run.started",
         "run.budget_exhausted",
     ]
+
+
+@pytest.mark.asyncio
+async def test_api_merges_new_budget_dimensions_and_rejects_reasoning_preflight(
+    tmp_path: Path,
+) -> None:
+    app = create_app(
+        Settings(
+            provider="demo",
+            database_url=f"sqlite+aiosqlite:///{(tmp_path / 'budget-v2-api.db').as_posix()}",
+            workspace=tmp_path,
+            max_wall_time_seconds=30,
+            max_repeated_tool_calls=4,
+            max_output_tokens_per_call=32,
+            pricing_version="api-test-v1",
+            input_usd_per_million_tokens=Decimal(1),
+            output_usd_per_million_tokens=Decimal(2),
+        )
+    )
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            response = await client.post(
+                "/v1/runs",
+                json={
+                    "input": "reason",
+                    "budget": {"reasoning_effort": "high", "max_cost_usd": "0.01"},
+                },
+            )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["state"]["budget"]["max_wall_time_seconds"] == 30
+    assert body["state"]["budget"]["max_repeated_tool_calls"] == 4
+    assert body["state"]["budget"]["pricing"]["version"] == "api-test-v1"
+    assert body["events"][-1]["payload"]["dimension"] == "reasoning_capability"
+    assert all(event["type"] != "model.started" for event in body["events"])
 
 
 @pytest.mark.asyncio

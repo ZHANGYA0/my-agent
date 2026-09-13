@@ -575,8 +575,9 @@ Steering、无效命令脱敏和断连边界。
 ### 功能与原理
 
 - 新增 Provider 无关的 `ModelCapabilities`，只表达当前 adapter 已实现的 `streaming/tool_calling/
-  reasoning_effort/prompt_caching`，不根据模型名称、Prompt 或厂商营销材料猜测。Demo、OpenAI-compatible/
-  DeepSeek 和 Anthropic adapter 当前明确声明前两项；尚未实现的 reasoning/cache 控制保持 false。
+  reasoning_effort/prompt_caching`，不根据模型名称、Prompt 或厂商营销材料猜测。Demo、DeepSeek 和
+  Anthropic adapter 当前明确声明前两项；OpenAI adapter 在 1.4b-2 实现 reasoning effort 转换后声明
+  前三项；尚未实现的 prompt cache 控制保持 false。
 - `CapabilityAwareModelProvider` 是可选端口。`ModelGateway` 透传显式声明；旧自定义 Provider 不必修改，
   只对可通过协议结构检测的 streaming 标 true，其余未知能力保守为 false。
 - 每个执行模型的新 Run 在 `run.started.model_capabilities` 保存当次声明快照。后续部署即使改变 adapter
@@ -723,7 +724,98 @@ usage 为后验事实，不能修改历史估算或把超限 Run 改成 complete
 - 没有 Anthropic/OpenAI 真实凭据；它们的 max-output wire 参数沿用 adapter fake-wire 测试，本轮真实
   Provider 只验证 DeepSeek。工具安全点为内存/SQLite 模拟，Sandbox 实现未改并沿用既有证据。
 
+## 1.4b-2 时间/费用/Reasoning 预算与无进展停止（已完成）
+
+### 功能与原理
+
+- `RunBudget` 增加 wall-time、费用、推理强度和连续相同工具调用上限。Runtime 在新 Run 创建时把相对
+  wall-time 物化为带时区的绝对 `deadline_at` 并写入 `run.started`；恢复沿用原截止时间，Follow-up 和
+  Retry 是新 Run，获得新的截止时间。到期时可取消尚未完成的模型生成，但已写入 `tool.started` 的工具
+  会先落盘 completed/failed，再在下一安全点停止；等待审批期间到期后即使用户点击批准，也只会以
+  deadline 原因闭合审批，不启动新的工具副作用。
+- 费用治理只接受调用方显式提供的 `ModelPricing(version/input/output USD per 1M tokens)`，不在源码中硬编码
+  可能过期的厂商价格。调用前用启发式输入估算和剩余额度推导可负担输出 cap；调用后按 Provider 的
+  `model.completed.usage` 与该 Run 的费率快照累加 `RunState.estimated_cost_usd`。这是治理估算，不冒充
+  Provider 账单。
+- `reasoning_effort` 只有在 adapter 的能力快照为 true 时才进入 `ModelRequest`。OpenAI adapter 将其转换为
+  Responses API reasoning 参数；DeepSeek、Anthropic、Demo 当前保守拒绝。拒绝发生在 turn/model started
+  和 Provider 调用之前，不能靠 Prompt 声称能力绕过。
+- 无进展保护当前采用最小、可解释规则：若模型连续三次（可配置 2–20）提出名称和结构化参数完全相同的
+  单一工具调用，第三次在 `tool.started` 之前停止。call_id 不参与签名，避免模型只换 ID 绕过；已开始
+  工具恢复优先于该检查，继续沿用幂等/防重语义。
+
+### 事件、状态与兼容变化
+
+- AgentEvent schema version 提升到 10；没有增加第二种终态，继续扩展既有 internal
+  `run.budget_exhausted` 的 dimension 为 `wall_time_seconds/cost_usd/reasoning_capability/
+  repeated_tool_calls`。limit/observed 支持有限非负小数，以表达时间和费用；不变量拒绝 NaN、无穷、
+  未知维度、悬空模型调用和终态后追加。
+- `run.started.budget` 保存 deadline、版本费率、费用上限、reasoning 和重复调用阈值；
+  `model.started` 保存 reasoning 与最终输出 cap，`model.completed` 保存字符串形式的本次估算费用。
+  Reducer 从这些原始事实重建累计费用，没有费用表、内存计时器或 Provider 远端会话成为第二事实源。
+- 模型因 deadline 中断时先以同一 `model_call_id` 写 `model.failed(category=budget_exhausted)`，再写单一
+  预算终态，保证恢复和诊断不会留下活动模型关联。Prompt、摘要和工具结果均不能修改预算或权限。
+
+### 可观测性、指标与脱敏
+
+- `agent.model.generate` 增加白名单属性 `gen_ai.request.reasoning_effort` 与
+  `gen_ai.usage.cost_usd`；`agent.run` 继续记录预算 dimension/limit/observed。费率版本保留在 internal
+  AgentEvent，不进入低基数 Trace；Prompt、正文、工具参数、错误正文和密钥仍不采集。
+- 定义 `run_wall_time_exhausted_total`、`run_cost_budget_exhausted_total`、
+  `reasoning_capability_rejected_total`、`repeated_tool_call_stopped_total`、
+  `model_generation_deadline_seconds` 和 `estimated_model_cost_usd`。本切片由事件与内存 exporter 计算，
+  正式 Metrics exporter、聚合窗口和 SLO 在 1.10。
+
+### EvalCase、成功条件与失败复现
+
+版本化数据集 `tests/evals/phase1_runtime_budget_cases.json` 覆盖模型 deadline、版本费率/输出 cap、不支持
+reasoning 的调用前拒绝和连续工具调用停止。成功条件是模型超时关联完整、已开始工具不被取消、费用按
+usage 重建、unsupported Provider 调用数为零、第三个相同工具副作用不开始；SQLite 重开后仍按原 deadline
+停止，REST/WebSocket/CLI 合并预算时不放宽组合根默认限制。
+
+失败可按 `run_id → run.started.budget/deadline/pricing → turn.started → model.started(reasoning/cap) →
+model.completed.usage/estimated_cost_usd 或 model.failed → tool.started/result → run.budget_exhausted` 复现。
+时间问题比较事件时间和 deadline；费用争议必须同时保留费率版本、估算器输入与真实 usage；重复调用按
+忽略 call_id 的名称/参数签名重放，不能只看最终错误字符串。
+
+### 明确排除项
+
+- 价格不会自动抓取或声称实时准确；模型目录、健康/成本路由、跨 Provider fallback 和 prompt cache 选择
+  属于 1.4c。实际账单对账、币种转换、折扣、缓存 Token 单价和税费也不在本切片。
+- 当前无进展只识别连续完全相同的单工具调用，不猜测语义相似、参数振荡或文本“思考是否有进展”；更
+  复杂策略必须先有真实失败样本，不能用不透明启发式误杀任务。
+- wall-time 不强杀已开始工具，也不突破 Tool Contract、Policy、审批、Sandbox、幂等与恢复；若需要工具
+  自身超时和取消契约，在 1.6 明确定义。预算终态不是成功，且不能授予额外权限。
+
+### 验收证据（2026-09-14）
+
+真实验证：
+
+- DeepSeek `deepseek-v4-pro` 经真实 FastAPI WebSocket/SQLite 路径，以显式
+  `phase1-verification-v1` 测试费率运行；版本费率和 deadline 在 `run.started` 快照，输出 cap=128 到达
+  Provider，真实 `model.completed.usage` 生成非零费用估算并完成预登记精确输出。测试费率只验证计算
+  链路，不代表 DeepSeek 实际价格。
+- 同一真实组合根确认 DeepSeek reasoning capability=false，携带 `reasoning_effort=high` 的独立 Run 在
+  Provider 前以 `reasoning_capability` 终止；连续会话、上下文回忆、Steering、Retry/Undo、能力快照、
+  WebSocket、因果链、关联 ID 与敏感分级继续全部通过。脚本只输出事件类型、分类和布尔/数值证据。
+
+模拟与离线验证：
+
+- 4 个版本化 Runtime budget EvalCase 全部通过；deadline 中断、工具越过 deadline 后安全闭合、过期
+  审批无法启动新副作用、费用
+  pre/postflight、OpenAI reasoning wire、unsupported preflight、重复第三次工具调用阻断、事件不变量、
+  Settings/API/CLI、SQLite 重开与 Trace 脱敏均有回归。
+- 完整常规套件 142 项通过；5 项依赖显式外部环境的测试跳过。Ruff（含 format check）通过；
+  Pyright strict 为 0 error、0 warning。
+
+跳过或沿用证据：
+
+- 当前主机没有 Docker Desktop/本地 PostgreSQL；本切片不改 schema，SQLite 跨连接 deadline 恢复和
+  共用 EventStore 契约已验证。PostgreSQL 同进程/跨进程预算竞争与容器工具跨 deadline 明确未实测。
+- 没有 OpenAI/Anthropic 真实凭据；OpenAI reasoning 参数通过 fake-wire，Anthropic 保守拒绝。真实费用
+  链路只验证 DeepSeek usage 乘显式测试费率，未做账单对账。复杂语义无进展检测不适用。
+
 ## 后续状态
 
-下一子里程碑是 1.4b-2“时间/费用/Reasoning 预算与无进展停止”。会先把 wall-time 作为持久 deadline
-处理，并明确工具开始后只在结果落盘再终止；费用只接受显式、版本化价格配置。Phase 1 仍为“进行中”。
+下一子里程碑是 1.4c“健康、成本路由与受控 Fallback”。它将只消费能力、预算、显式模型目录与可观测
+健康证据，不把路由决策或 Provider 远端状态变成第二事实源。Phase 1 仍为“进行中”。

@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 
 from my_agent.application.service import AgentService
 from my_agent.context.builder import DefaultContextBuilder
+from my_agent.domain.events import EventType
 from my_agent.domain.models import ModelRequest, ModelResponse, RunBudget
 from my_agent.policy.default import DefaultPolicyEngine
 from my_agent.runtime.loop import AgentLoop, RunOptions
@@ -85,3 +88,45 @@ async def test_budget_terminal_rebuilds_and_allows_follow_up_after_reopen(
         ("user", "original"),
         ("user", "next"),
     ]
+
+
+@pytest.mark.asyncio
+async def test_expired_deadline_survives_sqlite_reopen_and_stops_before_provider(
+    tmp_path: Path,
+) -> None:
+    database_url = f"sqlite+aiosqlite:///{(tmp_path / 'deadline.db').as_posix()}"
+    run_id = uuid4()
+    first_store = SqlAlchemyEventStore(database_url)
+    await first_store.initialize()
+    try:
+        budget = RunBudget(
+            max_wall_time_seconds=10,
+            deadline_at=datetime.now(UTC) - timedelta(seconds=1),
+        )
+        await first_store.append(
+            run_id,
+            EventType.RUN_STARTED,
+            {
+                "input": "recover",
+                "model": "test",
+                "instructions": "safe",
+                "provider": "budget-recovery",
+                "budget": budget.model_dump(mode="json"),
+            },
+            expected_sequence=0,
+            conversation_id=run_id,
+        )
+    finally:
+        await first_store.close()
+
+    provider = _Provider("must not run")
+    second_store = SqlAlchemyEventStore(database_url)
+    await second_store.initialize()
+    try:
+        recovered = await _service(second_store, provider, tmp_path).recover(run_id)
+    finally:
+        await second_store.close()
+
+    assert provider.requests == []
+    assert recovered.events[-1].type == EventType.RUN_BUDGET_EXHAUSTED
+    assert recovered.events[-1].payload["dimension"] == "wall_time_seconds"

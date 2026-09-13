@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from collections.abc import Iterable
 from itertools import pairwise
+from math import isfinite
 from typing import Any, cast
 from uuid import UUID
 
@@ -191,6 +192,10 @@ def _validate_correlations(events: list[AgentEvent]) -> None:
                 "turns",
                 "total_tokens",
                 "output_tokens_per_call",
+                "wall_time_seconds",
+                "cost_usd",
+                "reasoning_capability",
+                "repeated_tool_calls",
             }:
                 raise EventStreamInvariantError(
                     "run.budget_exhausted requires a supported dimension."
@@ -198,11 +203,13 @@ def _validate_correlations(events: list[AgentEvent]) -> None:
             limit = event.payload.get("limit")
             observed = event.payload.get("observed")
             if (
-                not isinstance(limit, int)
+                not isinstance(limit, (int, float))
                 or isinstance(limit, bool)
-                or limit < 1
-                or not isinstance(observed, int)
+                or not isfinite(limit)
+                or limit <= 0
+                or not isinstance(observed, (int, float))
                 or isinstance(observed, bool)
+                or not isfinite(observed)
                 or observed < 0
             ):
                 raise EventStreamInvariantError(

@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Self
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from my_agent.models.providers.anthropic import ANTHROPIC_DEFAULT_MODEL
@@ -38,6 +39,13 @@ class Settings(BaseSettings):
     max_turns: int = Field(default=12, ge=1, le=100)
     max_total_tokens: int | None = Field(default=None, ge=1)
     max_output_tokens_per_call: int | None = Field(default=None, ge=1)
+    max_wall_time_seconds: float | None = Field(default=None, gt=0)
+    max_cost_usd: Decimal | None = Field(default=None, gt=0)
+    pricing_version: str | None = None
+    input_usd_per_million_tokens: Decimal | None = Field(default=None, ge=0)
+    output_usd_per_million_tokens: Decimal | None = Field(default=None, ge=0)
+    reasoning_effort: Literal["minimal", "low", "medium", "high"] | None = None
+    max_repeated_tool_calls: int = Field(default=3, ge=2, le=20)
     model_max_attempts: int = Field(default=3, ge=1, le=10)
     model_timeout_seconds: float = Field(default=60.0, gt=0, le=600)
     model_requests_per_minute: int = Field(default=0, ge=0)
@@ -51,6 +59,24 @@ class Settings(BaseSettings):
         "You are a careful local Agent. Use tools when needed, respect the workspace boundary, "
         "and explain the completed outcome clearly."
     )
+
+    @model_validator(mode="after")
+    def validate_cost_configuration(self) -> Self:
+        pricing_fields = (
+            self.pricing_version,
+            self.input_usd_per_million_tokens,
+            self.output_usd_per_million_tokens,
+        )
+        if any(value is not None for value in pricing_fields) and not all(
+            value is not None for value in pricing_fields
+        ):
+            raise ValueError("Pricing requires version and both token rates.")
+        if self.max_cost_usd is not None:
+            if not all(value is not None for value in pricing_fields):
+                raise ValueError("max_cost_usd requires versioned pricing.")
+            if self.max_output_tokens_per_call is None:
+                raise ValueError("max_cost_usd requires max_output_tokens_per_call.")
+        return self
 
     @property
     def resolved_model(self) -> str:

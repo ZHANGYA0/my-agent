@@ -3,16 +3,63 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Annotated
+from decimal import Decimal
+from typing import Annotated, Any
 from uuid import UUID
 
 import typer
 
 from my_agent.composition.bootstrap import build_container
 from my_agent.composition.settings import Settings
-from my_agent.domain.models import ApprovalDecision, RunBudget, RunStatus
+from my_agent.domain.models import ApprovalDecision, ModelPricing, RunBudget, RunStatus
 
 app = typer.Typer(help="Transparent self-developed Agent Runtime.", no_args_is_help=True)
+
+
+def _budget_override(
+    settings: Settings,
+    *,
+    max_total_tokens: int | None,
+    max_output_tokens: int | None,
+    max_wall_time_seconds: float | None,
+    max_cost_usd: float | None,
+    reasoning_effort: str | None,
+    max_repeated_tool_calls: int | None,
+) -> RunBudget | None:
+    if all(
+        value is None
+        for value in (
+            max_total_tokens,
+            max_output_tokens,
+            max_wall_time_seconds,
+            max_cost_usd,
+            reasoning_effort,
+            max_repeated_tool_calls,
+        )
+    ):
+        return None
+    pricing = None
+    if settings.pricing_version is not None:
+        assert settings.input_usd_per_million_tokens is not None
+        assert settings.output_usd_per_million_tokens is not None
+        pricing = ModelPricing(
+            version=settings.pricing_version,
+            input_usd_per_million_tokens=settings.input_usd_per_million_tokens,
+            output_usd_per_million_tokens=settings.output_usd_per_million_tokens,
+        )
+    values: dict[str, Any] = {
+        "max_turns": settings.max_turns,
+        "max_total_tokens": max_total_tokens or settings.max_total_tokens,
+        "max_output_tokens_per_call": max_output_tokens or settings.max_output_tokens_per_call,
+        "max_wall_time_seconds": max_wall_time_seconds or settings.max_wall_time_seconds,
+        "max_cost_usd": (
+            Decimal(str(max_cost_usd)) if max_cost_usd is not None else settings.max_cost_usd
+        ),
+        "pricing": pricing,
+        "reasoning_effort": reasoning_effort or settings.reasoning_effort,
+        "max_repeated_tool_calls": max_repeated_tool_calls or settings.max_repeated_tool_calls,
+    }
+    return RunBudget.model_validate(values)
 
 
 @app.command()
@@ -40,6 +87,10 @@ def run(
     model: str | None = typer.Option(None, help="Provider model name."),
     max_total_tokens: int | None = typer.Option(None, min=1),
     max_output_tokens: int | None = typer.Option(None, min=1),
+    max_wall_time_seconds: float | None = typer.Option(None, min=0.001),
+    max_cost_usd: float | None = typer.Option(None, min=0.000001),
+    reasoning_effort: str | None = typer.Option(None, help="minimal, low, medium, or high"),
+    max_repeated_tool_calls: int | None = typer.Option(None, min=2, max=20),
     show_events: bool = typer.Option(False, help="Print the persisted event sequence."),
 ) -> None:
     """启动一次 run, 输出最终状态、审批提示和可选事件序列."""
@@ -58,22 +109,14 @@ def run(
                 prompt,
                 model=settings.resolved_model,
                 instructions=settings.instructions,
-                budget=(
-                    RunBudget(
-                        max_turns=settings.max_turns,
-                        max_total_tokens=(
-                            max_total_tokens
-                            if max_total_tokens is not None
-                            else settings.max_total_tokens
-                        ),
-                        max_output_tokens_per_call=(
-                            max_output_tokens
-                            if max_output_tokens is not None
-                            else settings.max_output_tokens_per_call
-                        ),
-                    )
-                    if max_total_tokens is not None or max_output_tokens is not None
-                    else None
+                budget=_budget_override(
+                    settings,
+                    max_total_tokens=max_total_tokens,
+                    max_output_tokens=max_output_tokens,
+                    max_wall_time_seconds=max_wall_time_seconds,
+                    max_cost_usd=max_cost_usd,
+                    reasoning_effort=reasoning_effort,
+                    max_repeated_tool_calls=max_repeated_tool_calls,
                 ),
             )
             typer.echo(f"conversation_id: {view.state.conversation_id}")
@@ -195,6 +238,10 @@ def follow_up(
     model: str | None = typer.Option(None, help="Model for the new run."),
     max_total_tokens: int | None = typer.Option(None, min=1),
     max_output_tokens: int | None = typer.Option(None, min=1),
+    max_wall_time_seconds: float | None = typer.Option(None, min=0.001),
+    max_cost_usd: float | None = typer.Option(None, min=0.000001),
+    reasoning_effort: str | None = typer.Option(None, help="minimal, low, medium, or high"),
+    max_repeated_tool_calls: int | None = typer.Option(None, min=2, max=20),
 ) -> None:
     """向已有会话追加消息, 并以新的 Run 安全继续."""
 
@@ -208,22 +255,14 @@ def follow_up(
                 prompt,
                 model=settings.resolved_model,
                 instructions=settings.instructions,
-                budget=(
-                    RunBudget(
-                        max_turns=settings.max_turns,
-                        max_total_tokens=(
-                            max_total_tokens
-                            if max_total_tokens is not None
-                            else settings.max_total_tokens
-                        ),
-                        max_output_tokens_per_call=(
-                            max_output_tokens
-                            if max_output_tokens is not None
-                            else settings.max_output_tokens_per_call
-                        ),
-                    )
-                    if max_total_tokens is not None or max_output_tokens is not None
-                    else None
+                budget=_budget_override(
+                    settings,
+                    max_total_tokens=max_total_tokens,
+                    max_output_tokens=max_output_tokens,
+                    max_wall_time_seconds=max_wall_time_seconds,
+                    max_cost_usd=max_cost_usd,
+                    reasoning_effort=reasoning_effort,
+                    max_repeated_tool_calls=max_repeated_tool_calls,
                 ),
             )
             typer.echo(f"conversation_id: {view.state.conversation_id}")

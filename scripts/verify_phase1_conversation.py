@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import tempfile
+from decimal import Decimal
 from itertools import pairwise
 from pathlib import Path
 from typing import Any
@@ -15,7 +16,7 @@ from my_agent.apps.api import create_app
 from my_agent.composition.bootstrap import build_container
 from my_agent.composition.settings import Settings
 from my_agent.domain.events import AgentEvent, EventType, SensitivityLevel
-from my_agent.domain.models import RunStatus
+from my_agent.domain.models import ModelPricing, RunBudget, RunStatus
 
 _CODE = "ORCHID-741"
 _INSTRUCTIONS = (
@@ -30,7 +31,7 @@ _STEERING_INSTRUCTIONS = (
 _WEBSOCKET_RESULT = "WEBSOCKET-OK"
 
 
-def verify_real_websocket(root: Path) -> tuple[bool, dict[str, bool]]:
+def verify_real_websocket(root: Path) -> tuple[bool, dict[str, Any]]:
     settings = Settings(
         provider="deepseek",
         database_url=f"sqlite+aiosqlite:///{(root / 'websocket.db').as_posix()}",
@@ -50,7 +51,14 @@ def verify_real_websocket(root: Path) -> tuple[bool, dict[str, bool]]:
                     "budget": {
                         "max_turns": 2,
                         "max_total_tokens": 10000,
-                        "max_output_tokens_per_call": 32,
+                        "max_output_tokens_per_call": 128,
+                        "max_wall_time_seconds": 60,
+                        "max_cost_usd": "0.1",
+                        "pricing": {
+                            "version": "phase1-verification-v1",
+                            "input_usd_per_million_tokens": "1",
+                            "output_usd_per_million_tokens": "1",
+                        },
                     },
                 }
             )
@@ -63,21 +71,51 @@ def verify_real_websocket(root: Path) -> tuple[bool, dict[str, bool]]:
     completed = next((event for event in events if event["type"] == "run.completed"), None)
     model_started = next((event for event in events if event["type"] == "model.started"), None)
     model_completed = next((event for event in events if event["type"] == "model.completed"), None)
+    model_failed = next((event for event in events if event["type"] == "model.failed"), None)
+    failure_text = str(model_failed["payload"].get("error", "")) if model_failed else ""
     checks = {
+        "event_types": [event["type"] for event in events],
+        "model_failure_category": (
+            model_failed["payload"].get("category") if model_failed is not None else None
+        ),
+        "model_failure_types": (
+            str(model_failed["payload"].get("error", "")).split(":", maxsplit=2)[:2]
+            if model_failed is not None
+            else []
+        ),
+        "model_failure_signals": {
+            signal: signal.lower() in failure_text.lower()
+            for signal in (
+                "different loop",
+                "event loop is closed",
+                "aclose",
+                "generator",
+                "cancel scope",
+                "timeout",
+            )
+        },
         "has_events": bool(events),
         "transport_completed": frames[-1]["type"] == "operation.completed",
         "has_delta": any(event["type"] == "message.delta" for event in events),
         "run_completed": completed is not None,
         "output_cap_forwarded": model_started is not None
-        and model_started["payload"].get("max_output_tokens") == 32,
+        and model_started["payload"].get("max_output_tokens") == 128,
         "usage_within_total": model_completed is not None
         and int(model_completed["payload"]["usage"].get("total_tokens", 0)) <= 10000,
-        "budget_snapshotted": events[0]["payload"].get("budget")
-        == {
-            "max_turns": 2,
-            "max_total_tokens": 10000,
-            "max_output_tokens_per_call": 32,
-        },
+        "budget_snapshotted": all(
+            events[0]["payload"].get("budget", {}).get(key) == value
+            for key, value in {
+                "max_turns": 2,
+                "max_total_tokens": 10000,
+                "max_output_tokens_per_call": 128,
+                "max_wall_time_seconds": 60.0,
+                "max_cost_usd": "0.1",
+            }.items()
+        )
+        and bool(events[0]["payload"].get("budget", {}).get("deadline_at")),
+        "versioned_cost_recorded": model_completed is not None
+        and Decimal(model_completed["payload"].get("estimated_cost_usd", "0")) > 0
+        and events[0]["payload"]["budget"]["pricing"]["version"] == "phase1-verification-v1",
         "expected_output": completed is not None
         and str(completed["payload"].get("output", "")).strip() == _WEBSOCKET_RESULT,
         "capability_view": capability_view["provider"] == "deepseek"
@@ -88,10 +126,21 @@ def verify_real_websocket(root: Path) -> tuple[bool, dict[str, bool]]:
             "reasoning_effort": False,
             "prompt_caching": False,
         }
-        and events[0]["payload"].get("model_capabilities")
-        == capability_view["capabilities"],
+        and events[0]["payload"].get("model_capabilities") == capability_view["capabilities"],
     }
-    return all(checks.values()), checks
+    acceptance_keys = {
+        "has_events",
+        "transport_completed",
+        "has_delta",
+        "run_completed",
+        "output_cap_forwarded",
+        "usage_within_total",
+        "budget_snapshotted",
+        "versioned_cost_recorded",
+        "expected_output",
+        "capability_view",
+    }
+    return all(bool(checks[key]) for key in acceptance_keys), checks
 
 
 async def main() -> int:
@@ -147,6 +196,21 @@ async def main() -> int:
             )
             steering_events.extend([event async for event in steering_stream])
             steering = await second_container.service.get(steering_events[0].run_id)
+            reasoning_guard = await second_container.service.start(
+                "This content must not reach the Provider.",
+                model=settings.resolved_model,
+                instructions=settings.instructions,
+                budget=RunBudget(
+                    reasoning_effort="high",
+                    max_output_tokens_per_call=32,
+                    max_cost_usd=Decimal("0.1"),
+                    pricing=ModelPricing(
+                        version="phase1-verification-v1",
+                        input_usd_per_million_tokens=Decimal(1),
+                        output_usd_per_million_tokens=Decimal(1),
+                    ),
+                ),
+            )
         finally:
             await second_container.close()
 
@@ -290,6 +354,11 @@ async def main() -> int:
             and not run.state.model_capabilities.prompt_caching
             for run in (first, second, retried, steering)
         )
+        reasoning_guarded = (
+            reasoning_guard.events[-1].type == EventType.RUN_BUDGET_EXHAUSTED
+            and reasoning_guard.events[-1].payload.get("dimension") == "reasoning_capability"
+            and all(event.type != EventType.MODEL_STARTED for event in reasoning_guard.events)
+        )
         passed = (
             first.state.status == RunStatus.COMPLETED
             and second.state.status == RunStatus.COMPLETED
@@ -307,6 +376,7 @@ async def main() -> int:
             and undo_verified
             and websocket_verified
             and capabilities_snapshotted
+            and reasoning_guarded
         )
         print(
             json.dumps(
@@ -328,6 +398,7 @@ async def main() -> int:
                     "websocket_verified": websocket_verified,
                     "websocket_checks": websocket_checks,
                     "capabilities_snapshotted": capabilities_snapshotted,
+                    "reasoning_guarded_before_provider": reasoning_guarded,
                     "context_recall": second.state.output is not None
                     and second.state.output.strip() == _CODE,
                     "conversation_runs": len(conversation.conversation.runs),

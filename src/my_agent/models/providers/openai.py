@@ -47,7 +47,7 @@ class OpenAIResponsesProvider:
 
     @property
     def capabilities(self) -> ModelCapabilities:
-        return ModelCapabilities(streaming=True, tool_calling=True)
+        return ModelCapabilities(streaming=True, tool_calling=True, reasoning_effort=True)
 
     async def generate(self, request: ModelRequest) -> ModelResponse:
         """发起一次模型调用, 将输出归一化为文本、ToolCall 和 TokenUsage."""
@@ -74,7 +74,7 @@ class OpenAIResponsesProvider:
         """构造 Responses API 参数, 流式和非流式路径保持完全一致."""
 
         # Responses API 接受 message、function_call 和 function_call_output 的混合输入.
-        return {
+        arguments: dict[str, Any] = {
             "model": request.model,
             "instructions": request.instructions,
             "input": cast(
@@ -95,6 +95,9 @@ class OpenAIResponsesProvider:
             "max_output_tokens": request.max_output_tokens,
             "store": False,
         }
+        if request.reasoning_effort is not None:
+            arguments["reasoning"] = {"effort": request.reasoning_effort}
+        return arguments
 
     def _normalize(self, response: Any) -> ModelResponse:
         """从最终 SDK Response 提取领域结果."""

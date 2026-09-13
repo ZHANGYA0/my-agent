@@ -7,11 +7,12 @@
 from __future__ import annotations
 
 from datetime import datetime
+from decimal import Decimal
 from enum import StrEnum
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class RiskLevel(StrEnum):
@@ -115,12 +116,36 @@ class ModelCapabilities(BaseModel):
     prompt_caching: bool = False
 
 
+class ModelPricing(BaseModel):
+    """用户提供并版本化的模型单价, 单位为 USD / 1M tokens。"""
+
+    version: str = Field(min_length=1, max_length=100)
+    input_usd_per_million_tokens: Decimal = Field(ge=0)
+    output_usd_per_million_tokens: Decimal = Field(ge=0)
+
+
 class RunBudget(BaseModel):
     """新 Run 持久化的模型循环预算; None 表示该维度尚未配置。"""
 
     max_turns: int = Field(default=12, ge=1, le=100)
     max_total_tokens: int | None = Field(default=None, ge=1)
     max_output_tokens_per_call: int | None = Field(default=None, ge=1)
+    max_wall_time_seconds: float | None = Field(default=None, gt=0)
+    deadline_at: datetime | None = None
+    max_cost_usd: Decimal | None = Field(default=None, gt=0)
+    pricing: ModelPricing | None = None
+    reasoning_effort: Literal["minimal", "low", "medium", "high"] | None = None
+    max_repeated_tool_calls: int = Field(default=3, ge=2, le=20)
+
+    @model_validator(mode="after")
+    def validate_cost_budget(self) -> RunBudget:
+        if self.deadline_at is not None and self.deadline_at.tzinfo is None:
+            raise ValueError("deadline_at must include a timezone.")
+        if self.max_cost_usd is not None and self.pricing is None:
+            raise ValueError("max_cost_usd requires versioned pricing.")
+        if self.max_cost_usd is not None and self.max_output_tokens_per_call is None:
+            raise ValueError("max_cost_usd requires max_output_tokens_per_call.")
+        return self
 
 
 class ModelRequest(BaseModel):
@@ -131,6 +156,7 @@ class ModelRequest(BaseModel):
     items: list[ConversationItem]
     tools: list[ToolSpec] = []
     max_output_tokens: int | None = None
+    reasoning_effort: Literal["minimal", "low", "medium", "high"] | None = None
 
 
 class ModelResponse(BaseModel):
@@ -192,6 +218,7 @@ class RunState(BaseModel):
     model_capabilities: ModelCapabilities | None = None
     budget: RunBudget | None = None
     usage: TokenUsage = Field(default_factory=TokenUsage)
+    estimated_cost_usd: Decimal = Decimal(0)
     items: list[ConversationItem] = []
     pending_tool_call: ToolCall | None = None
     pending_model_call_id: UUID | None = None

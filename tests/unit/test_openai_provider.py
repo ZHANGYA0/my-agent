@@ -103,8 +103,20 @@ async def test_openai_adapter_normalizes_tool_call_without_remote_state() -> Non
     assert client.responses.arguments["parallel_tool_calls"] is False
     assert provider.capabilities.streaming is True
     assert provider.capabilities.tool_calling is True
-    assert provider.capabilities.reasoning_effort is False
+    assert provider.capabilities.reasoning_effort is True
     assert provider.capabilities.prompt_caching is False
+
+
+def test_openai_adapter_forwards_reasoning_effort_only_when_requested() -> None:
+    provider = OpenAIResponsesProvider(cast(AsyncOpenAI, cast(object, FakeClient())))
+
+    plain = provider._request_arguments(ModelRequest(model="test", instructions="safe", items=[]))
+    reasoned = provider._request_arguments(
+        ModelRequest(model="test", instructions="safe", items=[], reasoning_effort="low")
+    )
+
+    assert "reasoning" not in plain
+    assert reasoned["reasoning"] == {"effort": "low"}
 
 
 def test_openai_key_is_loaded_as_secret(monkeypatch: pytest.MonkeyPatch) -> None:
