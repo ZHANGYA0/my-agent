@@ -78,6 +78,21 @@ async def main() -> int:
             for event in [*first.events, *second.events]
             if event.type in content_types
         )
+        model_started_ids = [
+            event.model_call_id
+            for event in [*first.events, *second.events]
+            if event.type == EventType.MODEL_STARTED
+        ]
+        model_result_ids = [
+            event.model_call_id
+            for event in [*first.events, *second.events]
+            if event.type in {EventType.MODEL_COMPLETED, EventType.MODEL_FAILED}
+        ]
+        model_calls_correlated = (
+            bool(model_started_ids)
+            and all(model_call_id is not None for model_call_id in model_started_ids)
+            and model_started_ids == model_result_ids
+        )
         passed = (
             first.state.status == RunStatus.COMPLETED
             and second.state.status == RunStatus.COMPLETED
@@ -88,6 +103,7 @@ async def main() -> int:
             and len(conversation.conversation.runs) == 2
             and causal_chain
             and content_is_sensitive
+            and model_calls_correlated
         )
         print(
             json.dumps(
@@ -100,6 +116,7 @@ async def main() -> int:
                     "parent_linked": second.state.parent_run_id == first.state.run_id,
                     "causal_chain_complete": causal_chain,
                     "content_is_sensitive": content_is_sensitive,
+                    "model_calls_correlated": model_calls_correlated,
                     "context_recall": second.state.output is not None
                     and second.state.output.strip() == _CODE,
                     "conversation_runs": len(conversation.conversation.runs),

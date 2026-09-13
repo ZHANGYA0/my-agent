@@ -181,7 +181,76 @@ Run 末事件；Conversation 可重建；旧事件缺少新字段时仍可读取
   SQLAlchemy/Alembic 跨方言操作且 PostgreSQL 契约保留为显式环境测试，后续有环境时必须补跑。
 - Docker Sandbox 和第二、第三 Provider 本切片未改动，沿用 Phase 0B 风险结论，不计为本次新验证。
 
+## 1.2b 调用/审批关联与转换不变量（已完成）
+
+### 功能与原理
+
+- 每次真实 Provider 调用在 `model.started` 前生成 `model_call_id`，同一次调用的
+  `model.completed/model.failed` 复用该 ID；不同轮次和恢复重试必须使用新 ID。
+- 每次需要人工授权的工具动作在 `tool.approval_required` 前生成 `approval_id`，同一次审批的
+  `run.paused` 和用户产生的 `tool.approved/tool.denied` 复用该 ID。Policy 自动拒绝没有冒充人工审批。
+- `RunState.pending_model_call_id/pending_approval_id` 都是事件重放投影。系统没有新增可变调用表或审批表，
+  也没有让 Trace 反向控制 Runtime。
+- 恢复发现悬空 model call 时，先以原 ID 追加 `model.failed(category=interrupted)`，再以新 ID 重试；发现
+  `tool.approval_required` 已落盘而 `run.paused` 尚未落盘时，只补暂停事实并等待用户，不执行工具。
+- 写入端拒绝缺少必需关联 ID 或把 ID 放到错误事件类型；读取端校验 started/result、
+  required/paused/decision 的一一配对，ID 不一致或终态仍有悬空调用时明确失败。
+
+### 事件、状态与兼容变化
+
+- `AgentEvent` schema version 提升到 4，新增可选 `model_call_id`、`approval_id`，没有新增 EventType。
+  Alembic `0004` 添加可查询索引；历史事件保持 NULL，不伪造新的持久事实。
+- v1-v3 事件读取时对悬空 model/approval 使用 `event.id` 派生的稳定 UUID 投影，使升级前暂停 Run 可继续
+  恢复。该兼容 ID 不回写旧事件；新追加的 v4 结果会显式携带它。
+- API/CLI 返回结构是加字段的兼容扩展。RunState 新字段仍可完全从 AgentEvent 重建。
+
+### 可观测性、指标与脱敏
+
+- `agent.model.generate` Span 携带 `agent.model.call.id`；审批恢复对应的 `agent.run` Span 携带
+  `agent.approval.id`。两者都是随机 UUID，不含 Prompt、审批原因、工具参数或结果。
+- 定义回归指标：`model_call_correlation_completeness`、`approval_correlation_completeness` 应为 100%，
+  `orphan_model_call_total`、`orphan_approval_total`、`recovered_interrupted_model_call_total` 用于定位异常。
+  当前由事件 Eval/测试计算，正式 exporter 仍在 1.10。
+
+### EvalCase、成功条件与失败复现
+
+版本化数据集 `tests/evals/phase1_correlation_cases.json` 覆盖正常模型调用、人工拒绝和模型调用中断恢复。
+成功条件是 started/result ID 配对、required/paused/decision ID 配对、中断事实使用旧 ID、重试使用新 ID，
+且审批恢复不执行未经用户批准的工具。
+
+失败可按 `run_id → turn_id → model_call_id` 或 `run_id → tool_call_id → approval_id` 定位。悬空 ID、首个
+不匹配 sequence 和恢复产生的 interrupted 事件足以重放；Trace 只用于加速定位，不是恢复依据。
+
+### 明确排除项
+
+- 本切片不实现 Provider token streaming、`message.delta`、`run.cancelled`、steering、retry/undo 或
+  WebSocket；它们现在可以依赖稳定调用 ID 在 1.3 渐进实现。
+- 不实现 artifact_id、Tool progress、正式审批 Span/指标后端、投影表、Checkpoint 或 Web UI。
+- 模型调用中断后的自动重试沿用单 Run 最大轮次，尚无时间/费用硬预算；这些限制属于 1.4。
+
+### 验收证据（2026-09-13）
+
+真实验证：
+
+- DeepSeek `deepseek-v4-pro` 两轮连续会话再次通过；所有真实 model started/result 都有非空且正确配对的
+  model_call_id，跨进程 SQLite 重开、上下文回忆和 event causal chain 仍通过，脚本只输出状态和布尔值。
+- SQLite 真实执行 `0001 → 0004`、进程重开、审批中断安全恢复、模型中断关闭后重试和非幂等副作用抑制。
+
+模拟与离线验证：
+
+- 完整常规套件 60 项通过；5 项依赖显式外部环境的测试跳过。
+- 3 个版本化关联 EvalCase 全部通过；关联字段写入契约、配对不变量、旧事件稳定投影、OpenTelemetry
+  白名单和恢复故障窗口均有自动测试。
+- Ruff 通过；Pyright strict 为 0 error、0 warning。
+
+跳过或沿用证据：
+
+- 当前主机仍无 Docker Desktop/本地 PostgreSQL，`0004` 的真实 PostgreSQL 迁移和跨进程恢复明确跳过；
+  0B/1.1 PostgreSQL 结果仅沿用，不作为本轮新证据。
+- 本切片没有修改 Sandbox；第二、第三个真实 Provider 凭据风险维持原接受结论。
+
 ## 后续状态
 
-下一子里程碑是 1.2b“调用/审批关联与转换不变量”。在它完成前，不实现依赖未定关联语义的完整取消、
-delta、tool progress、retry/undo 或 WebSocket 控制面。Phase 1 仍为“进行中”。
+下一子里程碑是 1.3a“可取消的流式 Runtime 最小闭环”。先确定 Provider stream、`message.delta` 与
+`run.cancelled` 的安全点语义，再接 HTTP SSE；WebSocket steering、retry/undo 和完整 Web 控制面不会与
+首个流式切片捆绑。Phase 1 仍为“进行中”。

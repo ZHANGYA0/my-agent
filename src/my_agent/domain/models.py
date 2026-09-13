@@ -147,6 +147,8 @@ class RunState(BaseModel):
     instructions: str = ""
     items: list[ConversationItem] = []
     pending_tool_call: ToolCall | None = None
+    pending_model_call_id: UUID | None = None
+    pending_approval_id: UUID | None = None
     output: str | None = None
     error: str | None = None
     turns: int = 0

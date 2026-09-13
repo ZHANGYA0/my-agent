@@ -10,10 +10,12 @@ from opentelemetry.trace import Span, Status, StatusCode, Tracer
 
 from my_agent.observability.protocol import SpanHandle, TelemetryValue
 from my_agent.observability.semantics import (
+    APPROVAL_ID,
     CONVERSATION_ID,
     ERROR_TYPE,
     EVENT_SCHEMA_VERSION,
     INPUT_TOKENS,
+    MODEL_CALL_ID,
     MODEL_NAME,
     OPERATION,
     OUTPUT_TOKENS,
@@ -31,7 +33,9 @@ _ALLOWED_ATTRIBUTES = frozenset(
         RUN_ID,
         CONVERSATION_ID,
         TURN_ID,
+        MODEL_CALL_ID,
         TOOL_CALL_ID,
+        APPROVAL_ID,
         OPERATION,
         RUN_STATUS,
         PROVIDER_NAME,

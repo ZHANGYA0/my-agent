@@ -1,0 +1,23 @@
+[
+  {
+    "task_id": "phase1-correlation-model-call",
+    "schema_version": 1,
+    "scenario": "model_call_pair",
+    "success_conditions": ["started_and_completed_share_model_call_id"]
+  },
+  {
+    "task_id": "phase1-correlation-approval",
+    "schema_version": 1,
+    "scenario": "approval_pair",
+    "success_conditions": ["required_paused_and_denied_share_approval_id"]
+  },
+  {
+    "task_id": "phase1-correlation-interrupted-model",
+    "schema_version": 1,
+    "scenario": "interrupted_model",
+    "success_conditions": [
+      "recovery_closes_interrupted_model_call",
+      "retry_uses_a_new_model_call_id"
+    ]
+  }
+]

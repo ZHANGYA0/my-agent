@@ -8,8 +8,8 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Any
-from uuid import UUID, uuid4
+from typing import Any, Literal
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 from pydantic import BaseModel, Field
 
@@ -65,6 +65,40 @@ def default_sensitivity(event_type: EventType) -> SensitivityLevel:
     return SensitivityLevel.SENSITIVE
 
 
+def legacy_correlation_id(
+    kind: Literal["model_call", "approval"], event_id: UUID
+) -> UUID:
+    """为缺少显式关联 ID 的旧事件生成稳定投影值, 不改写历史事实."""
+
+    return uuid5(NAMESPACE_URL, f"my-agent:{kind}:{event_id}")
+
+
+def correlation_field_error(
+    event_type: EventType,
+    *,
+    model_call_id: UUID | None,
+    approval_id: UUID | None,
+) -> str | None:
+    """返回新事件关联字段的语义错误; None 表示可以写入."""
+
+    model_events = {EventType.MODEL_STARTED, EventType.MODEL_COMPLETED, EventType.MODEL_FAILED}
+    if event_type in model_events and model_call_id is None:
+        return f"{event_type.value} requires model_call_id."
+    if event_type not in model_events and model_call_id is not None:
+        return f"model_call_id is not valid for {event_type.value}."
+    approval_events = {
+        EventType.TOOL_APPROVAL_REQUIRED,
+        EventType.RUN_PAUSED,
+        EventType.TOOL_APPROVED,
+        EventType.TOOL_DENIED,
+    }
+    if event_type in approval_events - {EventType.TOOL_DENIED} and approval_id is None:
+        return f"{event_type.value} requires approval_id."
+    if event_type not in approval_events and approval_id is not None:
+        return f"approval_id is not valid for {event_type.value}."
+    return None
+
+
 class AgentEvent(BaseModel):
     """Runtime 产生的一条不可变事实.
 
@@ -83,6 +117,10 @@ class AgentEvent(BaseModel):
     # 指向直接导致本事实的前一事件。Run 内形成线性链; Follow-up 的首事件指向
     # 父 Run 的末事件。它只表达因果关系, 不替代 run/conversation 投影。
     parent_event_id: UUID | None = None
+    # 一次 Provider 调用从 started 到 completed/failed 共用同一 ID。
+    model_call_id: UUID | None = None
+    # 一次人工审批从 required/paused 到 approved/denied 共用同一 ID。
+    approval_id: UUID | None = None
     sequence: int = Field(ge=1)
     type: EventType
     # 分级用于导出、检索和观测适配器做最小披露; 绝不能被解释成 capability。
@@ -91,7 +129,7 @@ class AgentEvent(BaseModel):
     payload: dict[str, Any] = Field(default_factory=dict)
     occurred_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     # Payload 结构发生不兼容变化时提升版本, 为旧事件迁移保留依据.
-    schema_version: int = 3
+    schema_version: int = 4
 
     @property
     def resolved_conversation_id(self) -> UUID:

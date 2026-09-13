@@ -30,6 +30,8 @@ class EventStore(Protocol):
         conversation_id: UUID | None = None,
         parent_run_id: UUID | None = None,
         parent_event_id: UUID | None = None,
+        model_call_id: UUID | None = None,
+        approval_id: UUID | None = None,
         sensitivity: SensitivityLevel | None = None,
     ) -> AgentEvent: ...
 

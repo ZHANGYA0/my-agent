@@ -99,6 +99,20 @@ async def test_loop_calls_tool_and_returns_final_answer(tmp_path: Path) -> None:
     assert provider.requests[1].items[-1].kind == "tool_result"
     assert provider.requests[1].items[-1].content == "hi"
     assert EventType.TOOL_COMPLETED in [event.type for event in emitted]
+    model_events = [
+        event
+        for event in emitted
+        if event.type
+        in {EventType.MODEL_STARTED, EventType.MODEL_COMPLETED, EventType.MODEL_FAILED}
+    ]
+    assert all(event.model_call_id is not None for event in model_events)
+    assert [event.model_call_id for event in model_events] == [
+        model_events[0].model_call_id,
+        model_events[0].model_call_id,
+        model_events[2].model_call_id,
+        model_events[2].model_call_id,
+    ]
+    assert model_events[0].model_call_id != model_events[2].model_call_id
 
 
 @pytest.mark.asyncio
@@ -124,11 +138,20 @@ async def test_high_risk_tool_pauses_and_resumes(tmp_path: Path) -> None:
     paused = reduce_events(await store.load(run_id))
     assert paused.status == RunStatus.PAUSED
     assert paused.pending_tool_call is not None
+    assert paused.pending_approval_id is not None
+    approval_id = paused.pending_approval_id
+    required = next(event for event in first if event.type == EventType.TOOL_APPROVAL_REQUIRED)
+    run_paused = next(event for event in first if event.type == EventType.RUN_PAUSED)
+    assert required.approval_id == approval_id
+    assert run_paused.approval_id == approval_id
 
-    await collect(runtime.resume(run_id, ApprovalDecision.APPROVE))
+    resumed = await collect(runtime.resume(run_id, ApprovalDecision.APPROVE))
+    approved = next(event for event in resumed if event.type == EventType.TOOL_APPROVED)
+    assert approved.approval_id == approval_id
     completed = reduce_events(await store.load(run_id))
     assert completed.status == RunStatus.COMPLETED
     assert completed.output == "resumed"
+    assert completed.pending_approval_id is None
 
 
 @pytest.mark.asyncio
@@ -147,7 +170,12 @@ async def test_denied_tool_becomes_error_result(tmp_path: Path) -> None:
     first = await collect(runtime.start("test", model="test-model", instructions="test"))
     run_id = first[0].run_id
 
-    await collect(runtime.resume(run_id, ApprovalDecision.DENY))
+    paused = reduce_events(await store.load(run_id))
+    assert paused.pending_approval_id is not None
+    approval_id = paused.pending_approval_id
+    resumed = await collect(runtime.resume(run_id, ApprovalDecision.DENY))
+    denied = next(event for event in resumed if event.type == EventType.TOOL_DENIED)
+    assert denied.approval_id == approval_id
     state = reduce_events(await store.load(run_id))
 
     assert state.status == RunStatus.COMPLETED

@@ -11,7 +11,7 @@ from collections.abc import Iterable
 from itertools import pairwise
 from uuid import UUID
 
-from my_agent.domain.events import AgentEvent, EventType
+from my_agent.domain.events import AgentEvent, EventType, legacy_correlation_id
 
 
 class EventStreamInvariantError(ValueError):
@@ -61,7 +61,74 @@ def validate_run_events(events: Iterable[AgentEvent]) -> list[AgentEvent]:
     ]
     if terminal_positions and terminal_positions != [len(ordered) - 1]:
         raise EventStreamInvariantError("Run terminal event must occur once and be last.")
+    _validate_correlations(ordered)
     return ordered
+
+
+def _validate_correlations(events: list[AgentEvent]) -> None:
+    active_model_call_id: UUID | None = None
+    pending_approval_id: UUID | None = None
+    approval_is_paused = False
+    for event in events:
+        if event.type == EventType.MODEL_STARTED:
+            model_call_id = event.model_call_id
+            if model_call_id is None:
+                if event.schema_version >= 4:
+                    raise EventStreamInvariantError("model.started requires model_call_id.")
+                model_call_id = legacy_correlation_id("model_call", event.id)
+            if active_model_call_id is not None:
+                raise EventStreamInvariantError("A model call is already active.")
+            active_model_call_id = model_call_id
+        elif event.type in {EventType.MODEL_COMPLETED, EventType.MODEL_FAILED}:
+            if event.model_call_id is None and event.schema_version >= 4:
+                raise EventStreamInvariantError(f"{event.type.value} requires model_call_id.")
+            if active_model_call_id is None:
+                if event.schema_version >= 4:
+                    raise EventStreamInvariantError("Model result has no matching model.started.")
+            elif event.model_call_id is not None and event.model_call_id != active_model_call_id:
+                raise EventStreamInvariantError(
+                    "Model result does not match the active model call."
+                )
+            active_model_call_id = None
+        elif event.type == EventType.TOOL_APPROVAL_REQUIRED:
+            approval_id = event.approval_id
+            if approval_id is None:
+                if event.schema_version >= 4:
+                    raise EventStreamInvariantError(
+                        "tool.approval_required requires approval_id."
+                    )
+                approval_id = legacy_correlation_id("approval", event.id)
+            if pending_approval_id is not None:
+                raise EventStreamInvariantError("A tool approval is already pending.")
+            pending_approval_id = approval_id
+            approval_is_paused = False
+        elif event.type == EventType.RUN_PAUSED:
+            if pending_approval_id is None:
+                raise EventStreamInvariantError("run.paused requires a pending approval.")
+            if event.schema_version >= 4 and event.approval_id is None:
+                raise EventStreamInvariantError("run.paused requires approval_id.")
+            if event.approval_id is not None and event.approval_id != pending_approval_id:
+                raise EventStreamInvariantError("run.paused does not match the pending approval.")
+            approval_is_paused = True
+        elif event.type in {EventType.TOOL_APPROVED, EventType.TOOL_DENIED}:
+            if event.approval_id is None:
+                if event.type == EventType.TOOL_APPROVED and event.schema_version >= 4:
+                    raise EventStreamInvariantError("tool.approved requires approval_id.")
+                if pending_approval_id is not None and event.schema_version >= 4:
+                    raise EventStreamInvariantError("Approval decision requires approval_id.")
+                continue
+            if pending_approval_id is None or not approval_is_paused:
+                raise EventStreamInvariantError("Approval decision has no paused approval.")
+            if event.approval_id != pending_approval_id:
+                raise EventStreamInvariantError("Approval decision id does not match.")
+            pending_approval_id = None
+            approval_is_paused = False
+
+        if event.type in {EventType.RUN_COMPLETED, EventType.RUN_FAILED}:
+            if active_model_call_id is not None:
+                raise EventStreamInvariantError("Terminal run cannot leave a model call active.")
+            if pending_approval_id is not None:
+                raise EventStreamInvariantError("Terminal run cannot leave an approval pending.")
 
 
 def validate_conversation_events(events: Iterable[AgentEvent]) -> list[AgentEvent]:

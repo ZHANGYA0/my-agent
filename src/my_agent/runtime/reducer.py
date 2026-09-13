@@ -10,7 +10,7 @@ from collections import defaultdict
 from collections.abc import Iterable
 from uuid import UUID
 
-from my_agent.domain.events import AgentEvent, EventType
+from my_agent.domain.events import AgentEvent, EventType, legacy_correlation_id
 from my_agent.domain.models import (
     ConversationItem,
     ConversationMessage,
@@ -48,19 +48,30 @@ def reduce_events(events: Iterable[AgentEvent], *, run_id: UUID | None = None) -
             state.items.append(ConversationItem.message("user", str(payload["input"])))
         elif event.type == EventType.TURN_STARTED:
             state.turns += 1
+        elif event.type == EventType.MODEL_STARTED:
+            state.pending_model_call_id = event.model_call_id or legacy_correlation_id(
+                "model_call", event.id
+            )
         elif event.type == EventType.MODEL_COMPLETED:
             # 这里只加入 tool_call. 最终文本由 message.completed 单独加入,
             # 这样模型响应和用户可见消息是两个可审计事实.
             for raw_call in payload.get("tool_calls", []):
                 state.items.append(ConversationItem.tool_call(ToolCall.model_validate(raw_call)))
+            state.pending_model_call_id = None
+        elif event.type == EventType.MODEL_FAILED:
+            state.pending_model_call_id = None
         elif event.type == EventType.MESSAGE_COMPLETED:
             content = str(payload["content"])
             state.items.append(ConversationItem.message("assistant", content))
             state.output = content
         elif event.type == EventType.TOOL_APPROVAL_REQUIRED:
             state.pending_tool_call = ToolCall.model_validate(payload["call"])
+            state.pending_approval_id = event.approval_id or legacy_correlation_id(
+                "approval", event.id
+            )
         elif event.type == EventType.TOOL_APPROVED:
             state.pending_tool_call = None
+            state.pending_approval_id = None
             state.status = RunStatus.RUNNING
         elif event.type == EventType.TOOL_DENIED:
             call = ToolCall.model_validate(payload["call"])
@@ -74,6 +85,7 @@ def reduce_events(events: Iterable[AgentEvent], *, run_id: UUID | None = None) -
                 )
             )
             state.pending_tool_call = None
+            state.pending_approval_id = None
             state.status = RunStatus.RUNNING
         elif event.type in {EventType.TOOL_COMPLETED, EventType.TOOL_FAILED}:
             call = ToolCall.model_validate(payload["call"])

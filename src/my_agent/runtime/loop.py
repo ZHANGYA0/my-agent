@@ -26,9 +26,11 @@ from my_agent.models.errors import ModelProviderError
 from my_agent.models.protocol import ModelProvider
 from my_agent.observability.protocol import NoopObservability, Observability
 from my_agent.observability.semantics import (
+    APPROVAL_ID,
     CONVERSATION_ID,
     EVENT_SCHEMA_VERSION,
     INPUT_TOKENS,
+    MODEL_CALL_ID,
     MODEL_NAME,
     MODEL_SPAN,
     OPERATION,
@@ -142,21 +144,28 @@ class AgentLoop:
         """
 
         state = reduce_events(await self._event_store.load(run_id), run_id=run_id)
-        if state.status != RunStatus.PAUSED or state.pending_tool_call is None:
+        if (
+            state.status != RunStatus.PAUSED
+            or state.pending_tool_call is None
+            or state.pending_approval_id is None
+        ):
             raise ValueError(f"Run {run_id} is not waiting for tool approval.")
         call = state.pending_tool_call
+        approval_id = state.pending_approval_id
 
         if decision == ApprovalDecision.DENY:
             yield await self._record(
                 run_id,
                 EventType.TOOL_DENIED,
                 {"call": call.model_dump(mode="json"), "reason": "Denied by user."},
+                approval_id=approval_id,
             )
         else:
             yield await self._record(
                 run_id,
                 EventType.TOOL_APPROVED,
                 {"call": call.model_dump(mode="json"), "source": "user"},
+                approval_id=approval_id,
             )
             for event in await self._execute_call(run_id, call):
                 yield event
@@ -174,6 +183,31 @@ class AgentLoop:
         state = reduce_events(events, run_id=run_id)
         if state.status != RunStatus.RUNNING:
             raise ValueError(f"Run {run_id} is not recoverable from {state.status.value}.")
+        if state.pending_model_call_id is not None:
+            yield await self._record(
+                run_id,
+                EventType.MODEL_FAILED,
+                {
+                    "error": "Model call was interrupted before a durable result was recorded.",
+                    "category": "interrupted",
+                    "retryable": True,
+                },
+                model_call_id=state.pending_model_call_id,
+            )
+        if state.pending_approval_id is not None:
+            yield await self._record(
+                run_id,
+                EventType.RUN_PAUSED,
+                {
+                    "reason": "tool_approval_required",
+                    "call_id": state.pending_tool_call.call_id
+                    if state.pending_tool_call is not None
+                    else "",
+                    "recovered": True,
+                },
+                approval_id=state.pending_approval_id,
+            )
+            return
         async for event in self._continue(run_id, operation="recover"):
             yield event
 
@@ -226,6 +260,10 @@ class AgentLoop:
         if not initial_events:
             raise KeyError(f"Run {run_id} was not found.")
         conversation_id = initial_events[0].resolved_conversation_id
+        latest_approval_id = next(
+            (event.approval_id for event in reversed(initial_events) if event.approval_id),
+            None,
+        )
         with self._observability.start_span(
             RUN_SPAN,
             {
@@ -236,6 +274,8 @@ class AgentLoop:
                 PROVIDER_NAME: self._provider.name,
             },
         ) as run_span:
+            if latest_approval_id is not None:
+                run_span.set_attribute(APPROVAL_ID, str(latest_approval_id))
             try:
                 async for event in self._continue_unobserved(run_id):
                     yield event
@@ -297,6 +337,7 @@ class AgentLoop:
             # ContextBuilder 决定模型能看到哪些历史, AgentLoop 不直接拼厂商消息格式.
             context_state = state.model_copy(update={"items": [*prior_messages, *state.items]})
             request = self._context_builder.build(context_state, self._registry.specs())
+            model_call_id = uuid4()
             yield await self._record(
                 run_id,
                 EventType.MODEL_STARTED,
@@ -312,6 +353,7 @@ class AgentLoop:
                         "max_messages": self._options.conversation_history_max_messages,
                     },
                 },
+                model_call_id=model_call_id,
             )
 
             with self._observability.start_span(
@@ -319,6 +361,7 @@ class AgentLoop:
                 {
                     RUN_ID: str(run_id),
                     TURN_ID: str(turn_id),
+                    MODEL_CALL_ID: str(model_call_id),
                     PROVIDER_NAME: self._provider.name,
                     MODEL_NAME: request.model,
                 },
@@ -338,7 +381,12 @@ class AgentLoop:
                                 "attempts": error.attempts,
                             }
                         )
-                    yield await self._record(run_id, EventType.MODEL_FAILED, payload)
+                    yield await self._record(
+                        run_id,
+                        EventType.MODEL_FAILED,
+                        payload,
+                        model_call_id=model_call_id,
+                    )
                     yield await self._record(run_id, EventType.RUN_FAILED, {"error": message})
                     return
                 model_span.set_attribute(INPUT_TOKENS, response.usage.input_tokens)
@@ -355,6 +403,7 @@ class AgentLoop:
                     "usage": response.usage.model_dump(mode="json"),
                     "provider_metadata": response.provider_metadata,
                 },
+                model_call_id=model_call_id,
             )
 
             if response.tool_calls:
@@ -448,6 +497,7 @@ class AgentLoop:
             return events, False
         if decision.outcome == PolicyOutcome.REQUIRE_APPROVAL:
             # approval_required 保存待审批调用详情, run.paused 明确阻止循环继续.
+            approval_id = uuid4()
             events.append(
                 await self._record(
                     run_id,
@@ -457,6 +507,7 @@ class AgentLoop:
                         "risk_level": spec.risk_level.value,
                         "reason": decision.reason,
                     },
+                    approval_id=approval_id,
                 )
             )
             events.append(
@@ -464,6 +515,7 @@ class AgentLoop:
                     run_id,
                     EventType.RUN_PAUSED,
                     {"reason": "tool_approval_required", "call_id": call.call_id},
+                    approval_id=approval_id,
                 )
             )
             return events, True
@@ -626,7 +678,13 @@ class AgentLoop:
         )
 
     async def _record(
-        self, run_id: UUID, event_type: EventType, payload: dict[str, Any]
+        self,
+        run_id: UUID,
+        event_type: EventType,
+        payload: dict[str, Any],
+        *,
+        model_call_id: UUID | None = None,
+        approval_id: UUID | None = None,
     ) -> AgentEvent:
         """以乐观并发方式追加事件, 防止两个写者静默覆盖同一个 run."""
 
@@ -639,6 +697,8 @@ class AgentLoop:
             payload,
             expected_sequence=expected_sequence,
             conversation_id=conversation_id,
+            model_call_id=model_call_id,
+            approval_id=approval_id,
         )
 
     async def _prior_conversation_messages(self, run_id: UUID) -> list[ConversationItem]:

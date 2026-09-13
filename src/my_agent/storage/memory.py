@@ -11,6 +11,7 @@ from my_agent.domain.events import (
     AgentEvent,
     EventType,
     SensitivityLevel,
+    correlation_field_error,
     default_sensitivity,
 )
 from my_agent.storage.protocol import ConcurrencyError
@@ -33,10 +34,19 @@ class InMemoryEventStore:
         conversation_id: UUID | None = None,
         parent_run_id: UUID | None = None,
         parent_event_id: UUID | None = None,
+        model_call_id: UUID | None = None,
+        approval_id: UUID | None = None,
         sensitivity: SensitivityLevel | None = None,
     ) -> AgentEvent:
         """原子地检查期望序号并追加事件."""
 
+        correlation_error = correlation_field_error(
+            event_type,
+            model_call_id=model_call_id,
+            approval_id=approval_id,
+        )
+        if correlation_error is not None:
+            raise ConcurrencyError(correlation_error)
         async with self._lock:
             current = len(self._events[run_id])
             if expected_sequence is not None and expected_sequence != current:
@@ -79,6 +89,8 @@ class InMemoryEventStore:
                 conversation_id=resolved_conversation_id,
                 parent_run_id=parent_run_id,
                 parent_event_id=resolved_parent_event_id,
+                model_call_id=model_call_id,
+                approval_id=approval_id,
                 sequence=current + 1,
                 type=event_type,
                 sensitivity=sensitivity or default_sensitivity(event_type),

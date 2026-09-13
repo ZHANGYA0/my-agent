@@ -19,6 +19,7 @@ from my_agent.domain.models import (
 )
 from my_agent.policy.default import DefaultPolicyEngine
 from my_agent.runtime.loop import AgentLoop, RunOptions
+from my_agent.runtime.reducer import reduce_events
 from my_agent.storage.memory import InMemoryEventStore
 from my_agent.tools.builtin.echo import EchoTool
 from my_agent.tools.executor import DefaultToolExecutor
@@ -171,6 +172,7 @@ async def test_recovery_suppresses_duplicate_non_idempotent_side_effect(
     provider = ScriptedProvider([ModelResponse(final_text="manual review required")])
     runtime, store = build_loop(tmp_path, provider, [tool])
     run_id: UUID = uuid4()
+    model_call_id = uuid4()
     call = ToolCall(call_id="charge-1", name="charge", arguments={"amount": 10})
     await store.append(
         run_id,
@@ -180,15 +182,23 @@ async def test_recovery_suppresses_duplicate_non_idempotent_side_effect(
     )
     await store.append(
         run_id,
+        EventType.MODEL_STARTED,
+        {"turn": 1, "provider": "test", "model": "test"},
+        expected_sequence=1,
+        model_call_id=model_call_id,
+    )
+    await store.append(
+        run_id,
         EventType.MODEL_COMPLETED,
         {"tool_calls": [call.model_dump(mode="json")]},
-        expected_sequence=1,
+        expected_sequence=2,
+        model_call_id=model_call_id,
     )
     await store.append(
         run_id,
         EventType.TOOL_STARTED,
         {"call": call.model_dump(mode="json"), "idempotency_key": f"{run_id}:charge-1"},
-        expected_sequence=2,
+        expected_sequence=3,
     )
 
     emitted = await collect(runtime.recover(run_id))
@@ -197,3 +207,82 @@ async def test_recovery_suppresses_duplicate_non_idempotent_side_effect(
     assert suppressed.payload["error_code"] == "duplicate_execution_suppressed"
     assert suppressed.payload["idempotency_key"] == f"{run_id}:charge-1"
     assert tool.executions == 0
+
+
+@pytest.mark.asyncio
+async def test_recovery_closes_interrupted_model_call_before_retry(tmp_path: Path) -> None:
+    provider = ScriptedProvider([ModelResponse(final_text="recovered")])
+    runtime, store = build_loop(tmp_path, provider, [])
+    run_id = uuid4()
+    interrupted_call_id = uuid4()
+    await store.append(
+        run_id,
+        EventType.RUN_STARTED,
+        {"input": "recover", "model": "test", "instructions": "safe"},
+    )
+    await store.append(run_id, EventType.TURN_STARTED, {"turn": 1})
+    await store.append(
+        run_id,
+        EventType.MODEL_STARTED,
+        {"turn": 1, "provider": "test", "model": "test"},
+        model_call_id=interrupted_call_id,
+    )
+
+    emitted = await collect(runtime.recover(run_id))
+
+    interrupted = emitted[0]
+    assert interrupted.type == EventType.MODEL_FAILED
+    assert interrupted.model_call_id == interrupted_call_id
+    assert interrupted.payload["category"] == "interrupted"
+    completed = [event for event in emitted if event.type == EventType.MODEL_COMPLETED]
+    assert len(completed) == 1
+    assert completed[0].model_call_id is not None
+    assert completed[0].model_call_id != interrupted_call_id
+
+
+@pytest.mark.asyncio
+async def test_recovery_restores_pause_after_approval_required_crash(tmp_path: Path) -> None:
+    provider = ScriptedProvider([])
+    runtime, store = build_loop(tmp_path, provider, [EchoTool()])
+    run_id = uuid4()
+    model_call_id = uuid4()
+    approval_id = uuid4()
+    call = ToolCall(call_id="approval-crash", name="echo", arguments={"text": "safe"})
+    await store.append(
+        run_id,
+        EventType.RUN_STARTED,
+        {"input": "recover", "model": "test", "instructions": "safe"},
+    )
+    await store.append(run_id, EventType.TURN_STARTED, {"turn": 1})
+    await store.append(
+        run_id,
+        EventType.MODEL_STARTED,
+        {"turn": 1, "provider": "test", "model": "test"},
+        model_call_id=model_call_id,
+    )
+    await store.append(
+        run_id,
+        EventType.MODEL_COMPLETED,
+        {"tool_calls": [call.model_dump(mode="json")]},
+        model_call_id=model_call_id,
+    )
+    await store.append(run_id, EventType.TURN_COMPLETED, {"turn": 1})
+    await store.append(
+        run_id,
+        EventType.TOOL_PROPOSED,
+        {"call": call.model_dump(mode="json")},
+    )
+    await store.append(
+        run_id,
+        EventType.TOOL_APPROVAL_REQUIRED,
+        {"call": call.model_dump(mode="json"), "reason": "approval"},
+        approval_id=approval_id,
+    )
+
+    emitted = await collect(runtime.recover(run_id))
+
+    assert len(emitted) == 1
+    assert emitted[0].type == EventType.RUN_PAUSED
+    assert emitted[0].approval_id == approval_id
+    state = reduce_events(await store.load(run_id))
+    assert state.pending_approval_id == approval_id

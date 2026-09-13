@@ -18,6 +18,7 @@ from my_agent.domain.events import (
     AgentEvent,
     EventType,
     SensitivityLevel,
+    correlation_field_error,
     default_sensitivity,
 )
 from my_agent.storage.migrations.runner import upgrade_database
@@ -34,6 +35,8 @@ agent_events = Table(
     Column("conversation_id", String(36), nullable=False, index=True),
     Column("parent_run_id", String(36), nullable=True, unique=True),
     Column("parent_event_id", String(36), nullable=True, unique=True),
+    Column("model_call_id", String(36), nullable=True, index=True),
+    Column("approval_id", String(36), nullable=True, index=True),
     Column("id", String(36), nullable=False, unique=True),
     Column("type", String(80), nullable=False),
     Column("sensitivity", String(20), nullable=False),
@@ -69,10 +72,19 @@ class SqlAlchemyEventStore:
         conversation_id: UUID | None = None,
         parent_run_id: UUID | None = None,
         parent_event_id: UUID | None = None,
+        model_call_id: UUID | None = None,
+        approval_id: UUID | None = None,
         sensitivity: SensitivityLevel | None = None,
     ) -> AgentEvent:
         """在一个事务内读取最新序号、检查并追加事件."""
 
+        correlation_error = correlation_field_error(
+            event_type,
+            model_call_id=model_call_id,
+            approval_id=approval_id,
+        )
+        if correlation_error is not None:
+            raise ConcurrencyError(correlation_error)
         async with self.engine.begin() as connection:
             if connection.dialect.name == "postgresql":
                 # 锁仅持续当前事务; 相同 run_id 的写者会排队, 不同 run 可并发.
@@ -122,6 +134,8 @@ class SqlAlchemyEventStore:
                 conversation_id=resolved_conversation_id,
                 parent_run_id=parent_run_id,
                 parent_event_id=resolved_parent_event_id,
+                model_call_id=model_call_id,
+                approval_id=approval_id,
                 sequence=current + 1,
                 type=event_type,
                 sensitivity=sensitivity or default_sensitivity(event_type),
@@ -137,6 +151,8 @@ class SqlAlchemyEventStore:
                         parent_event_id=(
                             str(event.parent_event_id) if event.parent_event_id else None
                         ),
+                        model_call_id=(str(event.model_call_id) if event.model_call_id else None),
+                        approval_id=(str(event.approval_id) if event.approval_id else None),
                         id=str(event.id),
                         type=event.type.value,
                         sensitivity=event.sensitivity.value,
@@ -243,6 +259,8 @@ def _row_to_event(row: Any) -> AgentEvent:
         conversation_id=row["conversation_id"],
         parent_run_id=row["parent_run_id"],
         parent_event_id=row["parent_event_id"],
+        model_call_id=row["model_call_id"],
+        approval_id=row["approval_id"],
         sequence=row["sequence"],
         type=row["type"],
         sensitivity=row["sensitivity"],

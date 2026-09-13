@@ -5,7 +5,7 @@ import asyncio
 import os
 from pathlib import Path
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from my_agent.context.builder import DefaultContextBuilder
 from my_agent.domain.events import EventType
@@ -127,6 +127,7 @@ async def run_phase(phase: str, run_id: UUID, marker: Path) -> None:
             events = [event async for event in runtime.resume(run_id, ApprovalDecision.APPROVE)]
             assert events[-1].type == EventType.RUN_COMPLETED
         elif phase == "prepare-uncertain":
+            model_call_id = uuid4()
             await store.append(
                 run_id,
                 EventType.RUN_STARTED,
@@ -140,9 +141,17 @@ async def run_phase(phase: str, run_id: UUID, marker: Path) -> None:
             )
             await store.append(
                 run_id,
+                EventType.MODEL_STARTED,
+                {"turn": 1, "provider": "postgres-recovery-test", "model": "synthetic"},
+                expected_sequence=1,
+                model_call_id=model_call_id,
+            )
+            await store.append(
+                run_id,
                 EventType.MODEL_COMPLETED,
                 {"tool_calls": [call.model_dump(mode="json")]},
-                expected_sequence=1,
+                expected_sequence=2,
+                model_call_id=model_call_id,
             )
             await store.append(
                 run_id,
@@ -151,7 +160,7 @@ async def run_phase(phase: str, run_id: UUID, marker: Path) -> None:
                     "call": call.model_dump(mode="json"),
                     "idempotency_key": f"{run_id}:marker-call",
                 },
-                expected_sequence=2,
+                expected_sequence=3,
             )
         else:
             events = [event async for event in runtime.recover(run_id)]

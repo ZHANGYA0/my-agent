@@ -10,6 +10,7 @@ from my_agent.runtime.invariants import (
     validate_conversation_events,
     validate_run_events,
 )
+from my_agent.runtime.reducer import reduce_events
 
 
 def test_legacy_event_without_new_envelope_fields_remains_readable() -> None:
@@ -116,3 +117,96 @@ def test_conversation_rejects_follow_up_link_to_non_latest_parent_event() -> Non
 
     with pytest.raises(EventStreamInvariantError, match="latest event"):
         validate_conversation_events([root_start, root_complete, child_start])
+
+
+def test_v4_model_result_must_match_active_call() -> None:
+    run_id = uuid4()
+    started = AgentEvent(
+        run_id=run_id,
+        sequence=1,
+        type=EventType.RUN_STARTED,
+        payload={"input": "model", "model": "test", "instructions": "safe"},
+    )
+    model_started = AgentEvent(
+        run_id=run_id,
+        parent_event_id=started.id,
+        model_call_id=uuid4(),
+        sequence=2,
+        type=EventType.MODEL_STARTED,
+    )
+    model_completed = AgentEvent(
+        run_id=run_id,
+        parent_event_id=model_started.id,
+        model_call_id=uuid4(),
+        sequence=3,
+        type=EventType.MODEL_COMPLETED,
+    )
+
+    with pytest.raises(EventStreamInvariantError, match="does not match"):
+        validate_run_events([started, model_started, model_completed])
+
+
+def test_v4_approval_decision_must_match_paused_approval() -> None:
+    run_id = uuid4()
+    approval_id = uuid4()
+    started = AgentEvent(
+        run_id=run_id,
+        sequence=1,
+        type=EventType.RUN_STARTED,
+        payload={"input": "approval", "model": "test", "instructions": "safe"},
+    )
+    required = AgentEvent(
+        run_id=run_id,
+        parent_event_id=started.id,
+        approval_id=approval_id,
+        sequence=2,
+        type=EventType.TOOL_APPROVAL_REQUIRED,
+    )
+    paused = AgentEvent(
+        run_id=run_id,
+        parent_event_id=required.id,
+        approval_id=approval_id,
+        sequence=3,
+        type=EventType.RUN_PAUSED,
+    )
+    approved = AgentEvent(
+        run_id=run_id,
+        parent_event_id=paused.id,
+        approval_id=uuid4(),
+        sequence=4,
+        type=EventType.TOOL_APPROVED,
+    )
+
+    with pytest.raises(EventStreamInvariantError, match="id does not match"):
+        validate_run_events([started, required, paused, approved])
+
+
+def test_legacy_pending_approval_gets_a_stable_projection_id() -> None:
+    run_id = uuid4()
+    started = AgentEvent(
+        run_id=run_id,
+        sequence=1,
+        type=EventType.RUN_STARTED,
+        payload={"input": "approval", "model": "test", "instructions": "safe"},
+        schema_version=3,
+    )
+    required = AgentEvent(
+        run_id=run_id,
+        parent_event_id=started.id,
+        sequence=2,
+        type=EventType.TOOL_APPROVAL_REQUIRED,
+        payload={"call": {"call_id": "old", "name": "echo", "arguments": {}}},
+        schema_version=3,
+    )
+    paused = AgentEvent(
+        run_id=run_id,
+        parent_event_id=required.id,
+        sequence=3,
+        type=EventType.RUN_PAUSED,
+        schema_version=3,
+    )
+
+    first = reduce_events([started, required, paused])
+    second = reduce_events([started, required, paused])
+    assert first.pending_approval_id is not None
+    assert first.pending_approval_id == second.pending_approval_id

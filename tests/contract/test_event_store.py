@@ -46,7 +46,7 @@ async def test_event_store_preserves_order_and_checks_sequence(event_store: Even
     assert first.parent_event_id is None
     assert second.parent_event_id == first.id
     assert first.sensitivity == SensitivityLevel.SENSITIVE
-    assert second.schema_version == 3
+    assert second.schema_version == 4
 
     with pytest.raises(ConcurrencyError):
         await event_store.append(
@@ -68,9 +68,24 @@ async def test_sql_store_records_alembic_revision(tmp_path: Path) -> None:
             revision = (
                 await connection.execute(text("SELECT version_num FROM alembic_version"))
             ).scalar_one()
-        assert revision == "0003"
+        assert revision == "0004"
     finally:
         await store.close()
+
+
+@pytest.mark.asyncio
+async def test_event_store_rejects_missing_required_correlation_id(
+    event_store: EventStore,
+) -> None:
+    run_id = uuid4()
+    await event_store.append(
+        run_id,
+        EventType.RUN_STARTED,
+        {"input": "correlation", "model": "test", "instructions": "safe"},
+    )
+
+    with pytest.raises(ConcurrencyError, match="requires model_call_id"):
+        await event_store.append(run_id, EventType.MODEL_STARTED, {"model": "test"})
 
 
 @pytest.mark.asyncio
@@ -168,6 +183,8 @@ async def test_migration_backfills_phase0_events_as_single_run_conversations(
         assert events[0].schema_version == 1
         assert events[0].parent_event_id is None
         assert events[1].parent_event_id == events[0].id
+        assert all(event.model_call_id is None for event in events)
+        assert all(event.approval_id is None for event in events)
         assert all(event.sensitivity == SensitivityLevel.SENSITIVE for event in events)
     finally:
         await store.close()

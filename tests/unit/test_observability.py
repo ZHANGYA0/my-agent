@@ -10,12 +10,21 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 
 from my_agent.context.builder import DefaultContextBuilder
 from my_agent.domain.events import EventType
-from my_agent.domain.models import ModelRequest, ModelResponse, ToolCall
+from my_agent.domain.models import (
+    ApprovalDecision,
+    ModelRequest,
+    ModelResponse,
+    RiskLevel,
+    ToolCall,
+    ToolSpec,
+)
 from my_agent.observability.opentelemetry import OpenTelemetryObservability
 from my_agent.observability.semantics import (
+    APPROVAL_ID,
     CONVERSATION_ID,
     ERROR_TYPE,
     EVENT_SCHEMA_VERSION,
+    MODEL_CALL_ID,
     MODEL_SPAN,
     RUN_ID,
     RUN_SPAN,
@@ -28,6 +37,7 @@ from my_agent.runtime.loop import AgentLoop, RunOptions
 from my_agent.storage.memory import InMemoryEventStore
 from my_agent.tools.builtin.echo import EchoTool
 from my_agent.tools.executor import DefaultToolExecutor
+from my_agent.tools.protocol import ToolExecutionContext
 from my_agent.tools.registry import ToolRegistry
 
 
@@ -51,6 +61,39 @@ class ScriptedProvider:
     async def generate(self, request: ModelRequest) -> ModelResponse:
         del request
         return self._responses.pop(0)
+
+
+class ApprovalProvider:
+    name = "scripted"
+
+    def __init__(self) -> None:
+        self._responses = [
+            ModelResponse(
+                tool_calls=[ToolCall(call_id="approve-1", name="approval", arguments={})]
+            ),
+            ModelResponse(final_text="done"),
+        ]
+
+    async def generate(self, request: ModelRequest) -> ModelResponse:
+        del request
+        return self._responses.pop(0)
+
+
+class ApprovalTool:
+    @property
+    def spec(self) -> ToolSpec:
+        return ToolSpec(
+            name="approval",
+            description="Test approval trace.",
+            input_schema={"type": "object", "additionalProperties": False},
+            risk_level=RiskLevel.R2_EXTERNAL_OR_COMMAND,
+        )
+
+    async def execute(
+        self, arguments: dict[str, Any], context: ToolExecutionContext
+    ) -> str:
+        del arguments, context
+        return "approved"
 
 
 def build_observability() -> tuple[
@@ -95,7 +138,7 @@ async def test_runtime_emits_minimal_correlated_spans_without_content(tmp_path: 
     assert names.count(TOOL_SPAN) == 1
 
     run_span = next(span for span in spans if span.name == RUN_SPAN)
-    assert run_span.attributes and run_span.attributes[EVENT_SCHEMA_VERSION] == 3
+    assert run_span.attributes and run_span.attributes[EVENT_SCHEMA_VERSION] == 4
     child_spans = [span for span in spans if span.name != RUN_SPAN]
     assert all(span.context.trace_id == run_span.context.trace_id for span in child_spans)
     assert all(
@@ -113,6 +156,16 @@ async def test_runtime_emits_minimal_correlated_spans_without_content(tmp_path: 
         for span in child_spans
         if span.name == MODEL_SPAN and span.attributes
     } == turn_ids
+    model_call_ids = {
+        str(event.model_call_id)
+        for event in emitted
+        if event.type == EventType.MODEL_STARTED
+    }
+    assert {
+        span.attributes[MODEL_CALL_ID]
+        for span in child_spans
+        if span.name == MODEL_SPAN and span.attributes
+    } == model_call_ids
     tool_span = next(span for span in spans if span.name == TOOL_SPAN)
     assert tool_span.attributes and tool_span.attributes[TOOL_CALL_ID] == "call-1"
 
@@ -120,6 +173,52 @@ async def test_runtime_emits_minimal_correlated_spans_without_content(tmp_path: 
     assert "TOP-SECRET" not in exported
     assert "private instructions" not in exported
     assert "TOOL-PRIVATE-CONTENT" not in exported
+    tracer_provider.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_resume_run_span_carries_approval_id_without_approval_content(
+    tmp_path: Path,
+) -> None:
+    observability, exporter, tracer_provider = build_observability()
+    registry = ToolRegistry([ApprovalTool()])
+    store = InMemoryEventStore()
+    runtime = AgentLoop(
+        provider=ApprovalProvider(),
+        context_builder=DefaultContextBuilder(),
+        registry=registry,
+        executor=DefaultToolExecutor(registry),
+        policy=DefaultPolicyEngine(),
+        event_store=store,
+        options=RunOptions(workspace=tmp_path),
+        observability=observability,
+    )
+    first = [
+        event
+        async for event in runtime.start("private", model="test", instructions="private")
+    ]
+    approval_id = next(
+        event.approval_id
+        for event in first
+        if event.type == EventType.TOOL_APPROVAL_REQUIRED
+    )
+    assert approval_id is not None
+
+    _ = [
+        event
+        async for event in runtime.resume(first[0].run_id, ApprovalDecision.APPROVE)
+    ]
+    tracer_provider.force_flush()
+    resume_span = next(
+        span
+        for span in exporter.get_finished_spans()
+        if span.name == RUN_SPAN
+        and span.attributes
+        and span.attributes.get(APPROVAL_ID) == str(approval_id)
+    )
+    assert resume_span.attributes and set(resume_span.attributes.values()).isdisjoint(
+        {"private", "approved"}
+    )
     tracer_provider.shutdown()
 
 
