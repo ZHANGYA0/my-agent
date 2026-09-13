@@ -22,7 +22,9 @@ class EchoTool:
                 "required": ["text"],
                 "additionalProperties": False,
             },
+            output_schema={"type": "string"},
             risk_level=RiskLevel.R0_READ_ONLY,
+            max_concurrency=8,
         )
 
     async def execute(self, arguments: dict[str, Any], context: ToolExecutionContext) -> str:

@@ -69,6 +69,10 @@ from my_agent.observability.semantics import (
     STEERING_REQUEST_ID,
     STEERING_SPAN,
     TOOL_CALL_ID,
+    TOOL_CONTRACT_VERSION,
+    TOOL_MAX_RESULT_BYTES,
+    TOOL_RISK_LEVEL,
+    TOOL_SIDE_EFFECT_TYPE,
     TOOL_SPAN,
     TURN_ID,
     UNDO_SPAN,
@@ -230,7 +234,7 @@ async def test_runtime_emits_minimal_correlated_spans_without_content(tmp_path: 
     assert names.count(TOOL_SPAN) == 1
 
     run_span = next(span for span in spans if span.name == RUN_SPAN)
-    assert run_span.attributes and run_span.attributes[EVENT_SCHEMA_VERSION] == 13
+    assert run_span.attributes and run_span.attributes[EVENT_SCHEMA_VERSION] == 14
     child_spans = [span for span in spans if span.name != RUN_SPAN]
     assert all(span.context.trace_id == run_span.context.trace_id for span in child_spans)
     assert all(
@@ -267,6 +271,10 @@ async def test_runtime_emits_minimal_correlated_spans_without_content(tmp_path: 
     } == model_call_ids
     tool_span = next(span for span in spans if span.name == TOOL_SPAN)
     assert tool_span.attributes and tool_span.attributes[TOOL_CALL_ID] == "call-1"
+    assert tool_span.attributes[TOOL_CONTRACT_VERSION] == "1"
+    assert tool_span.attributes[TOOL_RISK_LEVEL] == "r0_read_only"
+    assert tool_span.attributes[TOOL_SIDE_EFFECT_TYPE] == "none"
+    assert tool_span.attributes[TOOL_MAX_RESULT_BYTES] == 65_536
 
     exported = repr([dict(span.attributes or {}) for span in spans])
     assert "TOP-SECRET" not in exported

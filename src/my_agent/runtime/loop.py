@@ -33,6 +33,7 @@ from my_agent.domain.models import (
     RunStatus,
     TokenUsage,
     ToolCall,
+    ToolSpec,
 )
 from my_agent.models.errors import ModelProviderError
 from my_agent.models.protocol import (
@@ -84,8 +85,14 @@ from my_agent.observability.semantics import (
     STEERING_REQUEST_ID,
     STEERING_SPAN,
     TOOL_CALL_ID,
+    TOOL_CONTRACT_VERSION,
+    TOOL_MAX_RESULT_BYTES,
     TOOL_NAME,
     TOOL_RECOVERY,
+    TOOL_RESULT_BYTES,
+    TOOL_RESULT_TRUNCATED,
+    TOOL_RISK_LEVEL,
+    TOOL_SIDE_EFFECT_TYPE,
     TOOL_SPAN,
     TURN_ID,
     UNDO_SPAN,
@@ -104,7 +111,7 @@ from my_agent.tools.executor import (
     ToolArgumentsError,
     ToolExecutionError,
 )
-from my_agent.tools.protocol import ToolExecutionContext
+from my_agent.tools.protocol import ToolExecutionContext, ToolProgress
 from my_agent.tools.registry import ToolRegistry
 
 
@@ -211,6 +218,29 @@ class AgentLoop:
     def _capability_snapshot(self) -> dict[str, bool]:
         return cast(dict[str, bool], self.model_capabilities.model_dump(mode="json"))
 
+    @staticmethod
+    def _tool_contract_snapshot(spec: ToolSpec) -> dict[str, Any]:
+        output_schema_hash = hashlib.sha256(
+            json.dumps(
+                spec.output_schema,
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest()
+        return {
+            "name": spec.name,
+            "version": spec.version,
+            "risk_level": spec.risk_level.value,
+            "side_effect_type": spec.side_effect_type.value,
+            "resource_scopes": spec.resource_scopes,
+            "idempotency": spec.idempotency.value,
+            "timeout_seconds": spec.timeout_seconds,
+            "max_concurrency": spec.max_concurrency,
+            "retry": spec.retry.model_dump(mode="json"),
+            "max_result_bytes": spec.max_result_bytes,
+            "output_schema_sha256": output_schema_hash,
+        }
+
     def _default_budget(self) -> RunBudget:
         return RunBudget(
             max_turns=self._options.max_turns,
@@ -312,7 +342,7 @@ class AgentLoop:
                 {"call": call.model_dump(mode="json"), "source": "user"},
                 approval_id=approval_id,
             )
-            for event in await self._execute_call(run_id, call):
+            async for event in self._execute_call(run_id, call):
                 yield event
 
         # 无论批准还是拒绝, 后续都重新进入同一个循环, 不复制另一套恢复逻辑.
@@ -745,9 +775,10 @@ class AgentLoop:
                     ):
                         yield event
                     return
-                events, paused = await self._handle_call(run_id, unresolved[0])
-                for event in events:
+                paused = False
+                async for event, event_paused in self._handle_call(run_id, unresolved[0]):
                     yield event
+                    paused = paused or event_paused
                 if paused:
                     return
                 continue
@@ -1403,37 +1434,41 @@ class AgentLoop:
         except StopAsyncIteration:
             return False, None
 
-    async def _handle_call(self, run_id: UUID, call: ToolCall) -> tuple[list[AgentEvent], bool]:
-        """解析一个待处理工具调用, 返回本次产生的事件以及是否暂停.
+    async def _handle_call(
+        self, run_id: UUID, call: ToolCall
+    ) -> AsyncIterator[tuple[AgentEvent, bool]]:
+        """解析调用并逐条返回事件; bool 只在审批暂停事件上为 true.
 
         此方法只做工具存在性和权限判断. 真正执行统一委托给 `_execute_call`.
         """
 
         # proposed 表示模型提出了调用, 不代表系统已经授权或开始执行.
-        events = [
+        yield (
             await self._record(
                 run_id,
                 EventType.TOOL_PROPOSED,
                 {"call": call.model_dump(mode="json")},
-            )
-        ]
+            ),
+            False,
+        )
         try:
             spec = self._registry.get(call.name).spec
         except KeyError as error:
             # 模型可能编造工具名. 将错误作为 tool_result 回填, 允许模型自我修正.
-            events.append(
+            yield (
                 await self._record(
                     run_id,
                     EventType.TOOL_FAILED,
                     {"call": call.model_dump(mode="json"), "output": str(error)},
-                )
+                ),
+                False,
             )
-            return events, False
+            return
 
         try:
             self._executor.validate(call)
         except ToolArgumentsError as error:
-            events.append(
+            yield (
                 await self._record(
                     run_id,
                     EventType.TOOL_FAILED,
@@ -1441,29 +1476,33 @@ class AgentLoop:
                         "call": call.model_dump(mode="json"),
                         "output": str(error),
                         "error_code": "invalid_arguments",
+                        "contract": self._tool_contract_snapshot(spec),
                     },
-                )
+                ),
+                False,
             )
-            return events, False
+            return
 
         context = ToolExecutionContext(run_id=run_id, workspace=self._options.workspace)
         decision = await self._policy.evaluate(spec, call, context)
         if decision.outcome == PolicyOutcome.DENY:
-            events.append(
+            yield (
                 await self._record(
                     run_id,
                     EventType.TOOL_DENIED,
                     {
                         "call": call.model_dump(mode="json"),
                         "reason": decision.reason,
+                        "contract": self._tool_contract_snapshot(spec),
                     },
-                )
+                ),
+                False,
             )
-            return events, False
+            return
         if decision.outcome == PolicyOutcome.REQUIRE_APPROVAL:
             # approval_required 保存待审批调用详情, run.paused 明确阻止循环继续.
             approval_id = uuid4()
-            events.append(
+            yield (
                 await self._record(
                     run_id,
                     EventType.TOOL_APPROVAL_REQUIRED,
@@ -1471,24 +1510,27 @@ class AgentLoop:
                         "call": call.model_dump(mode="json"),
                         "risk_level": spec.risk_level.value,
                         "reason": decision.reason,
+                        "contract": self._tool_contract_snapshot(spec),
                     },
                     approval_id=approval_id,
-                )
+                ),
+                False,
             )
-            events.append(
+            yield (
                 await self._record(
                     run_id,
                     EventType.RUN_PAUSED,
                     {"reason": "tool_approval_required", "call_id": call.call_id},
                     approval_id=approval_id,
-                )
+                ),
+                True,
             )
-            return events, True
+            return
 
-        events.extend(await self._execute_call(run_id, call))
-        return events, False
+        async for event in self._execute_call(run_id, call):
+            yield event, False
 
-    async def _execute_call(self, run_id: UUID, call: ToolCall) -> list[AgentEvent]:
+    async def _execute_call(self, run_id: UUID, call: ToolCall) -> AsyncIterator[AgentEvent]:
         """执行已经获准的工具, 并把成功或失败统一转换成领域事件."""
 
         spec = self._registry.get(call.name).spec
@@ -1500,40 +1542,62 @@ class AgentLoop:
         )
         idempotency_key = f"{run_id}:{call.call_id}"
         if recovery and spec.has_side_effects and not spec.supports_idempotency:
-            return [
-                await self._record(
-                    run_id,
-                    EventType.TOOL_FAILED,
-                    {
-                        "call": call.model_dump(mode="json"),
-                        "output": (
-                            "Recovery suppressed a duplicate execution because the prior "
-                            "side-effect outcome is indeterminate and the tool does not "
-                            "support idempotency."
-                        ),
-                        "error_code": "duplicate_execution_suppressed",
-                        "idempotency_key": idempotency_key,
-                        "recovery": True,
-                    },
-                )
-            ]
-        events = [
-            await self._record(
+            yield await self._record(
                 run_id,
-                EventType.TOOL_STARTED,
+                EventType.TOOL_FAILED,
                 {
                     "call": call.model_dump(mode="json"),
+                    "output": (
+                        "Recovery suppressed a duplicate execution because the prior "
+                        "side-effect outcome is indeterminate and the tool does not "
+                        "support idempotency."
+                    ),
+                    "error_code": "duplicate_execution_suppressed",
                     "idempotency_key": idempotency_key,
-                    "recovery": recovery,
+                    "recovery": True,
+                    "contract": self._tool_contract_snapshot(spec),
                 },
             )
-        ]
+            return
+        yield await self._record(
+            run_id,
+            EventType.TOOL_STARTED,
+            {
+                "call": call.model_dump(mode="json"),
+                "idempotency_key": idempotency_key,
+                "recovery": recovery,
+                "contract": self._tool_contract_snapshot(spec),
+            },
+        )
+        progress_queue: asyncio.Queue[AgentEvent | None] = asyncio.Queue()
+
+        async def report_progress(progress: ToolProgress) -> None:
+            event = await self._record(
+                run_id,
+                EventType.TOOL_PROGRESS,
+                {
+                    "call_id": call.call_id,
+                    "tool": call.name,
+                    "progress": progress.model_dump(mode="json"),
+                    "contract_version": spec.version,
+                },
+            )
+            await progress_queue.put(event)
+
         context = ToolExecutionContext(
             run_id=run_id,
             workspace=self._options.workspace,
             idempotency_key=idempotency_key,
             is_recovery=recovery,
+            progress_reporter=report_progress,
         )
+
+        async def execute() -> str:
+            try:
+                return await self._executor.execute(call, context)
+            finally:
+                await progress_queue.put(None)
+
         with self._observability.start_span(
             TOOL_SPAN,
             {
@@ -1541,39 +1605,62 @@ class AgentLoop:
                 TOOL_CALL_ID: call.call_id,
                 TOOL_NAME: call.name,
                 TOOL_RECOVERY: recovery,
+                TOOL_CONTRACT_VERSION: spec.version,
+                TOOL_RISK_LEVEL: spec.risk_level.value,
+                TOOL_SIDE_EFFECT_TYPE: spec.side_effect_type.value,
+                TOOL_MAX_RESULT_BYTES: spec.max_result_bytes,
             },
         ) as tool_span:
+            execution = asyncio.create_task(execute())
             try:
-                output = await self._executor.execute(call, context)
+                while (progress_event := await progress_queue.get()) is not None:
+                    yield progress_event
+                output = await execution
             except ToolExecutionError as error:
                 tool_span.set_error(type(error).__name__)
                 # 工具失败不会在这里抛穿 Runtime. 失败结果会在下一轮交给模型处理.
-                events.append(
-                    await self._record(
-                        run_id,
-                        EventType.TOOL_FAILED,
-                        {
-                            "call": call.model_dump(mode="json"),
-                            "output": str(error),
-                            "idempotency_key": idempotency_key,
-                            "recovery": recovery,
-                        },
-                    )
+                yield await self._record(
+                    run_id,
+                    EventType.TOOL_FAILED,
+                    {
+                        "call": call.model_dump(mode="json"),
+                        "output": str(error),
+                        "idempotency_key": idempotency_key,
+                        "recovery": recovery,
+                        "contract": self._tool_contract_snapshot(spec),
+                    },
                 )
             else:
-                events.append(
-                    await self._record(
-                        run_id,
-                        EventType.TOOL_COMPLETED,
-                        {
-                            "call": call.model_dump(mode="json"),
-                            "output": output,
-                            "idempotency_key": idempotency_key,
-                            "recovery": recovery,
-                        },
-                    )
+                try:
+                    parsed_envelope: Any = json.loads(output)
+                except (json.JSONDecodeError, TypeError):
+                    parsed_envelope = None
+                result_envelope = (
+                    cast(dict[str, Any], parsed_envelope)
+                    if isinstance(parsed_envelope, dict)
+                    else None
                 )
-        return events
+                if result_envelope is not None and result_envelope.get("truncated") is True:
+                    tool_span.set_attribute(TOOL_RESULT_TRUNCATED, True)
+                    total_bytes = result_envelope.get("total_bytes")
+                    if isinstance(total_bytes, int):
+                        tool_span.set_attribute(TOOL_RESULT_BYTES, total_bytes)
+                yield await self._record(
+                    run_id,
+                    EventType.TOOL_COMPLETED,
+                    {
+                        "call": call.model_dump(mode="json"),
+                        "output": output,
+                        "idempotency_key": idempotency_key,
+                        "recovery": recovery,
+                        "contract": self._tool_contract_snapshot(spec),
+                    },
+                )
+            finally:
+                if not execution.done():
+                    execution.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await execution
 
     async def _maybe_compact(self, run_id: UUID, state: RunState) -> AgentEvent | None:
         """达到配置阈值时压缩历史前缀, 并记录完整审计元数据."""

@@ -80,6 +80,7 @@ def _validate_correlations(events: list[AgentEvent]) -> None:
     pending_approval_id: UUID | None = None
     approval_is_paused = False
     pending_steering_ids: set[UUID] = set()
+    active_tool_call_ids: set[str] = set()
     retry_source_id: UUID | None = None
     undo_target_id: UUID | None = None
     for event in events:
@@ -154,6 +155,65 @@ def _validate_correlations(events: list[AgentEvent]) -> None:
                 raise EventStreamInvariantError("Approval decision id does not match.")
             pending_approval_id = None
             approval_is_paused = False
+        elif event.type == EventType.TOOL_STARTED:
+            raw_call = event.payload.get("call")
+            contract = event.payload.get("contract")
+            if not isinstance(raw_call, dict):
+                raise EventStreamInvariantError("tool.started requires a call ID.")
+            raw_call = cast(dict[str, Any], raw_call)
+            if not isinstance(raw_call.get("call_id"), str):
+                raise EventStreamInvariantError("tool.started requires a call ID.")
+            if event.schema_version >= 14 and not isinstance(contract, dict):
+                raise EventStreamInvariantError("tool.started requires a contract snapshot.")
+            if event.schema_version >= 14:
+                contract = cast(dict[str, Any], contract)
+                required_contract_fields = {
+                    "name",
+                    "version",
+                    "risk_level",
+                    "side_effect_type",
+                    "resource_scopes",
+                    "idempotency",
+                    "timeout_seconds",
+                    "max_concurrency",
+                    "retry",
+                    "max_result_bytes",
+                    "output_schema_sha256",
+                }
+                if (
+                    not required_contract_fields <= contract.keys()
+                    or contract.get("name") != raw_call.get("name")
+                    or not isinstance(contract.get("version"), str)
+                    or not isinstance(contract.get("resource_scopes"), list)
+                    or not isinstance(contract.get("output_schema_sha256"), str)
+                    or len(str(contract["output_schema_sha256"])) != 64
+                ):
+                    raise EventStreamInvariantError(
+                        "tool.started contains an invalid contract snapshot."
+                    )
+            active_tool_call_ids.add(str(raw_call["call_id"]))
+        elif event.type == EventType.TOOL_PROGRESS:
+            call_id = event.payload.get("call_id")
+            progress = event.payload.get("progress")
+            if call_id not in active_tool_call_ids or not isinstance(progress, dict):
+                raise EventStreamInvariantError(
+                    "tool.progress must reference an active tool execution."
+                )
+            progress = cast(dict[str, Any], progress)
+            completed = progress.get("completed")
+            total = progress.get("total")
+            if (
+                not isinstance(completed, int)
+                or completed < 0
+                or (total is not None and (not isinstance(total, int) or total < completed))
+            ):
+                raise EventStreamInvariantError("tool.progress contains invalid counts.")
+        elif event.type in {EventType.TOOL_COMPLETED, EventType.TOOL_FAILED}:
+            raw_call = event.payload.get("call")
+            if isinstance(raw_call, dict):
+                raw_call = cast(dict[str, Any], raw_call)
+                if isinstance(raw_call.get("call_id"), str):
+                    active_tool_call_ids.discard(str(raw_call["call_id"]))
         elif event.type == EventType.STEERING_REQUESTED:
             if event.schema_version >= 6 and not str(event.payload.get("input", "")).strip():
                 raise EventStreamInvariantError("steering.requested requires non-empty input.")
@@ -321,6 +381,10 @@ def _validate_correlations(events: list[AgentEvent]) -> None:
                 raise EventStreamInvariantError("Terminal run cannot leave a model call active.")
             if pending_approval_id is not None:
                 raise EventStreamInvariantError("Terminal run cannot leave an approval pending.")
+            if active_tool_call_ids:
+                raise EventStreamInvariantError(
+                    "Terminal run cannot leave a tool execution active."
+                )
             if event.type == EventType.RUN_COMPLETED and pending_steering_ids:
                 raise EventStreamInvariantError(
                     "Completed run cannot leave steering requests pending."

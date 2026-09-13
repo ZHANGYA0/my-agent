@@ -494,3 +494,92 @@ def test_v13_conversation_compaction_rejects_control_event_as_summary_source() -
 
     with pytest.raises(EventStreamInvariantError, match="summary or control"):
         validate_conversation_events([root_started, root_completed, child_started, compacted])
+
+
+def test_v14_tool_progress_requires_an_active_execution() -> None:
+    run_id = uuid4()
+    started = AgentEvent(
+        run_id=run_id,
+        sequence=1,
+        type=EventType.RUN_STARTED,
+        payload={"input": "x", "model": "test", "instructions": "safe"},
+    )
+    progress = AgentEvent(
+        run_id=run_id,
+        parent_event_id=started.id,
+        sequence=2,
+        type=EventType.TOOL_PROGRESS,
+        payload={
+            "call_id": "missing",
+            "progress": {"completed": 1, "total": 1, "unit": "item"},
+        },
+    )
+
+    with pytest.raises(EventStreamInvariantError, match="active tool execution"):
+        validate_run_events([started, progress])
+
+
+def test_v14_tool_started_requires_complete_matching_contract_snapshot() -> None:
+    run_id = uuid4()
+    started = AgentEvent(
+        run_id=run_id,
+        sequence=1,
+        type=EventType.RUN_STARTED,
+        payload={"input": "x", "model": "test", "instructions": "safe"},
+    )
+    tool_started = AgentEvent(
+        run_id=run_id,
+        parent_event_id=started.id,
+        sequence=2,
+        type=EventType.TOOL_STARTED,
+        payload={
+            "call": {"call_id": "call-1", "name": "echo", "arguments": {}},
+            "contract": {"name": "other", "version": "1"},
+        },
+    )
+
+    with pytest.raises(EventStreamInvariantError, match="invalid contract snapshot"):
+        validate_run_events([started, tool_started])
+
+
+def test_v14_terminal_event_rejects_an_unclosed_tool_execution() -> None:
+    run_id = uuid4()
+    started = AgentEvent(
+        run_id=run_id,
+        sequence=1,
+        type=EventType.RUN_STARTED,
+        payload={"input": "x", "model": "test", "instructions": "safe"},
+    )
+    contract = {
+        "name": "echo",
+        "version": "1",
+        "risk_level": "r0_read_only",
+        "side_effect_type": "none",
+        "resource_scopes": [],
+        "idempotency": "intrinsic",
+        "timeout_seconds": 30,
+        "max_concurrency": 1,
+        "retry": {"max_attempts": 1, "backoff_seconds": 0},
+        "max_result_bytes": 1000,
+        "output_schema_sha256": "a" * 64,
+    }
+    tool_started = AgentEvent(
+        run_id=run_id,
+        parent_event_id=started.id,
+        sequence=2,
+        type=EventType.TOOL_STARTED,
+        payload={
+            "call": {"call_id": "call-1", "name": "echo", "arguments": {}},
+            "contract": contract,
+        },
+    )
+    completed = AgentEvent(
+        run_id=run_id,
+        parent_event_id=tool_started.id,
+        sequence=3,
+        type=EventType.RUN_COMPLETED,
+        payload={"output": "done"},
+    )
+
+    with pytest.raises(EventStreamInvariantError, match="tool execution active"):
+        validate_run_events([started, tool_started, completed])

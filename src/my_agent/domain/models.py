@@ -24,15 +24,59 @@ class RiskLevel(StrEnum):
     R3_DESTRUCTIVE = "r3_destructive"
 
 
+class ToolSideEffect(StrEnum):
+    """工具与外部世界交互的类型, 不等价于是否改变状态。"""
+
+    NONE = "none"
+    WORKSPACE_WRITE = "workspace_write"
+    PROCESS = "process"
+    NETWORK_READ = "network_read"
+    NETWORK_WRITE = "network_write"
+    BROWSER = "browser"
+    MCP = "mcp"
+
+
+class ToolIdempotency(StrEnum):
+    """重复提交时的契约, Runtime 恢复只能依赖显式声明。"""
+
+    NONE = "none"
+    KEYED = "keyed"
+    INTRINSIC = "intrinsic"
+
+
+class ToolRetryPolicy(BaseModel):
+    """工具 adapter 的有界重试声明。"""
+
+    max_attempts: int = Field(default=1, ge=1, le=5)
+    backoff_seconds: float = Field(default=0, ge=0, le=30)
+
+
 class ToolSpec(BaseModel):
     """给模型和权限引擎共同使用的工具公开说明."""
 
     name: str
+    version: str = Field(default="1", min_length=1, max_length=100)
     description: str
     input_schema: dict[str, Any]
+    output_schema: dict[str, Any] = Field(default_factory=dict[str, Any])
     risk_level: RiskLevel = RiskLevel.R0_READ_ONLY
     has_side_effects: bool = False
     supports_idempotency: bool = False
+    side_effect_type: ToolSideEffect = ToolSideEffect.NONE
+    resource_scopes: list[str] = Field(default_factory=list[str])
+    idempotency: ToolIdempotency = ToolIdempotency.NONE
+    timeout_seconds: float = Field(default=30, gt=0, le=600)
+    max_concurrency: int = Field(default=1, ge=1, le=100)
+    retry: ToolRetryPolicy = Field(default_factory=ToolRetryPolicy)
+    max_result_bytes: int = Field(default=65_536, ge=1_024, le=10_000_000)
+
+    @model_validator(mode="after")
+    def synchronize_legacy_idempotency_flags(self) -> ToolSpec:
+        if self.supports_idempotency and self.idempotency == ToolIdempotency.NONE:
+            self.idempotency = ToolIdempotency.KEYED
+        elif self.idempotency != ToolIdempotency.NONE:
+            self.supports_idempotency = True
+        return self
 
 
 class ToolCall(BaseModel):

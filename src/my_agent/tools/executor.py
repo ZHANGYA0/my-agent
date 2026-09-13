@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+from typing import Any
 
 from jsonschema.exceptions import ValidationError
 from jsonschema.validators import validator_for
 
-from my_agent.domain.models import ToolCall
+from my_agent.domain.models import ToolCall, ToolIdempotency, ToolSpec
 from my_agent.tools.protocol import ToolExecutionContext
 from my_agent.tools.registry import ToolRegistry
+from my_agent.tools.results import ToolResultStore
 
 
 class ToolExecutionError(RuntimeError):
@@ -24,23 +27,85 @@ class ToolArgumentsError(ToolExecutionError):
     pass
 
 
+class ToolOutputError(ToolExecutionError):
+    """工具返回值不符合声明的 output Schema。"""
+
+    pass
+
+
 class DefaultToolExecutor:
     """调用注册工具, 并保证返回值能进入 JSON 事件和模型上下文."""
 
-    def __init__(self, registry: ToolRegistry) -> None:
+    def __init__(
+        self,
+        registry: ToolRegistry,
+        *,
+        result_store: ToolResultStore | None = None,
+    ) -> None:
         self._registry = registry
+        self._result_store = result_store
+        self._semaphores = {
+            spec.name: asyncio.Semaphore(spec.max_concurrency) for spec in registry.specs()
+        }
 
     async def execute(self, call: ToolCall, context: ToolExecutionContext) -> str:
         """执行调用并把非字符串结果序列化为 JSON."""
 
         self.validate(call)
-        try:
-            result = await self._registry.get(call.name).execute(call.arguments, context)
-        except Exception as error:
-            raise ToolExecutionError(f"{type(error).__name__}: {error}") from error
-        if isinstance(result, str):
-            return result
-        return json.dumps(result, ensure_ascii=False, default=str)
+        tool = self._registry.get(call.name)
+        spec = tool.spec
+        semaphore = self._semaphores.setdefault(spec.name, asyncio.Semaphore(spec.max_concurrency))
+        result: Any = None
+        async with semaphore:
+            for attempt in range(1, spec.retry.max_attempts + 1):
+                try:
+                    async with asyncio.timeout(spec.timeout_seconds):
+                        result = await tool.execute(call.arguments, context)
+                    break
+                except Exception as error:
+                    retry_safe = (
+                        not spec.has_side_effects or spec.idempotency != ToolIdempotency.NONE
+                    )
+                    if attempt >= spec.retry.max_attempts or not retry_safe:
+                        raise ToolExecutionError(f"{type(error).__name__}: {error}") from error
+                    if spec.retry.backoff_seconds:
+                        await asyncio.sleep(spec.retry.backoff_seconds * attempt)
+        self._validate_output(spec, result)
+        serialized = (
+            result
+            if isinstance(result, str)
+            else json.dumps(result, ensure_ascii=False, default=str)
+        )
+        raw = serialized.encode("utf-8")
+        if len(raw) <= spec.max_result_bytes:
+            return serialized
+        if self._result_store is None:
+            raise ToolOutputError(
+                f"Tool {call.name!r} returned {len(raw)} bytes, above its "
+                f"{spec.max_result_bytes}-byte limit, and no result store is configured."
+            )
+        stored = await self._result_store.save_text(context.run_id, call.call_id, serialized)
+        preview_raw = raw[: spec.max_result_bytes]
+        preview = preview_raw.decode("utf-8", errors="replace")
+        return json.dumps(
+            {
+                "status": "completed",
+                "content_type": "text/plain" if isinstance(result, str) else "application/json",
+                "truncated": True,
+                "result_ref": stored.ref,
+                "total_bytes": stored.total_bytes,
+                "sha256": stored.sha256,
+                "visible_range": {"offset_bytes": 0, "returned_bytes": len(preview_raw)},
+                "preview": preview,
+                "available_operations": ["tool_result_read"],
+                "guidance": (
+                    "The preview is incomplete. Read the stored result before concluding "
+                    "that information is absent; do not rerun the original tool only to "
+                    "recover omitted output."
+                ),
+            },
+            ensure_ascii=False,
+        )
 
     def validate(self, call: ToolCall) -> None:
         """在任何策略判断或工具代码运行前校验模型参数."""
@@ -54,6 +119,17 @@ class DefaultToolExecutor:
             return
         details = "; ".join(f"{_json_path(error)}: {error.message}" for error in errors)
         raise ToolArgumentsError(f"Invalid arguments for tool {call.name!r}: {details}")
+
+    @staticmethod
+    def _validate_output(spec: ToolSpec, result: Any) -> None:
+        if not spec.output_schema:
+            return
+        validator = validator_for(spec.output_schema)(spec.output_schema)
+        errors = sorted(validator.iter_errors(result), key=lambda item: list(item.absolute_path))
+        if not errors:
+            return
+        details = "; ".join(f"{_json_path(error)}: {error.message}" for error in errors)
+        raise ToolOutputError(f"Invalid output from tool {spec.name!r}: {details}")
 
 
 def _json_path(error: ValidationError) -> str:

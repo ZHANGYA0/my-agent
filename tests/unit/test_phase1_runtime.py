@@ -10,6 +10,7 @@ from my_agent.context.builder import DefaultContextBuilder
 from my_agent.context.protocol import ContextCompactionResult
 from my_agent.domain.events import EventType
 from my_agent.domain.models import (
+    ApprovalDecision,
     ConversationItem,
     ModelRequest,
     ModelResponse,
@@ -20,7 +21,9 @@ from my_agent.domain.models import (
 from my_agent.policy.default import DefaultPolicyEngine
 from my_agent.runtime.loop import AgentLoop, RunOptions
 from my_agent.runtime.reducer import reduce_events
+from my_agent.sandbox.protocol import CommandRequest, CommandResult
 from my_agent.storage.memory import InMemoryEventStore
+from my_agent.tools.builtin.command import RunCommandTool
 from my_agent.tools.builtin.echo import EchoTool
 from my_agent.tools.executor import DefaultToolExecutor
 from my_agent.tools.protocol import ToolExecutionContext
@@ -79,6 +82,15 @@ class NonIdempotentSideEffectTool:
         del arguments, context
         self.executions += 1
         return "charged"
+
+
+class RecordingSandbox:
+    def __init__(self) -> None:
+        self.requests: list[CommandRequest] = []
+
+    async def execute(self, request: CommandRequest) -> CommandResult:
+        self.requests.append(request)
+        return CommandResult(exit_code=0, stdout="ok", stderr="")
 
 
 def build_loop(
@@ -205,6 +217,55 @@ async def test_invalid_tool_arguments_fail_before_execution(tmp_path: Path) -> N
 
 
 @pytest.mark.asyncio
+async def test_approved_command_streams_correlated_progress_with_contract_snapshot(
+    tmp_path: Path,
+) -> None:
+    sandbox = RecordingSandbox()
+    provider = ScriptedProvider(
+        [
+            ModelResponse(
+                tool_calls=[
+                    ToolCall(
+                        call_id="command-1",
+                        name="run_command",
+                        arguments={"executable": "safe-program", "arguments": ["PRIVATE"]},
+                    )
+                ]
+            ),
+            ModelResponse(final_text="done"),
+        ]
+    )
+    runtime, _ = build_loop(tmp_path, provider, [RunCommandTool(sandbox)])
+
+    paused = await collect(runtime.start("test", model="test", instructions="safe"))
+    resumed = await collect(runtime.resume(paused[0].run_id, ApprovalDecision.APPROVE))
+    types = [event.type for event in resumed]
+
+    assert types.index(EventType.TOOL_APPROVED) < types.index(EventType.TOOL_STARTED)
+    progress_positions = [
+        index for index, event_type in enumerate(types) if event_type == EventType.TOOL_PROGRESS
+    ]
+    assert len(progress_positions) == 2
+    assert types.index(EventType.TOOL_STARTED) < progress_positions[0]
+    assert progress_positions[-1] < types.index(EventType.TOOL_COMPLETED)
+    assert types.index(EventType.TOOL_COMPLETED) < types.index(EventType.RUN_COMPLETED)
+
+    started = next(event for event in resumed if event.type == EventType.TOOL_STARTED)
+    contract = started.payload["contract"]
+    assert contract["name"] == "run_command"
+    assert contract["version"] == "1"
+    assert contract["risk_level"] == "r2_external_or_command"
+    assert contract["side_effect_type"] == "process"
+    assert contract["timeout_seconds"] == 600
+    assert len(contract["output_schema_sha256"]) == 64
+    progress = [event for event in resumed if event.type == EventType.TOOL_PROGRESS]
+    assert [event.payload["progress"]["completed"] for event in progress] == [0, 1]
+    assert all(event.payload["call_id"] == "command-1" for event in progress)
+    assert "PRIVATE" not in repr([event.payload for event in progress])
+    assert len(sandbox.requests) == 1
+
+
+@pytest.mark.asyncio
 async def test_recovery_suppresses_duplicate_non_idempotent_side_effect(
     tmp_path: Path,
 ) -> None:
@@ -237,7 +298,23 @@ async def test_recovery_suppresses_duplicate_non_idempotent_side_effect(
     await store.append(
         run_id,
         EventType.TOOL_STARTED,
-        {"call": call.model_dump(mode="json"), "idempotency_key": f"{run_id}:charge-1"},
+        {
+            "call": call.model_dump(mode="json"),
+            "idempotency_key": f"{run_id}:charge-1",
+            "contract": {
+                "name": "charge",
+                "version": "test-v1",
+                "risk_level": "r0_read_only",
+                "side_effect_type": "none",
+                "resource_scopes": [],
+                "idempotency": "none",
+                "timeout_seconds": 30,
+                "max_concurrency": 1,
+                "retry": {"max_attempts": 1, "backoff_seconds": 0},
+                "max_result_bytes": 65_536,
+                "output_schema_sha256": "a" * 64,
+            },
+        },
         expected_sequence=3,
     )
 

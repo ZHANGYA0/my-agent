@@ -5,7 +5,12 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from my_agent.domain.models import RiskLevel, ToolSpec
+from my_agent.domain.models import (
+    RiskLevel,
+    ToolIdempotency,
+    ToolSideEffect,
+    ToolSpec,
+)
 from my_agent.tools.protocol import ToolExecutionContext
 
 
@@ -34,7 +39,10 @@ class ReadTextFileTool:
                 "required": ["path"],
                 "additionalProperties": False,
             },
+            output_schema={"type": "string"},
             risk_level=RiskLevel.R0_READ_ONLY,
+            resource_scopes=["workspace:read"],
+            max_concurrency=8,
         )
 
     async def execute(self, arguments: dict[str, Any], context: ToolExecutionContext) -> str:
@@ -60,9 +68,21 @@ class WriteTextFileTool:
                 "required": ["path", "content"],
                 "additionalProperties": False,
             },
+            output_schema={
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string"},
+                    "characters_written": {"type": "integer", "minimum": 0},
+                },
+                "required": ["path", "characters_written"],
+                "additionalProperties": False,
+            },
             risk_level=RiskLevel.R1_WORKSPACE_WRITE,
             has_side_effects=True,
             supports_idempotency=True,
+            side_effect_type=ToolSideEffect.WORKSPACE_WRITE,
+            resource_scopes=["workspace:write"],
+            idempotency=ToolIdempotency.INTRINSIC,
         )
 
     async def execute(

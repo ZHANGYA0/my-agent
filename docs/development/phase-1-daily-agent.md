@@ -1068,7 +1068,90 @@ context.window_selected → model.started` 重放。摘要漂移先核对来源�
 - 第二、第三真实 Provider 凭据仍是已接受风险；跨模型/Provider 中立性由独立 Compactor 与 candidate
   Provider 的确定性 Eval 覆盖，真实长上下文证据仅来自 DeepSeek。
 
+## 1.6a 完整 Tool Contract、进度与大型结果（已完成）
+
+### 功能与原理
+
+- `ToolSpec` 现在声明版本、输入/输出 JSON Schema、副作用类型、资源作用域、幂等方式、执行超时、
+  单工具最大并发、有界重试、风险级别和最大内联结果字节数。Registry 在启动时拒绝“非幂等副作用却
+  自动重试”的不安全组合；Executor 在工具代码前后分别校验输入与输出。
+- Executor 只对只读或显式幂等工具重试，所有工具统一受超时和每工具 semaphore 约束。既有 File、Shell
+  和 Echo 工具复用该契约，没有建立第二套执行路径；Shell 仍通过无 shell 的 Sandbox port 执行且需要
+  R2 逐次审批。
+- 工具可通过自有 `ToolExecutionContext` 报告结构化进度。Runtime 先持久化 `tool.started`，再实时追加
+  `tool.progress`，最后追加唯一 `tool.completed` 或 `tool.failed`；进度只能引用活动 call ID，不含工具
+  参数或正文。
+- 超过内联上限的结果不再静默截断：完整 UTF-8 原文按 Run/调用稳定引用保存，本轮只回填明确标记为
+  `truncated=true` 的预览、总字节数、SHA-256 和 `tool_result_read` 指引。读取工具只允许同 Run、显式
+  offset/limit 的有界读取；重复保存不同内容会被不可变性检查拒绝。
+- 当前本地结果保存是 1.6 的执行期能力。1.8 会把它归一到内容寻址 Artifact、元数据、完整性、权限、
+  预览和导出体系；在此之前不把临时引用表述为已完成 Artifact 平台。
+
+### 事件、状态与兼容变化
+
+- AgentEvent schema version 提升到 14，新增 sensitive `tool.progress`。payload 只含 call ID、工具名、
+  contract version 和 `{completed,total,unit,message}`；默认敏感分级确保即使 adapter 错把业务信息放进
+  message，也不会进入低敏导出。
+- schema 14 的 `tool.started` 必须携带完整契约快照，包括 output Schema 的 SHA-256，而不复制 Schema、
+  参数正文或结果正文。恢复时因代码升级而变化的当前 ToolSpec 不能覆盖“当时实际执行的契约”事实。
+- Run 不变量拒绝开始前/结束后的进度、无效计数、不完整或与调用名称不一致的契约，以及仍有活动工具
+  时写入完成/失败终态。旧 schema 事件继续按原兼容规则读取。
+- 大型结果文件是 AgentEvent 所引用的执行输出载荷，不是新的运行状态事实源；工具完成事实、引用、哈希
+  与恢复决策仍由 append-only AgentEvent 决定。
+
+### 可观测性、指标与脱敏
+
+- `agent.tool.execute` 增加 contract version、风险、副作用类型、结果上限，以及发生外置时的总字节数和
+  truncated 布尔白名单属性。只记录受控枚举/数值，不记录 Prompt、工具参数、进度 message、预览、
+  完整结果、异常正文、路径或 secret。
+- 为 1.10 预定义 `tool_execution_total{tool,version,result}`、`tool_retry_total{tool,reason}`、
+  `tool_timeout_total{tool}`、`tool_progress_total{tool}`、`tool_result_externalized_total{tool}` 和
+  `tool_result_bytes{tool}`。本切片用 AgentEvent 与内存 Trace exporter 验证语义，不提前建设 Metrics 后端。
+
+### EvalCase、成功条件与失败复现
+
+版本化数据集 `tests/evals/phase1_tool_contract_cases.json` 覆盖契约快照、进度关联、大型结果恢复和安全
+重试/并发。成功条件是实际契约可由 `tool.started` 复现，进度严格位于工具生命周期内，完整结果在预览
+之外仍可由同 Run 读取，临时只读失败在声明次数内恢复且并发上限不被突破。
+
+失败可按 `run_id → tool.proposed → approval → tool.started(contract/idempotency_key) → tool.progress* →
+tool.completed/tool.failed` 定位；输出不匹配检查 output Schema 指纹和 adapter 版本，超时/重试检查契约
+快照，结果遗漏检查 completion envelope 的 ref/总字节/SHA-256 后使用有界读取复现。Trace 只定位类别和
+规模，正文必须走有权限的敏感事件或同 Run 结果读取路径。
+
+### 明确排除项
+
+- 本切片只完成 Tool Contract 公共底座以及既有 File/Shell 的迁移。Web、真实浏览器、MCP Client、跨调用
+  依赖分析和 Runtime 安全并行属于 1.6b，未把协议或测试桩标记为五类工具完成。
+- 域名网络 allowlist、会话授权、具体动作 preview/diff、R3 二次确认和 secret reference 属于 1.7；
+  Prompt 或进度不能授予这些权限。
+- 内容寻址 Artifact 的数据库元数据、去重、导出与 backend 替换属于 1.8。当前不增加 Redis、对象存储、
+  worker、Temporal/Restate 或微服务。
+
+### 验收证据（2026-09-14）
+
+真实验证：
+
+- Windows 本地 Sandbox 使用当前 Python 可执行文件、无 shell、受限 cwd 和最小继承环境真实生成超过
+  1 MB 的 stdout；Executor 保存完整结果并返回显式截断 envelope，随后按同 Run 引用读取末尾标记成功。
+  该任务同时验证了真实进程、结构化完成结果、两条进度和大型结果不因模型窗口而丢失。
+- 真实 File/Shell 基础能力沿用既有集成与安全证据；本切片不需要 Provider 调用，也未读取或输出 `.env`
+  中的 DeepSeek 凭据。
+
+模拟与离线验证：
+
+- 4 个 Tool Contract EvalCase 全部通过；输出 Schema、超时、安全重试、并发限制、Registry 拒绝不安全
+  契约、审批后进度顺序、schema 14 不变量、同 Run 隔离、不可变写入和 Trace 脱敏均有自动回归。
+- Ruff、format check 与 Pyright strict 通过；完整常规套件 172 项通过，5 项依赖显式外部环境的测试跳过。
+
+跳过或沿用证据：
+
+- 当前主机无 Docker Desktop/本地 PostgreSQL；container Sandbox 和 PostgreSQL 恢复测试明确跳过，
+  本切片未改变其端口。local/container 同契约的新增五类工具矩阵仍是 1.6b 退出条件。
+- 第二、第三真实 Provider 凭据继续是已接受风险；Tool Runtime 不依赖这些凭据，不能把本地真实进程证据
+  表述为真实跨 Provider 工具选择证据。
+
 ## 后续状态
 
-Phase 1.5“上下文引擎产品化”已完成。下一子里程碑是 1.6“完整 Tool Contract 与五类工具”；Phase 1
-仍为“进行中”。
+Phase 1.6a“完整 Tool Contract、进度与大型结果”已完成。下一子里程碑是 1.6b“Web、浏览器、MCP 与
+安全调度”；Phase 1 仍为“进行中”。

@@ -1,0 +1,38 @@
+[
+  {
+    "task_id": "phase1-tool-contract-snapshot-v1",
+    "schema_version": 1,
+    "scenario": "contract_snapshot",
+    "success_conditions": [
+      "tool.started records the effective versioned contract and output-schema fingerprint",
+      "the snapshot contains no tool arguments or result content"
+    ]
+  },
+  {
+    "task_id": "phase1-tool-progress-correlation-v1",
+    "schema_version": 1,
+    "scenario": "progress_correlation",
+    "success_conditions": [
+      "progress facts occur only between tool.started and the terminal tool event",
+      "every progress fact is correlated to the executing call without private content"
+    ]
+  },
+  {
+    "task_id": "phase1-tool-large-result-recovery-v1",
+    "schema_version": 1,
+    "scenario": "large_result_recovery",
+    "success_conditions": [
+      "the full immutable result is stored while the model receives an explicit bounded preview",
+      "a same-run bounded read can recover content outside the preview"
+    ]
+  },
+  {
+    "task_id": "phase1-tool-safe-retry-concurrency-v1",
+    "schema_version": 1,
+    "scenario": "safe_retry_concurrency",
+    "success_conditions": [
+      "bounded retry succeeds for a read-only transient failure",
+      "the declared per-tool concurrency limit is enforced"
+    ]
+  }
+]

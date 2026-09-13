@@ -1,17 +1,83 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
 import pytest
 
+from my_agent.domain.models import (
+    RiskLevel,
+    ToolCall,
+    ToolIdempotency,
+    ToolRetryPolicy,
+    ToolSpec,
+)
 from my_agent.sandbox.container import DockerContainerSandbox
 from my_agent.sandbox.local import LocalProcessSandbox
 from my_agent.sandbox.protocol import CommandRequest
 from my_agent.tools.builtin.files import ReadTextFileTool, WriteTextFileTool
+from my_agent.tools.builtin.results import ReadToolResultTool
+from my_agent.tools.executor import DefaultToolExecutor, ToolExecutionError, ToolOutputError
 from my_agent.tools.protocol import ToolExecutionContext
+from my_agent.tools.registry import ToolRegistry
+from my_agent.tools.results import LocalToolResultStore
+
+
+class _ContractTool:
+    def __init__(
+        self,
+        *,
+        result: Any = "ok",
+        failures: int = 0,
+        delay: float = 0,
+        max_concurrency: int = 1,
+        output_schema: dict[str, Any] | None = None,
+        retry: ToolRetryPolicy | None = None,
+        has_side_effects: bool = False,
+        idempotency: ToolIdempotency = ToolIdempotency.NONE,
+        max_result_bytes: int = 65_536,
+    ) -> None:
+        self.result = result
+        self.failures = failures
+        self.delay = delay
+        self.active = 0
+        self.max_active = 0
+        self.calls = 0
+        self._spec = ToolSpec(
+            name="contract_tool",
+            version="contract-v1",
+            description="Exercise the complete tool contract.",
+            input_schema={"type": "object", "additionalProperties": False},
+            output_schema=output_schema or {},
+            risk_level=RiskLevel.R0_READ_ONLY,
+            has_side_effects=has_side_effects,
+            idempotency=idempotency,
+            timeout_seconds=0.02,
+            max_concurrency=max_concurrency,
+            retry=retry or ToolRetryPolicy(),
+            max_result_bytes=max_result_bytes,
+        )
+
+    @property
+    def spec(self) -> ToolSpec:
+        return self._spec
+
+    async def execute(self, arguments: dict[str, Any], context: ToolExecutionContext) -> Any:
+        del arguments, context
+        self.calls += 1
+        self.active += 1
+        self.max_active = max(self.max_active, self.active)
+        try:
+            if self.delay:
+                await asyncio.sleep(self.delay)
+            if self.calls <= self.failures:
+                raise OSError("temporary")
+            return self.result
+        finally:
+            self.active -= 1
 
 
 @pytest.mark.asyncio
@@ -82,3 +148,83 @@ async def test_container_sandbox_applies_isolation_and_mounts_workspace(
 def test_container_sandbox_rejects_non_allowlisted_network(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="not allowlisted"):
         DockerContainerSandbox(tmp_path, network="bridge")
+
+
+@pytest.mark.asyncio
+async def test_executor_validates_output_timeout_retry_and_concurrency(tmp_path: Path) -> None:
+    context = ToolExecutionContext(run_id=uuid4(), workspace=tmp_path)
+    retrying = _ContractTool(
+        failures=1,
+        retry=ToolRetryPolicy(max_attempts=2),
+        max_concurrency=1,
+        output_schema={"type": "string"},
+    )
+    executor = DefaultToolExecutor(ToolRegistry([retrying]))
+    call = ToolCall(call_id="retry", name="contract_tool")
+
+    results = await asyncio.gather(
+        executor.execute(call.model_copy(update={"call_id": "one"}), context),
+        executor.execute(call.model_copy(update={"call_id": "two"}), context),
+    )
+
+    assert results == ["ok", "ok"]
+    assert retrying.calls == 3
+    assert retrying.max_active == 1
+
+    invalid = _ContractTool(result={"wrong": True}, output_schema={"type": "string"})
+    with pytest.raises(ToolOutputError, match="Invalid output"):
+        await DefaultToolExecutor(ToolRegistry([invalid])).execute(call, context)
+
+    slow = _ContractTool(delay=0.1)
+    with pytest.raises(ToolExecutionError, match="TimeoutError"):
+        await DefaultToolExecutor(ToolRegistry([slow])).execute(call, context)
+
+
+def test_registry_rejects_retry_for_non_idempotent_side_effect() -> None:
+    unsafe = _ContractTool(
+        retry=ToolRetryPolicy(max_attempts=2),
+        has_side_effects=True,
+    )
+
+    with pytest.raises(ValueError, match="cannot retry"):
+        ToolRegistry([unsafe])
+
+
+@pytest.mark.asyncio
+async def test_large_result_is_immutable_and_readable_only_by_own_run(tmp_path: Path) -> None:
+    run_id = uuid4()
+    context = ToolExecutionContext(run_id=run_id, workspace=tmp_path)
+    content = "start-" + ("x" * 2_000) + "-end"
+    tool = _ContractTool(
+        result=content,
+        output_schema={"type": "string"},
+        max_result_bytes=1_024,
+    )
+    result_store = LocalToolResultStore(tmp_path / "results")
+    executor = DefaultToolExecutor(ToolRegistry([tool]), result_store=result_store)
+
+    envelope = json.loads(
+        await executor.execute(ToolCall(call_id="large", name="contract_tool"), context)
+    )
+    assert envelope["truncated"] is True
+    assert envelope["total_bytes"] == len(content.encode())
+    assert envelope["preview"].startswith("start-")
+    assert envelope["result_ref"].startswith(f"tool-result://{run_id}/")
+    assert "tool_result_read" in envelope["available_operations"]
+
+    reader = ReadToolResultTool(result_store)
+    chunk = await reader.execute(
+        {
+            "ref": envelope["result_ref"],
+            "offset_bytes": len(content.encode()) - 8,
+            "limit_bytes": 8,
+        },
+        context,
+    )
+    assert chunk["content"].endswith("-end")
+    assert chunk["has_more"] is False
+    with pytest.raises(PermissionError):
+        await reader.execute(
+            {"ref": envelope["result_ref"]},
+            ToolExecutionContext(run_id=uuid4(), workspace=tmp_path),
+        )

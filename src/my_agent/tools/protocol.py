@@ -2,13 +2,23 @@
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any, Protocol
 from uuid import UUID
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from my_agent.domain.models import ToolSpec
+
+
+class ToolProgress(BaseModel):
+    """工具执行期间的有界进度事实。"""
+
+    completed: int = Field(ge=0)
+    total: int | None = Field(default=None, ge=0)
+    unit: str = "items"
+    message: str | None = None
 
 
 class ToolExecutionContext(BaseModel):
@@ -18,6 +28,13 @@ class ToolExecutionContext(BaseModel):
     workspace: Path
     idempotency_key: str | None = None
     is_recovery: bool = False
+    progress_reporter: Callable[[ToolProgress], Awaitable[None]] | None = Field(
+        default=None, exclude=True
+    )
+
+    async def report_progress(self, progress: ToolProgress) -> None:
+        if self.progress_reporter is not None:
+            await self.progress_reporter(progress)
 
 
 class AgentTool(Protocol):

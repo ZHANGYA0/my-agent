@@ -39,8 +39,10 @@ from my_agent.storage.sqlalchemy_store import SqlAlchemyEventStore
 from my_agent.tools.builtin.command import RunCommandTool
 from my_agent.tools.builtin.echo import EchoTool
 from my_agent.tools.builtin.files import ReadTextFileTool, WriteTextFileTool
+from my_agent.tools.builtin.results import ReadToolResultTool
 from my_agent.tools.executor import DefaultToolExecutor
 from my_agent.tools.registry import ToolRegistry
+from my_agent.tools.results import LocalToolResultStore
 
 
 @dataclass(slots=True)
@@ -115,15 +117,17 @@ async def build_container(settings: Settings | None = None) -> RuntimeContainer:
         )
     else:
         sandbox = LocalProcessSandbox(workspace)
+    tool_result_store = LocalToolResultStore(workspace / ".my-agent" / "tool-results")
     registry = ToolRegistry(
         [
             EchoTool(),
             ReadTextFileTool(),
             WriteTextFileTool(),
             RunCommandTool(sandbox),
+            ReadToolResultTool(tool_result_store),
         ]
     )
-    executor = DefaultToolExecutor(registry)
+    executor = DefaultToolExecutor(registry, result_store=tool_result_store)
     observability = _build_observability(resolved)
     pricing = None
     if resolved.pricing_version is not None:
