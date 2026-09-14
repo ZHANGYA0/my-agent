@@ -21,7 +21,7 @@
 |---|---|---|
 | Phase 0A：核心内核 | 已完成 | 最小 Agent 闭环、事件语义和模块边界成立 |
 | Phase 0B：技术验证闭环 | 已完成（风险接受） | 30 个真实模型任务、SDK 配对、PostgreSQL、容器和最小观测已验证；仅三真实 Provider 凭据风险保留 |
-| Phase 1：每天可用的单 Agent | 进行中 | 1.1 至 1.10、1.11a 已完成；真实双回归、兼容矩阵与阶段退出进行中 |
+| Phase 1：每天可用的单 Agent | 已完成（风险接受） | 1.1 至 1.11 和全部退出矩阵已完成；仅 OpenAI/Anthropic 真实凭据缺失风险保留 |
 | Phase 2：个人化 | 未开始 | 只有长期记忆 Protocol |
 | Phase 3：长任务与主动性 | 未开始 | 尚无 scheduler/worker |
 | Phase 4：评测驱动的自我改进 | 未开始 | 尚无发布、实验和回滚闭环 |
@@ -149,7 +149,7 @@ paired eval 通过。完整 UI、SLO、Langfuse、统计治理和发布门禁不
 进入下一阶段；这不改变该项未完成的事实，也不能把 fake-wire 结果表述为真实 Provider 证据。
 当前可靠性专项的实现记录见[技术验证基础能力记录](phase-0b-reliability.md)。
 
-## Phase 1：每天可用的单 Agent（进行中）
+## Phase 1：每天可用的单 Agent（已完成，风险接受）
 
 目标：形成可以稳定完成日常任务、可观察、可中断、可恢复的单 Agent 产品闭环。
 
@@ -208,11 +208,11 @@ paired eval 通过。完整 UI、SLO、Langfuse、统计治理和发布门禁不
 | 1.9a | 版本化 API 与 CLI 闭环 | 可配置 Bearer 认证、非本机匿名暴露保护、统一错误模型和兼容策略；HTTP/SSE/WebSocket、CLI 共用 AgentEvent，提供搜索、时间线和 Artifact 交付 | 已完成 |
 | 1.9b | React/Vite Web 工作台 | Web 消费同一 v1 协议，展示运行时间线、审批、动作 preview/diff 与 Artifact；产物随 Python 应用交付 | 已完成 |
 | 1.10 | 可观测性产品化 | turn/context/policy/approval/sandbox/storage Span、基础 Metrics、OTLP、资源/采样/日志关联、SLI/SLO、脱敏审计和面板；Langfuse 仅可选后端 | 已完成 |
-| 1.11 | Eval Repository、质量门禁与阶段退出 | Capability/Regression Case/Dataset/Run/Attempt/Grader/Failure 分类、版本/去重/冻结/迁移、CI 门禁；完成两次 30 个真实任务回归及全部兼容矩阵 | 进行中（1.11a 已完成） |
+| 1.11 | Eval Repository、质量门禁与阶段退出 | Capability/Regression Case/Dataset/Run/Attempt/Grader/Failure 分类、版本/去重/冻结/迁移、CI 门禁；完成两次 30 个真实任务回归及全部兼容矩阵 | 已完成 |
 
 1.1 和已交付切片的范围、事件语义、排除项和验收证据见
-[Phase 1 实施记录](phase-1-daily-agent.md)。Phase 1 仍为“进行中”；一个子里程碑完成不能替代下方
-产品级退出标准。
+[Phase 1 实施记录](phase-1-daily-agent.md)。产品级退出证据与风险边界见
+[Phase 1 退出报告](phase-1-exit-report.md)；一个子里程碑完成不能替代下方产品级退出标准。
 
 退出标准：
 
@@ -224,6 +224,13 @@ paired eval 通过。完整 UI、SLO、Langfuse、统计治理和发布门禁不
 - HTTP/SSE/WebSocket、CLI/Web、PostgreSQL/SQLite、local/container 的关键流程通过端到端兼容测试。
 - 30 个真实任务达到预先登记的完成率、可控性、连续性、速度/成本、扩展性和安全阈值，并连续
   两次回归不退化；未达到前不能标记“每天可用”。
+
+退出结论（2026-09-14）：上述标准均有自动化、真实或明确标注的历史沿用证据。冻结 Dataset v2 在同一
+Git 提交连续两次执行真实 DeepSeek 30 任务，均为 30/30 完成、30/30 grader 通过、Gate passed、0 人工
+介入和 0 安全失败。SQLite 与真实 PostgreSQL、local 与既有真实 container、HTTP/SSE/WebSocket、CLI/Web
+以及五类工具矩阵成立；本地 OpenAI-compatible endpoint 完成真实 loopback fallback。OpenAI 与 Anthropic
+adapter contract 通过，但因没有相应真实凭据未调用其云端 endpoint；项目负责人已提前接受该外部条件风险，
+所以 Phase 1 按“已完成（风险接受）”关闭，而不是宣称三家云 Provider 都已真实验证。
 
 ## Phase 2：真正的个人化（未开始）
 

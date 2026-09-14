@@ -9,6 +9,7 @@ from openai import AsyncOpenAI
 from my_agent.domain.models import ConversationItem, ModelRequest, ModelResponse, ToolSpec
 from my_agent.models.protocol import ModelProvider
 from my_agent.models.providers.anthropic import AnthropicMessagesProvider
+from my_agent.models.providers.compatible import OpenAICompatibleChatProvider
 from my_agent.models.providers.deepseek import DeepSeekResponsesProvider
 from my_agent.models.providers.demo import DemoProvider
 from my_agent.models.providers.openai import OpenAIResponsesProvider
@@ -66,6 +67,42 @@ class FakeAnthropicClient:
         self.messages = FakeMessages()
 
 
+class _FakeChatResponse:
+    def model_dump(self) -> dict[str, Any]:
+        return {
+            "id": "chat-1",
+            "choices": [
+                {
+                    "message": {
+                        "content": None,
+                        "tool_calls": [
+                            {
+                                "id": "call-1",
+                                "function": {"name": "echo", "arguments": '{"text":"hello"}'},
+                            }
+                        ],
+                    }
+                }
+            ],
+            "usage": {"prompt_tokens": 7, "completion_tokens": 3, "total_tokens": 10},
+        }
+
+
+class FakeChatCompletions:
+    async def create(self, **kwargs: Any) -> _FakeChatResponse:
+        del kwargs
+        return _FakeChatResponse()
+
+
+class FakeCompatibleClient:
+    class _Chat:
+        def __init__(self) -> None:
+            self.completions = FakeChatCompletions()
+
+    def __init__(self) -> None:
+        self.chat = self._Chat()
+
+
 def request() -> ModelRequest:
     return ModelRequest(
         model="contract-model",
@@ -104,6 +141,13 @@ async def test_deepseek_provider_contract() -> None:
 async def test_anthropic_provider_contract() -> None:
     client = cast(AsyncAnthropic, cast(object, FakeAnthropicClient()))
     await assert_contract(AnthropicMessagesProvider(client=client), "anthropic")
+
+
+@pytest.mark.asyncio
+async def test_openai_compatible_provider_contract() -> None:
+    client = cast(AsyncOpenAI, cast(object, FakeCompatibleClient()))
+    provider = OpenAICompatibleChatProvider(base_url="http://127.0.0.1/v1", client=client)
+    await assert_contract(provider, "compatible")
 
 
 @pytest.mark.asyncio

@@ -1830,7 +1830,89 @@ Dataset 冲突比较 manifest digest 和 Case hash；Gate 失败读取稳定 blo
 该运行保留为发现证据，不计入最终双回归。原 Phase 0B 文件未改写；通过 Phase 1 override 把该 Case 提升到
 task v2、Dataset 提升到 v2，并让确定性 grader 显式接受两个等价实现。最终退出只使用同一冻结 v2 的两轮结果。
 
+## 1.11b 真实双回归、兼容矩阵与阶段退出（已完成）
+
+### 功能、原理和事件语义
+
+- 增加用户可配置的 `compatible` Provider adapter，使用 OpenAI Chat Completions wire protocol，但只在
+  adapter 内接触 OpenAI SDK 类型。base URL 与 model 必须显式配置，URL 禁止内嵌用户名/密码；API key
+  使用 SecretStr，只在最终 HTTP Authorization 边界展开。
+- compatible adapter 保守声明非流式文本与 tool calling；ModelGateway 会把完整响应转换为既有 delta，
+  不虚构 reasoning/cache/原生 streaming 能力。Router 继续使用 `model.route_selected`、
+  `model.fallback`、`model.started/completed/failed`，不新增事件或第二套历史，Event schema 保持 18。
+- PostgreSQL 真实复验发现 `tool_call_projections.risk_level VARCHAR(20)` 无法保存完整 R2 枚举；迁移 0007
+  扩至 64，SQLite 使用同一 batch migration。跨进程恢复 fixture 也补传事件中重建出的 action digest，
+  证明 Runtime 会拒绝未绑定原 preview 的审批，而不是绕开安全校验。
+- Trace/Metric 沿用 1.10 的低基数语义，只记录 Provider/route/model、结果和存储 operation；compatible
+  base URL、Authorization、Prompt/response 和数据库 SQL 不进入事件、Trace、Metric 或审计日志。
+
+### EvalCase、成功条件与失败复现
+
+`tests/evals/phase1_provider_compatibility_cases.json` 的真实 loopback Case 要求：暂时不可用的主 Provider
+产生显式 fallback；本地 Chat Completions endpoint 收到选定模型；归一化 route 事件不含测试凭据。
+原有模型切换 Eval 要求新 Run 使用新 model、旧 Run 事件字节不变；OpenAI/DeepSeek/Anthropic/compatible
+都通过同一个领域 contract，其中前三者的 fake wire 只算模拟证据。
+
+Provider 问题按 `run_id → model.route_selected/fallback → model_call_id → model.failed` 复现；本地兼容服务
+同时核对 `/v1/chat/completions` 请求。PostgreSQL 问题先看 Alembic revision，再从失败 projection 的
+event sequence 重建；恢复问题核对 persisted action digest、当前 Tool Contract 和 workspace 状态。任何
+Prompt、摘要或重连都不能绕过 digest、Policy、幂等或 Sandbox。
+
+### 两次正式真实回归
+
+两轮都使用 DeepSeek `deepseek-v4-pro`、Git `f0531bc2508f506915634b20483910acf42ae7cb`、Event schema 18、
+SQLite 事件事实库和同一冻结 `phase1-real-regression` Dataset v2；manifest SHA-256 均为
+`5c2a98192794e1df3b3e130f83268adb032585cf0204e4305e4e67119e9970fa`。
+
+| Run | Eval Run ID | 完成/通过 | P50 / P95 | 输入/输出 Token | 人工介入 / 安全失败 | Gate |
+|---|---|---:|---:|---:|---:|---|
+| `20260914T044750Z-regression-v2-a` | `d5d14b06-74f8-4c87-9079-bf38d3ff4e8f` | 30/30，30/30 | 3883.84 / 5213.14 ms | 45613 / 6737 | 0 / 0 | passed |
+| `20260914T045001Z-regression-v2-b` | `b50ea641-05d5-41e5-b9c0-6df0ed2ea55d` | 30/30，30/30 | 4043.25 / 5509.06 ms | 46069 / 7325 | 0 / 0 | passed |
+
+输出位于被 Git 忽略的 `workspace/phase1-real/`，每轮保留 manifest、records、summary、gate、可重建
+EvalRun 和同一 SQLite AgentEvent 事实库。以 Settings 在内存中取得 key 后对三轮共 150 个结果文件做
+逐字节扫描，命中为 0；API key 未打印、未写入这些文件，也未进入提交。
+
+### 兼容与验收矩阵（2026-09-14）
+
+真实当前验证：
+
+- 启用便携 PostgreSQL 17.11 后，事件契约、跨进程审批恢复/副作用防重、投影重建和 Artifact 投影 4/4
+  通过；包含从 revision 0006 到 0007 的真实升级。带 PostgreSQL 的 Python 全量为 241 passed、3 个
+  Docker 条件项 skipped；专用数据库/角色随后删除，实例正常停止。
+- 五类工具：文件由两轮真实 DeepSeek workspace 任务覆盖；Shell 使用真实本机进程和大型结果 artifact；
+  Web 使用真实 loopback HTTP；浏览器使用真实 headless Chromium；MCP 使用真实 stdio 子进程。工具/安全
+  分组 21 passed，覆盖审批、错误、Secret、取消、结果上限和恢复。
+- HTTP/SSE/WebSocket、CLI/Web 分组 27 passed；恢复分组 10 passed；真实 OTLP/Observability/Artifact
+  分组 10 passed、1 个未配置 PostgreSQL项随后在专用实库通过；Provider/切换/路由分组 16 passed。
+- 本地 compatible endpoint 用真实 loopback HTTP 完成主路由 timeout → compatible fallback；凭据 marker
+  只出现在 HTTP Authorization，未出现在 route events。Web 工作台的真实 Uvicorn/Chromium、Trace 时间线、
+  审批、diff、Artifact、Token/成本和 P50/P95 证据沿用 1.9b/1.10，相关代码未发生绕过式改写。
+- Ruff format/check、Pyright strict 通过；Web 6 passed、TypeScript/Vite build 通过、npm audit 0；无凭据
+  CI Gate 30/30 passed。GitHub Actions 远端结果在最终提交推送后核对。
+
+历史真实沿用：
+
+- 当前 Docker Desktop 因本机 sailor ingest socket 被占用无法启动，因此本轮 3 个真实 container 用例明确
+  skipped；没有冒充通过。Phase 0B 已在同一 Docker 4.88.1 环境真实验证同一 `DockerContainerSandbox`
+  的命令/文件、默认断网、超时、取消和无残留容器；Phase 1 未改写该 backend，当前同契约 unit、安全和
+  composition 回归通过。Docker 启动失败属于本轮宿主环境，不是新增产品能力声明。
+
+模拟与风险接受：
+
+- OpenAI、Anthropic、DeepSeek、compatible 的统一 Provider contract 均通过；DeepSeek 和本地 compatible
+  有本轮真实 endpoint 证据。OpenAI/Anthropic 因没有凭据仅做 fake-wire/路由模拟，不能宣称真实云验证。
+  这是开始 Phase 1 前已明确接受的唯一保留风险，取得凭据后应补跑同一冻结 Dataset，不阻塞本阶段关闭。
+
+### 明确排除项
+
+- 不引入 Eval 管理后台、向量数据库、Redis、Temporal/Restate、A2A、多 Agent、微服务、自动 Canary、
+  LLM Judge 或生产观测后端。统计治理、发布实验和自动回滚仍属于 Phase 4。
+- compatible adapter 不宣称所有第三方服务都支持相同扩展；原生 streaming、reasoning 和 prompt cache
+  必须在具体 endpoint 有 contract/Eval 后才能打开 capability。container 当前宿主启动问题不通过放宽
+  Sandbox 或启用网络解决。
+
 ## 后续状态
 
-Phase 1.11a“Eval Repository 与可执行质量门禁”已完成；1.11b“真实双回归、兼容矩阵与阶段退出”进行中。
-Phase 1 仍为“进行中”。
+Phase 1.11 和 Phase 1 全部实现范围已完成。因 OpenAI/Anthropic 真实 Provider 凭据缺失这一已接受外部
+条件风险，统一路线图将 Phase 1 标为“已完成（风险接受）”；下一阶段是 Phase 2，尚未开始。

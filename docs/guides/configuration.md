@@ -4,10 +4,12 @@
 
 | 变量 | 默认值 | 说明 |
 |---|---|---|
-| `MY_AGENT_PROVIDER` | `demo` | `demo`、`openai`、`deepseek` 或 `anthropic` |
+| `MY_AGENT_PROVIDER` | `demo` | `demo`、`openai`、`deepseek`、`anthropic` 或 `compatible` |
 | `MY_AGENT_MODEL` | 按 Provider 决定 | 可选的模型覆盖值 |
 | `MY_AGENT_DEEPSEEK_API_KEY` | 空 | DeepSeek 密钥，仅从环境或 `.env` 读取 |
 | `MY_AGENT_ANTHROPIC_API_KEY` | 空 | Anthropic 密钥，仅从环境或 `.env` 读取 |
+| `MY_AGENT_COMPATIBLE_BASE_URL` | 空 | `compatible` 的 OpenAI Chat Completions `/v1` 基地址；必须是无内嵌凭据的绝对 HTTP(S) URL |
+| `MY_AGENT_COMPATIBLE_API_KEY` | 空 | compatible endpoint 可选密钥；无鉴权的本地服务可留空 |
 | `MY_AGENT_DATABASE_URL` | `sqlite+aiosqlite:///./my-agent.db` | SQLAlchemy 异步数据库 URL |
 | `MY_AGENT_WORKSPACE` | `./workspace`（项目配置） | 文件和命令工具允许访问的独立根目录 |
 | `MY_AGENT_SANDBOX_BACKEND` | `local` | `local` 或 `container`；后者要求 Docker-compatible CLI |
@@ -87,6 +89,21 @@ MY_AGENT_DEEPSEEK_API_KEY=你的密钥
 API Key 不得写入 Python、测试、README 或提交到 Git。`.env` 已在 `.gitignore` 中；生产环境应使用
 系统环境变量或密钥管理服务。
 
+## 本地 OpenAI-compatible
+
+本地兼容服务使用 Chat Completions 协议。base URL 和模型必须显式配置；adapter 当前只声明已经验收的
+非流式文本和 tool calling，reasoning、prompt cache 与原生流式能力保持关闭。没有密钥的本地服务无需
+伪造用户凭据，内部传输占位值不会进入 AgentEvent：
+
+```dotenv
+MY_AGENT_PROVIDER=compatible
+MY_AGENT_MODEL=local-model-name
+MY_AGENT_COMPATIBLE_BASE_URL=http://127.0.0.1:11434/v1
+```
+
+如服务要求认证，再通过环境或被忽略的 `.env` 设置 `MY_AGENT_COMPATIBLE_API_KEY`。base URL 不得使用
+`http://user:password@host/` 形式，避免凭据混入配置快照、错误或日志。
+
 ## 安全默认值
 
 R0 无 Secret 的只读工具自动执行。R1 仅限工作区写入，默认自动执行，可通过配置关闭；关闭后用户可
@@ -94,6 +111,6 @@ R0 无 Secret 的只读工具自动执行。R1 仅限工作区写入，默认自
 不能扩展成会话授权。R3 必须对同一 action digest 先批准、再二次确认。仅改变 Prompt 或外部页面内容不能
 替代这层确定性检查。
 
-Phase 0B 只提供 `agent.run`、`agent.model.generate` 和 `agent.tool.execute` 三类 Span。启用
-`MY_AGENT_TELEMETRY_ENABLED` 后使用应用宿主已经配置的 OpenTelemetry Tracer；OTLP、Collector、
-Langfuse、完整 Metrics 和 Dashboard 在 Phase 1 后续里程碑建设，不属于当前配置范围。
+Phase 1 已覆盖 Run/Turn/Model/Context/Policy/Approval/Sandbox/Storage Span、事件派生 Metrics、脱敏审计、
+本机 Trace/P50/P95 面板和 OTLP traces/metrics/logs 导出。Collector、Prometheus、Tempo、Datadog 或
+Langfuse 仍是可选部署后端，不是 Runtime 事实源，也不改变 AgentEvent 或恢复语义。

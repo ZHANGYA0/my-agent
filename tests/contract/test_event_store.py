@@ -126,7 +126,7 @@ async def test_sql_store_records_alembic_revision(tmp_path: Path) -> None:
             revision = (
                 await connection.execute(text("SELECT version_num FROM alembic_version"))
             ).scalar_one()
-        assert revision == "0006"
+        assert revision == "0007"
     finally:
         await store.close()
 

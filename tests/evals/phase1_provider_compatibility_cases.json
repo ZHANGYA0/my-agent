@@ -1,0 +1,15 @@
+[
+  {
+    "schema_version": 1,
+    "task_id": "phase1-provider-local-compatible-fallback",
+    "task_version": 1,
+    "input": "reply with the marker",
+    "expected_output": "LOCAL_COMPATIBLE_OK",
+    "endpoint_protocol": "openai-chat-completions",
+    "success_conditions": [
+      "a transient primary failure emits an explicit route fallback",
+      "the real loopback Chat Completions endpoint receives the selected local model",
+      "credentials are absent from normalized route events"
+    ]
+  }
+]

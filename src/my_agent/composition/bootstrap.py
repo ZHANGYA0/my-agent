@@ -22,6 +22,7 @@ from my_agent.domain.models import ModelPricing
 from my_agent.models.gateway import ModelGateway, ModelGatewayOptions
 from my_agent.models.protocol import ModelProvider
 from my_agent.models.providers.anthropic import AnthropicMessagesProvider
+from my_agent.models.providers.compatible import OpenAICompatibleChatProvider
 from my_agent.models.providers.deepseek import DeepSeekResponsesProvider
 from my_agent.models.providers.demo import DemoProvider
 from my_agent.models.providers.openai import OpenAIResponsesProvider
@@ -115,7 +116,7 @@ async def build_container(settings: Settings | None = None) -> RuntimeContainer:
     )
     if resolved.model_routes:
         candidates: list[RouteCandidate] = []
-        supported_providers = {"demo", "openai", "deepseek", "anthropic"}
+        supported_providers = {"demo", "openai", "deepseek", "anthropic", "compatible"}
         for route in resolved.model_routes:
             if route.provider not in supported_providers:
                 raise ValueError(f"Unsupported route provider: {route.provider}.")
@@ -300,6 +301,17 @@ def build_provider(settings: Settings) -> ModelProvider:
                 "Keep the key in the environment or an ignored .env file."
             )
         return OpenAIResponsesProvider(api_key=settings.openai_api_key.get_secret_value())
+    if settings.provider == "compatible":
+        if settings.compatible_base_url is None:
+            raise ValueError("Compatible provider requires MY_AGENT_COMPATIBLE_BASE_URL.")
+        return OpenAICompatibleChatProvider(
+            base_url=settings.compatible_base_url,
+            api_key=(
+                settings.compatible_api_key.get_secret_value()
+                if settings.compatible_api_key is not None
+                else None
+            ),
+        )
     return DemoProvider()
 
 

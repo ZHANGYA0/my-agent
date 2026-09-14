@@ -19,6 +19,7 @@ from my_agent.domain.models import (
 )
 from my_agent.policy.default import DefaultPolicyEngine
 from my_agent.runtime.loop import AgentLoop, RunOptions
+from my_agent.runtime.reducer import reduce_events
 from my_agent.storage.sqlalchemy_store import SqlAlchemyEventStore
 from my_agent.tools.executor import DefaultToolExecutor
 from my_agent.tools.protocol import ToolExecutionContext
@@ -124,7 +125,16 @@ async def run_phase(phase: str, run_id: UUID, marker: Path) -> None:
             ]
             assert events[-1].type == EventType.RUN_PAUSED
         elif phase == "resume-approval":
-            events = [event async for event in runtime.resume(run_id, ApprovalDecision.APPROVE)]
+            restored = reduce_events(await store.load(run_id))
+            assert restored.pending_action_preview is not None
+            events = [
+                event
+                async for event in runtime.resume(
+                    run_id,
+                    ApprovalDecision.APPROVE,
+                    action_digest=restored.pending_action_preview.action_digest,
+                )
+            ]
             assert events[-1].type == EventType.RUN_COMPLETED
         elif phase == "prepare-uncertain":
             model_call_id = uuid4()

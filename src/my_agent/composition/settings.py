@@ -5,6 +5,7 @@ from __future__ import annotations
 from decimal import Decimal
 from pathlib import Path
 from typing import Literal, Self
+from urllib.parse import urlsplit
 
 from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -29,11 +30,13 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    provider: Literal["demo", "openai", "deepseek", "anthropic"] = "demo"
+    provider: Literal["demo", "openai", "deepseek", "anthropic", "compatible"] = "demo"
     model: str | None = None
     openai_api_key: SecretStr | None = Field(default=None, validation_alias="OPENAI_API_KEY")
     deepseek_api_key: SecretStr | None = None
     anthropic_api_key: SecretStr | None = None
+    compatible_base_url: str | None = None
+    compatible_api_key: SecretStr | None = None
     database_url: str = "sqlite+aiosqlite:///./my-agent.db"
     workspace: Path = Field(default_factory=Path.cwd)
     sandbox_backend: Literal["local", "container"] = "local"
@@ -102,6 +105,14 @@ class Settings(BaseSettings):
                 raise ValueError("max_cost_usd requires versioned pricing.")
             if self.max_output_tokens_per_call is None:
                 raise ValueError("max_cost_usd requires max_output_tokens_per_call.")
+        if self.provider == "compatible":
+            if self.compatible_base_url is None or self.model is None:
+                raise ValueError("compatible provider requires compatible_base_url and model.")
+            parsed = urlsplit(self.compatible_base_url)
+            if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+                raise ValueError("compatible_base_url must be an absolute HTTP(S) URL.")
+            if parsed.username is not None or parsed.password is not None:
+                raise ValueError("compatible_base_url must not contain credentials.")
         return self
 
     @property
