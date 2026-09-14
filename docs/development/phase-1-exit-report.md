@@ -56,6 +56,8 @@ Manifest：`5c2a98192794e1df3b3e130f83268adb032585cf0204e4305e4e67119e9970fa`
 - 静态门禁：Ruff format/check、Pyright strict 通过；无凭据 CI Eval 30/30 passed。
 - DeepSeek key 只在进程内存中用于比对，扫描三轮共 150 个 Eval 结果文件，逐字节命中为 0；扫描过程未
   输出 key 或文件正文。
+- 最终提交已推送且本地与 `origin/main` SHA 一致。由于本机无 GitHub CLI，匿名 API 和未登录浏览器无法
+  读取私有仓库，远端 Actions 状态未核对；本报告只把本地执行的同等 workflow 步骤记为通过。
 
 真实 Eval 的被忽略目录保存每轮 manifest、records、summary、gate、EvalRun 和 SQLite AgentEvent；可从
 `eval_run_id → attempt_id → source_run_id → event sequence` 复现。任何凭据、Prompt 正文或 final output 都

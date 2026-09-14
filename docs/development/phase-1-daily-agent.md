@@ -1889,7 +1889,8 @@ EvalRun 和同一 SQLite AgentEvent 事实库。以 Settings 在内存中取得 
   只出现在 HTTP Authorization，未出现在 route events。Web 工作台的真实 Uvicorn/Chromium、Trace 时间线、
   审批、diff、Artifact、Token/成本和 P50/P95 证据沿用 1.9b/1.10，相关代码未发生绕过式改写。
 - Ruff format/check、Pyright strict 通过；Web 6 passed、TypeScript/Vite build 通过、npm audit 0；无凭据
-  CI Gate 30/30 passed。GitHub Actions 远端结果在最终提交推送后核对。
+  CI Gate 30/30 passed。最终提交已推送且本地/`origin/main` SHA 一致；本机没有 GitHub CLI，匿名 API 和
+  未登录的应用内浏览器对私有仓库返回 404，因此远端 Actions 结果明确为“未核对”，不冒充通过。
 
 历史真实沿用：
 
