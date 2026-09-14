@@ -1,0 +1,19 @@
+[
+  {
+    "task_id": "real-coding-09",
+    "task_version": 2,
+    "name": "merge settings",
+    "source": "project-authored-phase1",
+    "category": "coding",
+    "prompt": "Use write_text_file to create merge_settings.py with function merge_settings(defaults: dict[str, object], overrides: dict[str, object]) -> dict[str, object], returning a new merged dict without mutating inputs. Finish with TASK_COMPLETE.",
+    "required_tools": ["write_text_file"],
+    "output_contains": ["TASK_COMPLETE"],
+    "artifacts": [
+      {
+        "path": "merge_settings.py",
+        "required_any_substrings": [["update", "{**defaults, **overrides}"]],
+        "python_symbols": ["merge_settings"]
+      }
+    ]
+  }
+]

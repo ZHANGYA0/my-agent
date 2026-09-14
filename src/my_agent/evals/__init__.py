@@ -21,6 +21,7 @@ from my_agent.evals.models import (
     QualityGatePolicy,
     QualityGateResult,
     RealEvalCase,
+    apply_real_case_overrides,
     migrate_deterministic_cases,
     migrate_real_cases,
 )
@@ -52,6 +53,7 @@ __all__ = [
     "QualityGateResult",
     "RealEvalCase",
     "RealEvalRunner",
+    "apply_real_case_overrides",
     "attempt_from_record",
     "evaluate_quality_gate",
     "migrate_deterministic_cases",

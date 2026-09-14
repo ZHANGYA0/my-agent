@@ -15,6 +15,10 @@ from my_agent.domain.events import AgentEvent, EventType, SensitivityLevel
 from my_agent.domain.models import RunStatus
 
 
+def _empty_string_groups() -> list[list[str]]:
+    return []
+
+
 class DeterministicEvalCase(BaseModel):
     """一个可用确定性结果检查裁决的版本化任务."""
 
@@ -64,9 +68,16 @@ class ArtifactExpectation(BaseModel):
     path: str = Field(min_length=1)
     exact_text: str | None = None
     required_substrings: list[str] = Field(default_factory=list)
+    required_any_substrings: list[list[str]] = Field(default_factory=_empty_string_groups)
     forbidden_substrings: list[str] = Field(default_factory=list)
     valid_json: bool = False
     python_symbols: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def validate_alternative_groups(self) -> Self:
+        if any(not alternatives for alternatives in self.required_any_substrings):
+            raise ValueError("Artifact alternative groups cannot be empty.")
+        return self
 
 
 class RealEvalCase(BaseModel):
@@ -297,6 +308,7 @@ def migrate_real_cases(
     dataset_version: int,
     name: str,
     kind: EvalDatasetKind,
+    migrated_from: str = "phase0b-real-list-v1",
 ) -> EvalDatasetManifest:
     """把 Phase 0B list 格式迁移成冻结 manifest, 不改写旧文件."""
 
@@ -319,8 +331,26 @@ def migrate_real_cases(
         name=name,
         kind=kind,
         cases=definitions,
-        migrated_from="phase0b-real-list-v1",
+        migrated_from=migrated_from,
     )
+
+
+def apply_real_case_overrides(
+    cases: list[RealEvalCase], overrides: list[RealEvalCase]
+) -> list[RealEvalCase]:
+    """Apply explicit higher-version replacements without rewriting the source Dataset."""
+
+    original = {case.task_id: case for case in cases}
+    replacements = {case.task_id: case for case in overrides}
+    if len(replacements) != len(overrides):
+        raise ValueError("Real Eval overrides contain duplicate task IDs.")
+    unknown = sorted(set(replacements) - set(original))
+    if unknown:
+        raise ValueError(f"Real Eval overrides reference unknown task IDs: {unknown}")
+    for task_id, replacement in replacements.items():
+        if replacement.task_version <= original[task_id].task_version:
+            raise ValueError("Real Eval overrides must increase task_version.")
+    return [replacements.get(case.task_id, case) for case in cases]
 
 
 def migrate_deterministic_cases(

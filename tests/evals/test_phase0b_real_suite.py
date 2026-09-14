@@ -6,7 +6,12 @@ from pathlib import Path
 import pytest
 
 from my_agent.domain.models import ModelRequest, ModelResponse, TokenUsage, ToolCall
-from my_agent.evals.models import EvalDatasetKind, RealEvalCase, migrate_real_cases
+from my_agent.evals.models import (
+    EvalDatasetKind,
+    RealEvalCase,
+    apply_real_case_overrides,
+    migrate_real_cases,
+)
 from my_agent.evals.real_runner import RealEvalRunner
 
 
@@ -59,6 +64,42 @@ def test_real_suite_has_thirty_versioned_balanced_cases() -> None:
             cases,
             dataset_id="phase1-real-regression",
             dataset_version=1,
+            name="Phase 1 real regression",
+            kind=EvalDatasetKind.REGRESSION,
+        ).digest
+    )
+
+
+def test_phase1_overrides_create_a_new_frozen_dataset_version() -> None:
+    override_path = Path(__file__).with_name("phase1_real_case_overrides.json")
+    overrides = [
+        RealEvalCase.model_validate(item)
+        for item in json.loads(override_path.read_text(encoding="utf-8"))
+    ]
+    cases = apply_real_case_overrides(load_cases(), overrides)
+
+    assert len(cases) == 30
+    assert [(case.task_id, case.task_version) for case in cases if case.task_version > 1] == [
+        ("real-coding-09", 2)
+    ]
+    manifest = migrate_real_cases(
+        cases,
+        dataset_id="phase1-real-regression",
+        dataset_version=2,
+        name="Phase 1 real regression",
+        kind=EvalDatasetKind.REGRESSION,
+    )
+    assert manifest.dataset_version == 2
+    assert len({case.content_sha256 for case in manifest.cases}) == 30
+
+    with pytest.raises(ValueError, match="increase task_version"):
+        apply_real_case_overrides(load_cases(), [load_cases()[-2]])
+    assert (
+        manifest.digest
+        == migrate_real_cases(
+            cases,
+            dataset_id="phase1-real-regression",
+            dataset_version=2,
             name="Phase 1 real regression",
             kind=EvalDatasetKind.REGRESSION,
         ).digest
@@ -174,3 +215,59 @@ async def test_python_source_checks_ignore_formatting_whitespace(tmp_path: Path)
 
     assert record.grader_passed
     assert "pass:artifact_contains=retry.py:2 ** index" in record.grader_evidence
+
+
+@pytest.mark.asyncio
+async def test_python_source_checks_accept_versioned_equivalent_implementations(
+    tmp_path: Path,
+) -> None:
+    case = RealEvalCase(
+        task_id="python-equivalent-contract",
+        task_version=2,
+        name="accept equivalent dictionary merge",
+        source="test-fixture",
+        category="coding",
+        prompt="Write merge_settings.py.",
+        required_tools=["write_text_file"],
+        output_contains=["TASK_COMPLETE"],
+        artifacts=[
+            {
+                "path": "merge_settings.py",
+                "required_any_substrings": [["update", "{**defaults, **overrides}"]],
+                "python_symbols": ["merge_settings"],
+            }
+        ],
+    )
+    provider = ScriptedProvider(
+        [
+            ModelResponse(
+                tool_calls=[
+                    ToolCall(
+                        call_id="write-python",
+                        name="write_text_file",
+                        arguments={
+                            "path": "merge_settings.py",
+                            "content": (
+                                "def merge_settings(defaults: dict[str, object], "
+                                "overrides: dict[str, object]) -> dict[str, object]:\n"
+                                "    return {**defaults, **overrides}\n"
+                            ),
+                        },
+                    )
+                ]
+            ),
+            ModelResponse(final_text="TASK_COMPLETE"),
+        ]
+    )
+    runner = RealEvalRunner(
+        provider,
+        model="scripted",
+        output_root=tmp_path,
+        runtime_snapshot={"suite": "test"},
+        instructions="Follow the task.",
+    )
+
+    record = await runner.run(case)
+
+    assert record.grader_passed
+    assert any(item.startswith("pass:artifact_contains_any=") for item in record.grader_evidence)

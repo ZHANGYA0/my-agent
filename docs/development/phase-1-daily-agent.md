@@ -1825,6 +1825,11 @@ Dataset 冲突比较 manifest digest 和 Case hash；Gate 失败读取稳定 blo
 - 尚未运行 1.11b 的两次 DeepSeek 30 任务回归和兼容总矩阵；第二/第三真实 Provider 凭据仍缺失，按已接受
   风险使用 adapter contract/模拟 compatible endpoint 验证，不阻塞不依赖凭据的工作。
 
+1.11b 校准记录：首次 Dataset v1 真实运行 30/30 完成、29/30 grader 通过且 Gate passed；唯一失败是
+`real-coding-09` 使用合法的 `{**defaults, **overrides}` 新字典实现，却被只接受 `update` 的旧 grader 误拒。
+该运行保留为发现证据，不计入最终双回归。原 Phase 0B 文件未改写；通过 Phase 1 override 把该 Case 提升到
+task v2、Dataset 提升到 v2，并让确定性 grader 显式接受两个等价实现。最终退出只使用同一冻结 v2 的两轮结果。
+
 ## 后续状态
 
 Phase 1.11a“Eval Repository 与可执行质量门禁”已完成；1.11b“真实双回归、兼容矩阵与阶段退出”进行中。

@@ -5,18 +5,21 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import cast
 
 from my_agent.composition.bootstrap import build_provider
 from my_agent.composition.settings import Settings
+from my_agent.domain.events import CURRENT_EVENT_SCHEMA_VERSION
 from my_agent.evals.gate import attempt_from_record
 from my_agent.evals.models import (
     EvalDatasetKind,
     EvalRecord,
     QualityGatePolicy,
     RealEvalCase,
+    apply_real_case_overrides,
     migrate_real_cases,
 )
 from my_agent.evals.real_runner import RealEvalRunner
@@ -31,6 +34,7 @@ INSTRUCTIONS = (
     "artifact. Use only relative paths. Do not invent source facts. After completing all tool "
     "operations, provide the requested concise final answer or the exact completion marker."
 )
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 
 async def run(cases: list[RealEvalCase], output_directory: Path) -> bool:
@@ -46,9 +50,10 @@ async def run(cases: list[RealEvalCase], output_directory: Path) -> bool:
     dataset = migrate_real_cases(
         cases,
         dataset_id="phase1-real-regression",
-        dataset_version=1,
+        dataset_version=2,
         name="Phase 1 real workspace regression",
         kind=EvalDatasetKind.REGRESSION,
+        migrated_from="phase0b-real-list-v1+phase1-overrides-v1",
     )
     (output_directory / "dataset-manifest.json").write_text(
         dataset.model_dump_json(indent=2) + "\n", encoding="utf-8"
@@ -65,7 +70,8 @@ async def run(cases: list[RealEvalCase], output_directory: Path) -> bool:
         "dataset": dataset.dataset_id,
         "dataset_sha256": dataset.digest,
         "instructions_version": "phase1-real-v1",
-        "event_schema_version": "18",
+        "git_commit": _git_commit(PROJECT_ROOT),
+        "event_schema_version": str(CURRENT_EVENT_SCHEMA_VERSION),
         "database_backend": "sqlite",
     }
     eval_run = await repository.start_run(dataset, runtime_snapshot=runtime_snapshot)
@@ -116,11 +122,28 @@ def _save_records(output_directory: Path, records: list[EvalRecord]) -> None:
     )
 
 
-def _load_cases(dataset: Path) -> list[RealEvalCase]:
+def _load_cases(dataset: Path, overrides: Path) -> list[RealEvalCase]:
     raw: object = json.loads(dataset.read_text(encoding="utf-8"))
     if not isinstance(raw, list):
         raise ValueError("Real Eval Dataset must be a JSON list.")
-    return [RealEvalCase.model_validate(item) for item in cast(list[object], raw)]
+    override_raw: object = json.loads(overrides.read_text(encoding="utf-8"))
+    if not isinstance(override_raw, list):
+        raise ValueError("Real Eval overrides must be a JSON list.")
+    return apply_real_case_overrides(
+        [RealEvalCase.model_validate(item) for item in cast(list[object], raw)],
+        [RealEvalCase.model_validate(item) for item in cast(list[object], override_raw)],
+    )
+
+
+def _git_commit(project_root: Path) -> str:
+    result = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=project_root,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return result.stdout.strip()
 
 
 def parse_args() -> argparse.Namespace:
@@ -132,17 +155,19 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> None:
     arguments = parse_args()
-    project_root = Path(__file__).resolve().parents[1]
-    dataset = project_root / "tests/evals/phase0b_real_cases.json"
+    dataset = PROJECT_ROOT / "tests/evals/phase0b_real_cases.json"
+    overrides = PROJECT_ROOT / "tests/evals/phase1_real_case_overrides.json"
     timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     configured = cast(Path | None, arguments.output_directory)
     output_directory = (
         configured.resolve()
         if configured is not None
-        else project_root / "workspace/phase1-real" / f"{timestamp}-{arguments.label}"
+        else PROJECT_ROOT / "workspace/phase1-real" / f"{timestamp}-{arguments.label}"
     )
     output_directory.mkdir(parents=True, exist_ok=False)
-    raise SystemExit(0 if asyncio.run(run(_load_cases(dataset), output_directory)) else 1)
+    raise SystemExit(
+        0 if asyncio.run(run(_load_cases(dataset, overrides), output_directory)) else 1
+    )
 
 
 if __name__ == "__main__":

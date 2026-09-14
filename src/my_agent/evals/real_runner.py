@@ -179,6 +179,20 @@ def _grade_artifact(workspace: Path, expectation: ArtifactExpectation) -> tuple[
             if comparable_expected in comparable_content
             else f"fail:artifact_missing_text={expectation.path}:{expected}"
         )
+    for alternatives in expectation.required_any_substrings:
+        comparable_content = (
+            _without_python_whitespace(content) if path.suffix == ".py" else content
+        )
+        comparable_alternatives = [
+            _without_python_whitespace(value) if path.suffix == ".py" else value
+            for value in alternatives
+        ]
+        label = "|".join(alternatives)
+        evidence.append(
+            f"pass:artifact_contains_any={expectation.path}:{label}"
+            if any(value in comparable_content for value in comparable_alternatives)
+            else f"fail:artifact_missing_any={expectation.path}:{label}"
+        )
     for forbidden in expectation.forbidden_substrings:
         evidence.append(
             f"pass:artifact_excludes={expectation.path}:{forbidden}"
