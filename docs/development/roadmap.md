@@ -21,7 +21,7 @@
 |---|---|---|
 | Phase 0A：核心内核 | 已完成 | 最小 Agent 闭环、事件语义和模块边界成立 |
 | Phase 0B：技术验证闭环 | 已完成（风险接受） | 30 个真实模型任务、SDK 配对、PostgreSQL、容器和最小观测已验证；仅三真实 Provider 凭据风险保留 |
-| Phase 1：每天可用的单 Agent | 进行中 | 1.1 至 1.8 已完成；客户端、观测产品化和质量门禁尚未完成 |
+| Phase 1：每天可用的单 Agent | 进行中 | 1.1 至 1.8、1.9a 已完成；Web、观测产品化和质量门禁尚未完成 |
 | Phase 2：个人化 | 未开始 | 只有长期记忆 Protocol |
 | Phase 3：长任务与主动性 | 未开始 | 尚无 scheduler/worker |
 | Phase 4：评测驱动的自我改进 | 未开始 | 尚无发布、实验和回滚闭环 |
@@ -205,7 +205,8 @@ paired eval 通过。完整 UI、SLO、Langfuse、统计治理和发布门禁不
 | 1.7 | 会话权限与隔离 | R0–R3 会话授权、具体动作 preview/diff、R3 二次确认、secret reference、域名网络 allowlist、workspace mount 与提示注入防护 | 已完成 |
 | 1.8a | 数据投影与检索 | AgentEvent 驱动的 run/message/tool/approval/eval 可丢弃投影、SQLite/PostgreSQL 同语义、显式重建、会话全文搜索与敏感级别过滤 | 已完成 |
 | 1.8b | Artifact 生命周期 | 本地内容寻址 Artifact、数据库元数据与引用、`artifact_id`/`artifact.created`、完整性、去重、权限、预览和导出 | 已完成 |
-| 1.9 | 版本化 API 与客户端闭环 | 认证、统一错误模型和兼容策略；HTTP/SSE/WebSocket、CLI 与 React/Vite Web 共用事件协议，展示审批、diff、Artifact 和运行时间线 | 未开始 |
+| 1.9a | 版本化 API 与 CLI 闭环 | 可配置 Bearer 认证、非本机匿名暴露保护、统一错误模型和兼容策略；HTTP/SSE/WebSocket、CLI 共用 AgentEvent，提供搜索、时间线和 Artifact 交付 | 已完成 |
+| 1.9b | React/Vite Web 工作台 | Web 消费同一 v1 协议，展示运行时间线、审批、动作 preview/diff 与 Artifact；产物随 Python 应用交付 | 未开始 |
 | 1.10 | 可观测性产品化 | turn/context/policy/approval/sandbox/storage Span、基础 Metrics、OTLP、资源/采样/日志关联、SLI/SLO、脱敏审计和面板；Langfuse 仅可选后端 | 未开始 |
 | 1.11 | Eval Repository、质量门禁与阶段退出 | Capability/Regression Case/Dataset/Run/Attempt/Grader/Failure 分类、版本/去重/冻结/迁移、CI 门禁；完成两次 30 个真实任务回归及全部兼容矩阵 | 未开始 |
 

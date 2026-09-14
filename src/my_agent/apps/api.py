@@ -6,20 +6,31 @@ HTTP 层只负责输入校验、状态码和序列化. Agent 行为由 Applicati
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
+import hmac
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager, suppress
 from decimal import Decimal
 from typing import Annotated, Literal, cast
-from uuid import UUID
+from urllib.parse import quote
+from uuid import UUID, uuid4
 
-from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import StreamingResponse
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.middleware.base import RequestResponseEndpoint
 
 from my_agent.application.service import AgentService, ConversationView, RunView
+from my_agent.artifacts.models import ArtifactMetadata, ArtifactPreview
+from my_agent.artifacts.service import ArtifactAccessError, ArtifactService
 from my_agent.composition.bootstrap import RuntimeContainer, build_container
 from my_agent.composition.settings import Settings
-from my_agent.domain.events import AgentEvent
+from my_agent.domain.events import (
+    CURRENT_EVENT_SCHEMA_VERSION,
+    MINIMUM_READABLE_EVENT_SCHEMA_VERSION,
+    AgentEvent,
+    SensitivityLevel,
+)
 from my_agent.domain.models import (
     ApprovalDecision,
     ApprovalScope,
@@ -28,12 +39,23 @@ from my_agent.domain.models import (
     RunBudget,
 )
 from my_agent.observability.semantics import (
+    API_AUTH_CONFIGURED,
+    API_REQUEST_SPAN,
     CONVERSATION_ID,
+    HTTP_REQUEST_METHOD,
+    HTTP_RESPONSE_STATUS_CODE,
     OPERATION,
     RUN_ID,
     WEBSOCKET_COMMAND_SPAN,
 )
+from my_agent.observability.semantics import (
+    API_VERSION as API_VERSION_ATTRIBUTE,
+)
+from my_agent.storage.projection_protocol import ConversationSearchHit, ProjectionStore
 from my_agent.storage.protocol import ConcurrencyError
+
+API_VERSION = "1"
+API_VERSION_HEADER = "X-My-Agent-API-Version"
 
 
 class RunBudgetInput(BaseModel):
@@ -118,6 +140,29 @@ class WebSocketCommand(BaseModel):
     budget: RunBudgetInput | None = None
 
 
+class ApiErrorDetail(BaseModel):
+    """所有 HTTP 与 WebSocket 边界共用的安全错误结构。"""
+
+    code: str
+    message: str
+    retryable: bool = False
+    correlation_id: str
+
+
+class ApiErrorEnvelope(BaseModel):
+    error: ApiErrorDetail
+    # 1.9 前 FastAPI 的错误只暴露 detail; v1 内保留只读别名避免旧客户端骤然失效.
+    detail: str
+
+
+class ProtocolView(BaseModel):
+    api_version: str
+    event_schema_version: int
+    minimum_readable_event_schema_version: int
+    transports: list[str]
+    compatibility_policy: str
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     """创建可测试的 FastAPI 实例, 测试可注入独立 Settings."""
 
@@ -138,9 +183,96 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lifespan=lifespan,
     )
 
+    @application.middleware("http")
+    async def protocol_boundary(request: Request, call_next: RequestResponseEndpoint) -> Response:
+        correlation_id = str(uuid4())
+        request.state.correlation_id = correlation_id
+        requested_version = request.headers.get(API_VERSION_HEADER)
+        container = _container(request)
+        with container.observability.start_span(
+            API_REQUEST_SPAN,
+            {
+                OPERATION: "api.request",
+                API_VERSION_ATTRIBUTE: requested_version or API_VERSION,
+                API_AUTH_CONFIGURED: container.settings.api_bearer_token is not None,
+                HTTP_REQUEST_METHOD: request.method,
+            },
+        ) as span:
+            if request.url.path.startswith("/v1/") and requested_version not in {
+                None,
+                API_VERSION,
+            }:
+                response = _error_response(
+                    426,
+                    "unsupported_api_version",
+                    f"Use API version {API_VERSION}.",
+                    correlation_id,
+                )
+            elif request.url.path.startswith("/v1/") and not _http_authenticated(request):
+                response = _error_response(
+                    401,
+                    "authentication_required",
+                    "A valid Bearer token is required.",
+                    correlation_id,
+                    headers={"WWW-Authenticate": "Bearer"},
+                )
+            else:
+                response = await call_next(request)
+            response.headers[API_VERSION_HEADER] = API_VERSION
+            response.headers["X-Correlation-ID"] = correlation_id
+            span.set_attribute(HTTP_RESPONSE_STATUS_CODE, response.status_code)
+            if response.status_code >= 400:
+                span.set_error(_status_error_code(response.status_code))
+            return response
+
+    @application.exception_handler(HTTPException)
+    async def http_error(request: Request, error: HTTPException) -> JSONResponse:
+        return _error_response(
+            error.status_code,
+            _status_error_code(error.status_code),
+            str(error.detail),
+            _correlation_id(request),
+            retryable=error.status_code in {409, 429, 503},
+            headers=error.headers,
+        )
+
+    @application.exception_handler(RequestValidationError)
+    async def validation_error(request: Request, error: RequestValidationError) -> JSONResponse:
+        del error
+        return _error_response(
+            422,
+            "invalid_request",
+            "Request shape or field value is invalid.",
+            _correlation_id(request),
+        )
+
+    @application.exception_handler(Exception)
+    async def internal_error(request: Request, error: Exception) -> JSONResponse:
+        del error
+        return _error_response(
+            500,
+            "internal_error",
+            "The operation failed; inspect the correlated runtime events.",
+            _correlation_id(request),
+        )
+
     @application.get("/health")
     async def health() -> dict[str, str]:
         return {"status": "ok"}
+
+    @application.get("/v1/protocol", response_model=ProtocolView)
+    async def protocol() -> ProtocolView:
+        return ProtocolView(
+            api_version=API_VERSION,
+            event_schema_version=CURRENT_EVENT_SCHEMA_VERSION,
+            minimum_readable_event_schema_version=MINIMUM_READABLE_EVENT_SCHEMA_VERSION,
+            transports=["http", "sse", "websocket"],
+            compatibility_policy=(
+                "Additive changes remain within v1; incompatible HTTP or command changes require "
+                "a new URL version, while persisted events retain conservative readers and "
+                "migrations."
+            ),
+        )
 
     @application.get("/v1/capabilities", response_model=RuntimeCapabilitiesView)
     async def capabilities(
@@ -287,6 +419,91 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except KeyError as error:
             raise HTTPException(status_code=404, detail=str(error)) from error
 
+    @application.get("/v1/conversations", response_model=list[ConversationSearchHit])
+    async def search_conversations(
+        projection_store: Annotated[ProjectionStore, Depends(_projection_store)],
+        query: Annotated[str, Query(min_length=1, max_length=500)],
+        limit: Annotated[int, Query(ge=1, le=100)] = 20,
+        include_restricted: bool = False,
+    ) -> list[ConversationSearchHit]:
+        return await projection_store.search_conversations(
+            query,
+            limit=limit,
+            include_restricted=include_restricted,
+        )
+
+    @application.get("/v1/conversations/{conversation_id}/timeline")
+    async def conversation_timeline(
+        conversation_id: UUID,
+        container: Annotated[RuntimeContainer, Depends(_container)],
+        include_restricted: bool = False,
+    ) -> list[AgentEvent]:
+        events = await container.event_store.load_conversation(conversation_id)
+        if not events:
+            raise HTTPException(status_code=404, detail="Conversation was not found.")
+        if include_restricted:
+            return events
+        return [event for event in events if event.sensitivity != SensitivityLevel.RESTRICTED]
+
+    @application.get(
+        "/v1/conversations/{conversation_id}/artifacts",
+        response_model=list[ArtifactMetadata],
+    )
+    async def list_artifacts(
+        conversation_id: UUID,
+        projection_store: Annotated[ProjectionStore, Depends(_projection_store)],
+        include_restricted: bool = False,
+    ) -> list[ArtifactMetadata]:
+        return await projection_store.list_artifacts(
+            conversation_id,
+            include_restricted=include_restricted,
+        )
+
+    @application.get(
+        "/v1/conversations/{conversation_id}/artifacts/{artifact_id}/preview",
+        response_model=ArtifactPreview,
+    )
+    async def preview_artifact(
+        conversation_id: UUID,
+        artifact_id: str,
+        artifact_service: Annotated[ArtifactService, Depends(_artifact_service)],
+        include_restricted: bool = False,
+        limit_bytes: Annotated[int, Query(ge=1, le=65_536)] = 65_536,
+    ) -> ArtifactPreview:
+        try:
+            return await artifact_service.preview(
+                artifact_id,
+                conversation_id=conversation_id,
+                include_restricted=include_restricted,
+                limit_bytes=limit_bytes,
+            )
+        except ArtifactAccessError as error:
+            raise HTTPException(status_code=403, detail=str(error)) from error
+
+    @application.get("/v1/conversations/{conversation_id}/artifacts/{artifact_id}/content")
+    async def download_artifact(
+        conversation_id: UUID,
+        artifact_id: str,
+        artifact_service: Annotated[ArtifactService, Depends(_artifact_service)],
+        include_restricted: bool = False,
+    ) -> Response:
+        try:
+            metadata, content = await artifact_service.export(
+                artifact_id,
+                conversation_id=conversation_id,
+                include_restricted=include_restricted,
+            )
+        except ArtifactAccessError as error:
+            raise HTTPException(status_code=403, detail=str(error)) from error
+        return Response(
+            content,
+            media_type=metadata.media_type,
+            headers={
+                "Content-Disposition": f"attachment; filename*=UTF-8''{quote(metadata.filename)}",
+                "X-Content-SHA256": metadata.sha256,
+            },
+        )
+
     @application.post("/v1/conversations/{conversation_id}/undo", response_model=ConversationView)
     async def undo_conversation(
         conversation_id: UUID,
@@ -371,6 +588,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def runtime_websocket(websocket: WebSocket) -> None:
         """在一条连接上流式输出事件, 并并发接收 Steering/Cancel 控制。"""
 
+        if not _websocket_authenticated(websocket):
+            await websocket.close(code=4401, reason="Authentication required.")
+            return
         await websocket.accept()
         container: RuntimeContainer = websocket.app.state.container
         send_lock = asyncio.Lock()
@@ -388,23 +608,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     command = WebSocketCommand.model_validate(raw)
                 except ValueError:
                     await send(
-                        {
-                            "type": "error",
-                            "request_id": _request_id_from_raw(raw),
-                            "code": "invalid_command",
-                            "message": "Command shape or field type is invalid.",
-                        }
+                        _ws_error(
+                            _request_id_from_raw(raw),
+                            "invalid_command",
+                            "Command shape or field type is invalid.",
+                        )
                     )
                     continue
 
                 if command.request_id in seen_request_ids:
                     await send(
-                        {
-                            "type": "error",
-                            "request_id": command.request_id,
-                            "code": "duplicate_request_id",
-                            "message": "request_id must be unique within one connection.",
-                        }
+                        _ws_error(
+                            command.request_id,
+                            "duplicate_request_id",
+                            "request_id must be unique within one connection.",
+                        )
                     )
                     continue
                 seen_request_ids.add(command.request_id)
@@ -414,12 +632,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     continue
                 if active_task is not None and not active_task.done():
                     await send(
-                        {
-                            "type": "error",
-                            "request_id": command.request_id,
-                            "code": "operation_in_progress",
-                            "message": "Wait for the active streaming operation to finish.",
-                        }
+                        _ws_error(
+                            command.request_id,
+                            "operation_in_progress",
+                            "Wait for the active streaming operation to finish.",
+                            retryable=True,
+                        )
                     )
                     continue
                 active_task = asyncio.create_task(_stream_ws_operation(command, container, send))
@@ -443,6 +661,116 @@ def _service(request: Request) -> AgentService:
     """FastAPI dependency, 隐藏容器中的其他基础设施对象."""
 
     return _container(request).service
+
+
+def _projection_store(request: Request) -> ProjectionStore:
+    store = _container(request).projection_store
+    if store is None:
+        raise HTTPException(status_code=503, detail="Query projection is unavailable.")
+    return store
+
+
+def _artifact_service(request: Request) -> ArtifactService:
+    service = _container(request).artifact_service
+    if service is None:
+        raise HTTPException(status_code=503, detail="Artifact service is unavailable.")
+    return service
+
+
+def _http_authenticated(request: Request) -> bool:
+    configured = _container(request).settings.api_bearer_token
+    if configured is None:
+        return True
+    scheme, separator, credential = request.headers.get("Authorization", "").partition(" ")
+    return bool(
+        separator
+        and scheme.lower() == "bearer"
+        and hmac.compare_digest(credential, configured.get_secret_value())
+    )
+
+
+def _websocket_authenticated(websocket: WebSocket) -> bool:
+    container = cast(RuntimeContainer, websocket.app.state.container)
+    configured = container.settings.api_bearer_token
+    if configured is None:
+        return True
+    scheme, separator, credential = websocket.headers.get("Authorization", "").partition(" ")
+    return bool(
+        separator
+        and scheme.lower() == "bearer"
+        and hmac.compare_digest(credential, configured.get_secret_value())
+    )
+
+
+def _correlation_id(request: Request) -> str:
+    value = getattr(request.state, "correlation_id", None)
+    return value if isinstance(value, str) else str(uuid4())
+
+
+def _status_error_code(status_code: int) -> str:
+    return {
+        400: "invalid_request",
+        401: "authentication_required",
+        403: "access_denied",
+        404: "not_found",
+        409: "operation_conflict",
+        422: "invalid_request",
+        426: "unsupported_api_version",
+        429: "rate_limited",
+        503: "service_unavailable",
+    }.get(status_code, "internal_error" if status_code >= 500 else "request_rejected")
+
+
+def _error_response(
+    status_code: int,
+    code: str,
+    message: str,
+    correlation_id: str,
+    *,
+    retryable: bool = False,
+    headers: Mapping[str, str] | None = None,
+) -> JSONResponse:
+    response_headers = dict(headers or {})
+    response_headers[API_VERSION_HEADER] = API_VERSION
+    response_headers["X-Correlation-ID"] = correlation_id
+    detail = ApiErrorDetail(
+        code=code,
+        message=message,
+        retryable=retryable,
+        correlation_id=correlation_id,
+    )
+    envelope = ApiErrorEnvelope(
+        error=detail,
+        detail=message,
+    )
+    return JSONResponse(
+        envelope.model_dump(mode="json"),
+        status_code=status_code,
+        headers=response_headers,
+    )
+
+
+def _ws_error(
+    request_id: str,
+    code: str,
+    message: str,
+    *,
+    retryable: bool = False,
+) -> dict[str, object]:
+    detail = ApiErrorDetail(
+        code=code,
+        message=message,
+        retryable=retryable,
+        correlation_id=str(uuid4()),
+    )
+    return {
+        "type": "error",
+        "request_id": request_id,
+        "error": detail.model_dump(mode="json"),
+        # 兼容 1.9 前的 WebSocket error frame; 新客户端只读取 error.
+        "code": code,
+        "message": message,
+    }
 
 
 def _format_sse(event: AgentEvent) -> str:
@@ -586,22 +914,20 @@ async def _stream_ws_operation(
         except (KeyError, ConcurrencyError, ValueError) as error:
             span.set_error(type(error).__name__)
             await send(
-                {
-                    "type": "error",
-                    "request_id": command.request_id,
-                    "code": "operation_rejected",
-                    "message": str(error),
-                }
+                _ws_error(
+                    command.request_id,
+                    "operation_rejected",
+                    str(error),
+                )
             )
         except Exception as error:
             span.set_error(type(error).__name__)
             await send(
-                {
-                    "type": "error",
-                    "request_id": command.request_id,
-                    "code": "internal_error",
-                    "message": "The operation failed; inspect its events by run id.",
-                }
+                _ws_error(
+                    command.request_id,
+                    "internal_error",
+                    "The operation failed; inspect its events by run id.",
+                )
             )
 
 
@@ -637,22 +963,20 @@ async def _handle_ws_control(
         except (KeyError, ConcurrencyError, ValueError) as error:
             span.set_error(type(error).__name__)
             await send(
-                {
-                    "type": "error",
-                    "request_id": command.request_id,
-                    "code": "operation_rejected",
-                    "message": str(error),
-                }
+                _ws_error(
+                    command.request_id,
+                    "operation_rejected",
+                    str(error),
+                )
             )
         except Exception as error:
             span.set_error(type(error).__name__)
             await send(
-                {
-                    "type": "error",
-                    "request_id": command.request_id,
-                    "code": "internal_error",
-                    "message": "The control operation failed; inspect events by run id.",
-                }
+                _ws_error(
+                    command.request_id,
+                    "internal_error",
+                    "The control operation failed; inspect events by run id.",
+                )
             )
 
 

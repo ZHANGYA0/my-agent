@@ -1,6 +1,6 @@
 # Phase 1 每天可用的单 Agent 实施记录
 
-最近更新：2026-09-13
+最近更新：2026-09-14
 
 本文记录 Phase 1 各渐进子里程碑的实现与证据。阶段范围、状态和退出标准仍以
 [项目路线图](roadmap.md)为唯一事实来源；本文不能单独把 Phase 1 标记为完成。
@@ -1512,7 +1512,87 @@ Conversation、sensitivity 和显式 restricted 许可，不在日志中输出�
 - 本切片不依赖 Docker 或外部模型。container 路径和第二、第三真实 Provider 仍保留到 Phase 1 总退出
   矩阵；未读取或输出被 Git 忽略 `.env` 中的 DeepSeek key。
 
+## 1.9a 版本化 API 与 CLI 闭环（已完成）
+
+### 功能与原理
+
+- FastAPI 增加可配置的单用户 Bearer 认证。未配置令牌时只支持本机开发；CLI 拒绝把匿名服务绑定到
+  非 loopback 地址。认证只存在于 adapter，Runtime、领域协议和事件不依赖 FastAPI 或身份框架类型。
+- `/v1/protocol` 明确公开 API 版本、当前及最低可读事件版本、transport 和兼容策略。客户端可发送
+  `X-My-Agent-API-Version`；不支持的版本显式返回 426，不会由服务端猜测或静默降级。
+- HTTP 错误统一为 `error.code/message/retryable/correlation_id`；WebSocket error frame 复用相同结构。
+  为兼容 1.9 前已存在的 v1 客户端，HTTP `detail` 和 WebSocket 顶层 `code/message` 在 v1 内保留为废弃
+  只读别名。校验和内部错误不回显请求正文、Prompt、工具参数或 Secret。
+- 新增认证后的会话全文搜索、Conversation AgentEvent 时间线、Artifact 列表、有界预览和原始下载。
+  默认排除 `restricted`，只有调用方显式请求才包含；Artifact 仍执行 Conversation 引用验证和 SHA-256
+  完整性检查。接口没有创建第二套 Timeline/Artifact 状态。
+- CLI 增加 `search-conversations`、`timeline` 和 `artifacts`，直接消费同一 EventStore/ProjectionStore 端口；
+  REST、SSE、WebSocket 和 CLI 所见的事件 ID、sequence、schema 和 sensitivity 完全一致。
+
+### 事件、协议与兼容变化
+
+- 本切片不新增 AgentEvent，也不提升 schema；当前版本 17 被提取为领域常量供协议发现，历史 1–16 继续
+  由现有保守读取和迁移路径处理。搜索、时间线与 Artifact 都只是 AgentEvent/可丢弃投影的读取模型。
+- API v1 只接受加法兼容；删除/改义字段、改变命令或错误主结构必须进入新 URL 版本。SSE 的 `event` 和
+  `data`、NDJSON 行以及 WebSocket `event` 字段继续携带原始 `AgentEvent`，不各自发明消息协议。
+- Bearer token 使用 `SecretStr` 配置与恒定时间比较，不写入事件、Trace、响应或日志。认证不能增加会话
+  Tool grant，也不能替代 R2/R3 审批；`include_restricted` 只控制已授权单用户的显式披露。
+
+### 可观测性、指标与脱敏
+
+- 新增 `agent.api.request` Span，只记录 HTTP 方法、API 版本、是否配置认证、状态码和错误 code；不记录
+  URL query、header、Bearer token、请求/响应正文、Artifact 文件名或内容。WebSocket 命令继续使用
+  `agent.websocket.command`，错误只记录类型。
+- 为 1.10 定义 `api_request_total{transport,operation,status_class}`、`api_request_duration{transport,operation}`、
+  `api_auth_failure_total{transport}`、`api_version_rejection_total{requested_major}`、
+  `client_delivery_failure_total{view}`。令牌、correlation ID、Conversation/Run/Artifact ID 和搜索词均不得
+  成为 Metric label；本切片只落 Span，正式 Metric reader/exporter 在 1.10 统一实现。
+
+### EvalCase、成功条件与失败复现
+
+版本化数据集 `tests/evals/phase1_client_protocol_cases.json` 的 4 个 Case 覆盖认证边界、安全错误、版本发现
+和事件驱动视图。成功条件是：配置认证后所有 `/v1` HTTP 与 WebSocket 握手都拒绝错误令牌；非法正文不被
+错误回显；错误结构跨 transport 等价且旧别名仍在；版本不兼容显式失败；搜索、时间线、Artifact 列表、
+预览和下载均能由同一 SQLite AgentEvent/投影/blob 组合重建，restricted 默认不可见。
+
+失败按响应 `correlation_id → agent.api.request → run_id/conversation_id → AgentEvent sequence` 定位。搜索缺失
+先核对 projection cursor 并重建；Artifact 失败按 1.8b 的 event/blob 哈希链复现；SSE/WebSocket 客户端问题
+保存 frame 类型和 event ID，不保存正文或认证 header。
+
+### 明确排除项
+
+- 本切片不实现用户/组织、OAuth/OIDC、刷新令牌、跨用户 ACL、公开 Artifact 链接、CORS 放宽或远程管理；
+  当前产品是本机单用户，远程暴露至少需要显式 Bearer，后续真实多用户需求出现前不引入身份平台。
+- React/Vite 工作台、审批/diff 可视化和打包后的静态前端属于紧接的 1.9b；本切片完成的是其稳定后端
+  协议，不以 OpenAPI 页面代替 Web 产品验收。
+- 正式 Metrics/OTLP/日志关联、SLI/SLO 和面板属于 1.10。本切片明确指标语义并落安全 Span，不把未来
+  指标清单表述为已经采集。
+
+### 验收证据（2026-09-14）
+
+真实本地验证：
+
+- Uvicorn 真实绑定 `127.0.0.1:8765`，使用临时 Bearer 依次调用 protocol、同步 Run、全文搜索和 SSE；
+  API/event 版本为 1/17，Run completed，搜索命中同一 Conversation，SSE 收到 `message.delta` 与
+  `run.completed`。令牌只存在于验证进程环境，不写入仓库或事件。
+- CLI 连接同一真实 SQLite 文件执行全文搜索和时间线，按同一 Conversation 输出 schema 17 Run 的 9 条
+  连续事件；没有创建 CLI 专用状态。
+
+模拟与离线验证：
+
+- 4 个 Client Protocol EvalCase 通过；FastAPI ASGI、SQLite、投影和本地 Artifact blob 均为真实实现，
+  Demo Provider 只用于无需外部凭据的确定性 Run。认证、版本 426、安全 422、restricted 过滤、预览、
+  下载和 WebSocket 4401 均有自动回归。
+- Ruff、format check、Pyright strict 和完整测试通过：219 项通过，7 项按外部环境条件跳过。
+
+跳过或沿用证据：
+
+- 本切片未复验 PostgreSQL/container；它不修改存储或工具执行语义，但 Phase 1 最终兼容矩阵仍必须重新
+  执行，不能用 SQLite/API 成功替代。
+- 没有调用外部 Provider，也未读取或输出 `.env` 中的 DeepSeek key。第二、第三真实 Provider 缺失仍不
+  阻塞 1.9b/1.10/1.11 的离线建设，但会阻塞 Phase 1 最终退出。
+
 ## 后续状态
 
-Phase 1.8“数据投影、检索与 Artifact”已完成。下一子里程碑是 1.9“版本化 API 与客户端闭环”；
-Phase 1 仍为“进行中”。
+Phase 1.9a“版本化 API 与 CLI 闭环”已完成。下一子里程碑是 1.9b“React/Vite Web 工作台”；Phase 1 仍为
+“进行中”。

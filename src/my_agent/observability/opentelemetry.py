@@ -11,6 +11,8 @@ from opentelemetry.trace import Span, Status, StatusCode, Tracer
 from my_agent.observability.protocol import SpanHandle, TelemetryValue
 from my_agent.observability.semantics import (
     ACTION_DIGEST,
+    API_AUTH_CONFIGURED,
+    API_VERSION,
     APPROVAL_ID,
     APPROVAL_STAGE,
     ARTIFACT_BYTES,
@@ -32,6 +34,8 @@ from my_agent.observability.semantics import (
     ERROR_TYPE,
     ESTIMATED_COST_USD,
     EVENT_SCHEMA_VERSION,
+    HTTP_REQUEST_METHOD,
+    HTTP_RESPONSE_STATUS_CODE,
     INPUT_TOKENS,
     MODEL_CALL_ID,
     MODEL_CAPABILITY_PROMPT_CACHING,
@@ -72,6 +76,10 @@ from my_agent.observability.semantics import (
 _ALLOWED_ATTRIBUTES = frozenset(
     {
         RUN_ID,
+        API_VERSION,
+        API_AUTH_CONFIGURED,
+        HTTP_REQUEST_METHOD,
+        HTTP_RESPONSE_STATUS_CODE,
         CONVERSATION_ID,
         CONTEXT_SOURCE_ITEMS,
         CONTEXT_TOKENS_BEFORE,

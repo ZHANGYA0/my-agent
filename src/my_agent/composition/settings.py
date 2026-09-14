@@ -69,6 +69,9 @@ class Settings(BaseSettings):
     conversation_summary_segment_messages: int = Field(default=20, ge=1, le=200)
     conversation_summary_max_segments: int = Field(default=20, ge=0, le=100)
     telemetry_enabled: bool = False
+    # 本机单用户可不配置; 一旦配置, 所有 /v1 HTTP 与 WebSocket 都要求 Bearer token.
+    # 非 loopback 服务入口另行拒绝匿名启动, 避免无意暴露 Runtime.
+    api_bearer_token: SecretStr | None = None
     auto_approve_workspace_writes: bool = True
     instructions: str = (
         "You are a careful local Agent. Use tools when needed, respect the workspace boundary, "

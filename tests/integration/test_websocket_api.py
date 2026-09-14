@@ -11,6 +11,8 @@ from fastapi.testclient import TestClient
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+from pydantic import SecretStr
+from starlette.websockets import WebSocketDisconnect
 
 from my_agent.application.service import AgentService
 from my_agent.apps import api
@@ -216,13 +218,36 @@ def test_websocket_invalid_command_does_not_echo_private_fields(tmp_path: Path) 
         )
         frame = ws.receive_json()
 
-    assert frame == {
-        "type": "error",
-        "request_id": "invalid-1",
-        "code": "invalid_command",
-        "message": "Command shape or field type is invalid.",
-    }
+    assert frame["type"] == "error"
+    assert frame["request_id"] == "invalid-1"
+    assert frame["error"]["code"] == "invalid_command"
+    assert frame["error"]["message"] == "Command shape or field type is invalid."
+    assert frame["error"]["retryable"] is False
+    UUID(frame["error"]["correlation_id"])
     assert "PRIVATE-CONTENT" not in repr(frame)
+
+
+def test_websocket_authentication_is_checked_before_accept(tmp_path: Path) -> None:
+    application = api.create_app(
+        Settings(
+            provider="demo",
+            database_url=f"sqlite+aiosqlite:///{(tmp_path / 'ws-auth.db').as_posix()}",
+            workspace=tmp_path,
+            api_bearer_token=SecretStr("test-ws-token"),
+        )
+    )
+    with TestClient(application) as client:
+        with pytest.raises(WebSocketDisconnect) as rejected:
+            with client.websocket_connect("/v1/ws"):
+                pass
+        assert rejected.value.code == 4401
+
+        with client.websocket_connect(
+            "/v1/ws", headers={"Authorization": "Bearer test-ws-token"}
+        ) as websocket:
+            websocket.send_json({"request_id": "auth-1", "action": "start", "input": "ok"})
+            frames = _receive_operation(websocket, "auth-1")
+        assert frames[-1]["type"] == "operation.completed"
 
 
 class _DisconnectProvider:

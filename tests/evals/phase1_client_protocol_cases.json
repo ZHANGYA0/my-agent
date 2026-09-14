@@ -1,0 +1,22 @@
+[
+  {
+    "case_id": "phase1-client-auth-boundary",
+    "category": "security",
+    "success": "configured bearer authentication protects every versioned HTTP operation and WebSocket handshake"
+  },
+  {
+    "case_id": "phase1-client-safe-errors",
+    "category": "delivery",
+    "success": "HTTP and WebSocket failures use the same code/message/retryable/correlation structure without echoing request content"
+  },
+  {
+    "case_id": "phase1-client-version-contract",
+    "category": "compatibility",
+    "success": "the client can discover API and event versions and unsupported API versions fail explicitly"
+  },
+  {
+    "case_id": "phase1-client-event-backed-views",
+    "category": "correctness",
+    "success": "search, timeline and artifact delivery are rebuilt from AgentEvent and disposable projections"
+  }
+]

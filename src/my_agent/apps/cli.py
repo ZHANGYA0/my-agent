@@ -339,6 +339,88 @@ def follow_up(
     asyncio.run(execute())
 
 
+@app.command("search-conversations")
+def search_conversations(
+    query: str = typer.Argument(..., help="Text contained in visible conversation messages."),
+    limit: int = typer.Option(20, min=1, max=100),
+    include_restricted: bool = typer.Option(False, help="Explicitly include restricted messages."),
+) -> None:
+    """搜索可重建消息投影, 默认排除 restricted 正文。"""
+
+    async def execute() -> None:
+        container = await build_container()
+        try:
+            store = container.projection_store
+            if store is None:
+                raise typer.BadParameter("Query projection is unavailable.")
+            hits = await store.search_conversations(
+                query,
+                limit=limit,
+                include_restricted=include_restricted,
+            )
+            for hit in hits:
+                typer.echo(
+                    f"{hit.conversation_id}\t{hit.run_id}\t{hit.role}\t"
+                    f"{hit.sensitivity.value}\t{hit.snippet}"
+                )
+        finally:
+            await container.close()
+
+    asyncio.run(execute())
+
+
+@app.command("timeline")
+def timeline(
+    conversation_id: UUID,
+    include_restricted: bool = typer.Option(False, help="Explicitly include restricted events."),
+) -> None:
+    """按事实顺序输出会话事件时间线。"""
+
+    async def execute() -> None:
+        container = await build_container()
+        try:
+            events = await container.event_store.load_conversation(conversation_id)
+            for event in events:
+                if event.sensitivity.value == "restricted" and not include_restricted:
+                    continue
+                typer.echo(
+                    f"{event.occurred_at.isoformat()}\t{event.run_id}\t"
+                    f"{event.sequence}\t{event.type.value}"
+                )
+        finally:
+            await container.close()
+
+    asyncio.run(execute())
+
+
+@app.command("artifacts")
+def artifacts(
+    conversation_id: UUID,
+    include_restricted: bool = typer.Option(False, help="Explicitly include restricted artifacts."),
+) -> None:
+    """列出会话引用的内容寻址 Artifact。"""
+
+    async def execute() -> None:
+        container = await build_container()
+        try:
+            store = container.projection_store
+            if store is None:
+                raise typer.BadParameter("Artifact projection is unavailable.")
+            records = await store.list_artifacts(
+                conversation_id,
+                include_restricted=include_restricted,
+            )
+            for record in records:
+                typer.echo(
+                    f"{record.artifact_id}\t{record.total_bytes}\t"
+                    f"{record.media_type}\t{record.filename}"
+                )
+        finally:
+            await container.close()
+
+    asyncio.run(execute())
+
+
 @app.command()
 def serve(
     host: str = "127.0.0.1",
@@ -348,6 +430,9 @@ def serve(
     """启动 FastAPI 后端; 前端可通过 REST/NDJSON/SSE 独立连接."""
     import uvicorn
 
+    settings = Settings()
+    if host not in {"127.0.0.1", "::1", "localhost"} and settings.api_bearer_token is None:
+        raise typer.BadParameter("Non-loopback API binding requires MY_AGENT_API_BEARER_TOKEN.")
     uvicorn.run("my_agent.apps.api:app", host=host, port=port, reload=reload)
 
 

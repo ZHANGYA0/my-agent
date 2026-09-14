@@ -138,6 +138,10 @@ def correlation_field_error(
     return None
 
 
+CURRENT_EVENT_SCHEMA_VERSION = 17
+MINIMUM_READABLE_EVENT_SCHEMA_VERSION = 1
+
+
 class AgentEvent(BaseModel):
     """Runtime 产生的一条不可变事实.
 
@@ -170,7 +174,7 @@ class AgentEvent(BaseModel):
     payload: dict[str, Any] = Field(default_factory=dict)
     occurred_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     # Payload 结构发生不兼容变化时提升版本, 为旧事件迁移保留依据.
-    schema_version: int = 17
+    schema_version: int = CURRENT_EVENT_SCHEMA_VERSION
 
     @property
     def resolved_conversation_id(self) -> UUID:
