@@ -7,6 +7,7 @@ from uuid import UUID
 
 from pydantic import BaseModel
 
+from my_agent.artifacts.models import ArtifactMetadata
 from my_agent.domain.events import AgentEvent, SensitivityLevel
 
 
@@ -31,6 +32,13 @@ class ProjectionStore(Protocol):
         limit: int = 20,
         include_restricted: bool = False,
     ) -> list[ConversationSearchHit]: ...
+
+    async def list_artifacts(
+        self,
+        conversation_id: UUID,
+        *,
+        include_restricted: bool = False,
+    ) -> list[ArtifactMetadata]: ...
 
 
 class ProjectionStatus(BaseModel):

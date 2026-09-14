@@ -13,6 +13,7 @@ from pathlib import Path
 from opentelemetry import trace
 
 from my_agent.application.service import AgentService
+from my_agent.artifacts.service import ArtifactService
 from my_agent.composition.settings import Settings
 from my_agent.context.builder import DefaultContextBuilder
 from my_agent.context.compactor import LLMContextCompactor
@@ -68,6 +69,7 @@ class RuntimeContainer:
     event_store: EventStore
     observability: Observability
     projection_store: ProjectionStore | None = None
+    artifact_service: ArtifactService | None = None
 
     async def close(self) -> None:
         await self.event_store.close()
@@ -131,7 +133,10 @@ async def build_container(settings: Settings | None = None) -> RuntimeContainer:
         )
     else:
         sandbox = LocalProcessSandbox(workspace)
-    tool_result_store = LocalToolResultStore(workspace / ".my-agent" / "tool-results")
+    tool_result_store = LocalToolResultStore(
+        workspace / ".my-agent" / "artifacts",
+        legacy_root=workspace / ".my-agent" / "tool-results",
+    )
     secret_resolver = InMemorySecretResolver(resolved.secret_definitions)
     tools: list[AgentTool] = [
         EchoTool(),
@@ -168,7 +173,11 @@ async def build_container(settings: Settings | None = None) -> RuntimeContainer:
             ]
         )
     registry = ToolRegistry(tools)
-    executor = DefaultToolExecutor(registry, result_store=tool_result_store)
+    executor = DefaultToolExecutor(
+        registry,
+        result_store=tool_result_store,
+        artifact_store=tool_result_store,
+    )
     observability = _build_observability(resolved)
     projection_store = SqlAlchemyProjectionStore(source_event_store.engine)
     event_store = ProjectingEventStore(
@@ -176,6 +185,7 @@ async def build_container(settings: Settings | None = None) -> RuntimeContainer:
     )
     # 投影不是事实源; 每次启动从事实事件校准, 兼容升级和上次投影失败.
     await event_store.rebuild_projections()
+    artifact_service = ArtifactService(event_store, tool_result_store, observability)
     pricing = None
     if resolved.pricing_version is not None:
         assert resolved.input_usd_per_million_tokens is not None
@@ -228,6 +238,7 @@ async def build_container(settings: Settings | None = None) -> RuntimeContainer:
         event_store=event_store,
         observability=observability,
         projection_store=projection_store,
+        artifact_service=artifact_service,
     )
 
 

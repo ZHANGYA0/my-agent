@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import re
 from pathlib import Path
 from typing import Protocol
@@ -10,13 +9,14 @@ from uuid import UUID
 
 from pydantic import BaseModel
 
+from my_agent.artifacts.local import LocalArtifactStore
+from my_agent.artifacts.models import StoredArtifact
+
 _REFERENCE = re.compile(r"^tool-result://(?P<run>[0-9a-fA-F-]{36})/(?P<name>[0-9a-f]{64})$")
 
 
-class StoredToolResult(BaseModel):
+class StoredToolResult(StoredArtifact):
     ref: str
-    total_bytes: int
-    sha256: str
 
 
 class ToolResultChunk(BaseModel):
@@ -29,40 +29,47 @@ class ToolResultChunk(BaseModel):
 
 
 class ToolResultStore(Protocol):
-    async def save_text(self, run_id: UUID, call_id: str, content: str) -> StoredToolResult: ...
+    async def save_text(
+        self,
+        run_id: UUID,
+        call_id: str,
+        content: str,
+        *,
+        media_type: str = "text/plain",
+        filename: str | None = None,
+    ) -> StoredToolResult: ...
 
     async def read_text(
         self, ref: str, *, run_id: UUID, offset_bytes: int, limit_bytes: int
     ) -> ToolResultChunk: ...
 
 
-class LocalToolResultStore:
-    """工作区内的不可变原文快照; 引用不能跨 Run 读取。"""
+class LocalToolResultStore(LocalArtifactStore):
+    """内容寻址 Artifact adapter 的兼容 ToolResultStore 视图。"""
 
-    def __init__(self, root: Path) -> None:
-        self._root = root.resolve()
+    def __init__(self, root: Path, *, legacy_root: Path | None = None) -> None:
+        super().__init__(root)
+        self._legacy_root = legacy_root.resolve() if legacy_root is not None else None
 
-    async def save_text(self, run_id: UUID, call_id: str, content: str) -> StoredToolResult:
-        raw = content.encode("utf-8")
-        content_hash = hashlib.sha256(raw).hexdigest()
-        name = hashlib.sha256(call_id.encode("utf-8")).hexdigest()
-        run_root = (self._root / str(run_id)).resolve()
-        if not run_root.is_relative_to(self._root):
-            raise PermissionError("Tool result path escapes configured storage root.")
-        run_root.mkdir(parents=True, exist_ok=True)
-        target = run_root / f"{name}.txt"
-        if target.exists():
-            existing = target.read_bytes()
-            if hashlib.sha256(existing).hexdigest() != content_hash:
-                raise ValueError(
-                    "Tool result reference is immutable and already has other content."
-                )
-        else:
-            target.write_bytes(raw)
+    async def save_text(
+        self,
+        run_id: UUID,
+        call_id: str,
+        content: str,
+        *,
+        media_type: str = "text/plain",
+        filename: str | None = None,
+    ) -> StoredToolResult:
+        artifact = await super().save_text(
+            run_id,
+            call_id,
+            content,
+            media_type=media_type,
+            filename=filename,
+        )
         return StoredToolResult(
-            ref=f"tool-result://{run_id}/{name}",
-            total_bytes=len(raw),
-            sha256=content_hash,
+            **artifact.model_dump(),
+            ref=f"tool-result://{run_id}/{artifact.sha256}",
         )
 
     async def read_text(
@@ -71,10 +78,11 @@ class LocalToolResultStore:
         match = _REFERENCE.fullmatch(ref)
         if match is None or UUID(match.group("run")) != run_id:
             raise PermissionError("Tool result reference is invalid or belongs to another run.")
-        target = (self._root / str(run_id) / f"{match.group('name')}.txt").resolve()
-        if not target.is_relative_to(self._root) or not target.is_file():
-            raise FileNotFoundError("Tool result was not found.")
-        raw = target.read_bytes()
+        name = match.group("name")
+        try:
+            raw = await self.read_bytes(f"sha256:{name}")
+        except FileNotFoundError:
+            raw = self._read_legacy(run_id, name)
         chunk = raw[offset_bytes : offset_bytes + limit_bytes]
         return ToolResultChunk(
             ref=ref,
@@ -84,3 +92,11 @@ class LocalToolResultStore:
             has_more=offset_bytes + len(chunk) < len(raw),
             content=chunk.decode("utf-8", errors="replace"),
         )
+
+    def _read_legacy(self, run_id: UUID, name: str) -> bytes:
+        if self._legacy_root is None:
+            raise FileNotFoundError("Tool result was not found.")
+        target = (self._legacy_root / str(run_id) / f"{name}.txt").resolve()
+        if not target.is_relative_to(self._legacy_root) or not target.is_file():
+            raise FileNotFoundError("Tool result was not found.")
+        return target.read_bytes()

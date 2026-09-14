@@ -36,6 +36,7 @@ class InMemoryEventStore:
         parent_event_id: UUID | None = None,
         model_call_id: UUID | None = None,
         approval_id: UUID | None = None,
+        artifact_id: str | None = None,
         sensitivity: SensitivityLevel | None = None,
     ) -> AgentEvent:
         """原子地检查期望序号并追加事件."""
@@ -44,6 +45,7 @@ class InMemoryEventStore:
             event_type,
             model_call_id=model_call_id,
             approval_id=approval_id,
+            artifact_id=artifact_id,
         )
         if correlation_error is not None:
             raise ConcurrencyError(correlation_error)
@@ -93,6 +95,7 @@ class InMemoryEventStore:
                 parent_event_id=resolved_parent_event_id,
                 model_call_id=model_call_id,
                 approval_id=approval_id,
+                artifact_id=artifact_id,
                 sequence=current + 1,
                 type=event_type,
                 sensitivity=sensitivity or default_sensitivity(event_type),

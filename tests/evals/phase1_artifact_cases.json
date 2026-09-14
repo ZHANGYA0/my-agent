@@ -1,0 +1,22 @@
+[
+  {
+    "case_id": "phase1-artifact-content-address",
+    "category": "storage",
+    "success": "identical bytes share one SHA-256 artifact ID and immutable blob"
+  },
+  {
+    "case_id": "phase1-artifact-event-reference",
+    "category": "audit",
+    "success": "artifact.created binds the content address to its run and conversation"
+  },
+  {
+    "case_id": "phase1-artifact-scoped-read",
+    "category": "authorization",
+    "success": "only a conversation with an artifact reference can preview or export bytes"
+  },
+  {
+    "case_id": "phase1-artifact-integrity",
+    "category": "recovery",
+    "success": "tampered blob bytes fail verification instead of being returned"
+  }
+]

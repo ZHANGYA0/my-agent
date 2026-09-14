@@ -24,6 +24,7 @@ from sqlalchemy import (
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from sqlalchemy.sql.elements import ColumnElement
 
+from my_agent.artifacts.models import ArtifactMetadata
 from my_agent.domain.events import AgentEvent, EventType, SensitivityLevel, legacy_correlation_id
 from my_agent.storage.projection_protocol import ConversationSearchHit
 from my_agent.storage.sqlalchemy_store import metadata
@@ -113,9 +114,37 @@ projection_cursors = Table(
     Column("updated_at", DateTime(timezone=True), nullable=False),
 )
 
+artifact_projections = Table(
+    "artifact_projections",
+    metadata,
+    Column("artifact_id", String(80), primary_key=True),
+    Column("sha256", String(64), nullable=False),
+    Column("total_bytes", Integer, nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+)
+
+artifact_reference_projections = Table(
+    "artifact_reference_projections",
+    metadata,
+    Column("event_id", String(36), primary_key=True),
+    Column("artifact_id", String(80), nullable=False, index=True),
+    Column("conversation_id", String(36), nullable=False, index=True),
+    Column("run_id", String(36), nullable=False, index=True),
+    Column("source_call_id", String(160), nullable=True),
+    Column("source_kind", String(40), nullable=False),
+    Column("filename", String(500), nullable=False),
+    Column("media_type", String(160), nullable=False),
+    Column("sensitivity", String(20), nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+)
+
 
 class ProjectionGapError(RuntimeError):
     """投影看到非连续序号; 必须显式重建, 不能猜测缺失事实。"""
+
+
+class ProjectionConflictError(RuntimeError):
+    """同一稳定 ID 投影出冲突的不可变元数据。"""
 
 
 class SqlAlchemyProjectionStore:
@@ -152,6 +181,8 @@ class SqlAlchemyProjectionStore:
         async with self.engine.begin() as connection:
             for table in (
                 projection_cursors,
+                artifact_reference_projections,
+                artifact_projections,
                 eval_record_projections,
                 approval_projections,
                 tool_call_projections,
@@ -202,6 +233,46 @@ class SqlAlchemyProjectionStore:
             for row in rows
         ]
 
+    async def list_artifacts(
+        self,
+        conversation_id: UUID,
+        *,
+        include_restricted: bool = False,
+    ) -> list[ArtifactMetadata]:
+        conditions = [artifact_reference_projections.c.conversation_id == str(conversation_id)]
+        if not include_restricted:
+            conditions.append(
+                artifact_reference_projections.c.sensitivity != SensitivityLevel.RESTRICTED.value
+            )
+        statement = (
+            select(
+                artifact_reference_projections.c.artifact_id,
+                artifact_projections.c.sha256,
+                artifact_projections.c.total_bytes,
+                artifact_reference_projections.c.media_type,
+                artifact_reference_projections.c.filename,
+                artifact_reference_projections.c.source_kind,
+                artifact_reference_projections.c.source_call_id,
+                artifact_reference_projections.c.event_id,
+                artifact_reference_projections.c.run_id,
+                artifact_reference_projections.c.conversation_id,
+                artifact_reference_projections.c.sensitivity,
+                artifact_reference_projections.c.created_at,
+            )
+            .select_from(
+                artifact_reference_projections.join(
+                    artifact_projections,
+                    artifact_reference_projections.c.artifact_id
+                    == artifact_projections.c.artifact_id,
+                )
+            )
+            .where(and_(*conditions))
+            .order_by(artifact_reference_projections.c.created_at.desc())
+        )
+        async with self.engine.connect() as connection:
+            rows = (await connection.execute(statement)).mappings().all()
+        return [ArtifactMetadata.model_validate(dict(row)) for row in rows]
+
     async def counts(self) -> dict[str, int]:
         result: dict[str, int] = {}
         async with self.engine.connect() as connection:
@@ -211,6 +282,8 @@ class SqlAlchemyProjectionStore:
                 ("tool_calls", tool_call_projections),
                 ("approvals", approval_projections),
                 ("eval_records", eval_record_projections),
+                ("artifacts", artifact_projections),
+                ("artifact_references", artifact_reference_projections),
             ):
                 result[name] = int(
                     (await connection.execute(select(func.count()).select_from(table))).scalar_one()
@@ -354,6 +427,56 @@ class SqlAlchemyProjectionStore:
                     "recorded_at": event.occurred_at,
                 },
             )
+        elif event.type == EventType.ARTIFACT_CREATED:
+            await self._apply_artifact_event(connection, event)
+
+    async def _apply_artifact_event(self, connection: AsyncConnection, event: AgentEvent) -> None:
+        artifact_id = event.artifact_id
+        if artifact_id is None:
+            raise ProjectionConflictError("Artifact event has no artifact_id.")
+        payload = event.payload
+        immutable = {
+            "sha256": str(payload["sha256"]),
+            "total_bytes": int(payload["total_bytes"]),
+        }
+        existing = (
+            (
+                await connection.execute(
+                    select(
+                        artifact_projections.c.sha256,
+                        artifact_projections.c.total_bytes,
+                    ).where(artifact_projections.c.artifact_id == artifact_id)
+                )
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if existing is None:
+            await connection.execute(
+                artifact_projections.insert().values(
+                    artifact_id=artifact_id,
+                    **immutable,
+                    created_at=event.occurred_at,
+                )
+            )
+        elif any(existing[name] != value for name, value in immutable.items()):
+            raise ProjectionConflictError("Artifact content metadata is immutable.")
+        await _upsert(
+            connection,
+            artifact_reference_projections,
+            {"event_id": str(event.id)},
+            {
+                "artifact_id": artifact_id,
+                "conversation_id": str(event.resolved_conversation_id),
+                "run_id": str(event.run_id),
+                "source_call_id": payload.get("source_call_id"),
+                "source_kind": str(payload["source_kind"]),
+                "filename": str(payload["filename"]),
+                "media_type": str(payload["media_type"]),
+                "sensitivity": event.sensitivity.value,
+                "created_at": event.occurred_at,
+            },
+        )
 
     async def _apply_tool_event(
         self,

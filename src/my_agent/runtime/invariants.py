@@ -84,9 +84,16 @@ def _validate_correlations(events: list[AgentEvent]) -> None:
     retry_source_id: UUID | None = None
     undo_target_id: UUID | None = None
     action_previews: dict[str, str] = {}
+    artifacts_by_call: dict[str, list[str]] = defaultdict(list)
     pending_approval_digest: str | None = None
     pending_approval_stage: str | None = None
     for event in events:
+        if event.schema_version >= 17 and (
+            (event.type == EventType.ARTIFACT_CREATED) != (event.artifact_id is not None)
+        ):
+            raise EventStreamInvariantError(
+                "artifact_id is required only for artifact.created events."
+            )
         if event.type == EventType.RUN_CANCELLED:
             active_model_call_id = None
             pending_approval_id = None
@@ -255,12 +262,63 @@ def _validate_correlations(events: list[AgentEvent]) -> None:
                 or (total is not None and (not isinstance(total, int) or total < completed))
             ):
                 raise EventStreamInvariantError("tool.progress contains invalid counts.")
+        elif event.type == EventType.ARTIFACT_CREATED:
+            artifact_id = event.artifact_id
+            sha256 = event.payload.get("sha256")
+            total_bytes = event.payload.get("total_bytes")
+            media_type = event.payload.get("media_type")
+            filename = event.payload.get("filename")
+            source_kind = event.payload.get("source_kind")
+            source_call_id = event.payload.get("source_call_id")
+            if (
+                artifact_id is None
+                or not isinstance(sha256, str)
+                or artifact_id != f"sha256:{sha256}"
+                or len(sha256) != 64
+                or not isinstance(total_bytes, int)
+                or isinstance(total_bytes, bool)
+                or total_bytes < 0
+                or not isinstance(media_type, str)
+                or not media_type
+                or not isinstance(filename, str)
+                or not filename
+                or "/" in filename
+                or "\\" in filename
+                or source_kind not in {"tool_result", "workspace_file", "uploaded"}
+                or (
+                    source_kind in {"tool_result", "workspace_file"}
+                    and (
+                        not isinstance(source_call_id, str)
+                        or source_call_id not in active_tool_call_ids
+                    )
+                )
+                or (source_kind == "uploaded" and source_call_id is not None)
+            ):
+                raise EventStreamInvariantError(
+                    "artifact.created requires a valid active tool content reference."
+                )
+            if isinstance(source_call_id, str):
+                artifacts_by_call[source_call_id].append(artifact_id)
         elif event.type in {EventType.TOOL_COMPLETED, EventType.TOOL_FAILED}:
             raw_call = event.payload.get("call")
             if isinstance(raw_call, dict):
                 raw_call = cast(dict[str, Any], raw_call)
                 if isinstance(raw_call.get("call_id"), str):
-                    active_tool_call_ids.discard(str(raw_call["call_id"]))
+                    call_id = str(raw_call["call_id"])
+                    if event.schema_version >= 17 and event.type == EventType.TOOL_COMPLETED:
+                        raw_artifact_ids = event.payload.get("artifact_ids", [])
+                        typed_artifact_ids = (
+                            cast(list[Any], raw_artifact_ids)
+                            if isinstance(raw_artifact_ids, list)
+                            else []
+                        )
+                        if not isinstance(raw_artifact_ids, list) or [
+                            str(value) for value in typed_artifact_ids
+                        ] != artifacts_by_call.get(call_id, []):
+                            raise EventStreamInvariantError(
+                                "tool.completed artifact IDs must match creation events."
+                            )
+                    active_tool_call_ids.discard(call_id)
         elif event.type == EventType.STEERING_REQUESTED:
             if event.schema_version >= 6 and not str(event.payload.get("input", "")).strip():
                 raise EventStreamInvariantError("steering.requested requires non-empty input.")

@@ -4,12 +4,15 @@ from collections.abc import AsyncIterator
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import pytest
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
+from my_agent.artifacts.local import LocalArtifactStore
+from my_agent.artifacts.service import ArtifactService
 from my_agent.context.builder import DefaultContextBuilder
 from my_agent.context.protocol import ContextCompactionResult
 from my_agent.domain.events import EventType
@@ -32,6 +35,9 @@ from my_agent.models.routing import RouteCandidate, RoutedModelProvider
 from my_agent.observability.opentelemetry import OpenTelemetryObservability
 from my_agent.observability.semantics import (
     APPROVAL_ID,
+    ARTIFACT_BYTES,
+    ARTIFACT_ID,
+    ARTIFACT_READ_SPAN,
     BUDGET_DIMENSION,
     BUDGET_LIMIT,
     BUDGET_OBSERVED,
@@ -235,7 +241,7 @@ async def test_runtime_emits_minimal_correlated_spans_without_content(tmp_path: 
     assert names.count(TOOL_SPAN) == 1
 
     run_span = next(span for span in spans if span.name == RUN_SPAN)
-    assert run_span.attributes and run_span.attributes[EVENT_SCHEMA_VERSION] == 16
+    assert run_span.attributes and run_span.attributes[EVENT_SCHEMA_VERSION] == 17
     child_spans = [span for span in spans if span.name != RUN_SPAN]
     assert all(span.context.trace_id == run_span.context.trace_id for span in child_spans)
     assert all(
@@ -654,5 +660,48 @@ async def test_context_compaction_span_exposes_counts_and_trust_not_content(
     assert span.attributes[CONTEXT_TRUST_LEVEL] == "structure_validated_untrusted"
     assert span.attributes[CONTEXT_NESTING_DEPTH] == 1
     assert span.attributes[CONTEXT_SCOPE] == "run"
+    assert "PRIVATE" not in repr(dict(span.attributes))
+    tracer_provider.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_artifact_read_span_has_ids_and_size_but_no_content(tmp_path: Path) -> None:
+    observability, exporter, tracer_provider = build_observability()
+    store = InMemoryEventStore()
+    blobs = LocalArtifactStore(tmp_path / "artifacts")
+    run_id = uuid4()
+    stored = await blobs.save_text(run_id, "trace", "PRIVATE-ARTIFACT-CONTENT")
+    await store.append(
+        run_id,
+        EventType.RUN_STARTED,
+        {"input": "", "model": "test", "instructions": ""},
+        expected_sequence=0,
+    )
+    await store.append(
+        run_id,
+        EventType.ARTIFACT_CREATED,
+        {
+            "sha256": stored.sha256,
+            "total_bytes": stored.total_bytes,
+            "media_type": stored.media_type,
+            "filename": stored.filename,
+            "source_kind": "uploaded",
+            "source_call_id": None,
+        },
+        expected_sequence=1,
+        artifact_id=stored.artifact_id,
+    )
+
+    _, content = await ArtifactService(store, blobs, observability).read_bytes(
+        stored.artifact_id,
+        conversation_id=run_id,
+    )
+    tracer_provider.force_flush()
+    span = next(item for item in exporter.get_finished_spans() if item.name == ARTIFACT_READ_SPAN)
+
+    assert content == b"PRIVATE-ARTIFACT-CONTENT"
+    assert span.attributes
+    assert span.attributes[ARTIFACT_ID] == stored.artifact_id
+    assert span.attributes[ARTIFACT_BYTES] == stored.total_bytes
     assert "PRIVATE" not in repr(dict(span.attributes))
     tracer_provider.shutdown()

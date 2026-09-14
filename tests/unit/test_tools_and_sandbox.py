@@ -8,6 +8,8 @@ from uuid import uuid4
 
 import pytest
 
+from my_agent.artifacts.local import LocalArtifactStore
+from my_agent.artifacts.models import StoredArtifact
 from my_agent.domain.models import (
     RiskLevel,
     ToolCall,
@@ -81,6 +83,19 @@ class _ContractTool:
             self.active -= 1
 
 
+class _FailingArtifactStore(LocalArtifactStore):
+    async def save_file(
+        self,
+        run_id,
+        call_id,
+        path,
+        *,
+        workspace,
+    ) -> StoredArtifact:
+        del run_id, call_id, path, workspace
+        raise OSError("injected capture failure")
+
+
 @pytest.mark.asyncio
 async def test_file_tools_stay_inside_workspace(tmp_path: Path) -> None:
     context = ToolExecutionContext(run_id=uuid4(), workspace=tmp_path)
@@ -92,6 +107,31 @@ async def test_file_tools_stay_inside_workspace(tmp_path: Path) -> None:
     assert await reader.execute({"path": "notes/test.txt"}, context) == "hello"
     with pytest.raises(PermissionError):
         await reader.execute({"path": "../outside.txt"}, context)
+
+
+@pytest.mark.asyncio
+async def test_artifact_capture_failure_does_not_retry_successful_file_write(
+    tmp_path: Path,
+) -> None:
+    registry = ToolRegistry([WriteTextFileTool()])
+    executor = DefaultToolExecutor(
+        registry,
+        artifact_store=_FailingArtifactStore(tmp_path / "artifacts"),
+    )
+
+    outcome = await executor.execute_with_artifacts(
+        ToolCall(
+            call_id="write-once",
+            name="write_text_file",
+            arguments={"path": "once.txt", "content": "written once"},
+        ),
+        ToolExecutionContext(run_id=uuid4(), workspace=tmp_path),
+    )
+
+    assert json.loads(outcome.output)["characters_written"] == len("written once")
+    assert (tmp_path / "once.txt").read_text(encoding="utf-8") == "written once"
+    assert outcome.artifacts == []
+    assert outcome.artifact_capture_error_types == ["OSError"]
 
 
 @pytest.mark.asyncio
@@ -253,13 +293,15 @@ async def test_large_result_is_immutable_and_readable_only_by_own_run(tmp_path: 
     result_store = LocalToolResultStore(tmp_path / "results")
     executor = DefaultToolExecutor(ToolRegistry([tool]), result_store=result_store)
 
-    envelope = json.loads(
-        await executor.execute(ToolCall(call_id="large", name="contract_tool"), context)
+    outcome = await executor.execute_with_artifacts(
+        ToolCall(call_id="large", name="contract_tool"), context
     )
+    envelope = json.loads(outcome.output)
     assert envelope["truncated"] is True
     assert envelope["total_bytes"] == len(content.encode())
     assert envelope["preview"].startswith("start-")
     assert envelope["result_ref"].startswith(f"tool-result://{run_id}/")
+    assert [artifact.artifact_id for artifact in outcome.artifacts] == [envelope["artifact_id"]]
     assert "tool_result_read" in envelope["available_operations"]
 
     reader = ReadToolResultTool(result_store)

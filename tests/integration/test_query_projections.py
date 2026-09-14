@@ -119,6 +119,8 @@ async def test_sqlite_projections_search_and_rebuild_from_unchanged_events(
             "tool_calls": 1,
             "approvals": 1,
             "eval_records": 0,
+            "artifacts": 0,
+            "artifact_references": 0,
         }
         public_hits = await projections.search_conversations("alpha")
         assert len(public_hits) == 1

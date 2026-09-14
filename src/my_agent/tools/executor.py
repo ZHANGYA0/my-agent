@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import asyncio
 import json
-from typing import Any
+from pathlib import Path
+from typing import Any, cast
 
 from jsonschema.exceptions import ValidationError
 from jsonschema.validators import validator_for
+from pydantic import BaseModel, Field
 
-from my_agent.domain.models import ToolCall, ToolIdempotency, ToolSpec
+from my_agent.artifacts.models import StoredArtifact
+from my_agent.artifacts.protocol import ArtifactBlobStore
+from my_agent.domain.models import ToolCall, ToolIdempotency, ToolSideEffect, ToolSpec
 from my_agent.tools.protocol import ToolExecutionContext
 from my_agent.tools.registry import ToolRegistry
 from my_agent.tools.results import ToolResultStore
@@ -33,6 +37,14 @@ class ToolOutputError(ToolExecutionError):
     pass
 
 
+class ToolExecutionOutcome(BaseModel):
+    """工具公开输出与同次执行捕获的 Artifact 元数据。"""
+
+    output: str
+    artifacts: list[StoredArtifact] = Field(default_factory=lambda: list[StoredArtifact]())
+    artifact_capture_error_types: list[str] = Field(default_factory=lambda: list[str]())
+
+
 class DefaultToolExecutor:
     """调用注册工具, 并保证返回值能进入 JSON 事件和模型上下文."""
 
@@ -41,15 +53,24 @@ class DefaultToolExecutor:
         registry: ToolRegistry,
         *,
         result_store: ToolResultStore | None = None,
+        artifact_store: ArtifactBlobStore | None = None,
     ) -> None:
         self._registry = registry
         self._result_store = result_store
+        self._artifact_store = artifact_store
         self._semaphores = {
             spec.name: asyncio.Semaphore(spec.max_concurrency) for spec in registry.specs()
         }
 
     async def execute(self, call: ToolCall, context: ToolExecutionContext) -> str:
         """执行调用并把非字符串结果序列化为 JSON."""
+
+        return (await self.execute_with_artifacts(call, context)).output
+
+    async def execute_with_artifacts(
+        self, call: ToolCall, context: ToolExecutionContext
+    ) -> ToolExecutionOutcome:
+        """执行一次工具, 并把 blob 捕获结果交给 Runtime 记录事实。"""
 
         self.validate(call)
         tool = self._registry.get(call.name)
@@ -71,6 +92,26 @@ class DefaultToolExecutor:
                     if spec.retry.backoff_seconds:
                         await asyncio.sleep(spec.retry.backoff_seconds * attempt)
         self._validate_output(spec, result)
+        artifacts: list[StoredArtifact] = []
+        capture_errors: list[str] = []
+        typed_result = cast(dict[str, Any], result) if isinstance(result, dict) else {}
+        if (
+            self._artifact_store is not None
+            and spec.side_effect_type == ToolSideEffect.WORKSPACE_WRITE
+            and isinstance(typed_result.get("path"), str)
+        ):
+            try:
+                artifacts.append(
+                    await self._artifact_store.save_file(
+                        context.run_id,
+                        call.call_id,
+                        Path(str(typed_result["path"])),
+                        workspace=context.workspace,
+                    )
+                )
+            except Exception as error:
+                # 工具副作用已经成功; Artifact 捕获失败不能诱导 Runtime 重试该副作用.
+                capture_errors.append(type(error).__name__)
         serialized = (
             result
             if isinstance(result, str)
@@ -78,33 +119,53 @@ class DefaultToolExecutor:
         )
         raw = serialized.encode("utf-8")
         if len(raw) <= spec.max_result_bytes:
-            return serialized
+            return ToolExecutionOutcome(
+                output=serialized,
+                artifacts=artifacts,
+                artifact_capture_error_types=capture_errors,
+            )
         if self._result_store is None:
             raise ToolOutputError(
                 f"Tool {call.name!r} returned {len(raw)} bytes, above its "
                 f"{spec.max_result_bytes}-byte limit, and no result store is configured."
             )
-        stored = await self._result_store.save_text(context.run_id, call.call_id, serialized)
+        content_type = "text/plain" if isinstance(result, str) else "application/json"
+        stored = await self._result_store.save_text(
+            context.run_id,
+            call.call_id,
+            serialized,
+            media_type=content_type,
+            filename=f"tool-result-{call.call_id}.txt",
+        )
+        artifacts.append(StoredArtifact.model_validate(stored.model_dump()))
         preview_raw = raw[: spec.max_result_bytes]
         preview = preview_raw.decode("utf-8", errors="replace")
-        return json.dumps(
-            {
-                "status": "completed",
-                "content_type": "text/plain" if isinstance(result, str) else "application/json",
-                "truncated": True,
-                "result_ref": stored.ref,
-                "total_bytes": stored.total_bytes,
-                "sha256": stored.sha256,
-                "visible_range": {"offset_bytes": 0, "returned_bytes": len(preview_raw)},
-                "preview": preview,
-                "available_operations": ["tool_result_read"],
-                "guidance": (
-                    "The preview is incomplete. Read the stored result before concluding "
-                    "that information is absent; do not rerun the original tool only to "
-                    "recover omitted output."
-                ),
-            },
-            ensure_ascii=False,
+        return ToolExecutionOutcome(
+            output=json.dumps(
+                {
+                    "status": "completed",
+                    "content_type": content_type,
+                    "truncated": True,
+                    "result_ref": stored.ref,
+                    "artifact_id": stored.artifact_id,
+                    "total_bytes": stored.total_bytes,
+                    "sha256": stored.sha256,
+                    "visible_range": {
+                        "offset_bytes": 0,
+                        "returned_bytes": len(preview_raw),
+                    },
+                    "preview": preview,
+                    "available_operations": ["tool_result_read"],
+                    "guidance": (
+                        "The preview is incomplete. Read the stored result before concluding "
+                        "that information is absent; do not rerun the original tool only to "
+                        "recover omitted output."
+                    ),
+                },
+                ensure_ascii=False,
+            ),
+            artifacts=_unique_artifacts(artifacts),
+            artifact_capture_error_types=capture_errors,
         )
 
     def validate(self, call: ToolCall) -> None:
@@ -135,3 +196,10 @@ class DefaultToolExecutor:
 def _json_path(error: ValidationError) -> str:
     parts = [str(part) for part in error.absolute_path]
     return "$" if not parts else "$." + ".".join(parts)
+
+
+def _unique_artifacts(artifacts: list[StoredArtifact]) -> list[StoredArtifact]:
+    unique: dict[str, StoredArtifact] = {}
+    for artifact in artifacts:
+        unique.setdefault(artifact.artifact_id, artifact)
+    return list(unique.values())

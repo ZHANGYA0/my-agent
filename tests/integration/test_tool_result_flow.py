@@ -53,6 +53,7 @@ async def test_real_process_large_output_is_preserved_and_readable(tmp_path: Pat
     assert envelope["truncated"] is True
     assert envelope["total_bytes"] > 1_000_000
     assert envelope["result_ref"].startswith(f"tool-result://{run_id}/")
+    assert envelope["artifact_id"] == f"sha256:{envelope['sha256']}"
 
     tail = await reader.execute(
         {

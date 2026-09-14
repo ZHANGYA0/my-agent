@@ -1425,7 +1425,94 @@ ModelRequest data-only 包装。
 - 本切片不需要模型调用或 Docker，不读取也不输出被 Git 忽略 `.env` 中的 DeepSeek key；真实 Provider
   和 container 证据沿用既有里程碑但不计作本切片新增验证。
 
+## 1.8b Artifact 生命周期（已完成）
+
+### 功能与原理
+
+- 复用 1.6 的大型工具结果端口并收敛为一个 `ArtifactBlobStore`，没有另建平行文件体系。本地 adapter
+  按原始字节 SHA-256 保存到分片目录；相同内容共享 blob，写入使用同目录临时文件、flush/fsync 和原子
+  replace。每次读取重新计算哈希，缺失或篡改不会返回内容。
+- `DefaultToolExecutor.execute_with_artifacts` 在一次工具执行内捕获两类真实产物：被外置的大型工具原文和
+  `workspace_write` 工具返回的工作区文件。公开 Tool 输出保持原 Schema；类型化侧通道只把 Artifact 元数据
+  交给 Runtime。Artifact 捕获失败只记录错误类型并保留工具成功，不能诱导 Runtime 重试已经发生的副作用。
+- Runtime 在 blob 成功持久化后、`tool.completed` 前追加 `artifact.created`，再由 completed 的
+  `artifact_ids` 绑定本次调用实际产物。崩溃发生在 blob 与事件之间只会留下无引用 blob，不会伪造 Artifact
+  事实；恢复执行仍按既有 Tool 幂等和副作用抑制语义进行。
+- `ArtifactService` 通过目标 Conversation 的原始事件验证引用，再提供元数据、最大 64 KiB 的安全文本预览
+  和原始字节导出。跨 Conversation 一律拒绝；restricted 需要调用方显式授权。二进制预览不执行或解码
+  内容，只报告元数据和有界长度。
+- 迁移 `0006` 增加 Artifact 事件关联列，以及可丢弃的内容元数据和引用投影。数据库只保存 ID、哈希、
+  大小、媒体类型、文件名、来源、敏感级别和事件关联，不保存 blob。新 `list_artifacts` 查询同样默认排除
+  restricted；完整投影可从 AgentEvent 重建。
+- 旧 `tool-result://run/name` 引用继续按原 Run 权限从旧目录读取；新结果引用仍保持同一 URI 外形，但末段
+  已是内容哈希并指向统一 blob，避免破坏已存在的模型工具协议。
+
+### 事件、状态与兼容变化
+
+- AgentEvent schema 提升到 17，新增有真实生产者的 `artifact.created`，并增加仅该事件可使用的
+  `artifact_id=sha256:<digest>` 信封字段。内存、SQLite、PostgreSQL、投影 decorator 和数据库行保持相同
+  append/load 语义；历史 schema 1–16 的 NULL 字段按原方式读取。
+- schema 17 不变量要求 ID 与 payload 哈希一致、大小非负、文件名不能携带路径。工具产物必须引用仍在
+  执行的 call，`tool.completed.artifact_ids` 必须与此前创建事实完全一致；上传来源则不伪造 tool call。
+- Reducer 不从 blob 反向改变 RunState，也不把 Artifact 内容自动塞入模型上下文。Artifact 元数据表、引用表
+  和文件预览都是可重建/可验证视图；`artifact.created` 仍是引用关系的唯一事实。
+
+### 可观测性、指标与脱敏
+
+- Tool Span 增加 Artifact 数量和总字节数；`agent.artifact.read` 只记录 artifact ID、conversation ID、读取
+  字节数和错误类型。OpenTelemetry 默认白名单同步允许这些字段及 1.7/1.8a 的 policy/projection 字段，
+  不记录文件名、物理路径、预览/导出内容、工具参数或 secret。
+- 为 1.10 定义 `artifact_created_total{source_kind,deduplicated}`、`artifact_bytes_total{source_kind}`、
+  `artifact_read_total{result}`、`artifact_integrity_failure_total`、`artifact_access_denied_total{reason}`、
+  `artifact_capture_failure_total{error_type}` 和 `artifact_preview_duration`。artifact ID、文件名和路径不作为
+  Metrics label。
+
+### EvalCase、成功条件与失败复现
+
+版本化数据集 `tests/evals/phase1_artifact_cases.json` 的 4 个 Case 覆盖内容寻址去重、事件关联、Conversation
+访问边界和完整性失败。成功条件是相同字节得到同一 ID/单一 blob，真实工作区写入在 completed 前产生
+Artifact 事实，跨 Conversation 或未授权 restricted 读取被拒绝，篡改后 verify/read 均不能交付内容，
+预览有界且原始字节可安全导出。
+
+失败首先按 `artifact_id → artifact.created.event_id → run_id/source_call_id → tool.started/completed` 重放，
+再用 ID 中的 digest 对 blob 做 SHA-256 校验。捕获失败查看同一 `tool.completed` 的
+`artifact_capture_error_types`，不能据此重跑工具；投影缺行按 1.8a cursor 重建。权限问题只比较目标
+Conversation、sensitivity 和显式 restricted 许可，不在日志中输出文件内容。
+
+### 明确排除项
+
+- 不实现 S3-compatible、远程对象存储、多副本、生命周期 GC、病毒扫描、缩略图/Office 渲染或在线编辑；
+  backend 端口已稳定，但没有当前真实需求前不引入云存储。
+- 不把 Artifact 当长期记忆，不做跨 Conversation 共享、公开链接、组织 RBAC 或语义检索。1.9 负责在认证
+  API/CLI/Web 中暴露当前列表下载、预览和列表；Phase 2 再按用户治理需求增加长期引用。
+- 不把 Undo 描述成删除 blob 或恢复工作区文件版本；内容寻址快照仍可审计，补偿/版本恢复需要独立明确
+  动作和权限。孤立 blob 的安全 GC 在有持久 worker/保留策略前不实现。
+
+### 验收证据（2026-09-14）
+
+真实本地验证：
+
+- 真实 `WriteTextFileTool` 经完整 Runtime、Policy、SQLite EventStore 和 SQL 投影写出工作区文件，随后生成
+  内容寻址 blob、`artifact.created`、`tool.completed.artifact_ids`，并从 Conversation-scoped service
+  完成有界预览和逐字节导出；重建前后 Artifact 投影一致。
+- 本地文件系统真实执行相同内容去重、原子落盘、旧目录引用兼容读取和 blob 篡改；篡改后完整性校验及
+  读取均失败，没有返回被修改内容。
+
+模拟与离线验证：
+
+- 4 个 Artifact EvalCase 全部通过；Scripted Provider 只负责确定性提出文件工具调用，工具、文件系统、
+  SQLite、哈希和事件路径都是真实实现。故障注入证明文件写入成功而 Artifact 捕获失败时不会重试写入，
+  只保留错误类型供定位。
+- Ruff、format check、Pyright strict 和完整测试通过：215 项通过，7 项按外部环境条件跳过。
+
+跳过或沿用证据：
+
+- 当前环境未配置 `MY_AGENT_TEST_POSTGRES_URL`，迁移 `0006`、Artifact 元数据/引用投影和重建的 PostgreSQL
+  同语义测试明确跳过；SQLite 不能替代该真实兼容证据。
+- 本切片不依赖 Docker 或外部模型。container 路径和第二、第三真实 Provider 仍保留到 Phase 1 总退出
+  矩阵；未读取或输出被 Git 忽略 `.env` 中的 DeepSeek key。
+
 ## 后续状态
 
-Phase 1.8a“数据投影与检索”已完成。下一子里程碑是 1.8b“Artifact 生命周期”；Phase 1 仍为
-“进行中”。
+Phase 1.8“数据投影、检索与 Artifact”已完成。下一子里程碑是 1.9“版本化 API 与客户端闭环”；
+Phase 1 仍为“进行中”。

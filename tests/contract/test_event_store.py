@@ -46,7 +46,7 @@ async def test_event_store_preserves_order_and_checks_sequence(event_store: Even
     assert first.parent_event_id is None
     assert second.parent_event_id == first.id
     assert first.sensitivity == SensitivityLevel.SENSITIVE
-    assert second.schema_version == 16
+    assert second.schema_version == 17
     assert [event.id for event in await event_store.load_after(run_id, 1)] == [second.id]
     assert await event_store.load_after(run_id, 2) == []
     latest = await event_store.load_latest(run_id)
@@ -59,6 +59,41 @@ async def test_event_store_preserves_order_and_checks_sequence(event_store: Even
         )
     with pytest.raises(ConcurrencyError, match="terminal"):
         await event_store.append(run_id, EventType.TURN_STARTED, {"turn": 2}, expected_sequence=2)
+
+
+@pytest.mark.asyncio
+async def test_artifact_event_requires_content_address(event_store: EventStore) -> None:
+    run_id = uuid4()
+    await event_store.append(
+        run_id,
+        EventType.RUN_STARTED,
+        {"input": "artifact"},
+        expected_sequence=0,
+    )
+    payload = {
+        "sha256": "a" * 64,
+        "total_bytes": 1,
+        "media_type": "text/plain",
+        "filename": "a.txt",
+        "source_kind": "uploaded",
+        "source_call_id": "upload",
+    }
+    with pytest.raises(ConcurrencyError, match="requires artifact_id"):
+        await event_store.append(
+            run_id,
+            EventType.ARTIFACT_CREATED,
+            payload,
+            expected_sequence=1,
+        )
+
+    event = await event_store.append(
+        run_id,
+        EventType.ARTIFACT_CREATED,
+        payload,
+        expected_sequence=1,
+        artifact_id=f"sha256:{'a' * 64}",
+    )
+    assert event.artifact_id == f"sha256:{'a' * 64}"
 
 
 @pytest.mark.asyncio
@@ -91,7 +126,7 @@ async def test_sql_store_records_alembic_revision(tmp_path: Path) -> None:
             revision = (
                 await connection.execute(text("SELECT version_num FROM alembic_version"))
             ).scalar_one()
-        assert revision == "0005"
+        assert revision == "0006"
     finally:
         await store.close()
 

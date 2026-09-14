@@ -46,6 +46,7 @@ class ProjectingEventStore:
         parent_event_id: UUID | None = None,
         model_call_id: UUID | None = None,
         approval_id: UUID | None = None,
+        artifact_id: str | None = None,
         sensitivity: SensitivityLevel | None = None,
     ) -> AgentEvent:
         event = await self._source.append(
@@ -58,6 +59,7 @@ class ProjectingEventStore:
             parent_event_id=parent_event_id,
             model_call_id=model_call_id,
             approval_id=approval_id,
+            artifact_id=artifact_id,
             sensitivity=sensitivity,
         )
         with self._observability.start_span(

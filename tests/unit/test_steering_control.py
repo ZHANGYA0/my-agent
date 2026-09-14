@@ -53,6 +53,7 @@ class CompletionRaceStore(InMemoryEventStore):
         parent_event_id: UUID | None = None,
         model_call_id: UUID | None = None,
         approval_id: UUID | None = None,
+        artifact_id: str | None = None,
         sensitivity: SensitivityLevel | None = None,
     ) -> AgentEvent:
         if event_type == EventType.RUN_COMPLETED and not self.injected:
@@ -74,6 +75,7 @@ class CompletionRaceStore(InMemoryEventStore):
             parent_event_id=parent_event_id,
             model_call_id=model_call_id,
             approval_id=approval_id,
+            artifact_id=artifact_id,
             sensitivity=sensitivity,
         )
 

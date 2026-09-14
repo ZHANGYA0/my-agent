@@ -50,6 +50,8 @@ from my_agent.observability.semantics import (
     APPROVAL_ID,
     APPROVAL_SPAN,
     APPROVAL_STAGE,
+    ARTIFACT_BYTES,
+    ARTIFACT_COUNT,
     BUDGET_DIMENSION,
     BUDGET_LIMIT,
     BUDGET_OBSERVED,
@@ -120,6 +122,7 @@ from my_agent.tools.executor import (
     DefaultToolExecutor,
     ToolArgumentsError,
     ToolExecutionError,
+    ToolExecutionOutcome,
 )
 from my_agent.tools.protocol import ToolExecutionContext, ToolProgress
 from my_agent.tools.registry import ToolRegistry
@@ -2008,9 +2011,9 @@ class AgentLoop:
             progress_reporter=report_progress,
         )
 
-        async def execute() -> str:
+        async def execute() -> ToolExecutionOutcome:
             try:
-                return await self._executor.execute(call, context)
+                return await self._executor.execute_with_artifacts(call, context)
             finally:
                 await progress_queue.put(None)
 
@@ -2031,7 +2034,8 @@ class AgentLoop:
             try:
                 while (progress_event := await progress_queue.get()) is not None:
                     yield progress_event
-                output = await execution
+                outcome = await execution
+                output = outcome.output
             except ToolExecutionError as error:
                 tool_span.set_error(type(error).__name__)
                 # 工具失败不会在这里抛穿 Runtime. 失败结果会在下一轮交给模型处理.
@@ -2061,6 +2065,27 @@ class AgentLoop:
                     total_bytes = result_envelope.get("total_bytes")
                     if isinstance(total_bytes, int):
                         tool_span.set_attribute(TOOL_RESULT_BYTES, total_bytes)
+                tool_span.set_attribute(ARTIFACT_COUNT, len(outcome.artifacts))
+                if outcome.artifacts:
+                    tool_span.set_attribute(
+                        ARTIFACT_BYTES,
+                        sum(artifact.total_bytes for artifact in outcome.artifacts),
+                    )
+                for artifact in outcome.artifacts:
+                    yield await self._record(
+                        run_id,
+                        EventType.ARTIFACT_CREATED,
+                        {
+                            "sha256": artifact.sha256,
+                            "total_bytes": artifact.total_bytes,
+                            "media_type": artifact.media_type,
+                            "filename": artifact.filename,
+                            "source_kind": artifact.source_kind,
+                            "source_call_id": call.call_id,
+                            "deduplicated": artifact.deduplicated,
+                        },
+                        artifact_id=artifact.artifact_id,
+                    )
                 yield await self._record(
                     run_id,
                     EventType.TOOL_COMPLETED,
@@ -2070,6 +2095,8 @@ class AgentLoop:
                         "idempotency_key": idempotency_key,
                         "recovery": recovery,
                         "contract": self._tool_contract_snapshot(spec),
+                        "artifact_ids": [artifact.artifact_id for artifact in outcome.artifacts],
+                        "artifact_capture_error_types": outcome.artifact_capture_error_types,
                     },
                 )
             finally:
@@ -2201,6 +2228,7 @@ class AgentLoop:
         *,
         model_call_id: UUID | None = None,
         approval_id: UUID | None = None,
+        artifact_id: str | None = None,
         sensitivity: SensitivityLevel | None = None,
     ) -> AgentEvent:
         """以乐观并发方式追加事件, 防止两个写者静默覆盖同一个 run."""
@@ -2220,6 +2248,7 @@ class AgentLoop:
                         conversation_id=conversation_id,
                         model_call_id=model_call_id,
                         approval_id=approval_id,
+                        artifact_id=artifact_id,
                         sensitivity=sensitivity,
                     )
                 except ConcurrencyError:

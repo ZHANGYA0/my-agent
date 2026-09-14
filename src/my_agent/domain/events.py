@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any, Literal
@@ -48,6 +49,7 @@ class EventType(StrEnum):
     TOOL_FAILED = "tool.failed"
     AUTHORIZATION_GRANTED = "authorization.granted"
     AUTHORIZATION_REVOKED = "authorization.revoked"
+    ARTIFACT_CREATED = "artifact.created"
     EVAL_RECORDED = "eval.recorded"
     CONTEXT_COMPACTED = "context.compacted"
     CONTEXT_COMPACTION_FAILED = "context.compaction_failed"
@@ -101,6 +103,7 @@ def correlation_field_error(
     *,
     model_call_id: UUID | None,
     approval_id: UUID | None,
+    artifact_id: str | None = None,
 ) -> str | None:
     """返回新事件关联字段的语义错误; None 表示可以写入."""
 
@@ -125,6 +128,13 @@ def correlation_field_error(
         return f"{event_type.value} requires approval_id."
     if event_type not in approval_events and approval_id is not None:
         return f"approval_id is not valid for {event_type.value}."
+    if event_type == EventType.ARTIFACT_CREATED:
+        if artifact_id is None:
+            return "artifact.created requires artifact_id."
+        if not re.fullmatch(r"sha256:[0-9a-f]{64}", artifact_id):
+            return "artifact_id must be a sha256 content address."
+    elif artifact_id is not None:
+        return f"artifact_id is not valid for {event_type.value}."
     return None
 
 
@@ -150,6 +160,8 @@ class AgentEvent(BaseModel):
     model_call_id: UUID | None = None
     # 一次人工审批从 required/paused 到 approved/denied 共用同一 ID。
     approval_id: UUID | None = None
+    # 内容寻址 ID 只随 artifact.created 持久化; 二进制保存在可替换 blob adapter。
+    artifact_id: str | None = Field(default=None, pattern=r"^sha256:[0-9a-f]{64}$")
     sequence: int = Field(ge=1)
     type: EventType
     # 分级用于导出、检索和观测适配器做最小披露; 绝不能被解释成 capability。
@@ -158,7 +170,7 @@ class AgentEvent(BaseModel):
     payload: dict[str, Any] = Field(default_factory=dict)
     occurred_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     # Payload 结构发生不兼容变化时提升版本, 为旧事件迁移保留依据.
-    schema_version: int = 16
+    schema_version: int = 17
 
     @property
     def resolved_conversation_id(self) -> UUID:
