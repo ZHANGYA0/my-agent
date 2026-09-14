@@ -6,11 +6,11 @@ Protocol, 因此替换 adapter 时不需要修改 AgentLoop.
 
 from __future__ import annotations
 
+import asyncio
 import shutil
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from pathlib import Path
-
-from opentelemetry import trace
 
 from my_agent.application.service import AgentService
 from my_agent.artifacts.service import ArtifactService
@@ -30,8 +30,10 @@ from my_agent.models.routing import (
     RoutedModelProvider,
     RouterOptions,
 )
-from my_agent.observability.opentelemetry import OpenTelemetryObservability
-from my_agent.observability.protocol import NoopObservability, Observability
+from my_agent.observability.protocol import Observability
+from my_agent.observability.recent import RecentSpanStore
+from my_agent.observability.sandbox import ObservedSandboxBackend
+from my_agent.observability.sdk import TelemetryOptions, build_telemetry
 from my_agent.policy.default import DefaultPolicyEngine
 from my_agent.runtime.loop import AgentLoop, RunOptions
 from my_agent.sandbox.container import DockerContainerSandbox
@@ -68,11 +70,15 @@ class RuntimeContainer:
     runtime: AgentLoop
     event_store: EventStore
     observability: Observability
+    recent_spans: RecentSpanStore = field(default_factory=RecentSpanStore)
     projection_store: ProjectionStore | None = None
     artifact_service: ArtifactService | None = None
+    telemetry_shutdown: Callable[[], None] | None = None
 
     async def close(self) -> None:
         await self.event_store.close()
+        if self.telemetry_shutdown is not None:
+            await asyncio.to_thread(self.telemetry_shutdown)
 
 
 async def build_container(settings: Settings | None = None) -> RuntimeContainer:
@@ -81,6 +87,23 @@ async def build_container(settings: Settings | None = None) -> RuntimeContainer:
     resolved = settings or Settings()
     workspace = resolved.workspace.resolve()
     workspace.mkdir(parents=True, exist_ok=True)
+    telemetry = build_telemetry(
+        TelemetryOptions(
+            enabled=resolved.telemetry_enabled,
+            service_name=resolved.telemetry_service_name,
+            service_version=resolved.telemetry_service_version,
+            environment=resolved.telemetry_environment,
+            sample_ratio=resolved.telemetry_sample_ratio,
+            otlp_endpoint=resolved.telemetry_otlp_endpoint,
+            otlp_headers=(
+                resolved.telemetry_otlp_headers.get_secret_value()
+                if resolved.telemetry_otlp_headers is not None
+                else None
+            ),
+            export_interval_seconds=resolved.telemetry_export_interval_seconds,
+            audit_console_enabled=resolved.telemetry_audit_console_enabled,
+        )
+    )
 
     # 本地默认 SQLite; 将 URL 换成 postgresql+asyncpg 即可复用同一端口.
     source_event_store = SqlAlchemyEventStore(resolved.database_url)
@@ -124,15 +147,20 @@ async def build_container(settings: Settings | None = None) -> RuntimeContainer:
         provider = ModelGateway(build_provider(resolved), gateway_options)
 
     # 工具、权限和 Sandbox 在这里组合, AgentLoop 不直接 new 具体实现.
-    sandbox: SandboxBackend
+    raw_sandbox: SandboxBackend
     if resolved.sandbox_backend == "container":
-        sandbox = DockerContainerSandbox(
+        raw_sandbox = DockerContainerSandbox(
             workspace,
             image=resolved.sandbox_container_image,
             docker_executable=resolved.sandbox_container_runtime,
         )
     else:
-        sandbox = LocalProcessSandbox(workspace)
+        raw_sandbox = LocalProcessSandbox(workspace)
+    sandbox: SandboxBackend = ObservedSandboxBackend(
+        raw_sandbox,
+        backend_name=resolved.sandbox_backend,
+        observability=telemetry.observability,
+    )
     tool_result_store = LocalToolResultStore(
         workspace / ".my-agent" / "artifacts",
         legacy_root=workspace / ".my-agent" / "tool-results",
@@ -178,10 +206,13 @@ async def build_container(settings: Settings | None = None) -> RuntimeContainer:
         result_store=tool_result_store,
         artifact_store=tool_result_store,
     )
-    observability = _build_observability(resolved)
+    observability = telemetry.observability
     projection_store = SqlAlchemyProjectionStore(source_event_store.engine)
     event_store = ProjectingEventStore(
-        source_event_store, projection_store, observability=observability
+        source_event_store,
+        projection_store,
+        observability=observability,
+        audit=telemetry.audit,
     )
     # 投影不是事实源; 每次启动从事实事件校准, 兼容升级和上次投影失败.
     await event_store.rebuild_projections()
@@ -237,8 +268,10 @@ async def build_container(settings: Settings | None = None) -> RuntimeContainer:
         runtime=runtime,
         event_store=event_store,
         observability=observability,
+        recent_spans=telemetry.recent_spans,
         projection_store=projection_store,
         artifact_service=artifact_service,
+        telemetry_shutdown=telemetry.shutdown,
     )
 
 
@@ -268,14 +301,6 @@ def build_provider(settings: Settings) -> ModelProvider:
             )
         return OpenAIResponsesProvider(api_key=settings.openai_api_key.get_secret_value())
     return DemoProvider()
-
-
-def _build_observability(settings: Settings) -> Observability:
-    """启用时连接 OpenTelemetry API; exporter 配置留给应用宿主."""
-
-    if not settings.telemetry_enabled:
-        return NoopObservability()
-    return OpenTelemetryObservability(trace.get_tracer("my_agent.runtime"))
 
 
 def _resolve_browser_executable(settings: Settings) -> str | None:

@@ -22,13 +22,27 @@ class SpanHandle(Protocol):
 
 
 class Observability(Protocol):
-    """可由 OpenTelemetry 或测试实现替换的 Span 创建端口."""
+    """可由 OpenTelemetry 或测试实现替换的 Span/Metrics 创建端口."""
 
     def start_span(
         self,
         name: str,
         attributes: Mapping[str, TelemetryValue] | None = None,
     ) -> AbstractContextManager[SpanHandle]: ...
+
+    def increment(
+        self,
+        name: str,
+        value: int = 1,
+        attributes: Mapping[str, TelemetryValue] | None = None,
+    ) -> None: ...
+
+    def record(
+        self,
+        name: str,
+        value: int | float,
+        attributes: Mapping[str, TelemetryValue] | None = None,
+    ) -> None: ...
 
 
 class _NoopSpan:
@@ -50,3 +64,19 @@ class NoopObservability:
     ) -> Generator[SpanHandle, None, None]:
         del name, attributes
         yield _NoopSpan()
+
+    def increment(
+        self,
+        name: str,
+        value: int = 1,
+        attributes: Mapping[str, TelemetryValue] | None = None,
+    ) -> None:
+        del name, value, attributes
+
+    def record(
+        self,
+        name: str,
+        value: int | float,
+        attributes: Mapping[str, TelemetryValue] | None = None,
+    ) -> None:
+        del name, value, attributes

@@ -69,6 +69,31 @@ export interface ArtifactPreview {
   binary: boolean;
 }
 
+export interface SpanRecord {
+  trace_id: string;
+  span_id: string;
+  parent_span_id: string | null;
+  name: string;
+  started_at: string;
+  ended_at: string;
+  duration_ms: number;
+  status: string;
+  attributes: Record<string, string | boolean | number>;
+}
+
+export interface SpanLatencySummary {
+  name: string;
+  count: number;
+  error_count: number;
+  p50_ms: number;
+  p95_ms: number;
+}
+
+export interface ObservabilitySnapshot {
+  spans: SpanRecord[];
+  latency: SpanLatencySummary[];
+}
+
 export interface ActionPreview {
   summary: string;
   details: Record<string, unknown>;

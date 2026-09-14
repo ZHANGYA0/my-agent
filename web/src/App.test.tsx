@@ -78,6 +78,26 @@ describe("workbench", () => {
         return new Response(frames, { status: 200 });
       }
       if (path.endsWith("/artifacts")) return Response.json([artifact]);
+      if (path.startsWith("/v1/observability")) {
+        return Response.json({
+          spans: [
+            {
+              trace_id: "1".repeat(32),
+              span_id: "2".repeat(16),
+              parent_span_id: null,
+              name: "agent.run",
+              started_at: "2026-09-14T00:00:00Z",
+              ended_at: "2026-09-14T00:00:04Z",
+              duration_ms: 4000,
+              status: "ok",
+              attributes: { "agent.run.id": "run-1" },
+            },
+          ],
+          latency: [
+            { name: "agent.run", count: 2, error_count: 0, p50_ms: 3100, p95_ms: 4000 },
+          ],
+        });
+      }
       throw new Error(`Unexpected request: ${path}`);
     });
     vi.stubGlobal("fetch", fetcher);
@@ -97,6 +117,9 @@ describe("workbench", () => {
     expect(screen.getByText("report.txt")).toBeInTheDocument();
     expect(screen.getByText("12")).toBeInTheDocument();
     expect(screen.getByText("$0.000123")).toBeInTheDocument();
+    expect(screen.getByText("3100.0 ms")).toBeInTheDocument();
+    expect(screen.getAllByText("4000.0 ms")).not.toHaveLength(0);
+    expect(screen.getByText("agent.run")).toBeInTheDocument();
     expect(screen.getByText("restricted")).toBeInTheDocument();
     await waitFor(() => expect(screen.getByText("本轮已到达安全停止点。")).toBeInTheDocument());
     expect(localStorage.length).toBe(0);

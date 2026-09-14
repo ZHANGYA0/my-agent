@@ -26,12 +26,31 @@ async def test_api_starts_offline_demo_run(tmp_path: Path) -> None:
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            response = await client.post("/v1/runs", json={"input": "/echo hello"})
+            response = await client.post(
+                "/v1/runs",
+                json={"input": "/echo hello"},
+                headers={"traceparent": "00-11111111111111111111111111111111-2222222222222222-01"},
+            )
+            conversation_id = response.json()["state"]["conversation_id"]
+            observability = await client.get(
+                "/v1/observability", params={"conversation_id": conversation_id}
+            )
 
     assert response.status_code == 200
     body = response.json()
     assert body["state"]["status"] == "completed"
     assert body["state"]["output"] == "工具返回: hello"
+    assert observability.status_code == 200
+    snapshot = observability.json()
+    assert {span["name"] for span in snapshot["spans"]} >= {
+        "agent.run",
+        "agent.turn",
+        "agent.model.generate",
+        "agent.storage.operation",
+    }
+    assert {span["trace_id"] for span in snapshot["spans"]} == {"11111111111111111111111111111111"}
+    assert any(item["name"] == "agent.run" and item["p95_ms"] >= 0 for item in snapshot["latency"])
+    assert "/echo hello" not in observability.text
 
 
 @pytest.mark.asyncio

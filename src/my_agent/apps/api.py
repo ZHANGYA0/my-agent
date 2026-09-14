@@ -7,8 +7,8 @@ from __future__ import annotations
 
 import asyncio
 import hmac
-from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Mapping
-from contextlib import asynccontextmanager, suppress
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Generator, Mapping
+from contextlib import asynccontextmanager, contextmanager, suppress
 from decimal import Decimal
 from pathlib import Path
 from typing import Annotated, Literal, cast
@@ -18,6 +18,8 @@ from uuid import UUID, uuid4
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response, StreamingResponse
+from opentelemetry.context import attach, detach
+from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.middleware.base import RequestResponseEndpoint
 from starlette.staticfiles import StaticFiles
@@ -40,12 +42,14 @@ from my_agent.domain.models import (
     ModelPricing,
     RunBudget,
 )
+from my_agent.observability.recent import ObservabilitySnapshot
 from my_agent.observability.semantics import (
     API_AUTH_CONFIGURED,
     API_REQUEST_SPAN,
     CONVERSATION_ID,
     HTTP_REQUEST_METHOD,
     HTTP_RESPONSE_STATUS_CODE,
+    HTTP_ROUTE,
     OPERATION,
     RUN_ID,
     WEBSOCKET_COMMAND_SPAN,
@@ -191,15 +195,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         request.state.correlation_id = correlation_id
         requested_version = request.headers.get(API_VERSION_HEADER)
         container = _container(request)
-        with container.observability.start_span(
-            API_REQUEST_SPAN,
-            {
-                OPERATION: "api.request",
-                API_VERSION_ATTRIBUTE: requested_version or API_VERSION,
-                API_AUTH_CONFIGURED: container.settings.api_bearer_token is not None,
-                HTTP_REQUEST_METHOD: request.method,
-            },
-        ) as span:
+        with (
+            _incoming_trace_context(request.headers),
+            container.observability.start_span(
+                API_REQUEST_SPAN,
+                {
+                    OPERATION: "api.request",
+                    API_VERSION_ATTRIBUTE: requested_version or API_VERSION,
+                    API_AUTH_CONFIGURED: container.settings.api_bearer_token is not None,
+                    HTTP_REQUEST_METHOD: request.method,
+                },
+            ) as span,
+        ):
             if request.url.path.startswith("/v1/") and requested_version not in {
                 None,
                 API_VERSION,
@@ -222,6 +229,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 response = await call_next(request)
             response.headers[API_VERSION_HEADER] = API_VERSION
             response.headers["X-Correlation-ID"] = correlation_id
+            route = request.scope.get("route")
+            route_path = getattr(route, "path", None)
+            if isinstance(route_path, str):
+                span.set_attribute(HTTP_ROUTE, route_path)
             span.set_attribute(HTTP_RESPONSE_STATUS_CODE, response.status_code)
             if response.status_code >= 400:
                 span.set_error(_status_error_code(response.status_code))
@@ -447,6 +458,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return events
         return [event for event in events if event.sensitivity != SensitivityLevel.RESTRICTED]
 
+    @application.get("/v1/observability", response_model=ObservabilitySnapshot)
+    async def observability_snapshot(
+        container: Annotated[RuntimeContainer, Depends(_container)],
+        conversation_id: UUID | None = None,
+        limit: Annotated[int, Query(ge=1, le=1_000)] = 200,
+    ) -> ObservabilitySnapshot:
+        return container.recent_spans.snapshot(
+            conversation_id=str(conversation_id) if conversation_id is not None else None,
+            limit=limit,
+        )
+
     @application.get(
         "/v1/conversations/{conversation_id}/artifacts",
         response_model=list[ArtifactMetadata],
@@ -595,6 +617,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return
         await websocket.accept()
         container: RuntimeContainer = websocket.app.state.container
+        trace_token = attach(TraceContextTextMapPropagator().extract(websocket.headers))
         send_lock = asyncio.Lock()
         active_task: asyncio.Task[None] | None = None
         seen_request_ids: set[str] = set()
@@ -649,6 +672,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 active_task.cancel()
                 with suppress(asyncio.CancelledError):
                     await active_task
+        finally:
+            detach(trace_token)
 
     web_root = Path(__file__).with_name("web_dist")
     if web_root.is_dir():
@@ -662,6 +687,15 @@ def _container(request: Request) -> RuntimeContainer:
     """从应用生命周期状态中取得共享组合根."""
 
     return request.app.state.container
+
+
+@contextmanager
+def _incoming_trace_context(headers: Mapping[str, str]) -> Generator[None, None, None]:
+    token = attach(TraceContextTextMapPropagator().extract(headers))
+    try:
+        yield
+    finally:
+        detach(token)
 
 
 def _service(request: Request) -> AgentService:

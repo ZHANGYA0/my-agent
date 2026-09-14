@@ -81,6 +81,7 @@ from my_agent.observability.semantics import (
     TOOL_SIDE_EFFECT_TYPE,
     TOOL_SPAN,
     TURN_ID,
+    TURN_SPAN,
     UNDO_SPAN,
     UNDO_TARGET_RUN_ID,
 )
@@ -237,6 +238,7 @@ async def test_runtime_emits_minimal_correlated_spans_without_content(tmp_path: 
 
     names = [span.name for span in spans]
     assert names.count(RUN_SPAN) == 1
+    assert names.count(TURN_SPAN) == 2
     assert names.count(MODEL_SPAN) == 2
     assert names.count(TOOL_SPAN) == 1
 
@@ -244,8 +246,15 @@ async def test_runtime_emits_minimal_correlated_spans_without_content(tmp_path: 
     assert run_span.attributes and run_span.attributes[EVENT_SCHEMA_VERSION] == 17
     child_spans = [span for span in spans if span.name != RUN_SPAN]
     assert all(span.context.trace_id == run_span.context.trace_id for span in child_spans)
+    turn_spans = [span for span in spans if span.name == TURN_SPAN]
     assert all(
-        span.parent and span.parent.span_id == run_span.context.span_id for span in child_spans
+        span.parent and span.parent.span_id == run_span.context.span_id for span in turn_spans
+    )
+    turn_span_ids = {span.context.span_id for span in turn_spans}
+    assert all(
+        span.parent and span.parent.span_id in turn_span_ids
+        for span in spans
+        if span.name == MODEL_SPAN
     )
     window_spans = [span for span in child_spans if span.name == CONTEXT_WINDOW_SPAN]
     assert len(window_spans) == 2

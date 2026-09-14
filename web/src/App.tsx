@@ -5,6 +5,7 @@ import type {
   AgentEvent,
   ArtifactMetadata,
   ArtifactPreview,
+  ObservabilitySnapshot,
   ProtocolView,
   SearchHit,
 } from "./protocol";
@@ -21,6 +22,7 @@ function App() {
   const [events, setEvents] = useState<AgentEvent[]>([]);
   const [artifacts, setArtifacts] = useState<ArtifactMetadata[]>([]);
   const [selectedArtifact, setSelectedArtifact] = useState<ArtifactPreview | null>(null);
+  const [traceSnapshot, setTraceSnapshot] = useState<ObservabilitySnapshot | null>(null);
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [includeRestricted, setIncludeRestricted] = useState(false);
@@ -29,6 +31,7 @@ function App() {
 
   const approval = pendingApproval(events);
   const stats = summarize(events);
+  const runLatency = traceSnapshot?.latency.find((item) => item.name === "agent.run");
 
   async function connect() {
     await perform(async () => {
@@ -62,6 +65,7 @@ function App() {
       else await api.streamStart(content, receive);
       setNotice("本轮已到达安全停止点。");
       if (receivedConversation) await refreshArtifacts(receivedConversation);
+      if (receivedConversation) await refreshObservability(receivedConversation);
     } catch (error) {
       showError(error);
     } finally {
@@ -76,6 +80,7 @@ function App() {
       setEvents(timeline);
       setRunId(timeline.at(-1)?.run_id ?? null);
       await refreshArtifacts(id);
+      await refreshObservability(id);
       setNotice("已从 AgentEvent 重建会话时间线。");
     });
   }
@@ -83,6 +88,10 @@ function App() {
   async function refreshArtifacts(id = conversation) {
     if (!id) return;
     setArtifacts(await api.artifacts(id));
+  }
+
+  async function refreshObservability(id = conversation) {
+    setTraceSnapshot(await api.observability(id ?? undefined));
   }
 
   async function search(event: FormEvent) {
@@ -214,6 +223,8 @@ function App() {
             <Metric label="Token" value={String(stats.tokens)} />
             <Metric label="估算成本" value={`$${stats.cost.toFixed(6)}`} />
             <Metric label="本轮延迟" value={stats.duration} />
+            <Metric label="Run P50" value={formatLatency(runLatency?.p50_ms)} />
+            <Metric label="Run P95" value={formatLatency(runLatency?.p95_ms)} />
           </div>
 
           {approval && (
@@ -239,6 +250,28 @@ function App() {
             <div className="event-list">
               {events.length === 0 && <div className="empty">事件会按发生顺序出现在这里。</div>}
               {events.map((event) => <EventCard key={event.id} event={event} />)}
+            </div>
+          </section>
+
+          <section className="traces panel" aria-label="Trace 时间线">
+            <div className="section-title">
+              <div><span className="eyebrow">REDACTED OTEL</span><h2>Trace 时间线</h2></div>
+              <button className="ghost" onClick={() => perform(refreshObservability)}>刷新 Trace</button>
+            </div>
+            <div className="trace-list">
+              {!traceSnapshot?.spans.length && <div className="empty">安全 Span 会在运行结束后出现在这里。</div>}
+              {traceSnapshot?.spans.map((span) => (
+                <article className={`trace trace-${span.status}`} key={span.span_id}>
+                  <div>
+                    <strong>{span.name}</strong>
+                    <span>{span.duration_ms.toFixed(1)} ms</span>
+                  </div>
+                  <small>
+                    trace {span.trace_id.slice(0, 12)} · span {span.span_id.slice(0, 8)}
+                    {span.parent_span_id ? ` · parent ${span.parent_span_id.slice(0, 8)}` : ""}
+                  </small>
+                </article>
+              ))}
             </div>
           </section>
 
@@ -353,6 +386,10 @@ function summarize(events: AgentEvent[]) {
 
 function formatBytes(value: number): string {
   return value < 1024 ? `${value} B` : `${(value / 1024).toFixed(1)} KiB`;
+}
+
+function formatLatency(value: number | undefined): string {
+  return value === undefined ? "—" : `${value.toFixed(1)} ms`;
 }
 
 export default App;

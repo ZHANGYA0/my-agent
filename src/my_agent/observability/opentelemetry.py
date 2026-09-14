@@ -5,7 +5,9 @@ from __future__ import annotations
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
+from time import perf_counter
 
+from opentelemetry.metrics import Counter, Histogram, Meter
 from opentelemetry.trace import Span, Status, StatusCode, Tracer
 
 from my_agent.observability.protocol import SpanHandle, TelemetryValue
@@ -13,14 +15,18 @@ from my_agent.observability.semantics import (
     ACTION_DIGEST,
     API_AUTH_CONFIGURED,
     API_VERSION,
+    APPROVAL_COUNT_METRIC,
     APPROVAL_ID,
     APPROVAL_STAGE,
     ARTIFACT_BYTES,
+    ARTIFACT_BYTES_METRIC,
     ARTIFACT_COUNT,
+    ARTIFACT_COUNT_METRIC,
     ARTIFACT_ID,
     BUDGET_DIMENSION,
     BUDGET_LIMIT,
     BUDGET_OBSERVED,
+    CONTEXT_COMPACTION_COUNT_METRIC,
     CONTEXT_DROPPED_ITEMS,
     CONTEXT_NESTING_DEPTH,
     CONTEXT_PRIOR_AVAILABLE,
@@ -31,23 +37,34 @@ from my_agent.observability.semantics import (
     CONTEXT_TOKENS_BEFORE,
     CONTEXT_TRUST_LEVEL,
     CONVERSATION_ID,
+    COST_USAGE_METRIC,
     ERROR_TYPE,
     ESTIMATED_COST_USD,
+    EVENT_COUNT_METRIC,
     EVENT_SCHEMA_VERSION,
     HTTP_REQUEST_METHOD,
     HTTP_RESPONSE_STATUS_CODE,
+    HTTP_ROUTE,
     INPUT_TOKENS,
+    METRIC_EVENT_TYPE,
+    METRIC_OPERATION,
+    METRIC_RESULT,
+    METRIC_SOURCE_KIND,
+    METRIC_TOKEN_DIRECTION,
     MODEL_CALL_ID,
     MODEL_CAPABILITY_PROMPT_CACHING,
     MODEL_CAPABILITY_REASONING_EFFORT,
     MODEL_CAPABILITY_STREAMING,
     MODEL_CAPABILITY_TOOL_CALLING,
+    MODEL_COUNT_METRIC,
     MODEL_FALLBACK_COUNT,
     MODEL_NAME,
     MODEL_ROUTE_CATALOG_VERSION,
     MODEL_ROUTE_ID,
     MODEL_ROUTE_PROVIDER,
     OPERATION,
+    OPERATION_COUNT_METRIC,
+    OPERATION_DURATION_METRIC,
     OUTPUT_TOKENS,
     POLICY_BASIS,
     POLICY_OUTCOME,
@@ -55,13 +72,22 @@ from my_agent.observability.semantics import (
     PROJECTION_EVENT_TYPE,
     PROVIDER_NAME,
     REASONING_EFFORT,
+    RETRY_COUNT_METRIC,
     RETRY_SOURCE_RUN_ID,
+    RUN_COUNT_METRIC,
     RUN_ID,
     RUN_STATUS,
+    SANDBOX_BACKEND,
+    SANDBOX_EXIT_CODE,
+    SANDBOX_TIMED_OUT,
     STEERING_APPLIED_COUNT,
     STEERING_REQUEST_ID,
+    STORAGE_EVENT_COUNT,
+    STORAGE_OPERATION,
+    TOKEN_USAGE_METRIC,
     TOOL_CALL_ID,
     TOOL_CONTRACT_VERSION,
+    TOOL_COUNT_METRIC,
     TOOL_MAX_RESULT_BYTES,
     TOOL_NAME,
     TOOL_RECOVERY,
@@ -69,6 +95,7 @@ from my_agent.observability.semantics import (
     TOOL_RESULT_TRUNCATED,
     TOOL_RISK_LEVEL,
     TOOL_SIDE_EFFECT_TYPE,
+    TURN_COUNT_METRIC,
     TURN_ID,
     UNDO_TARGET_RUN_ID,
 )
@@ -136,6 +163,50 @@ _ALLOWED_ATTRIBUTES = frozenset(
         ERROR_TYPE,
         EVENT_SCHEMA_VERSION,
         UNDO_TARGET_RUN_ID,
+        HTTP_ROUTE,
+        SANDBOX_BACKEND,
+        SANDBOX_EXIT_CODE,
+        SANDBOX_TIMED_OUT,
+        STORAGE_OPERATION,
+        STORAGE_EVENT_COUNT,
+    }
+)
+
+_ALLOWED_METRICS = frozenset(
+    {
+        OPERATION_COUNT_METRIC,
+        OPERATION_DURATION_METRIC,
+        EVENT_COUNT_METRIC,
+        RUN_COUNT_METRIC,
+        TURN_COUNT_METRIC,
+        MODEL_COUNT_METRIC,
+        TOOL_COUNT_METRIC,
+        APPROVAL_COUNT_METRIC,
+        RETRY_COUNT_METRIC,
+        CONTEXT_COMPACTION_COUNT_METRIC,
+        ARTIFACT_COUNT_METRIC,
+        ARTIFACT_BYTES_METRIC,
+        TOKEN_USAGE_METRIC,
+        COST_USAGE_METRIC,
+    }
+)
+
+_ALLOWED_METRIC_ATTRIBUTES = frozenset(
+    {
+        METRIC_OPERATION,
+        METRIC_RESULT,
+        METRIC_EVENT_TYPE,
+        METRIC_TOKEN_DIRECTION,
+        METRIC_SOURCE_KIND,
+        RUN_STATUS,
+        PROVIDER_NAME,
+        TOOL_NAME,
+        TOOL_RISK_LEVEL,
+        BUDGET_DIMENSION,
+        SANDBOX_BACKEND,
+        STORAGE_OPERATION,
+        HTTP_REQUEST_METHOD,
+        HTTP_ROUTE,
     }
 )
 
@@ -160,10 +231,31 @@ class TelemetryPolicy:
         return filtered
 
 
+@dataclass(frozen=True, slots=True)
+class MetricPolicy:
+    """Metrics 只允许预注册名称和低基数 label."""
+
+    allowed_metrics: frozenset[str] = _ALLOWED_METRICS
+    allowed_attributes: frozenset[str] = _ALLOWED_METRIC_ATTRIBUTES
+    max_string_length: int = 64
+
+    def filter_attributes(
+        self, attributes: Mapping[str, TelemetryValue] | None
+    ) -> dict[str, TelemetryValue]:
+        if not attributes:
+            return {}
+        return {
+            name: value[: self.max_string_length] if isinstance(value, str) else value
+            for name, value in attributes.items()
+            if name in self.allowed_attributes
+        }
+
+
 class _OpenTelemetrySpanHandle:
     def __init__(self, span: Span, policy: TelemetryPolicy) -> None:
         self._span = span
         self._policy = policy
+        self.failed = False
 
     def set_attribute(self, name: str, value: TelemetryValue) -> None:
         filtered = self._policy.filter_attributes({name: value})
@@ -174,14 +266,26 @@ class _OpenTelemetrySpanHandle:
         # 异常消息和 stacktrace 可能包含 Prompt、工具参数或 Secret, 0B 默认只记录类型。
         self.set_attribute(ERROR_TYPE, error_type)
         self._span.set_status(Status(StatusCode.ERROR))
+        self.failed = True
 
 
 class OpenTelemetryObservability:
     """把项目观测端口投影到调用方提供的 OpenTelemetry Tracer."""
 
-    def __init__(self, tracer: Tracer, policy: TelemetryPolicy | None = None) -> None:
+    def __init__(
+        self,
+        tracer: Tracer,
+        policy: TelemetryPolicy | None = None,
+        *,
+        meter: Meter | None = None,
+        metric_policy: MetricPolicy | None = None,
+    ) -> None:
         self._tracer = tracer
         self._policy = policy or TelemetryPolicy()
+        self._meter = meter
+        self._metric_policy = metric_policy or MetricPolicy()
+        self._counters: dict[str, Counter] = {}
+        self._histograms: dict[str, Histogram] = {}
 
     @contextmanager
     def start_span(
@@ -190,6 +294,7 @@ class OpenTelemetryObservability:
         attributes: Mapping[str, TelemetryValue] | None = None,
     ) -> Generator[SpanHandle, None, None]:
         safe_attributes = self._policy.filter_attributes(attributes)
+        started = perf_counter()
         with self._tracer.start_as_current_span(
             name,
             attributes=safe_attributes,
@@ -202,3 +307,67 @@ class OpenTelemetryObservability:
             except Exception as error:
                 handle.set_error(type(error).__name__)
                 raise
+            finally:
+                metric_attributes = {
+                    METRIC_OPERATION: name,
+                    METRIC_RESULT: "error" if handle.failed else "ok",
+                }
+                self.increment(OPERATION_COUNT_METRIC, attributes=metric_attributes)
+                self.record(
+                    OPERATION_DURATION_METRIC,
+                    perf_counter() - started,
+                    metric_attributes,
+                )
+
+    def increment(
+        self,
+        name: str,
+        value: int = 1,
+        attributes: Mapping[str, TelemetryValue] | None = None,
+    ) -> None:
+        if self._meter is None or name not in self._metric_policy.allowed_metrics:
+            return
+        try:
+            instrument = self._counters.get(name)
+            if instrument is None:
+                instrument = self._meter.create_counter(name, unit=_counter_unit(name))
+                self._counters[name] = instrument
+            instrument.add(value, self._metric_policy.filter_attributes(attributes))
+        except Exception:
+            # Telemetry failure must not affect Runtime or repeat a side effect.
+            return
+
+    def record(
+        self,
+        name: str,
+        value: int | float,
+        attributes: Mapping[str, TelemetryValue] | None = None,
+    ) -> None:
+        if self._meter is None or name not in self._metric_policy.allowed_metrics:
+            return
+        try:
+            instrument = self._histograms.get(name)
+            if instrument is None:
+                instrument = self._meter.create_histogram(name, unit=_metric_unit(name))
+                self._histograms[name] = instrument
+            instrument.record(value, self._metric_policy.filter_attributes(attributes))
+        except Exception:
+            return
+
+
+def _metric_unit(name: str) -> str:
+    if name == OPERATION_DURATION_METRIC:
+        return "s"
+    if name == COST_USAGE_METRIC:
+        return "USD"
+    if name == TOKEN_USAGE_METRIC:
+        return "{token}"
+    if name == ARTIFACT_BYTES_METRIC:
+        return "By"
+    return "1"
+
+
+def _counter_unit(name: str) -> str:
+    if name == TOKEN_USAGE_METRIC:
+        return "{token}"
+    return "{event}"

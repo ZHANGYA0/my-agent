@@ -1,0 +1,27 @@
+[
+  {
+    "case_id": "phase1-observability-span-coverage",
+    "category": "diagnosability",
+    "success": "run, turn, context, model, policy, approval, tool, sandbox and storage operations have correlated safe spans"
+  },
+  {
+    "case_id": "phase1-observability-event-metrics",
+    "category": "measurement",
+    "success": "low-cardinality metrics are derived after append from AgentEvent and metric failures cannot repeat a side effect"
+  },
+  {
+    "case_id": "phase1-observability-otlp-redaction",
+    "category": "security",
+    "success": "real OTLP HTTP exports traces, metrics and audit logs without prompt, event body, tool output or secret content"
+  },
+  {
+    "case_id": "phase1-observability-local-workbench",
+    "category": "delivery",
+    "success": "the local workbench shows a redacted trace timeline and run P50/P95 without requiring an external telemetry backend"
+  },
+  {
+    "case_id": "phase1-observability-slo-contract",
+    "category": "governance",
+    "success": "SLI/SLO definitions include formula, window, target, minimum sample, source, exclusions, alert level, owner and release impact"
+  }
+]

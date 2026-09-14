@@ -1672,7 +1672,90 @@ Artifact 预览/下载继续经认证 API。
 - 本切片不修改 PostgreSQL、container 或工具执行路径；相应真实兼容验证保留到 1.11 总门禁，不能用前端
   成功替代。
 
+## 1.10 可观测性产品化（已完成）
+
+### 功能与原理
+
+- 补齐 `agent.turn`、`agent.sandbox.execute` 和 `agent.storage.operation`，与既有 Run、Context、Model、
+  Policy、Approval、Tool、Projection、Artifact、HTTP 和 WebSocket Span 组成同一 Trace；Turn 是 Model 的
+  直接父级，Sandbox/MCP 子进程只传播 W3C Trace Context，不传播 Prompt 或 Baggage。
+- OpenTelemetry SDK 只在组合根装配 Resource、ParentBased 比例采样、Tracer/Meter/Logger Provider 和通用
+  OTLP/HTTP exporter。`MY_AGENT_TELEMETRY_ENABLED=false` 时仍保留有界、脱敏的本机 Trace 投影供工作台
+  使用，但不向外发送数据；启用后可配置 collector 基础 URL、SecretStr header 和导出周期。
+- Metrics 由 append 成功后的 AgentEvent 派生，覆盖事件、Run、Turn、Model、Tool、审批、重试、压缩、
+  Artifact、Token、成本与统一操作耗时。名称和 label 均使用白名单与固定单位；投影或 exporter 失败不能
+  回滚事实、重试 append 或重复副作用。
+- 脱敏审计日志正文固定为 `agent_event`，只带 event/run/conversation ID、sequence、sensitivity 和 schema
+  等信封元数据；不记录 payload、Prompt、工具参数/结果、文件名、异常消息或 OTLP credential。
+- 新增只读 `/v1/observability`，返回最近 5,000 个安全 Span 的有界窗口和按 Span 名聚合的 P50/P95；按
+  Conversation 查询时先由根 Span 找到 trace_id，再包含同一 Trace 的子 Span。此内存数据是可丢弃观测
+  投影，重启、采样或淘汰不影响 AgentEvent 与恢复。
+- Web 工作台新增 Trace 时间线、父子 Span ID、状态、耗时和 Run P50/P95；事件时间线、审批、Artifact、
+  Token 与成本仍来自原有事实/投影接口。首版 SLI/SLO 的窗口、公式、阈值、样本量、排除、责任与处理手册
+  见 [Phase 1 SLI/SLO v1](phase-1-observability-slo.md)。
+
+### 事件、协议与兼容变化
+
+- 本切片不新增 AgentEvent、不提升 schema；版本继续为 17。Metrics、Trace、审计日志和分位数均是
+  AgentEvent 或运行操作的可丢弃投影，不能反向控制领域状态，也不能成为恢复事实源。
+- Observability 端口增加 `increment` 与 `record`；Noop adapter 保持无副作用。第三方 OpenTelemetry 类型
+  只存在于 observability adapter 和 FastAPI 边界，没有进入 domain/runtime/sandbox/tool 核心协议。
+- `/v1/observability` 是 API v1 的加法接口，沿用统一 Bearer、版本 header、安全错误与 correlation ID。
+  本机 Trace ID 采用真实 OpenTelemetry context；传入 HTTP/WebSocket `traceparent` 会成为父 context，
+  Sandbox 下游收到同一 W3C 链路。
+
+### 可观测性、指标与脱敏
+
+- Span attribute 白名单增加 route 模板、Sandbox backend/timeout/exit code 和 Storage operation/event count；
+  禁止 raw URL、query、header、命令、路径、stdout/stderr、数据库语句和正文。Metric label 只允许固定 operation、
+  result、event type、Provider、Tool、risk、budget dimension、backend 与 route 等低基数值。
+- OTLP Resource 固定包含 service name/version 和 deployment environment；采样比例范围为 0..1。Trace、Metrics、
+  Logs 分别发送到 collector 的 `/v1/traces`、`/v1/metrics`、`/v1/logs`，CLI/API 关闭容器时 flush/shutdown。
+- Langfuse 未引入依赖，仍只是可选的 OTLP/collector 下游；移除或更换任何观测后端不修改 Runtime、Event、
+  Eval 或 Tool Schema。
+
+### EvalCase、成功条件与失败复现
+
+版本化数据集 `tests/evals/phase1_observability_cases.json` 的 5 个 Case 覆盖 Span 覆盖、事件 Metrics、OTLP
+三信号脱敏、本机工作台和 SLO 契约。成功条件是：关键路径 Span 关联且无正文；指标只能在事实 append 后
+派生；真实 OTLP HTTP 接收 traces/metrics/logs；导出二进制不存在测试 Prompt/Secret/事件正文；关闭外发
+时工作台仍显示真实 Trace 和 P50/P95；SLO 文档字段完整。
+
+失败先由工作台 Conversation → trace_id → span_id 定位耗时/错误层，再回到 run_id 与 AgentEvent sequence
+重放事实。缺 Span 时核对采样率和 RecentSpanStore 淘汰；缺导出时按 signal endpoint 检查 collector，并在
+关闭时复验 flush；Metrics/Log 缺失时从同一 AgentEvent 重建，不重新执行工具副作用。Sandbox 子进程可用
+`traceparent` 验证传播，但不得把环境整体写入日志。
+
+### 明确排除项
+
+- 不部署 Collector、Prometheus、Tempo、Datadog 或 Langfuse 服务，不建立长期 Trace 数据库；当前真实需求
+  只要求通用 OTLP 出口和本机有界面板，后端部署属于使用方配置。
+- 不引入浏览器遥测 SDK、用户行为采集、Prompt tracing、完整异常 stack、动态高基数 label 或可执行的
+  Artifact 内容。正式自动告警与发布阻断属于 Phase 4；1.11 只按已定义阈值给出人工可复现门禁结论。
+
+### 验收证据（2026-09-14）
+
+真实本地验证：
+
+- 本机真实 OTLP/HTTP receiver 收到非空的 traces、metrics、logs 三个 Protobuf 请求并验证配置 header；
+  合并扫描导出 bytes 未发现测试 Prompt、非法 label 或事件正文。此验证不依赖外部观测厂商。
+- 真实 Uvicorn + in-app Chromium 完成连接与 `/echo` SSE 会话：18 条 schema 17 事件到达 completed；工作台
+  显示同一 Trace 的 Run/Turn/Model/Tool/Policy/Storage 层级、Run P50/P95，console 无 error/warn。
+- HTTP `traceparent` 到 Run/子 Span 及 Sandbox 子进程传播通过真实 context 测试；没有传播 Baggage 或凭据。
+
+模拟与离线验证：
+
+- 单元测试覆盖 Metric 低基数投影、审计信封脱敏、本机 Trace 父子关系、Sandbox 内容排除、Storage 投影
+  失败不回滚，以及 Web Trace/P50/P95 渲染；5 个 Observability EvalCase 通过。
+- Ruff、format check、Pyright strict 与完整 Python 套件通过：227 项通过、7 项按外部环境条件跳过；
+  前端 6 项 Vitest、TypeScript/build、依赖高风险审计和 wheel 内静态资源检查通过。
+
+跳过或沿用证据：
+
+- 本切片没有调用外部 Provider，也未读取或输出 `.env` 中的 DeepSeek key；三真实 Provider 阶段矩阵仍由
+  1.11 判定。PostgreSQL/container 的既有能力未作为本切片新完成项，最终矩阵必须重新运行。
+
 ## 后续状态
 
-Phase 1.9“版本化 API 与客户端闭环”已完成。下一子里程碑是 1.10“可观测性产品化”；Phase 1 仍为
-“进行中”。
+Phase 1.10“可观测性产品化”已完成。下一子里程碑是 1.11“Eval Repository、质量门禁与阶段退出”；
+Phase 1 仍为“进行中”。

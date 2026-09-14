@@ -106,6 +106,7 @@ from my_agent.observability.semantics import (
     TOOL_SIDE_EFFECT_TYPE,
     TOOL_SPAN,
     TURN_ID,
+    TURN_SPAN,
     UNDO_SPAN,
     UNDO_TARGET_RUN_ID,
 )
@@ -1185,21 +1186,27 @@ class AgentLoop:
                 model_call_id=model_call_id,
             )
 
-            with self._observability.start_span(
-                MODEL_SPAN,
-                {
-                    RUN_ID: str(run_id),
-                    TURN_ID: str(turn_id),
-                    MODEL_CALL_ID: str(model_call_id),
-                    PROVIDER_NAME: self._provider.name,
-                    MODEL_NAME: request.model,
-                    **(
-                        {REASONING_EFFORT: request.reasoning_effort}
-                        if request.reasoning_effort is not None
-                        else {}
-                    ),
-                },
-            ) as model_span:
+            with (
+                self._observability.start_span(
+                    TURN_SPAN,
+                    {RUN_ID: str(run_id), TURN_ID: str(turn_id)},
+                ),
+                self._observability.start_span(
+                    MODEL_SPAN,
+                    {
+                        RUN_ID: str(run_id),
+                        TURN_ID: str(turn_id),
+                        MODEL_CALL_ID: str(model_call_id),
+                        PROVIDER_NAME: self._provider.name,
+                        MODEL_NAME: request.model,
+                        **(
+                            {REASONING_EFFORT: request.reasoning_effort}
+                            if request.reasoning_effort is not None
+                            else {}
+                        ),
+                    },
+                ) as model_span,
+            ):
                 try:
                     response = None
                     fallback_count = 0

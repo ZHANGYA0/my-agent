@@ -69,6 +69,14 @@ class Settings(BaseSettings):
     conversation_summary_segment_messages: int = Field(default=20, ge=1, le=200)
     conversation_summary_max_segments: int = Field(default=20, ge=0, le=100)
     telemetry_enabled: bool = False
+    telemetry_service_name: str = "my-agent"
+    telemetry_service_version: str = "0.2.0"
+    telemetry_environment: str = "local"
+    telemetry_sample_ratio: float = Field(default=1.0, ge=0.0, le=1.0)
+    telemetry_otlp_endpoint: str | None = None
+    telemetry_otlp_headers: SecretStr | None = None
+    telemetry_export_interval_seconds: int = Field(default=10, ge=1, le=300)
+    telemetry_audit_console_enabled: bool = False
     # 本机单用户可不配置; 一旦配置, 所有 /v1 HTTP 与 WebSocket 都要求 Bearer token.
     # 非 loopback 服务入口另行拒绝匿名启动, 避免无意暴露 Runtime.
     api_bearer_token: SecretStr | None = None

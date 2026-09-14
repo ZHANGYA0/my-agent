@@ -3,6 +3,7 @@ import type {
   ApiErrorEnvelope,
   ArtifactMetadata,
   ArtifactPreview,
+  ObservabilitySnapshot,
   ProtocolView,
   SearchHit,
 } from "./protocol";
@@ -44,6 +45,13 @@ export class AgentApi {
   timeline(conversationId: string, includeRestricted = false): Promise<AgentEvent[]> {
     const suffix = includeRestricted ? "?include_restricted=true" : "";
     return this.json<AgentEvent[]>(`/v1/conversations/${conversationId}/timeline${suffix}`);
+  }
+
+  observability(conversationId?: string): Promise<ObservabilitySnapshot> {
+    const query = conversationId
+      ? `?conversation_id=${encodeURIComponent(conversationId)}`
+      : "";
+    return this.json<ObservabilitySnapshot>(`/v1/observability${query}`);
   }
 
   artifacts(conversationId: string): Promise<ArtifactMetadata[]> {
