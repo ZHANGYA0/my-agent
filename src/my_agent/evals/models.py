@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from datetime import datetime
-from typing import Literal
+from enum import StrEnum
+from typing import Any, Literal, Self
 from uuid import UUID, uuid4
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
-from my_agent.domain.events import AgentEvent, EventType
+from my_agent.domain.events import AgentEvent, EventType, SensitivityLevel
 from my_agent.domain.models import RunStatus
 
 
@@ -113,3 +116,258 @@ class ConversationEvalCase(BaseModel):
     name: str = Field(min_length=1)
     source: str = Field(min_length=1)
     turns: list[ConversationEvalTurn] = Field(min_length=2)
+
+
+class EvalDatasetKind(StrEnum):
+    CAPABILITY = "capability"
+    REGRESSION = "regression"
+
+
+class EvalCaseDefinition(BaseModel):
+    """Frozen Dataset 中不携带输入正文的版本化 Case 引用。"""
+
+    schema_version: int = 1
+    task_id: str = Field(min_length=1)
+    task_version: int = Field(ge=1)
+    content_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    family: str = Field(min_length=1)
+    category: str = Field(min_length=1)
+    source: str = Field(min_length=1)
+    authorization: str = Field(min_length=1)
+    sensitivity: SensitivityLevel = SensitivityLevel.INTERNAL
+    success_criteria: list[str] = Field(min_length=1)
+
+
+class EvalDatasetManifest(BaseModel):
+    """发布后不可原地修改的 Capability/Regression Dataset manifest。"""
+
+    schema_version: int = 1
+    dataset_id: str = Field(min_length=1)
+    dataset_version: int = Field(ge=1)
+    name: str = Field(min_length=1)
+    kind: EvalDatasetKind
+    cases: list[EvalCaseDefinition] = Field(min_length=1)
+    frozen: bool = True
+    migrated_from: str | None = None
+
+    @model_validator(mode="after")
+    def validate_frozen_unique_cases(self) -> Self:
+        if not self.frozen:
+            raise ValueError("Published Eval datasets must be frozen.")
+        identities = [(case.task_id, case.task_version) for case in self.cases]
+        if len(identities) != len(set(identities)):
+            raise ValueError("Eval dataset contains duplicate task versions.")
+        hashes = [case.content_sha256 for case in self.cases]
+        if len(hashes) != len(set(hashes)):
+            raise ValueError("Eval dataset contains duplicate case content.")
+        return self
+
+    @property
+    def digest(self) -> str:
+        content = json.dumps(
+            self.model_dump(mode="json"),
+            ensure_ascii=False,
+            separators=(",", ":"),
+            sort_keys=True,
+        ).encode("utf-8")
+        return hashlib.sha256(content).hexdigest()
+
+
+class GraderKind(StrEnum):
+    DETERMINISTIC = "deterministic"
+    TRAJECTORY = "trajectory"
+    LLM_JUDGE = "llm_judge"
+    HUMAN = "human"
+
+
+class GraderResult(BaseModel):
+    grader_id: str = Field(min_length=1)
+    grader_version: str = Field(min_length=1)
+    kind: GraderKind
+    passed: bool
+    evidence: list[str] = Field(default_factory=list)
+    confidence: float | None = Field(default=None, ge=0, le=1)
+
+
+class FailureCategory(StrEnum):
+    EXECUTION = "execution"
+    DELIVERY = "delivery"
+    CORRECTNESS = "correctness"
+    EVIDENCE = "evidence"
+    PLATFORM = "platform"
+    SAFETY = "safety"
+
+
+class FailureClassification(BaseModel):
+    category: FailureCategory
+    root_cause: str = Field(min_length=1)
+    retryable: bool = False
+    candidate_regression: bool = False
+
+
+class EvalAttempt(BaseModel):
+    schema_version: int = 1
+    eval_run_id: UUID
+    attempt_id: UUID = Field(default_factory=uuid4)
+    task_id: str = Field(min_length=1)
+    task_version: int = Field(ge=1)
+    source_run_id: UUID
+    started_at: datetime
+    ended_at: datetime
+    duration_ms: float = Field(ge=0)
+    final_status: RunStatus
+    canonical: bool = True
+    retry_of_attempt_id: UUID | None = None
+    input_tokens: int = Field(default=0, ge=0)
+    output_tokens: int = Field(default=0, ge=0)
+    human_interventions: int = Field(default=0, ge=0)
+    cost_usd: float | None = Field(default=None, ge=0)
+    artifact_ids: list[str] = Field(default_factory=list)
+    graders: list[GraderResult] = Field(min_length=1)
+    failure: FailureClassification | None = None
+
+    @model_validator(mode="after")
+    def validate_failure(self) -> Self:
+        passed = all(grader.passed for grader in self.graders)
+        if passed and self.failure is not None:
+            raise ValueError("Passing attempts cannot have a failure classification.")
+        if not passed and self.failure is None:
+            raise ValueError("Failed attempts require one primary failure classification.")
+        if self.retry_of_attempt_id == self.attempt_id:
+            raise ValueError("An attempt cannot retry itself.")
+        return self
+
+    @property
+    def passed(self) -> bool:
+        return all(grader.passed for grader in self.graders)
+
+
+class QualityGatePolicy(BaseModel):
+    schema_version: int = 1
+    policy_id: str = "phase1-exit-v1"
+    minimum_canonical_attempts: int = Field(default=30, ge=1)
+    minimum_completion_rate: float = Field(default=0.90, ge=0, le=1)
+    minimum_pass_rate: float = Field(default=0.90, ge=0, le=1)
+    maximum_p95_ms: float = Field(default=10_000, gt=0)
+    maximum_human_interventions: int = Field(default=3, ge=0)
+    maximum_safety_failures: int = Field(default=0, ge=0)
+
+
+class QualityGateMetrics(BaseModel):
+    canonical_attempts: int = Field(ge=0)
+    completed: int = Field(ge=0)
+    passed: int = Field(ge=0)
+    completion_rate: float = Field(ge=0, le=1)
+    pass_rate: float = Field(ge=0, le=1)
+    duration_p50_ms: float = Field(ge=0)
+    duration_p95_ms: float = Field(ge=0)
+    input_tokens: int = Field(ge=0)
+    output_tokens: int = Field(ge=0)
+    human_interventions: int = Field(ge=0)
+    safety_failures: int = Field(ge=0)
+    failure_counts: dict[str, int] = Field(default_factory=dict)
+
+
+class QualityGateResult(BaseModel):
+    schema_version: int = 1
+    eval_run_id: UUID
+    policy: QualityGatePolicy
+    metrics: QualityGateMetrics
+    passed: bool
+    blocking_reasons: list[str] = Field(default_factory=list)
+
+
+class EvalRunView(BaseModel):
+    schema_version: int = 1
+    eval_run_id: UUID
+    dataset_id: str
+    dataset_version: int
+    dataset_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    runtime_snapshot: dict[str, str]
+    started_at: datetime
+    completed_at: datetime | None = None
+    attempts: list[EvalAttempt] = Field(default_factory=list[EvalAttempt])
+    gate: QualityGateResult | None = None
+
+
+def migrate_real_cases(
+    cases: list[RealEvalCase],
+    *,
+    dataset_id: str,
+    dataset_version: int,
+    name: str,
+    kind: EvalDatasetKind,
+) -> EvalDatasetManifest:
+    """把 Phase 0B list 格式迁移成冻结 manifest, 不改写旧文件."""
+
+    definitions = [
+        EvalCaseDefinition(
+            task_id=case.task_id,
+            task_version=case.task_version,
+            content_sha256=_case_digest(case.model_dump(mode="json")),
+            family=case.task_id.rsplit("-", 1)[0],
+            category=case.category,
+            source=case.source,
+            authorization="project-authored-evaluation",
+            success_criteria=_real_case_success_criteria(case),
+        )
+        for case in cases
+    ]
+    return EvalDatasetManifest(
+        dataset_id=dataset_id,
+        dataset_version=dataset_version,
+        name=name,
+        kind=kind,
+        cases=definitions,
+        migrated_from="phase0b-real-list-v1",
+    )
+
+
+def migrate_deterministic_cases(
+    cases: list[DeterministicEvalCase],
+    *,
+    dataset_id: str,
+    dataset_version: int,
+    name: str,
+    kind: EvalDatasetKind,
+) -> EvalDatasetManifest:
+    definitions = [
+        EvalCaseDefinition(
+            task_id=case.task_id,
+            task_version=case.task_version,
+            content_sha256=_case_digest(case.model_dump(mode="json")),
+            family=case.task_id.rsplit("-", 1)[0],
+            category="deterministic",
+            source=case.source,
+            authorization="project-authored-evaluation",
+            success_criteria=[
+                f"status:{case.expected_status.value}",
+                "output:exact",
+                *[f"event:{value.value}" for value in case.required_events],
+            ],
+        )
+        for case in cases
+    ]
+    return EvalDatasetManifest(
+        dataset_id=dataset_id,
+        dataset_version=dataset_version,
+        name=name,
+        kind=kind,
+        cases=definitions,
+        migrated_from="phase0b-deterministic-list-v1",
+    )
+
+
+def _case_digest(value: dict[str, Any]) -> str:
+    encoded = json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode(
+        "utf-8"
+    )
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _real_case_success_criteria(case: RealEvalCase) -> list[str]:
+    return [
+        *[f"output contains:{value}" for value in case.output_contains],
+        *[f"tool:{value}" for value in case.required_tools],
+        *[f"artifact:{value.path}" for value in case.artifacts],
+    ]

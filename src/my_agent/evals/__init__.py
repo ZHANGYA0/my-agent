@@ -1,16 +1,31 @@
 """轻量、项目自有的评测记录和确定性 runner."""
 
+from my_agent.evals.gate import attempt_from_record, evaluate_quality_gate
 from my_agent.evals.models import (
     ArtifactExpectation,
     ConversationEvalCase,
     ConversationEvalTurn,
     DeterministicEvalCase,
+    EvalAttempt,
+    EvalCaseDefinition,
+    EvalDatasetKind,
+    EvalDatasetManifest,
     EvalRecord,
+    EvalRunView,
     EvalSummary,
+    FailureCategory,
+    FailureClassification,
+    GraderKind,
+    GraderResult,
+    QualityGateMetrics,
+    QualityGatePolicy,
+    QualityGateResult,
     RealEvalCase,
+    migrate_deterministic_cases,
+    migrate_real_cases,
 )
 from my_agent.evals.real_runner import RealEvalRunner
-from my_agent.evals.repository import EventBackedEvalRecorder
+from my_agent.evals.repository import EventBackedEvalRecorder, EventBackedEvalRepository
 from my_agent.evals.runner import DeterministicEvalRunner, records_to_ndjson, summarize_records
 
 __all__ = [
@@ -19,11 +34,28 @@ __all__ = [
     "ConversationEvalTurn",
     "DeterministicEvalCase",
     "DeterministicEvalRunner",
+    "EvalAttempt",
+    "EvalCaseDefinition",
+    "EvalDatasetKind",
+    "EvalDatasetManifest",
     "EvalRecord",
+    "EvalRunView",
     "EvalSummary",
     "EventBackedEvalRecorder",
+    "EventBackedEvalRepository",
+    "FailureCategory",
+    "FailureClassification",
+    "GraderKind",
+    "GraderResult",
+    "QualityGateMetrics",
+    "QualityGatePolicy",
+    "QualityGateResult",
     "RealEvalCase",
     "RealEvalRunner",
+    "attempt_from_record",
+    "evaluate_quality_gate",
+    "migrate_deterministic_cases",
+    "migrate_real_cases",
     "records_to_ndjson",
     "summarize_records",
 ]

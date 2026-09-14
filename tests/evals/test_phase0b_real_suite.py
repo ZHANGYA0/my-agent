@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from my_agent.domain.models import ModelRequest, ModelResponse, TokenUsage, ToolCall
-from my_agent.evals.models import RealEvalCase
+from my_agent.evals.models import EvalDatasetKind, RealEvalCase, migrate_real_cases
 from my_agent.evals.real_runner import RealEvalRunner
 
 
@@ -42,6 +42,27 @@ def test_real_suite_has_thirty_versioned_balanced_cases() -> None:
     } == {"research": 10, "file": 10, "coding": 10}
     assert all(case.required_tools for case in cases)
     assert all(case.output_contains or case.artifacts for case in cases)
+
+    manifest = migrate_real_cases(
+        cases,
+        dataset_id="phase1-real-regression",
+        dataset_version=1,
+        name="Phase 1 real regression",
+        kind=EvalDatasetKind.REGRESSION,
+    )
+    assert manifest.frozen is True
+    assert len(manifest.cases) == 30
+    assert len({case.content_sha256 for case in manifest.cases}) == 30
+    assert (
+        manifest.digest
+        == migrate_real_cases(
+            cases,
+            dataset_id="phase1-real-regression",
+            dataset_version=1,
+            name="Phase 1 real regression",
+            kind=EvalDatasetKind.REGRESSION,
+        ).digest
+    )
 
 
 @pytest.mark.asyncio

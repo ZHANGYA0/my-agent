@@ -46,7 +46,7 @@ async def test_event_store_preserves_order_and_checks_sequence(event_store: Even
     assert first.parent_event_id is None
     assert second.parent_event_id == first.id
     assert first.sensitivity == SensitivityLevel.SENSITIVE
-    assert second.schema_version == 17
+    assert second.schema_version == 18
     assert [event.id for event in await event_store.load_after(run_id, 1)] == [second.id]
     assert await event_store.load_after(run_id, 2) == []
     latest = await event_store.load_latest(run_id)

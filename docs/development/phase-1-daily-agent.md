@@ -1755,7 +1755,77 @@ Artifact 预览/下载继续经认证 API。
 - 本切片没有调用外部 Provider，也未读取或输出 `.env` 中的 DeepSeek key；三真实 Provider 阶段矩阵仍由
   1.11 判定。PostgreSQL/container 的既有能力未作为本切片新完成项，最终矩阵必须重新运行。
 
+## 1.11a Eval Repository 与可执行质量门禁（已完成）
+
+### 功能与原理
+
+- 新增冻结的 `EvalDatasetManifest` 与无正文 `EvalCaseDefinition`，区分 Capability/Regression；Dataset 版本
+  使用 canonical JSON SHA-256，发布后同 ID/version 内容不可改变，重复 task version 和重复内容都会拒绝。
+  旧 Phase 0B deterministic/real list 通过纯迁移函数生成 manifest，不原地改写历史文件。
+- `EventBackedEvalRepository` 用一个控制 Run 依次记录 Dataset、Eval Run、Attempt、Gate 与完成事实；View
+  每次从 AgentEvent 重建。Attempt 区分 canonical、同输入 retry 与 task version，Run 完成后不可追加或
+  改写；未知 runtime 配置键默认丢弃，凭据不能进入快照。
+- GraderResult 独立保存 grader ID/version/kind/evidence/confidence；失败 Attempt 必须且只能有一个主
+  `execution/delivery/correctness/evidence/platform/safety` 分类，避免同一故障重复扣分。Phase 1 默认使用
+  确定性 workspace/trajectory grader，不引入未校准 LLM Judge。
+- `QualityGatePolicy phase1-exit-v1` 预注册最小 30 个 canonical attempt、完成率/通过率 >=90%、P95 <=10s、
+  人工介入 <=3、安全失败为 0；Gate 保留全部失败和 blocking reason，不删除异常值或失败 attempt。
+- 新增无凭据 `run_phase1_ci_gate.py`，真实跑 30 个 Demo 确定性 Case 并经同一事件 Repository/Gate 判定；
+  GitHub Actions 同时执行 Ruff、Pyright strict、全量 pytest、Gate、前端测试/构建/审计和生成资源 diff。
+- 新增 `run_phase1_real_evals.py`，让 30 个 DeepSeek 任务的源 Run AgentEvent 与 Eval 控制 Run 写入同一
+  SQLite 事实库，并输出冻结 manifest、完整 record、summary、gate 和可重建 EvalRun；用于紧接的 1.11b
+  两次真实回归。脚本只通过 Settings 把凭据交给 Provider，不打印或持久化 API key。
+
+### 事件、协议与兼容变化
+
+- 新增 `eval.dataset_frozen`、`eval.run_started`、`eval.attempt_recorded`、`eval.gate_evaluated` 和
+  `eval.run_completed`，Event schema 从 17 提升到 18；`eval.recorded` 保留给既有 Phase 0B 记录读取，
+  schema 1–17 仍按原兼容路径读取。
+- Dataset 事件只包含 ID/version/hash、Case ID/version/hash、category/sensitivity 和数量，不包含输入正文；
+  Attempt 不复制 Prompt、final output 或 Secret。详细 trajectory 已由同一 EventStore 的 source_run_id
+  指向，不在控制 Run 建立第二份运行事实。
+- CI workflow 是交付门禁，不获得 Provider secret、写权限或外部副作用权限；真实 Provider 回归仍由本地
+  明确执行并区分真实/模拟证据。
+
+### EvalCase、成功条件与失败复现
+
+版本化数据集 `tests/evals/phase1_eval_repository_cases.json` 的 5 个 Case 覆盖 Dataset freeze、Attempt identity、
+Grader/Failure、Quality Gate 和 Event replay。成功条件是内容修改必须新建 Dataset/Case version；retry 只能
+引用同 Run 同 task/version 的既有 Attempt；失败有单一主分类；Gate 计算全部 canonical attempt；丢弃 View
+后可从事件完全重建且敏感 runtime key 被拒绝。
+
+失败复现从 `eval_run_id → eval.attempt_recorded.attempt_id → source_run_id → AgentEvent sequence` 定位；
+Dataset 冲突比较 manifest digest 和 Case hash；Gate 失败读取稳定 blocking reason，再按 failure category
+复验。changed-input 必须先提升 Case version，不得伪装成 retry。
+
+### 明确排除项
+
+- 本切片不建立 Eval 管理后台、独立数据库事实源、向量去重、Holdout 统计、LLM Judge 平台、A/B、Canary
+  或自动发布；语义去重仍需人工复核，Phase 4 才需要统计发布平台。
+- 1.11a 只证明 Repository 和 Gate 可执行；两次真实 30 任务回归、PostgreSQL/SQLite、local/container、
+  HTTP/SSE/WebSocket、CLI/Web 和 Provider 兼容总矩阵属于 1.11b，未在此提前标记完成。
+
+### 验收证据（2026-09-14）
+
+真实本地验证：
+
+- 无凭据 CI Gate 实际执行 30/30 canonical attempt，完成率/通过率 100%，Gate passed；这些是 Demo
+  Runtime/Repository 的真实执行证据，不冒充真实 Provider 能力。
+- EventBacked Repository 在内存与 SQLite EventStore 契约上记录/回放 schema 18 生命周期；同 Dataset
+  version 内容变化、重复内容、非法 retry、重复 Attempt 和完成后追加均被拒绝。
+
+模拟与离线验证：
+
+- 5 个 Eval Repository Case 通过；Python 全量 232 项通过、7 项因 PostgreSQL/Docker 环境开关跳过；
+  Web 6 项通过、生产构建通过且依赖审计为 0；Ruff 和 Pyright strict 通过。GitHub workflow 配置已落库，
+  远端实际执行结果在提交推送后核对。
+
+跳过或沿用证据：
+
+- 尚未运行 1.11b 的两次 DeepSeek 30 任务回归和兼容总矩阵；第二/第三真实 Provider 凭据仍缺失，按已接受
+  风险使用 adapter contract/模拟 compatible endpoint 验证，不阻塞不依赖凭据的工作。
+
 ## 后续状态
 
-Phase 1.10“可观测性产品化”已完成。下一子里程碑是 1.11“Eval Repository、质量门禁与阶段退出”；
+Phase 1.11a“Eval Repository 与可执行质量门禁”已完成；1.11b“真实双回归、兼容矩阵与阶段退出”进行中。
 Phase 1 仍为“进行中”。

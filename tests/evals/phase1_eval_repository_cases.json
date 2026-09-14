@@ -1,0 +1,27 @@
+[
+  {
+    "case_id": "phase1-eval-dataset-freeze",
+    "category": "governance",
+    "success": "a published dataset version has a stable digest and rejects in-place content changes or duplicate cases"
+  },
+  {
+    "case_id": "phase1-eval-attempt-identity",
+    "category": "reproducibility",
+    "success": "canonical attempts, retries and changed task versions remain distinguishable and immutable"
+  },
+  {
+    "case_id": "phase1-eval-grader-failure",
+    "category": "diagnosability",
+    "success": "versioned grader evidence and exactly one primary failure category are persisted for each failed attempt"
+  },
+  {
+    "case_id": "phase1-eval-quality-gate",
+    "category": "release",
+    "success": "the deterministic gate evaluates every canonical attempt against preregistered completion, correctness, latency, intervention and safety thresholds"
+  },
+  {
+    "case_id": "phase1-eval-event-replay",
+    "category": "recovery",
+    "success": "dataset, run, attempt and gate views rebuild from append-only AgentEvent without a second state source"
+  }
+]

@@ -51,6 +51,11 @@ class EventType(StrEnum):
     AUTHORIZATION_REVOKED = "authorization.revoked"
     ARTIFACT_CREATED = "artifact.created"
     EVAL_RECORDED = "eval.recorded"
+    EVAL_DATASET_FROZEN = "eval.dataset_frozen"
+    EVAL_RUN_STARTED = "eval.run_started"
+    EVAL_ATTEMPT_RECORDED = "eval.attempt_recorded"
+    EVAL_GATE_EVALUATED = "eval.gate_evaluated"
+    EVAL_RUN_COMPLETED = "eval.run_completed"
     CONTEXT_COMPACTED = "context.compacted"
     CONTEXT_COMPACTION_FAILED = "context.compaction_failed"
     CONVERSATION_CONTEXT_COMPACTED = "context.conversation_compacted"
@@ -80,6 +85,11 @@ _INTERNAL_EVENT_TYPES = frozenset(
         EventType.MODEL_ROUTE_SELECTED,
         EventType.MODEL_FALLBACK,
         EventType.CONTEXT_WINDOW_SELECTED,
+        EventType.EVAL_DATASET_FROZEN,
+        EventType.EVAL_RUN_STARTED,
+        EventType.EVAL_ATTEMPT_RECORDED,
+        EventType.EVAL_GATE_EVALUATED,
+        EventType.EVAL_RUN_COMPLETED,
     }
 )
 
@@ -138,7 +148,7 @@ def correlation_field_error(
     return None
 
 
-CURRENT_EVENT_SCHEMA_VERSION = 17
+CURRENT_EVENT_SCHEMA_VERSION = 18
 MINIMUM_READABLE_EVENT_SCHEMA_VERSION = 1
 
 

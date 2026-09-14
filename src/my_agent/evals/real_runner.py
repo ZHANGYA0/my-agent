@@ -17,6 +17,7 @@ from my_agent.models.protocol import ModelProvider
 from my_agent.policy.default import DefaultPolicyEngine
 from my_agent.runtime.loop import AgentLoop, RunOptions
 from my_agent.storage.memory import InMemoryEventStore
+from my_agent.storage.protocol import EventStore
 from my_agent.tools.builtin.files import ReadTextFileTool, WriteTextFileTool
 from my_agent.tools.executor import DefaultToolExecutor
 from my_agent.tools.registry import ToolRegistry
@@ -33,16 +34,18 @@ class RealEvalRunner:
         output_root: Path,
         runtime_snapshot: dict[str, str],
         instructions: str,
+        event_store: EventStore | None = None,
     ) -> None:
         self._provider = provider
         self._model = model
         self._output_root = output_root
         self._runtime_snapshot = dict(runtime_snapshot)
         self._instructions = instructions
+        self._event_store = event_store
 
     async def run(self, case: RealEvalCase) -> EvalRecord:
         workspace = self._prepare_workspace(case)
-        store = InMemoryEventStore()
+        store = self._event_store or InMemoryEventStore()
         registry = ToolRegistry([ReadTextFileTool(), WriteTextFileTool()])
         runtime = AgentLoop(
             provider=self._provider,
@@ -63,7 +66,8 @@ class RealEvalRunner:
                 instructions=self._instructions,
             )
         finally:
-            await store.close()
+            if self._event_store is None:
+                await store.close()
         ended_at = datetime.now(UTC)
         evidence, artifact_paths = self._grade(case, view, workspace)
         input_tokens, output_tokens = _usage(view)

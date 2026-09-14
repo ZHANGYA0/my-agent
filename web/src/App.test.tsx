@@ -64,7 +64,7 @@ describe("workbench", () => {
       if (path === "/v1/protocol") {
         return Response.json({
           api_version: "1",
-          event_schema_version: 17,
+          event_schema_version: 18,
           minimum_readable_event_schema_version: 1,
           transports: ["http", "sse", "websocket"],
           compatibility_policy: "additive",
@@ -105,7 +105,7 @@ describe("workbench", () => {
 
     fireEvent.change(screen.getByLabelText("访问令牌"), { target: { value: "page-token" } });
     fireEvent.click(screen.getByText("连接"));
-    await screen.findByText("API 1 · Event 17");
+    await screen.findByText("API 1 · Event 18");
 
     fireEvent.change(screen.getByPlaceholderText("交给 Agent 一个任务…"), {
       target: { value: "private task" },
