@@ -1348,7 +1348,84 @@ ModelRequest data-only 包装。
   路径沿用同一事件协议但本轮明确跳过。
 - 第二、第三真实 Provider 凭据仍是已接受风险；安全边界不依赖 Provider，未读取或输出被忽略 `.env`。
 
+## 1.8a 数据投影与检索（已完成）
+
+### 功能与原理
+
+- 新增 run、message、tool call、approval 和 eval record 五类 SQL 查询投影，以及逐 Run
+  `projection_cursors`。SQLite 与 PostgreSQL 使用同一个 SQLAlchemy adapter 和迁移语义；投影表没有成为
+  Runtime 的写入入口。
+- `ProjectingEventStore` 严格先追加 AgentEvent，再尝试更新投影。投影异常只把进程内投影状态标为 dirty，
+  既不回滚已经提交的事件，也不把投影失败冒充 Runtime 失败而重试副作用。应用启动和显式修复都通过
+  `EventStore.load_all()` 删除并重放投影；每个 Run 的连续 cursor 可发现丢事件或乱序。
+- 会话检索只读取已应用、未被 Undo 排除的用户/助手消息。查询做大小写无关匹配并转义通配符；默认排除
+  `restricted`，调用方只有在后续 1.9 身份/权限层明确允许时才能请求包含该级别。返回片段、事件、Run、
+  Conversation 和敏感级别，不把检索结果解释成授权或提示指令。
+- `EventBackedEvalRecorder` 通过独立 `eval_record` control Run 追加 `eval.recorded`，只保存查询和
+  复现所需的版本、结果、耗时、Token、成本和非凭据配置白名单；输入、最终输出、完整 trajectory 与
+  未知 snapshot 字段不复制进查询事件。eval SQL 行仍可全部丢弃后重建。
+
+### 事件、状态与兼容变化
+
+- AgentEvent schema 提升到 16，新增具有真实生产者的 `eval.recorded`。迁移 `0005` 只增加可丢弃投影表
+  和索引，不改写 `agent_events`。`load_all` 扩展现有 EventStore 端口，内存、SQLite 和 PostgreSQL adapter
+  保持同一语义。
+- run/message/tool/approval/eval 表以及 cursor 都是 AgentEvent 的物化视图。RunState、Conversation
+  reducer 继续从原始事件重建，并把 `eval_record` 与 undo/revoke 一样视为不产生聊天消息的控制操作。
+- 历史 schema 1–15 不迁移 payload；重建时继续使用已有的 conversation fallback 和旧 correlation ID
+  稳定派生规则。投影 cursor 只防止重复 apply，不用于判定 Runtime 已完成或可恢复位置。
+
+### 可观测性、指标与脱敏
+
+- 新增 `agent.projection.apply` 与 `agent.projection.rebuild` Span。apply 只记录 run ID 和事件类型，rebuild
+  只记录事件数量；失败只记录错误类型，不记录消息、工具参数/结果、搜索词、URL、secret reference 或
+  Eval 输出。
+- 为 1.10 定义 `projection_apply_total{event_type,result}`、`projection_rebuild_total{result}`、
+  `projection_lag_events`、`projection_rebuild_duration`、`conversation_search_total{result}` 和
+  `conversation_search_duration`。高基数 ID、查询文本和内容不作为 Metrics label。
+
+### EvalCase、成功条件与失败复现
+
+版本化数据集 `tests/evals/phase1_projection_cases.json` 包含敏感检索、投影重建和 Eval 事实记录三个 Case。
+成功条件是普通匹配可检索、restricted 默认不可见、物理删除 message 投影后能由未改变的 AgentEvent 完整
+恢复、Eval 结果可查询且事件中不复制最终输出或未知凭据字段。专项测试同时覆盖 run/tool/approval 行和
+幂等 cursor。
+
+失败按 `run_id + sequence` 比较 `agent_events` 与 `projection_cursors`：cursor 有 gap 或进程状态 dirty 时，
+先保留事实表并执行显式 rebuild，再比较各类行数和目标事件；禁止手工修改投影来伪造事实。检索问题按
+`event_id → sensitivity → visible/excluded` 复现。评测问题按 control Run 中的 `eval.recorded.record_id` 和
+`attempt_id` 关联，不输出用户内容或 secret。
+
+### 明确排除项
+
+- 本切片不实现 Artifact 二进制、元数据、预览或导出；它们属于紧接着的 1.8b。
+- 不提供最终用户身份、跨用户 RBAC、搜索 HTTP API 或 Web UI；1.9 在本投影端口上增加认证和客户端闭环。
+- 不引入 Elasticsearch、Redis、向量数据库、独立 worker 或增量 CDC。当前需求由数据库文本检索满足；
+  PostgreSQL 专用排名/语言分词只有在真实检索 Eval 证明便携语义不足时再增加。
+
+### 验收证据（2026-09-14）
+
+真实验证：
+
+- SQLite 从 `0001` 真实迁移到 `0005`，运行真实异步 SQL 事务生成 run/message/tool/approval/eval 投影；
+  大小写检索、restricted 过滤、物理删除投影与全量重建均通过，重建前后 AgentEvent 完全不变。
+- 故障注入让投影 apply 抛错后，事实事件仍恰好写入一次；关闭故障并显式重建后 dirty 状态清除，证明
+  投影故障不会触发 Runtime 或副作用重试。
+
+模拟与离线验证：
+
+- 3 个 Projection EvalCase 全部通过；投影 cursor、控制 Run 不进入消息、Eval 最小披露以及 schema 16
+  兼容断言均有自动回归。
+- Ruff、format check、Pyright strict 和完整测试通过：205 项通过，6 项按外部环境条件跳过。
+
+跳过或沿用证据：
+
+- 当前环境未配置 `MY_AGENT_TEST_POSTGRES_URL`，PostgreSQL 迁移、投影和重建同语义测试明确跳过；不能用
+  SQLite 成功声称真实 PostgreSQL 已复验。该项保留到 Phase 1 总兼容矩阵。
+- 本切片不需要模型调用或 Docker，不读取也不输出被 Git 忽略 `.env` 中的 DeepSeek key；真实 Provider
+  和 container 证据沿用既有里程碑但不计作本切片新增验证。
+
 ## 后续状态
 
-Phase 1.7“会话权限与隔离”已完成。下一子里程碑是 1.8“数据投影、检索与 Artifact”；Phase 1 仍为
+Phase 1.8a“数据投影与检索”已完成。下一子里程碑是 1.8b“Artifact 生命周期”；Phase 1 仍为
 “进行中”。

@@ -159,5 +159,11 @@ class InMemoryEventStore:
                 if event.resolved_conversation_id == conversation_id
             ]
 
+    async def load_all(self) -> list[AgentEvent]:
+        async with self._lock:
+            return [
+                event for run_id in sorted(self._events, key=str) for event in self._events[run_id]
+            ]
+
     async def close(self) -> None:
         return None

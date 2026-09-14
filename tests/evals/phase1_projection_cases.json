@@ -1,0 +1,17 @@
+[
+  {
+    "case_id": "phase1-projection-sensitive-search",
+    "category": "retrieval",
+    "success": "search returns visible matching messages and excludes restricted content by default"
+  },
+  {
+    "case_id": "phase1-projection-rebuild",
+    "category": "recovery",
+    "success": "deleted projection rows are restored from unchanged append-only events"
+  },
+  {
+    "case_id": "phase1-projection-eval-record",
+    "category": "evaluation",
+    "success": "an eval result is queryable from an eval.recorded fact without persisting final output"
+  }
+]

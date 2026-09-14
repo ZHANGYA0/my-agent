@@ -36,7 +36,10 @@ from my_agent.runtime.loop import AgentLoop, RunOptions
 from my_agent.sandbox.container import DockerContainerSandbox
 from my_agent.sandbox.local import LocalProcessSandbox
 from my_agent.sandbox.protocol import SandboxBackend
+from my_agent.storage.projecting_store import ProjectingEventStore
+from my_agent.storage.projection_protocol import ProjectionStore
 from my_agent.storage.protocol import EventStore
+from my_agent.storage.sqlalchemy_projections import SqlAlchemyProjectionStore
 from my_agent.storage.sqlalchemy_store import SqlAlchemyEventStore
 from my_agent.tools.adapters.httpx_web import HttpxWebClient
 from my_agent.tools.adapters.sandbox_browser import SandboxedChromiumBrowser
@@ -64,6 +67,7 @@ class RuntimeContainer:
     runtime: AgentLoop
     event_store: EventStore
     observability: Observability
+    projection_store: ProjectionStore | None = None
 
     async def close(self) -> None:
         await self.event_store.close()
@@ -77,8 +81,8 @@ async def build_container(settings: Settings | None = None) -> RuntimeContainer:
     workspace.mkdir(parents=True, exist_ok=True)
 
     # 本地默认 SQLite; 将 URL 换成 postgresql+asyncpg 即可复用同一端口.
-    event_store = SqlAlchemyEventStore(resolved.database_url)
-    await event_store.initialize()
+    source_event_store = SqlAlchemyEventStore(resolved.database_url)
+    await source_event_store.initialize()
     gateway_options = ModelGatewayOptions(
         max_attempts=resolved.model_max_attempts,
         timeout_seconds=resolved.model_timeout_seconds,
@@ -166,6 +170,12 @@ async def build_container(settings: Settings | None = None) -> RuntimeContainer:
     registry = ToolRegistry(tools)
     executor = DefaultToolExecutor(registry, result_store=tool_result_store)
     observability = _build_observability(resolved)
+    projection_store = SqlAlchemyProjectionStore(source_event_store.engine)
+    event_store = ProjectingEventStore(
+        source_event_store, projection_store, observability=observability
+    )
+    # 投影不是事实源; 每次启动从事实事件校准, 兼容升级和上次投影失败.
+    await event_store.rebuild_projections()
     pricing = None
     if resolved.pricing_version is not None:
         assert resolved.input_usd_per_million_tokens is not None
@@ -217,6 +227,7 @@ async def build_container(settings: Settings | None = None) -> RuntimeContainer:
         runtime=runtime,
         event_store=event_store,
         observability=observability,
+        projection_store=projection_store,
     )
 
 

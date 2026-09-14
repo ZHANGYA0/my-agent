@@ -547,7 +547,7 @@ def validate_conversation_events(events: Iterable[AgentEvent]) -> list[AgentEven
                 ) from error
             if source_run_id != start.parent_run_id or source_run_id not in start_by_run:
                 raise EventStreamInvariantError("Retry run must be a child of its source run.")
-        if operation not in {"undo", "authorization_revoke"}:
+        if operation not in {"undo", "authorization_revoke", "eval_record"}:
             continue
         applied = next(
             (event for event in run_events if event.type == EventType.CONVERSATION_UNDO_APPLIED),

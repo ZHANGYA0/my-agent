@@ -46,7 +46,7 @@ async def test_event_store_preserves_order_and_checks_sequence(event_store: Even
     assert first.parent_event_id is None
     assert second.parent_event_id == first.id
     assert first.sensitivity == SensitivityLevel.SENSITIVE
-    assert second.schema_version == 15
+    assert second.schema_version == 16
     assert [event.id for event in await event_store.load_after(run_id, 1)] == [second.id]
     assert await event_store.load_after(run_id, 2) == []
     latest = await event_store.load_latest(run_id)
@@ -91,7 +91,7 @@ async def test_sql_store_records_alembic_revision(tmp_path: Path) -> None:
             revision = (
                 await connection.execute(text("SELECT version_num FROM alembic_version"))
             ).scalar_one()
-        assert revision == "0004"
+        assert revision == "0005"
     finally:
         await store.close()
 

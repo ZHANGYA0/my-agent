@@ -76,7 +76,7 @@ def apply_run_event(state: RunState, event: AgentEvent) -> None:
         raw_budget = payload.get("budget")
         if isinstance(raw_budget, dict):
             state.budget = RunBudget.model_validate(raw_budget)
-        if state.operation not in {"undo", "authorization_revoke"}:
+        if state.operation not in {"undo", "authorization_revoke", "eval_record"}:
             state.items.append(ConversationItem.message("user", str(payload["input"])))
     elif event.type == EventType.TURN_STARTED:
         state.turns += 1
@@ -294,7 +294,10 @@ def reduce_conversation(
                 error=state.error,
             )
         )
-        if state.operation in {"undo", "authorization_revoke"} or current_run_id in undone_run_ids:
+        if (
+            state.operation in {"undo", "authorization_revoke", "eval_record"}
+            or current_run_id in undone_run_ids
+        ):
             continue
         projection.messages.append(
             ConversationMessage(

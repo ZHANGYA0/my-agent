@@ -278,6 +278,14 @@ class SqlAlchemyEventStore:
             rows = (await connection.execute(statement)).mappings().all()
         return [_row_to_event(row) for row in rows]
 
+    async def load_all(self) -> list[AgentEvent]:
+        """读取全部事实供可丢弃投影显式重建。"""
+
+        statement = select(agent_events).order_by(agent_events.c.run_id, agent_events.c.sequence)
+        async with self.engine.connect() as connection:
+            rows = (await connection.execute(statement)).mappings().all()
+        return [_row_to_event(row) for row in rows]
+
     async def close(self) -> None:
         await self.engine.dispose()
 

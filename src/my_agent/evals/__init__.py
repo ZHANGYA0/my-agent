@@ -10,6 +10,7 @@ from my_agent.evals.models import (
     RealEvalCase,
 )
 from my_agent.evals.real_runner import RealEvalRunner
+from my_agent.evals.repository import EventBackedEvalRecorder
 from my_agent.evals.runner import DeterministicEvalRunner, records_to_ndjson, summarize_records
 
 __all__ = [
@@ -20,6 +21,7 @@ __all__ = [
     "DeterministicEvalRunner",
     "EvalRecord",
     "EvalSummary",
+    "EventBackedEvalRecorder",
     "RealEvalCase",
     "RealEvalRunner",
     "records_to_ndjson",
