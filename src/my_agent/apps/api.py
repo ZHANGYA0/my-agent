@@ -10,6 +10,7 @@ import hmac
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager, suppress
 from decimal import Decimal
+from pathlib import Path
 from typing import Annotated, Literal, cast
 from urllib.parse import quote
 from uuid import UUID, uuid4
@@ -19,6 +20,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.middleware.base import RequestResponseEndpoint
+from starlette.staticfiles import StaticFiles
 
 from my_agent.application.service import AgentService, ConversationView, RunView
 from my_agent.artifacts.models import ArtifactMetadata, ArtifactPreview
@@ -647,6 +649,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 active_task.cancel()
                 with suppress(asyncio.CancelledError):
                     await active_task
+
+    web_root = Path(__file__).with_name("web_dist")
+    if web_root.is_dir():
+        # API 路由先注册; 根 mount 仅交付由 1.9b 构建并随 wheel 打包的静态工作台.
+        application.mount("/", StaticFiles(directory=web_root, html=True), name="web")
 
     return application
 

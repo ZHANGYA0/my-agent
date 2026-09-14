@@ -1,0 +1,358 @@
+import { FormEvent, useMemo, useState } from "react";
+
+import { AgentApi, ApiFailure } from "./api";
+import type {
+  AgentEvent,
+  ArtifactMetadata,
+  ArtifactPreview,
+  ProtocolView,
+  SearchHit,
+} from "./protocol";
+import { conversationId, numberValue, pendingApproval, stringValue } from "./protocol";
+
+function App() {
+  const [token, setToken] = useState("");
+  const api = useMemo(() => new AgentApi(token), [token]);
+  const [protocol, setProtocol] = useState<ProtocolView | null>(null);
+  const [input, setInput] = useState("");
+  const [steering, setSteering] = useState("");
+  const [conversation, setConversation] = useState<string | null>(null);
+  const [runId, setRunId] = useState<string | null>(null);
+  const [events, setEvents] = useState<AgentEvent[]>([]);
+  const [artifacts, setArtifacts] = useState<ArtifactMetadata[]>([]);
+  const [selectedArtifact, setSelectedArtifact] = useState<ArtifactPreview | null>(null);
+  const [query, setQuery] = useState("");
+  const [hits, setHits] = useState<SearchHit[]>([]);
+  const [includeRestricted, setIncludeRestricted] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState("先连接 Runtime，再开始一段会话。");
+
+  const approval = pendingApproval(events);
+  const stats = summarize(events);
+
+  async function connect() {
+    await perform(async () => {
+      const discovered = await api.protocol();
+      setProtocol(discovered);
+      setNotice(`已连接 API v${discovered.api_version} · Event v${discovered.event_schema_version}`);
+    });
+  }
+
+  async function send(event: FormEvent) {
+    event.preventDefault();
+    const content = input.trim();
+    if (!content || busy) return;
+    setInput("");
+    setBusy(true);
+    setNotice(conversation ? "正在继续会话…" : "正在创建会话…");
+    if (!conversation) {
+      setEvents([]);
+      setArtifacts([]);
+      setSelectedArtifact(null);
+    }
+    try {
+      let receivedConversation = conversation;
+      const receive = (next: AgentEvent) => {
+        setEvents((current) => [...current, next]);
+        setRunId(next.run_id);
+        receivedConversation = conversationId(next);
+        setConversation(receivedConversation);
+      };
+      if (conversation) await api.streamFollowUp(conversation, content, receive);
+      else await api.streamStart(content, receive);
+      setNotice("本轮已到达安全停止点。");
+      if (receivedConversation) await refreshArtifacts(receivedConversation);
+    } catch (error) {
+      showError(error);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function loadConversation(id: string) {
+    await perform(async () => {
+      const timeline = await api.timeline(id, includeRestricted);
+      setConversation(id);
+      setEvents(timeline);
+      setRunId(timeline.at(-1)?.run_id ?? null);
+      await refreshArtifacts(id);
+      setNotice("已从 AgentEvent 重建会话时间线。");
+    });
+  }
+
+  async function refreshArtifacts(id = conversation) {
+    if (!id) return;
+    setArtifacts(await api.artifacts(id));
+  }
+
+  async function search(event: FormEvent) {
+    event.preventDefault();
+    if (!query.trim()) return;
+    await perform(async () => {
+      setHits(await api.search(query.trim()));
+      setNotice("搜索结果来自可丢弃的消息投影。");
+    });
+  }
+
+  async function decide(decision: "approve" | "deny") {
+    if (!approval) return;
+    await perform(async () => {
+      const updated = await api.resume(approval.runId, decision, approval.preview.action_digest);
+      setEvents(updated);
+      setRunId(updated.at(-1)?.run_id ?? approval.runId);
+      if (conversation) await refreshArtifacts(conversation);
+      setNotice(decision === "approve" ? "动作已批准并继续。" : "动作已拒绝。");
+    });
+  }
+
+  async function cancel() {
+    if (!runId) return;
+    await perform(async () => {
+      setEvents(await api.cancel(runId));
+      setNotice("取消请求已写入事件流。");
+    });
+  }
+
+  async function steer() {
+    if (!runId || !steering.trim()) return;
+    await perform(async () => {
+      const event = await api.steer(runId, steering.trim());
+      setEvents((current) => [...current, event]);
+      setSteering("");
+      setNotice("纠偏会在下一安全点应用。");
+    });
+  }
+
+  async function inspectArtifact(artifact: ArtifactMetadata) {
+    if (!conversation) return;
+    await perform(async () => setSelectedArtifact(await api.preview(conversation, artifact.artifact_id)));
+  }
+
+  async function perform(action: () => Promise<void>) {
+    try {
+      await action();
+    } catch (error) {
+      showError(error);
+    }
+  }
+
+  function showError(error: unknown) {
+    if (error instanceof ApiFailure) {
+      const reference = error.correlationId ? ` · 定位 ${error.correlationId}` : "";
+      setNotice(`${error.message}${reference}`);
+    } else if (error instanceof Error) {
+      setNotice(`客户端操作失败 (${error.name})：${error.message}`);
+    } else setNotice("操作失败，请查看 Runtime 事件和服务日志。");
+  }
+
+  return (
+    <div className="shell">
+      <header className="topbar">
+        <div>
+          <span className="eyebrow">MY AGENT / PHASE 1</span>
+          <h1>透明运行工作台</h1>
+        </div>
+        <div className={`connection ${protocol ? "online" : ""}`}>
+          <span /> {protocol ? `API ${protocol.api_version} · Event ${protocol.event_schema_version}` : "未连接"}
+        </div>
+      </header>
+
+      <main className="layout">
+        <aside className="sidebar panel">
+          <section>
+            <label htmlFor="token">访问令牌</label>
+            <div className="row">
+              <input
+                id="token"
+                type="password"
+                autoComplete="off"
+                value={token}
+                onChange={(event) => setToken(event.target.value)}
+                placeholder="本机匿名模式可留空"
+              />
+              <button onClick={connect}>连接</button>
+            </div>
+            <p className="hint">令牌只保存在当前页面内存，不写入浏览器存储。</p>
+          </section>
+
+          <section>
+            <label htmlFor="search">搜索历史会话</label>
+            <form className="row" onSubmit={search}>
+              <input id="search" value={query} onChange={(event) => setQuery(event.target.value)} />
+              <button type="submit" className="secondary">搜索</button>
+            </form>
+            <div className="search-results">
+              {hits.map((hit) => (
+                <button key={hit.event_id} className="search-hit" onClick={() => loadConversation(hit.conversation_id)}>
+                  <strong>{hit.role === "user" ? "你" : "Agent"}</strong>
+                  <span>{hit.snippet}</span>
+                </button>
+              ))}
+            </div>
+          </section>
+
+          <section className="identity">
+            <span>Conversation</span>
+            <code>{conversation ?? "—"}</code>
+            <span>Current run</span>
+            <code>{runId ?? "—"}</code>
+            <label className="restricted-toggle">
+              <input
+                type="checkbox"
+                checked={includeRestricted}
+                onChange={(event) => setIncludeRestricted(event.target.checked)}
+              />
+              刷新时显示 restricted 事件
+            </label>
+          </section>
+        </aside>
+
+        <section className="workspace">
+          <div className="metrics">
+            <Metric label="状态" value={stats.status} />
+            <Metric label="事件" value={String(events.length)} />
+            <Metric label="Token" value={String(stats.tokens)} />
+            <Metric label="估算成本" value={`$${stats.cost.toFixed(6)}`} />
+            <Metric label="本轮延迟" value={stats.duration} />
+          </div>
+
+          {approval && (
+            <section className="approval panel" aria-label="待审批动作">
+              <div>
+                <span className="eyebrow">{approval.riskLevel} · {approval.stage}</span>
+                <h2>{approval.preview.summary}</h2>
+                {approval.preview.diff && <pre className="diff">{approval.preview.diff}</pre>}
+                <details><summary>动作详情</summary><pre>{JSON.stringify(approval.preview.details, null, 2)}</pre></details>
+              </div>
+              <div className="approval-actions">
+                <button className="danger" onClick={() => decide("deny")}>拒绝</button>
+                <button onClick={() => decide("approve")}>批准</button>
+              </div>
+            </section>
+          )}
+
+          <section className="timeline panel">
+            <div className="section-title">
+              <div><span className="eyebrow">APPEND-ONLY</span><h2>运行时间线</h2></div>
+              {conversation && <button className="ghost" onClick={() => loadConversation(conversation)}>从事实源刷新</button>}
+            </div>
+            <div className="event-list">
+              {events.length === 0 && <div className="empty">事件会按发生顺序出现在这里。</div>}
+              {events.map((event) => <EventCard key={event.id} event={event} />)}
+            </div>
+          </section>
+
+          <form className="composer panel" onSubmit={send}>
+            <textarea
+              value={input}
+              onChange={(event) => setInput(event.target.value)}
+              placeholder={conversation ? "继续这段会话…" : "交给 Agent 一个任务…"}
+              rows={3}
+            />
+            <div className="composer-footer">
+              <span>{notice}</span>
+              <div className="row">
+                {busy && runId && <button type="button" className="danger" onClick={cancel}>取消</button>}
+                <button type="submit" disabled={busy || !input.trim()}>{busy ? "运行中" : conversation ? "继续" : "开始"}</button>
+              </div>
+            </div>
+          </form>
+
+          {busy && runId && (
+            <div className="steering panel">
+              <input value={steering} onChange={(event) => setSteering(event.target.value)} placeholder="下一安全点纠偏" />
+              <button className="secondary" onClick={steer} disabled={!steering.trim()}>发送纠偏</button>
+            </div>
+          )}
+        </section>
+
+        <aside className="artifacts panel">
+          <div className="section-title"><div><span className="eyebrow">CONTENT-ADDRESSED</span><h2>Artifacts</h2></div></div>
+          {artifacts.length === 0 && <div className="empty">当前会话还没有产物。</div>}
+          {artifacts.map((artifact) => (
+            <article className="artifact" key={`${artifact.event_id}-${artifact.artifact_id}`}>
+              <strong>{artifact.filename}</strong>
+              <span>{artifact.media_type} · {formatBytes(artifact.total_bytes)}</span>
+              <code>{artifact.artifact_id.slice(0, 22)}…</code>
+              <div className="row">
+                <button className="secondary" onClick={() => inspectArtifact(artifact)}>预览</button>
+                <button className="ghost" onClick={() => perform(async () => {
+                  if (conversation) await api.download(conversation, artifact);
+                })}>下载</button>
+              </div>
+            </article>
+          ))}
+          {selectedArtifact && (
+            <section className="preview">
+              <div className="section-title"><strong>{selectedArtifact.metadata.filename}</strong><button className="ghost" onClick={() => setSelectedArtifact(null)}>关闭</button></div>
+              {selectedArtifact.binary ? <p>二进制内容不在页面执行或解码。</p> : <pre>{selectedArtifact.content}</pre>}
+              {selectedArtifact.truncated && <p className="hint">仅展示前 {selectedArtifact.returned_bytes} 字节。</p>}
+            </section>
+          )}
+        </aside>
+      </main>
+    </div>
+  );
+}
+
+function Metric({ label, value }: { label: string; value: string }) {
+  return <div className="metric"><span>{label}</span><strong>{value}</strong></div>;
+}
+
+function EventCard({ event }: { event: AgentEvent }) {
+  const label = event.type.replaceAll(".", " / ");
+  const message = eventSummary(event);
+  return (
+    <article className={`event event-${event.type.split(".")[0]}`}>
+      <div className="event-marker" />
+      <div>
+        <div className="event-heading">
+          <strong>{label}</strong>
+          <span className={`sensitivity ${event.sensitivity}`}>{event.sensitivity}</span>
+          <time>{new Date(event.occurred_at).toLocaleTimeString()}</time>
+        </div>
+        {message && <p>{message}</p>}
+        <small>run {event.run_id.slice(0, 8)} · #{event.sequence} · schema {event.schema_version}</small>
+      </div>
+    </article>
+  );
+}
+
+function eventSummary(event: AgentEvent): string {
+  const payload = event.payload;
+  if (event.type === "message.delta") return stringValue(payload.delta, "生成文本增量");
+  if (event.type === "message.completed") return stringValue(payload.content, "消息完成");
+  if (event.type === "tool.started") return `开始工具 ${stringValue(payload.name)}`;
+  if (event.type === "tool.progress") return stringValue(payload.message, "工具正在执行");
+  if (event.type === "tool.completed") return `工具完成 ${stringValue(payload.name)}`;
+  if (event.type === "run.failed") return stringValue(payload.error, "运行失败");
+  if (event.type === "run.cancelled") return "用户已取消运行";
+  if (event.type === "artifact.created") return `产物 ${stringValue(payload.filename)}`;
+  if (event.type === "run.paused") return "等待用户审批";
+  return "";
+}
+
+function summarize(events: AgentEvent[]) {
+  let tokens = 0;
+  let cost = 0;
+  for (const event of events) {
+    if (event.type !== "model.completed") continue;
+    const usage = event.payload.usage;
+    if (usage && typeof usage === "object") {
+      tokens += numberValue((usage as Record<string, unknown>).total_tokens) ?? 0;
+    }
+    const parsedCost = Number(event.payload.estimated_cost_usd ?? 0);
+    if (Number.isFinite(parsedCost)) cost += parsedCost;
+  }
+  const last = events.at(-1);
+  const status = last?.type.startsWith("run.") ? last.type.slice(4) : events.length ? "running" : "idle";
+  const started = events.find((event) => event.type === "run.started");
+  const durationMs = started && last ? Date.parse(last.occurred_at) - Date.parse(started.occurred_at) : 0;
+  return { tokens, cost, status, duration: durationMs > 0 ? `${durationMs} ms` : "—" };
+}
+
+function formatBytes(value: number): string {
+  return value < 1024 ? `${value} B` : `${(value / 1024).toFixed(1)} KiB`;
+}
+
+export default App;

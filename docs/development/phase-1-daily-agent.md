@@ -1592,7 +1592,87 @@ Conversation、sensitivity 和显式 restricted 许可，不在日志中输出�
 - 没有调用外部 Provider，也未读取或输出 `.env` 中的 DeepSeek key。第二、第三真实 Provider 缺失仍不
   阻塞 1.9b/1.10/1.11 的离线建设，但会阻塞 Phase 1 最终退出。
 
+## 1.9b React/Vite Web 工作台（已完成）
+
+### 功能与原理
+
+- 新增 React + TypeScript + Vite 单页工作台；它只消费 1.9a 的 v1 API 和原始 AgentEvent，不维护可与
+  EventStore 分叉的 Conversation、Run、审批或 Artifact 状态。生产构建输出随 Python package 提供，
+  FastAPI 最后挂载静态目录，显式 `/v1` 与 `/health` 路由始终优先。
+- 用户可在页面连接 Runtime、创建会话、SSE 查看增量进度、向当前 Conversation Follow-up、搜索并重载
+  历史时间线；运行中可取消或发送下一安全点 steering。页面同时显示当前状态、事件数、Token、估算成本
+  和当前 Run 延迟，所有数值均从事件即时派生。
+- `tool.approval_required` 直接投影为审批卡片，展示由可信代码生成的 summary、details 和 diff；批准/拒绝
+  携带同一 action digest 回到既有恢复接口。R3 的第二次确认仍由 Runtime 再产生审批事件，前端不能跳过。
+- Artifact 面板从投影列出会话产物，经 ArtifactService 有界预览文本或明确标记二进制，再用认证 fetch
+  下载完整字节；页面不执行 Artifact 内容，不构造公开 URL，也不绕过 Conversation 权限和完整性校验。
+- Bearer token 使用 password input 且仅存在 React 内存，不写 localStorage/sessionStorage。历史时间线默认
+  排除 restricted；用户必须勾选显式开关并刷新，才向 API 请求 `include_restricted=true`。当前操作产生的
+  审批详情仍随发起者自己的 SSE 实时展示。
+
+### 事件、协议与兼容变化
+
+- 本切片不新增 AgentEvent、不提升 schema，也不引入前端专用事件。TypeScript `AgentEvent` 对齐 v17
+  信封，HTTP/SSE/WebSocket frame 共用同一字段；协议类型允许未来 v1 加法字段而不改变现有读取逻辑。
+- UI 状态只保存当前页面选择和从服务端收到的临时视图。刷新历史时重新读取 AgentEvent；搜索和 Artifact
+  列表可由 SQL 投影丢弃重建，页面缓存不能被 Runtime 当成事实或恢复依据。
+- Vite 生产文件由确定版本和 lockfile 构建。Python wheel 包含生成后的 HTML/CSS/JS，因此安装包不依赖
+  运行时 Node；源码开发仍可用 Vite proxy 连接同源 FastAPI。
+
+### 可观测性、指标与脱敏
+
+- Web 不另建遥测 SDK，所有操作继续产生 1.9a API Span 以及既有 run/model/context/tool/policy/approval/
+  artifact Span；相关错误在页面展示服务端 correlation ID，用户可从 UI 失败直接定位后端 Trace。
+- 为 1.10 面板定义 `ui_operation_total{operation,result}`、`ui_stream_disconnect_total{operation}`、
+  `ui_event_delivery_lag` 和 `ui_artifact_delivery_total{result}`，由同源 API/事件和浏览器端最小观测派生。
+  Prompt、消息、搜索词、diff、token、文件名、ID 和 Artifact 内容不得成为 label 或前端遥测正文。
+
+### EvalCase、成功条件与失败复现
+
+版本化数据集 `tests/evals/phase1_workbench_cases.json` 的 4 个 Case 覆盖实时/Follow-up 时间线、审批 diff、
+Artifact 交付和敏感数据边界。成功条件是生产构建与 Python 静态交付通过；SSE v17 事件按 sequence 展示；
+审批决策绑定 digest；Token/成本/延迟从事件计算；token 不进入 Web Storage；restricted 历史需要显式开关；
+Artifact 预览/下载继续经认证 API。
+
+失败先用浏览器显示的 correlation ID 查 `agent.api.request`，再按 Conversation/Run/Event sequence 重放。
+流式显示缺事件时对比 SSE 原 frame 与 timeline API；审批问题对比 approval ID/action digest；Artifact 问题
+按 1.8b 链路验证。前端构建问题用 lockfile、TypeScript check 和 Vitest 精确复现，不把浏览器缓存当证据。
+
+### 明确排除项
+
+- 不加入 Tauri、桌面本地数据库、离线编辑、前端状态同步框架、组织用户管理或公开 Artifact 分享；桌面端
+  仍只预留未来薄壳，事实状态必须留在 Runtime。
+- 不在本切片伪造 Trace 拓扑或 P50/P95 全局统计。工作台已展示单 Run 延迟、Token 与成本；跨 Run 分位数、
+  SLI/SLO 和观测面板数据源由 1.10 实现后接入。
+- 当前没有浏览器工具调用的真实审批生产者，因此审批/diff UI 用真实 v17 事件样本做组件级模拟验收；这不
+  冒充真实 Provider/工具审批 E2E，既有 Runtime 审批真实测试仍沿用，阶段总兼容矩阵会再覆盖。
+
+### 验收证据（2026-09-14）
+
+真实本地验证：
+
+- 真实 Uvicorn 从 FastAPI 静态 mount 交付生产 HTML/CSS/JS；in-app Chromium 打开页面后完成连接、SSE
+  新会话、9 条 v17 事件时间线、Follow-up、18 条跨 Run 时间线和历史全文搜索，页面显示 completed、Run /
+  Conversation ID 和实测延迟，浏览器 console 无 error/warn。
+- 浏览器首轮发现原生 `fetch` 未绑定导致 `Illegal invocation`，修正为绑定当前 window 后重新执行完整构建
+  和浏览器流程通过。这个真实浏览器缺陷未被 jsdom 单测掩盖或标记为完成前遗留。
+
+模拟与离线验证：
+
+- 6 个 Vitest 测试通过，覆盖 SSE 解码、版本/认证 header、安全错误、审批生成/消解、完整工作台审批 diff、
+  Token/成本和 Artifact 展示；审批事件与 Artifact 列表为确定性模拟，协议与 UI 代码为生产实现。
+- Python ASGI 测试确认根页面与 hashed asset 可读取，而 `/v1` 仍受认证保护；4 个 Workbench EvalCase
+  通过。锁定依赖安装审计为 0 个已知漏洞，wheel 实际包含 HTML、hashed JS 和 CSS。Ruff、format check、
+  Pyright strict 和完整 Python 套件通过：221 项通过，7 项按外部环境条件跳过。
+
+跳过或沿用证据：
+
+- 浏览器流程使用 demo Provider，未读取或输出 `.env` 的 DeepSeek key；真实 Provider 对话证据沿用前序，
+  三 Provider 阶段退出矩阵仍未满足。
+- 本切片不修改 PostgreSQL、container 或工具执行路径；相应真实兼容验证保留到 1.11 总门禁，不能用前端
+  成功替代。
+
 ## 后续状态
 
-Phase 1.9a“版本化 API 与 CLI 闭环”已完成。下一子里程碑是 1.9b“React/Vite Web 工作台”；Phase 1 仍为
+Phase 1.9“版本化 API 与客户端闭环”已完成。下一子里程碑是 1.10“可观测性产品化”；Phase 1 仍为
 “进行中”。

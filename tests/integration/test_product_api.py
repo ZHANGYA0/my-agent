@@ -152,3 +152,25 @@ async def test_authenticated_search_timeline_and_artifact_delivery_share_event_s
     assert preview.json()["content"] == "artifact through authenticated API"
     assert content.content == b"artifact through authenticated API"
     assert content.headers["x-content-sha256"] == stored.sha256
+
+
+@pytest.mark.asyncio
+async def test_built_workbench_is_served_without_bypassing_api_auth(tmp_path: Path) -> None:
+    application = create_app(_settings(tmp_path))
+    async with application.router.lifespan_context(application):
+        transport = httpx.ASGITransport(app=application)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            page = await client.get("/")
+            asset_path = next(
+                part.removeprefix('src="')
+                for part in page.text.split()
+                if part.startswith('src="/assets/')
+            ).removesuffix('"></script>')
+            asset = await client.get(asset_path)
+            protected = await client.get("/v1/protocol")
+
+    assert page.status_code == 200
+    assert "My Agent 工作台" in page.text
+    assert asset.status_code == 200
+    assert "javascript" in asset.headers["content-type"]
+    assert protected.status_code == 401

@@ -1,0 +1,148 @@
+export type Sensitivity = "public" | "internal" | "sensitive" | "restricted";
+
+export interface AgentEvent {
+  id: string;
+  run_id: string;
+  conversation_id: string | null;
+  parent_run_id: string | null;
+  parent_event_id: string | null;
+  model_call_id: string | null;
+  approval_id: string | null;
+  artifact_id: string | null;
+  sequence: number;
+  type: string;
+  sensitivity: Sensitivity;
+  payload: Record<string, unknown>;
+  occurred_at: string;
+  schema_version: number;
+}
+
+export interface ApiErrorDetail {
+  code: string;
+  message: string;
+  retryable: boolean;
+  correlation_id: string;
+}
+
+export interface ApiErrorEnvelope {
+  error: ApiErrorDetail;
+  detail?: string;
+}
+
+export interface ProtocolView {
+  api_version: string;
+  event_schema_version: number;
+  minimum_readable_event_schema_version: number;
+  transports: string[];
+  compatibility_policy: string;
+}
+
+export interface SearchHit {
+  conversation_id: string;
+  run_id: string;
+  event_id: string;
+  role: string;
+  snippet: string;
+  sensitivity: Sensitivity;
+}
+
+export interface ArtifactMetadata {
+  artifact_id: string;
+  sha256: string;
+  total_bytes: number;
+  media_type: string;
+  filename: string;
+  source_kind: string;
+  source_call_id: string | null;
+  event_id: string;
+  run_id: string;
+  conversation_id: string;
+  sensitivity: Sensitivity;
+  created_at: string;
+}
+
+export interface ArtifactPreview {
+  metadata: ArtifactMetadata;
+  content: string | null;
+  returned_bytes: number;
+  truncated: boolean;
+  binary: boolean;
+}
+
+export interface ActionPreview {
+  summary: string;
+  details: Record<string, unknown>;
+  diff: string | null;
+  action_digest: string;
+}
+
+export interface PendingApproval {
+  runId: string;
+  approvalId: string;
+  stage: string;
+  riskLevel: string;
+  preview: ActionPreview;
+}
+
+export interface WebSocketErrorFrame {
+  type: "error";
+  request_id: string;
+  error: ApiErrorDetail;
+  code?: string;
+  message?: string;
+}
+
+export interface WebSocketEventFrame {
+  type: "event";
+  request_id: string;
+  event: AgentEvent;
+}
+
+export type WebSocketFrame =
+  | WebSocketErrorFrame
+  | WebSocketEventFrame
+  | { type: "operation.completed"; request_id: string };
+
+export function conversationId(event: AgentEvent): string {
+  return event.conversation_id ?? event.run_id;
+}
+
+export function pendingApproval(events: AgentEvent[]): PendingApproval | null {
+  const last = [...events]
+    .reverse()
+    .find((event) => event.type === "tool.approval_required");
+  if (!last || !last.approval_id) return null;
+  const preview = last.payload.preview;
+  if (!isActionPreview(preview)) return null;
+  const laterDecision = events.some(
+    (event) =>
+      event.approval_id === last.approval_id &&
+      ["tool.approved", "tool.denied"].includes(event.type),
+  );
+  if (laterDecision) return null;
+  return {
+    runId: last.run_id,
+    approvalId: last.approval_id,
+    stage: stringValue(last.payload.stage, "approval"),
+    riskLevel: stringValue(last.payload.risk_level, "unknown"),
+    preview,
+  };
+}
+
+function isActionPreview(value: unknown): value is ActionPreview {
+  if (!value || typeof value !== "object") return false;
+  const candidate = value as Record<string, unknown>;
+  return (
+    typeof candidate.summary === "string" &&
+    typeof candidate.action_digest === "string" &&
+    (candidate.diff === null || candidate.diff === undefined || typeof candidate.diff === "string")
+  );
+}
+
+export function stringValue(value: unknown, fallback = "—"): string {
+  return typeof value === "string" ? value : fallback;
+}
+
+export function numberValue(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}

@@ -12,6 +12,8 @@ build/
 *.egg-info/
 .coverage
 htmlcov/
+web/node_modules/
+web/coverage/
 
 # Agent runtime files are isolated from source code.
 workspace/*

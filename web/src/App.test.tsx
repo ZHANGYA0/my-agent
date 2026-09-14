@@ -1,0 +1,104 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import App from "./App";
+import type { AgentEvent, ArtifactMetadata } from "./protocol";
+
+const event = (type: string, sequence: number, payload: Record<string, unknown>): AgentEvent => ({
+  id: `event-${sequence}`,
+  run_id: "run-1",
+  conversation_id: "conversation-1",
+  parent_run_id: null,
+  parent_event_id: sequence === 1 ? null : `event-${sequence - 1}`,
+  model_call_id: null,
+  approval_id: type === "tool.approval_required" ? "approval-1" : null,
+  artifact_id: null,
+  sequence,
+  type,
+  sensitivity: type === "tool.approval_required" ? "restricted" : "sensitive",
+  payload,
+  occurred_at: `2026-09-14T00:00:0${sequence}Z`,
+  schema_version: 17,
+});
+
+const events = [
+  event("run.started", 1, { input: "private task" }),
+  event("model.completed", 2, {
+    usage: { total_tokens: 12 },
+    estimated_cost_usd: "0.000123",
+  }),
+  event("tool.approval_required", 3, {
+    stage: "approval",
+    risk_level: "R2",
+    preview: {
+      summary: "Write report.txt",
+      details: { path: "report.txt" },
+      diff: "+safe content",
+      action_digest: "a".repeat(64),
+    },
+  }),
+  event("run.paused", 4, { reason: "tool_approval_required" }),
+];
+
+const artifact: ArtifactMetadata = {
+  artifact_id: `sha256:${"b".repeat(64)}`,
+  sha256: "b".repeat(64),
+  total_bytes: 42,
+  media_type: "text/plain",
+  filename: "report.txt",
+  source_kind: "workspace_file",
+  source_call_id: "call-1",
+  event_id: "artifact-event",
+  run_id: "run-1",
+  conversation_id: "conversation-1",
+  sensitivity: "sensitive",
+  created_at: "2026-09-14T00:00:04Z",
+};
+
+describe("workbench", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("renders the shared timeline, approval diff, usage and artifacts", async () => {
+    const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input);
+      if (path === "/v1/protocol") {
+        return Response.json({
+          api_version: "1",
+          event_schema_version: 17,
+          minimum_readable_event_schema_version: 1,
+          transports: ["http", "sse", "websocket"],
+          compatibility_policy: "additive",
+        });
+      }
+      if (path === "/v1/runs/sse") {
+        expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer page-token");
+        const frames = events
+          .map((item) => `id: ${item.id}\nevent: ${item.type}\ndata: ${JSON.stringify(item)}\n\n`)
+          .join("");
+        return new Response(frames, { status: 200 });
+      }
+      if (path.endsWith("/artifacts")) return Response.json([artifact]);
+      throw new Error(`Unexpected request: ${path}`);
+    });
+    vi.stubGlobal("fetch", fetcher);
+    render(<App />);
+
+    fireEvent.change(screen.getByLabelText("访问令牌"), { target: { value: "page-token" } });
+    fireEvent.click(screen.getByText("连接"));
+    await screen.findByText("API 1 · Event 17");
+
+    fireEvent.change(screen.getByPlaceholderText("交给 Agent 一个任务…"), {
+      target: { value: "private task" },
+    });
+    fireEvent.click(screen.getByText("开始"));
+
+    await screen.findByText("Write report.txt");
+    expect(screen.getByText("+safe content")).toBeInTheDocument();
+    expect(screen.getByText("report.txt")).toBeInTheDocument();
+    expect(screen.getByText("12")).toBeInTheDocument();
+    expect(screen.getByText("$0.000123")).toBeInTheDocument();
+    expect(screen.getByText("restricted")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText("本轮已到达安全停止点。")).toBeInTheDocument());
+    expect(localStorage.length).toBe(0);
+  });
+});
