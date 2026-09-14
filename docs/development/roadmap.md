@@ -227,7 +227,7 @@ paired eval 通过。完整 UI、SLO、Langfuse、统计治理和发布门禁不
 
 退出结论（2026-09-14）：上述标准均有自动化、真实或明确标注的历史沿用证据。冻结 Dataset v2 在同一
 Git 提交连续两次执行真实 DeepSeek 30 任务，均为 30/30 完成、30/30 grader 通过、Gate passed、0 人工
-介入和 0 安全失败。SQLite 与真实 PostgreSQL、local 与既有真实 container、HTTP/SSE/WebSocket、CLI/Web
+介入和 0 安全失败。SQLite 与真实 PostgreSQL、local 与本轮真实 container、HTTP/SSE/WebSocket、CLI/Web
 以及五类工具矩阵成立；本地 OpenAI-compatible endpoint 完成真实 loopback fallback。OpenAI 与 Anthropic
 adapter contract 通过，但因没有相应真实凭据未调用其云端 endpoint；项目负责人已提前接受该外部条件风险，
 所以 Phase 1 按“已完成（风险接受）”关闭，而不是宣称三家云 Provider 都已真实验证。

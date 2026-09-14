@@ -1879,7 +1879,16 @@ EvalRun 和同一 SQLite AgentEvent 事实库。以 Settings 在内存中取得 
 
 - 启用便携 PostgreSQL 17.11 后，事件契约、跨进程审批恢复/副作用防重、投影重建和 Artifact 投影 4/4
   通过；包含从 revision 0006 到 0007 的真实升级。带 PostgreSQL 的 Python 全量为 241 passed、3 个
-  Docker 条件项 skipped；专用数据库/角色随后删除，实例正常停止。
+  Docker 条件项 skipped；这是当次 PostgreSQL 全量运行的原始计数，专用数据库/角色随后删除，实例正常停止。
+- 随后定位并修复宿主 Docker Desktop 启动故障：从 Codex 命令进程树启动的独立 Windows AF_UNIX 探针证明，
+  socket 关闭后不会自动移除，并变成 error 1920 的不可访问重解析点；Docker 的 Ingest 与 Secrets Engine
+  因此在后续启动时失败。完全停止 Docker 后，精确核验并隔离 `Docker/run` 与 `docker-secrets-engine` 两个
+  仅含临时 IPC 文件的目录，再同时重建空目录。为避免再次从 Codex 启动，补回便携安装缺失的机器级
+  `InstallLocation`/`AppPath` 两个定位值，让 Explorer 能直接找到既有已签名 backend。Explorer 启动成功后，
+  正常关闭使两个 IPC 目录回到 0 项，第二次启动再次就绪，证明不是一次性规避。未恢复出厂，未修改镜像、
+  容器、WSL 数据或 Sandbox 策略。Docker Engine 29.7.2 恢复后，3 个真实 container 用例 3/3 通过，覆盖
+  workspace 文件与 Artifact、默认断网、超时、取消和无残留容器；相关 Tool/Sandbox/Adapter/Eval 分组
+  25 passed。启用真实 Docker 的 Python 全量为 240 passed、4 个 PostgreSQL 条件项 skipped。
 - 五类工具：文件由两轮真实 DeepSeek workspace 任务覆盖；Shell 使用真实本机进程和大型结果 artifact；
   Web 使用真实 loopback HTTP；浏览器使用真实 headless Chromium；MCP 使用真实 stdio 子进程。工具/安全
   分组 21 passed，覆盖审批、错误、Secret、取消、结果上限和恢复。
@@ -1892,13 +1901,6 @@ EvalRun 和同一 SQLite AgentEvent 事实库。以 Settings 在内存中取得 
   CI Gate 30/30 passed。最终提交已推送且本地/`origin/main` SHA 一致；本机没有 GitHub CLI，匿名 API 和
   未登录的应用内浏览器对私有仓库返回 404，因此远端 Actions 结果明确为“未核对”，不冒充通过。
 
-历史真实沿用：
-
-- 当前 Docker Desktop 因本机 sailor ingest socket 被占用无法启动，因此本轮 3 个真实 container 用例明确
-  skipped；没有冒充通过。Phase 0B 已在同一 Docker 4.88.1 环境真实验证同一 `DockerContainerSandbox`
-  的命令/文件、默认断网、超时、取消和无残留容器；Phase 1 未改写该 backend，当前同契约 unit、安全和
-  composition 回归通过。Docker 启动失败属于本轮宿主环境，不是新增产品能力声明。
-
 模拟与风险接受：
 
 - OpenAI、Anthropic、DeepSeek、compatible 的统一 Provider contract 均通过；DeepSeek 和本地 compatible
@@ -1910,8 +1912,8 @@ EvalRun 和同一 SQLite AgentEvent 事实库。以 Settings 在内存中取得 
 - 不引入 Eval 管理后台、向量数据库、Redis、Temporal/Restate、A2A、多 Agent、微服务、自动 Canary、
   LLM Judge 或生产观测后端。统计治理、发布实验和自动回滚仍属于 Phase 4。
 - compatible adapter 不宣称所有第三方服务都支持相同扩展；原生 streaming、reasoning 和 prompt cache
-  必须在具体 endpoint 有 contract/Eval 后才能打开 capability。container 当前宿主启动问题不通过放宽
-  Sandbox 或启用网络解决。
+  必须在具体 endpoint 有 contract/Eval 后才能打开 capability。container 宿主故障通过修复 Docker 启动与
+  临时 IPC 边界解决，没有放宽 Sandbox 或启用网络。
 
 ## 后续状态
 

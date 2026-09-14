@@ -25,7 +25,7 @@ OpenAI-compatible endpoint 均有本轮真实证据。
 | 文件、Shell、Web、浏览器、MCP 五类工具的安全、错误和恢复 | 通过 | DeepSeek workspace、真实进程、loopback HTTP、headless Chromium、stdio MCP |
 | Web 事件/Trace、审批/diff、Artifact、Token/成本、P50/P95、脱敏导出 | 通过 | 真实 Uvicorn + Chromium、真实 OTLP 三信号、Web/Artifact 回归 |
 | OpenAI、第二云和本地 compatible 切换/fallback 不改历史 | 风险接受通过 | OpenAI/Anthropic fake-wire；DeepSeek 真实；compatible 真实 loopback；历史不变自动测试 |
-| HTTP/SSE/WebSocket、CLI/Web、PostgreSQL/SQLite、local/container | 通过 | 当前自动矩阵；container 使用未改写 backend 的 Phase 0B 真实证据 |
+| HTTP/SSE/WebSocket、CLI/Web、PostgreSQL/SQLite、local/container | 通过 | 当前自动矩阵；本轮 3 个真实 container 用例通过 |
 | 30 个真实任务连续两次不退化 | 通过 | Dataset v2 两轮均 30/30，Gate passed |
 
 ## 真实回归结果
@@ -47,7 +47,9 @@ Manifest：`5c2a98192794e1df3b3e130f83268adb032585cf0204e4305e4e67119e9970fa`
 
 ## 可重复验证
 
-- Python 全量（真实 PostgreSQL 开启）：241 passed，3 个 Docker 条件项 skipped。
+- Python 全量（真实 PostgreSQL 开启）：241 passed，3 个 Docker 条件项 skipped；这是该次运行的原始计数。
+- Docker Engine 29.7.2 恢复后，真实 container 专项 3 passed；相关 Tool/Sandbox/Adapter/Eval 分组 25 passed；
+  启用真实 Docker 的 Python 全量为 240 passed、4 个 PostgreSQL 条件项 skipped。
 - 当前本机分组：工具/安全 21 passed；协议/客户端 27 passed；恢复 10 passed；Provider 16 passed；
   Observability/Artifact 10 passed，另 1 个 PostgreSQL 项在专用实库通过。
 - PostgreSQL 专项：4 passed，覆盖事件契约、跨进程恢复防重、查询投影和 Artifact 投影；迁移 0007 从
@@ -65,9 +67,11 @@ Manifest：`5c2a98192794e1df3b3e130f83268adb032585cf0204e4305e4e67119e9970fa`
 
 ## 跳过项和边界
 
-- 当前 Docker Desktop 启动遇到宿主 sailor ingest socket 冲突，本轮 3 个 container 用例 skipped；应用未
-  自动修改 Docker 配置。相同且未改写的 container backend 已在 Phase 0B 真实通过断网、超时、取消、文件
-  和清理，当前 unit/contract/composition 测试继续通过。
+- 从 Codex 命令进程树启动的独立 Windows AF_UNIX 探针复现了 socket 关闭后遗留 error 1920 不可访问
+  重解析点，Docker Ingest/Secrets Engine 因同一机制启动失败。完全停止 Docker、核验并隔离两个仅含临时
+  IPC 文件的目录后，同时重建空目录；再补回便携安装缺失的机器级 `InstallLocation`/`AppPath` 定位值，改由
+  Explorer 启动。正常关闭后两个目录均为 0 项，第二次启动仍成功。未恢复出厂，未修改镜像、容器、WSL 数据
+  或 Sandbox 策略；故障后的本轮真实 container 验证已通过，不再作为跳过项。
 - OpenAI/Anthropic 真实云调用跳过；原因仅为凭据缺失。不能把 fake-wire contract 称为真实 Provider 证据。
 - 没有部署外部 OTLP 后端、Eval 平台、向量数据库或 durable workflow；这些不是 Phase 1 退出前提。
 
