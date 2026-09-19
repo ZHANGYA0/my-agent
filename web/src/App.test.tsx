@@ -38,6 +38,14 @@ const events = [
     },
   }),
   event("run.paused", 4, { reason: "tool_approval_required" }),
+  event("tool.completed", 5, {
+    call: { call_id: "git-diff", name: "inspect_git_changes", arguments: {} },
+    output: JSON.stringify({
+      status: [{ code: " M", path: "calculator.py" }],
+      diff: "-    return sum(values) + 1\n+    return sum(values)",
+      truncated: false,
+    }),
+  }),
 ];
 
 const artifact: ArtifactMetadata = {
@@ -166,6 +174,9 @@ describe("workbench", () => {
       "https://source.example/article",
     );
     expect(screen.getByText("restricted")).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "代码变更" })).toHaveTextContent(
+      "return sum(values)",
+    );
     fireEvent.click(screen.getByText("预览"));
     await screen.findByText("artifact preview");
     expect(screen.getByText("基于 1 个输入生成")).toBeInTheDocument();

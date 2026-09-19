@@ -38,6 +38,7 @@ function App() {
   const [notice, setNotice] = useState("先连接 Runtime，再开始一段会话。");
 
   const approval = pendingApproval(events);
+  const gitChanges = latestGitChanges(events);
   const stats = summarize(events);
   const runLatency = traceSnapshot?.latency.find((item) => item.name === "agent.run");
 
@@ -403,6 +404,17 @@ function App() {
             </div>
           </section>
 
+          {gitChanges && (
+            <section className="changes panel" aria-label="代码变更">
+              <div className="section-title">
+                <div><span className="eyebrow">GIT / READ ONLY</span><h2>代码变更</h2></div>
+              </div>
+              <p className="hint">{gitChanges.status.length} 个工作区变更</p>
+              <pre className="diff">{gitChanges.diff || "当前没有文本差异。"}</pre>
+              {gitChanges.truncated && <p className="hint">差异过长，当前只显示有界预览。</p>}
+            </section>
+          )}
+
           <form className="composer panel" onSubmit={send}>
             <textarea
               value={input}
@@ -545,6 +557,41 @@ function eventSummary(event: AgentEvent): string {
   if (event.type === "artifact.created") return `产物 ${stringValue(payload.filename)}`;
   if (event.type === "run.paused") return "等待用户审批";
   return "";
+}
+
+interface GitChanges {
+  status: Array<Record<string, string>>;
+  diff: string;
+  truncated: boolean;
+}
+
+function latestGitChanges(events: AgentEvent[]): GitChanges | null {
+  for (const event of [...events].reverse()) {
+    if (event.type !== "tool.completed") continue;
+    const call = event.payload.call;
+    if (
+      !call
+      || typeof call !== "object"
+      || (call as Record<string, unknown>).name !== "inspect_git_changes"
+      || typeof event.payload.output !== "string"
+    ) continue;
+    try {
+      const parsed = JSON.parse(event.payload.output) as Record<string, unknown>;
+      if (
+        !Array.isArray(parsed.status)
+        || typeof parsed.diff !== "string"
+        || typeof parsed.truncated !== "boolean"
+      ) continue;
+      return {
+        status: parsed.status as Array<Record<string, string>>,
+        diff: parsed.diff,
+        truncated: parsed.truncated,
+      };
+    } catch {
+      continue;
+    }
+  }
+  return null;
 }
 
 function summarize(events: AgentEvent[]) {

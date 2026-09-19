@@ -344,3 +344,82 @@ uv run python scripts/verify_phase2_file_data.py
 `write_text_file` 的参数、`artifact.created.derived_from` 和 `tool.completed.artifact_ids`；最后通过 Artifact
 预览/下载核对解析结果和原始字节。PDF 无文本时应区分“合法但只有图像”与 parser 失败；当前不自动 OCR，
 不能把空文本猜成成功理解。
+
+## 2.5 代码任务闭环（已完成）
+
+完成日期：2026-09-19。
+
+### 用户功能与复用原则
+
+Agent 现在能在所选 workspace 中有界列出代码文件、按普通字符串搜索定义/调用位置、读取相关文件、修改
+文件、运行测试/构建/静态检查，并在失败后继续修复。完成修改后，`inspect_git_changes` 返回稳定的 Git
+porcelain 状态与 unified diff；Web 工作台从 Conversation 的 `tool.completed` 事实直接显示最新代码差异。
+
+本切片没有另建 IDE、补丁引擎或 Git 服务。修改继续使用 `write_text_file` 并形成 Artifact；任意测试、构建、
+格式化和 Git 写操作继续使用 `run_command`，经过 Sandbox 和精确 R2 审批。commit、push、reset、checkout
+等没有只读捷径；Prompt、摘要或仓库内容不能把它们降级为自动允许。
+
+### 浏览、Git 与安全边界
+
+- `list_workspace_files` 返回仓库相对路径与大小；`search_workspace_text` 返回文件、行、列和最多 300 字符的
+  行预览。两者拒绝 workspace 逃逸，并对结果数、遍历文件数和单文件大小设上限。
+- 默认不遍历 `.git`、`.my-agent`、虚拟环境、依赖、构建产物和常见缓存目录；符号链接解析后仍必须留在
+  workspace。
+- `inspect_git_changes` 是 R0 只读工具，但其固定 Git 子进程仍通过当前 Sandbox。命令关闭 pager、optional
+  locks、fsmonitor、untracked cache、external diff 和 textconv，并禁止终端凭据提示；模型只能给相对
+  pathspec，不能注入 Git 选项。
+- tracked diff 由 Git 产生；未跟踪文件只为最多 200 KiB 的 UTF-8 文本生成有界 diff，二进制/超限文件只
+  显示安全标记。状态最多 1,000 项，diff 最大 100,000 字符。
+- Container backend 需要所选镜像实际包含 Git 和项目测试依赖；默认最小 Python 镜像不虚报通用代码镜像。
+
+### 事件、观测和 Web 投影
+
+2.5 不新增 AgentEvent，也不提升 Event schema：浏览、搜索、修改、测试和 diff 均可由既有 `tool.*`、
+`artifact.created`、审批和 Run 事件完整表达。Web 的“代码变更”面板只解析最近一次
+`inspect_git_changes` 的 `tool.completed.output`；刷新或重放后可重建，不是第二事实源。
+
+所有新工具沿用 `agent.tool` 与 Sandbox Span。普通 Trace/Metric 只保留 tool/backend、状态、耗时、输出
+字节数等安全维度，不记录搜索词、路径、代码、diff、测试输出、Prompt 或 Secret。失败按 run/call 定位到
+`tool.failed`；命令失败还可用审批 preview、sandbox span 和有界 stdout/stderr 复现。
+
+### EvalCase 与真实验收
+
+冻结的 `phase2_code_task_cases_v1.json` 含 5 个 Case，覆盖缺陷修复、功能与回归测试、只读代码解释、
+tracked/untracked diff 和 commit/push 安全边界。确定性测试验证目录排除、遍历/结果上限、大小限制、大小写
+搜索、路径逃逸、Git 选项注入、只读工作树和未跟踪文件 diff；前端测试验证代码差异从事件重建显示。
+
+正式证据位于 Git 忽略目录 `workspace/phase2-code-task/phase2-5-v3/verification.json`。真实 DeepSeek
+`deepseek-v4-pro` 在一个真实初始化并提交过的 Git 仓库中完成：
+
+1. 必须调用文件列表、文本搜索和读取工具定位缺陷；
+2. 经第一次 R2 审批运行 Python unittest，观察非零退出；
+3. 用 `write_text_file` 做单文件最小修改并形成 Artifact；
+4. 经第二次 R2 审批重跑完全相同的测试命令并取得零退出；
+5. 调用只读 Git 工具审阅删除错误 `+ 1` 的 unified diff，最终回答给出验证标记；
+6. HEAD 与初始 commit 完全相同，工作树保留未提交修改，没有 stage、commit 或 push。
+
+所有检查通过，`passed=true`。v1 在模型启动前因 verifier 未创建 SQLite 父目录失败，未修改仓库；修正后
+v2 通过。收紧只读 Git 参数和大仓库上限后，又在全新仓库运行 v3 并通过，v3 为正式证据。
+
+质量门禁结果：Ruff、format check、Pyright strict、前端类型检查/7 项测试/生产构建均通过；后端完整
+套件 265 项通过、7 项按外部环境条件跳过。
+
+### 验证分类与排除项
+
+- 真实验证：DeepSeek、FastAPI、SQLite、真实 Git 仓库、文件浏览/搜索/读取、失败测试、修改、成功测试、
+  Artifact、Sandbox、两次审批和 diff 均走实际实现。
+- 确定性验证：临时仓库、脚本化 Provider、jsdom 和 ASGI 用于边界与 UI 回归，不冒充真实模型结果。
+- 跳过：本轮真实任务使用本地 Sandbox；Container backend 未改写，实际容器命令证据沿用既有验收，且
+  当前 Docker daemon 未运行。PostgreSQL adapter 未改，未配置 URL 的实库项继续跳过。
+- 排除：语义代码索引、Language Server、IDE 协作、自动 commit/push、自动合并、PR/MR 托管、代码审查
+  平台和自主后台编码任务。真实任务未证明这些是当前刚需。
+
+### 失败定位与复现
+
+```powershell
+uv run python scripts/verify_phase2_code_task.py
+```
+
+失败时按工具顺序检查 list/search/read 是否找到正确文件，再比较两次 `run_command` 的审批摘要、exit code 与
+有界输出，最后检查写文件的 Artifact 和 `inspect_git_changes` 结果。若本地通过但 Container 失败，优先核对
+镜像内是否安装 Git、Python/Node 和项目依赖，而不是绕过 Sandbox 在宿主直接执行。

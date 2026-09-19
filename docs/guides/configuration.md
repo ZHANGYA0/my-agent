@@ -82,6 +82,13 @@ JSON、列数不一致的 CSV、加密/损坏 PDF 或不支持的扩展名都会
 `artifact.created.derived_from`。这不是权限参数：所有源和目标仍必须在当前 workspace 内，命令型清洗或
 转换仍按 `MY_AGENT_SANDBOX_BACKEND` 进入既有 Sandbox，写入继续受 Policy、审批和幂等约束。
 
+### 代码仓库任务
+
+把 `MY_AGENT_WORKSPACE` 指向待处理仓库后，非项目 Run 可直接使用该仓库；项目 Run 仍使用项目隔离子目录。
+`list_workspace_files`、`search_workspace_text` 和 `inspect_git_changes` 只读自动执行；测试、构建、格式化以及
+所有 Git 写操作使用 `run_command` 并要求 R2 审批。Container 模式下，镜像必须自行包含 Git 与项目需要的
+语言/构建依赖；默认 `python:3.13-alpine` 只用于最小 Python 命令隔离，不是通用开发镜像。
+
 工具参数和 MCP environment 只携带 `secret://name`。组合根在最终执行边界按 `allowed_tools` 和可选
 `allowed_domains` 解析；模型、AgentEvent、普通 Trace 和工具返回都只保留 reference。示例 JSON 中的值
 必须由部署环境注入，不能提交真实凭据：

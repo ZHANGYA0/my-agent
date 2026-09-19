@@ -66,10 +66,12 @@ from my_agent.tools.builtin.command import RunCommandTool
 from my_agent.tools.builtin.download import WebDownloadTool
 from my_agent.tools.builtin.echo import EchoTool
 from my_agent.tools.builtin.files import InspectFileTool, ReadTextFileTool, WriteTextFileTool
+from my_agent.tools.builtin.git import InspectGitChangesTool
 from my_agent.tools.builtin.mcp import McpCallTool, McpListToolsTool
 from my_agent.tools.builtin.results import ReadToolResultTool
 from my_agent.tools.builtin.search import WebSearchTool
 from my_agent.tools.builtin.web import WebFetchTool
+from my_agent.tools.builtin.workspace import ListWorkspaceFilesTool, SearchWorkspaceTextTool
 from my_agent.tools.executor import DefaultToolExecutor
 from my_agent.tools.protocol import AgentTool
 from my_agent.tools.registry import ToolRegistry
@@ -212,7 +214,10 @@ async def build_container(settings: Settings | None = None) -> ApplicationCompon
     tools: list[AgentTool] = [
         EchoTool(),
         InspectFileTool(),
+        InspectGitChangesTool(sandbox),
+        ListWorkspaceFilesTool(),
         ReadTextFileTool(),
+        SearchWorkspaceTextTool(),
         WriteTextFileTool(),
         RunCommandTool(sandbox),
         ReadToolResultTool(tool_result_store),
