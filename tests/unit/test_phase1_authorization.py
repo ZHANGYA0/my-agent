@@ -21,8 +21,8 @@ from my_agent.domain.models import (
 )
 from my_agent.policy.default import DefaultPolicyEngine
 from my_agent.runtime.loop import AgentLoop, RunOptions
-from my_agent.runtime.reducer import reduce_events
-from my_agent.storage.memory import InMemoryEventStore
+from my_agent.runtime.reducer import reduce_run
+from my_agent.storage.in_memory_event_store import InMemoryEventStore
 from my_agent.tools.builtin.files import WriteTextFileTool
 from my_agent.tools.executor import DefaultToolExecutor
 from my_agent.tools.protocol import ToolExecutionContext
@@ -113,7 +113,7 @@ async def test_preview_binds_file_diff_and_rejects_stale_approval(tmp_path: Path
     runtime, _ = build_runtime(tmp_path, provider, [WriteTextFileTool()])
 
     emitted = await collect(runtime.start("change note", model="test", instructions="safe"))
-    state = reduce_events(emitted)
+    state = reduce_run(emitted)
     assert state.status == RunStatus.PAUSED
     assert state.pending_action_preview is not None
     assert "-before" in (state.pending_action_preview.diff or "")
@@ -154,7 +154,7 @@ async def test_r1_conversation_authorization_is_reused_then_revoked(tmp_path: Pa
     )
     runtime, store = build_runtime(tmp_path, provider, [WriteTextFileTool()])
     first = await collect(runtime.start("one", model="test", instructions="safe"))
-    first_state = reduce_events(first)
+    first_state = reduce_run(first)
     assert first_state.pending_action_preview is not None
     approved = await collect(
         runtime.resume(
@@ -175,7 +175,7 @@ async def test_r1_conversation_authorization_is_reused_then_revoked(tmp_path: Pa
             instructions="safe",
         )
     )
-    assert reduce_events(second).status == RunStatus.COMPLETED
+    assert reduce_run(second).status == RunStatus.COMPLETED
     authorized = next(event for event in second if event.type == EventType.TOOL_AUTHORIZED)
     assert authorized.payload["authorization_event_id"] == str(grant.id)
 
@@ -188,7 +188,7 @@ async def test_r1_conversation_authorization_is_reused_then_revoked(tmp_path: Pa
             instructions="safe",
         )
     )
-    assert reduce_events(third).status == RunStatus.PAUSED
+    assert reduce_run(third).status == RunStatus.PAUSED
     all_events = await store.load_conversation(conversation_id)
     assert any(event.type == EventType.AUTHORIZATION_REVOKED for event in all_events)
 
@@ -206,7 +206,7 @@ async def test_r3_requires_two_digest_bound_confirmations(tmp_path: Path) -> Non
     )
     runtime, _ = build_runtime(tmp_path, provider, [tool])
     first = await collect(runtime.start("danger", model="test", instructions="safe"))
-    first_state = reduce_events(first)
+    first_state = reduce_run(first)
     assert first_state.pending_action_preview is not None
 
     confirmation = await collect(
@@ -216,7 +216,7 @@ async def test_r3_requires_two_digest_bound_confirmations(tmp_path: Path) -> Non
             action_digest=first_state.pending_action_preview.action_digest,
         )
     )
-    confirmation_state = reduce_events([*first, *confirmation])
+    confirmation_state = reduce_run([*first, *confirmation])
     assert confirmation_state.status == RunStatus.PAUSED
     assert confirmation_state.pending_approval_stage == "confirmation"
     assert tool.executions == 0
@@ -241,7 +241,7 @@ async def test_r2_cannot_be_promoted_to_conversation_authorization(tmp_path: Pat
     )
     runtime, _ = build_runtime(tmp_path, provider, [tool])
     first = await collect(runtime.start("external", model="test", instructions="safe"))
-    state = reduce_events(first)
+    state = reduce_run(first)
     assert state.pending_action_preview is not None
     with pytest.raises(ValueError, match="limited to R1"):
         await collect(

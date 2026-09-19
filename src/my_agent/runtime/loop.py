@@ -1,7 +1,19 @@
-"""Agent 的核心执行循环.
+"""Agent 的核心执行循环。
 
-建议把这个文件作为源码阅读的第一站. 它只负责推进一次 run, 不负责 HTTP、数据库 SQL、
-厂商请求格式或工具的具体业务逻辑. 所有外部能力都通过 Protocol 注入.
+建议在看完 ``scripts/verify_phase1_conversation.py`` 和组合根后阅读本文件。它只负责推进
+一次 Run, 不负责 HTTP、数据库 SQL、厂商请求格式或工具的具体业务逻辑; 所有外部能力均
+通过 Protocol 注入。
+
+主流程集中在三个层次:
+
+* 公开入口 ``start / follow_up / retry / undo / resume``: 校验操作前置条件并写首批事件;
+* ``_continue``: 建立一次 Run 的观测边界, 调用真正的状态机并记录最终状态;
+* ``_continue_unobserved``: 循环执行“重建状态 -> 处理纠偏/工具 -> 检查预算 -> 组装上下文
+  -> 调模型 -> 记录结果”, 直到完成、失败、取消或暂停。
+
+阅读事件时要牢记: 本类不把内存对象当事实。任何重要状态变化都先通过 ``_record`` 或
+``EventStore.append`` 持久化, 再由 reducer 应用到 RunState。这样进程在任意两条事件之间
+退出, 恢复时仍能判断已经完成什么、下一步应该做什么。
 """
 
 from __future__ import annotations
@@ -24,16 +36,16 @@ from my_agent.domain.events import AgentEvent, EventType, SensitivityLevel
 from my_agent.domain.models import (
     ApprovalDecision,
     ApprovalScope,
-    ConversationItem,
-    ModelCapabilities,
+    ConversationToolGrant,
+    ModelInputItem,
     ModelPricing,
+    ModelProviderCapabilities,
     ModelRequest,
     ModelStreamEvent,
     RiskLevel,
     RunBudget,
     RunState,
     RunStatus,
-    SessionAuthorization,
     TokenUsage,
     ToolCall,
     ToolSpec,
@@ -115,7 +127,7 @@ from my_agent.policy.protocol import PolicyEngine, PolicyOutcome
 from my_agent.runtime.reducer import (
     apply_run_event,
     reduce_conversation,
-    reduce_events,
+    reduce_run,
     unresolved_tool_calls,
 )
 from my_agent.storage.protocol import ConcurrencyError, EventStore
@@ -198,7 +210,8 @@ class AgentLoop:
     2. 当前状态不单独维护, 而是由历史事件通过 reducer 重建.
     3. 模型只能给出最终答案或提出工具调用, 是否执行工具由 PolicyEngine 决定.
 
-    `start` 和 `resume` 都返回异步事件流, 因此 CLI、HTTP 和未来前端可以复用同一运行语义.
+    ``start`` 和 ``resume`` 都返回异步事件流, 因此 CLI、HTTP 和前端可以复用同一运行语义。
+    AgentService 会把这条流消费完再返回最终视图; SSE/WebSocket 则可逐条转发给客户端。
     """
 
     def __init__(
@@ -217,6 +230,8 @@ class AgentLoop:
         now: Callable[[], datetime] | None = None,
         action_previewer: ActionPreviewBuilder | None = None,
     ) -> None:
+        # 这里只保存抽象端口, 不启动后台任务。一个 AgentLoop 可顺序服务多个 Run, 而每个
+        # Run 的恢复依据始终是 EventStore 中的事件, 不依赖这些成员之外的临时状态。
         self._provider = provider
         self._context_builder = context_builder
         self._registry = registry
@@ -233,12 +248,14 @@ class AgentLoop:
         self._record_locks: dict[UUID, asyncio.Lock] = {}
 
     @property
-    def model_capabilities(self) -> ModelCapabilities:
+    def model_capabilities(self) -> ModelProviderCapabilities:
         """返回当前 adapter 的保守能力声明。"""
 
         if isinstance(self._provider, CapabilityAwareModelProvider):
             return self._provider.capabilities
-        return ModelCapabilities(streaming=isinstance(self._provider, StreamingModelProvider))
+        return ModelProviderCapabilities(
+            streaming=isinstance(self._provider, StreamingModelProvider)
+        )
 
     @property
     def tool_specs(self) -> list[ToolSpec]:
@@ -305,7 +322,11 @@ class AgentLoop:
         budget: RunBudget | None = None,
         run_id: UUID | None = None,
     ) -> AsyncIterator[AgentEvent]:
-        """创建一个新 run, 写入首条事件后持续推进到终态或暂停态."""
+        """创建根 Run, 写入首条事实后持续推进到终态或暂停态。
+
+        ``run.started`` 同时保存输入、模型、指令、能力声明和物化后的预算。首轮 Run 自己就是
+        ``conversation_id``, 后续追问再通过 ``parent_run_id`` 接到这条链上。
+        """
 
         current_run_id = run_id or uuid4()
         # 调用方可以指定 run_id 以便关联外部任务, 但绝不允许覆盖已有事件流.
@@ -346,7 +367,7 @@ class AgentLoop:
         让模型有机会改用低风险方案, 而不是直接把整个 run 判为失败.
         """
 
-        state = reduce_events(await self._event_store.load(run_id), run_id=run_id)
+        state = reduce_run(await self._event_store.load(run_id), run_id=run_id)
         if (
             state.status != RunStatus.PAUSED
             or state.pending_tool_call is None
@@ -481,7 +502,7 @@ class AgentLoop:
         events = await self._event_store.load(run_id)
         if not events:
             raise KeyError(f"Run {run_id} was not found.")
-        state = reduce_events(events, run_id=run_id)
+        state = reduce_run(events, run_id=run_id)
         if state.status != RunStatus.RUNNING:
             raise ValueError(f"Run {run_id} is not recoverable from {state.status.value}.")
         if state.pending_model_call_id is not None:
@@ -520,7 +541,7 @@ class AgentLoop:
             if not events:
                 self._cancel_requests.pop(run_id, None)
                 raise KeyError(f"Run {run_id} was not found.")
-            state = reduce_events(events, run_id=run_id)
+            state = reduce_run(events, run_id=run_id)
             if state.status == RunStatus.CANCELLED:
                 self._cancel_requests.setdefault(run_id, asyncio.Event()).set()
                 return next(
@@ -547,7 +568,12 @@ class AgentLoop:
             return event
 
     async def steer(self, run_id: UUID, user_input: str) -> AgentEvent:
-        """持久化用户纠偏, 并由执行循环在下一安全点应用。"""
+        """持久化用户纠偏, 并由执行循环在下一安全点应用。
+
+        这里不直接修改正在发送或执行的请求, 只追加 ``steering.requested``。主循环会在没有
+        未完成工具调用、且即将再次调用模型之前, 把所有待处理请求合并为
+        ``steering.applied``。因此已经产生的输出和副作用不会被伪装成“从未发生”。
+        """
 
         if not user_input.strip():
             raise ValueError("Steering input cannot be empty.")
@@ -559,7 +585,7 @@ class AgentLoop:
                 events = await self._event_store.load(run_id)
                 if not events:
                     raise KeyError(f"Run {run_id} was not found.")
-                state = reduce_events(events, run_id=run_id)
+                state = reduce_run(events, run_id=run_id)
                 if state.status not in {RunStatus.RUNNING, RunStatus.PAUSED}:
                     raise ValueError(
                         f"Run {run_id} cannot accept steering from {state.status.value}."
@@ -583,12 +609,17 @@ class AgentLoop:
     async def retry(
         self, run_id: UUID, *, new_run_id: UUID | None = None
     ) -> AsyncIterator[AgentEvent]:
-        """以相同输入和配置创建新的子 Run, 不改写或复用源 Run。"""
+        """以相同输入和配置创建新的子 Run, 不改写或复用源 Run。
+
+        Retry 的语义是“复制任务配置后重新执行”, 不是把源 Run 状态改回 running。新 Run 用
+        ``parent_run_id`` 和 ``retry_of_run_id`` 指向源 Run, 并产生新的模型调用关联 ID。
+        为避免不确定副作用, 执行过工具或包含 Steering 的 Run 不允许走同输入重试。
+        """
 
         source_events = await self._event_store.load(run_id)
         if not source_events:
             raise KeyError(f"Run {run_id} was not found.")
-        source = reduce_events(source_events, run_id=run_id)
+        source = reduce_run(source_events, run_id=run_id)
         if source.status not in {
             RunStatus.COMPLETED,
             RunStatus.FAILED,
@@ -646,7 +677,12 @@ class AgentLoop:
     async def undo(
         self, conversation_id: UUID, *, new_run_id: UUID | None = None
     ) -> AsyncIterator[AgentEvent]:
-        """追加上下文撤销控制 Run; 不删除历史, 也不声称回滚外部副作用。"""
+        """追加上下文撤销控制 Run, 不删除历史, 也不声称回滚外部副作用。
+
+        实现上会找到最近一个尚未撤销的普通 Run, 然后追加一个只有三条事件的控制 Run:
+        ``run.started -> conversation.undo_applied -> run.completed``。Reducer 重建会话时据此
+        跳过目标 Run 的消息, 但审计仍可看到目标 Run 和撤销动作的完整事实。
+        """
 
         conversation_events = await self._event_store.load_conversation(conversation_id)
         if not conversation_events:
@@ -674,7 +710,7 @@ class AgentLoop:
             raise ValueError("Conversation has no remaining run to undo.")
         target_events = await self._event_store.load(target.run_id)
         self._reject_control_after_tool_execution(target_events, operation="undo")
-        target_state = reduce_events(target_events, run_id=target.run_id)
+        target_state = reduce_run(target_events, run_id=target.run_id)
         current_run_id = new_run_id or uuid4()
         if await self._event_store.load_latest(current_run_id):
             raise ValueError(f"Run {current_run_id} already exists.")
@@ -752,9 +788,7 @@ class AgentLoop:
         }
         if grant_event_id not in grants or grant_event_id in revoked:
             raise ValueError("The conversation authorization is not active.")
-        latest_state = reduce_events(
-            await self._event_store.load(latest.run_id), run_id=latest.run_id
-        )
+        latest_state = reduce_run(await self._event_store.load(latest.run_id), run_id=latest.run_id)
         current_run_id = new_run_id or uuid4()
         started = await self._event_store.append(
             current_run_id,
@@ -798,7 +832,12 @@ class AgentLoop:
         budget: RunBudget | None = None,
         run_id: UUID | None = None,
     ) -> AsyncIterator[AgentEvent]:
-        """在已停止的 Conversation 尾部追加一条用户消息并启动独立 Run。"""
+        """在已停止的 Conversation 尾部追加用户消息并启动独立 Run。
+
+        先重建会话以确认末 Run 已处于终态, 再将新 Run 的 ``parent_run_id`` 指向它。历史消息
+        不复制到 ``run.started``; 进入主循环后由 ``_prior_conversation_messages`` 统一选择
+        摘要段和近期原始消息, 避免不同入口形成不同上下文规则。
+        """
 
         conversation_events = await self._event_store.load_conversation(conversation_id)
         if not conversation_events:
@@ -840,8 +879,15 @@ class AgentLoop:
             yield event
 
     async def _continue(self, run_id: UUID, *, operation: str) -> AsyncIterator[AgentEvent]:
-        """在最小 run Span 内推进状态机, 并保持 Telemetry 不参与状态判断."""
+        """在 Run Span 内推进状态机, 并保证 Telemetry 不参与业务状态判断。
 
+        本层主要负责观测: 把 conversation、能力、重试源、预算耗尽原因和最终状态写入 Span。
+        真正决定下一步动作的是 ``_continue_unobserved``; 即使 Observability 使用空实现,
+        Run 的事件和结果也必须完全相同。
+        """
+
+        # Read persisted facts first; they are the observation baseline for this continuation.
+        # Resolve correlation fields from facts so the span never depends on process-local caches.
         initial_events = await self._event_store.load(run_id)
         if not initial_events:
             raise KeyError(f"Run {run_id} was not found.")
@@ -850,6 +896,9 @@ class AgentLoop:
             (event.approval_id for event in reversed(initial_events) if event.approval_id),
             None,
         )
+
+        # One _continue call owns one Run span. Stable entry attributes are available now;
+        # dynamic outcomes such as budgets, steering, and terminal status are added later.
         with self._observability.start_span(
             RUN_SPAN,
             {
@@ -860,10 +909,12 @@ class AgentLoop:
                 PROVIDER_NAME: self._provider.name,
             },
         ) as run_span:
+            # Retry source, model capabilities, and approval IDs already exist in the initial
+            # facts. reduce_run only replays those facts and produces no business action.
             retry_source = initial_events[0].payload.get("retry_of_run_id")
             if retry_source is not None:
                 run_span.set_attribute(RETRY_SOURCE_RUN_ID, str(retry_source))
-            capabilities = reduce_events(initial_events, run_id=run_id).model_capabilities
+            capabilities = reduce_run(initial_events, run_id=run_id).model_capabilities
             if capabilities is not None:
                 run_span.set_attribute(MODEL_CAPABILITY_STREAMING, capabilities.streaming)
                 run_span.set_attribute(MODEL_CAPABILITY_TOOL_CALLING, capabilities.tool_calling)
@@ -874,6 +925,9 @@ class AgentLoop:
             if latest_approval_id is not None:
                 run_span.set_attribute(APPROVAL_ID, str(latest_approval_id))
             steering_applied_count = 0
+
+            # _continue_unobserved remains the state machine. This layer only observes emitted
+            # events, aggregates span attributes, and yields the same events unchanged.
             try:
                 async for event in self._continue_unobserved(run_id, initial_events=initial_events):
                     if event.type == EventType.STEERING_APPLIED:
@@ -884,15 +938,23 @@ class AgentLoop:
                         run_span.set_attribute(BUDGET_OBSERVED, float(event.payload["observed"]))
                     yield event
             except _RunCancelled:
+                # Cancellation is already persisted as run.cancelled. This internal exception
+                # only unwinds nested calls and must not become run.failed or escape to callers.
                 pass
             except Exception as error:
                 run_span.set_error(type(error).__name__)
                 raise
-            final_state = reduce_events(initial_events, run_id=run_id)
+
+            # initial_events is an entry snapshot. Replay it, then apply facts appended after its
+            # cursor to obtain the exact RunState at the end of this span.
+            final_state = reduce_run(initial_events, run_id=run_id)
             for event in await self._event_store.load_after(run_id, final_state.last_sequence):
                 apply_run_event(final_state, event)
             run_span.set_attribute(RUN_STATUS, final_state.status.value)
             run_span.set_attribute(STEERING_APPLIED_COUNT, steering_applied_count)
+
+            # Drop cancellation state only after an irreversible terminal event. Paused or
+            # running work may still continue in a later call.
             if final_state.status in {
                 RunStatus.COMPLETED,
                 RunStatus.FAILED,
@@ -903,14 +965,24 @@ class AgentLoop:
     async def _continue_unobserved(
         self, run_id: UUID, *, initial_events: list[AgentEvent]
     ) -> AsyncIterator[AgentEvent]:
-        """推进状态机, 直到完成、失败或需要人工批准.
+        """推进核心状态机, 直到完成、失败、取消或需要人工批准。
 
-        首次从完整事件重建, 随后只读取游标后的新事实并增量应用。投影随时可丢弃并
-        从 AgentEvent 重建, 不成为第二事实源。
+        每轮 ``while`` 的阅读顺序如下:
+
+        1. 从新事件刷新 RunState, 终态或暂停态立即退出;
+        2. 在安全点应用 Steering, 或优先处理尚无结果的工具调用;
+        3. 检查时间、能力、轮次、Token 和费用预算;
+        4. 选择会话历史, 必要时压缩或丢弃最旧上下文;
+        5. 先记录 context/turn/model started, 再向 Provider 发请求;
+        6. 将路由信号和文本增量实时写成事件, 最后记录规范化模型响应;
+        7. 有工具调用则回到循环顶部执行工具; 有最终文本则完成 Run。
+
+        首次从完整事件重建, 随后只读取游标后的新事实并增量应用。投影随时可丢弃并从
+        AgentEvent 重建, 不成为第二事实源。
         """
 
         run_events = list(initial_events)
-        state = reduce_events(run_events, run_id=run_id)
+        state = reduce_run(run_events, run_id=run_id)
         prior_messages, context_setup_events = await self._prior_conversation_messages(
             run_id, run_events=run_events
         )
@@ -936,6 +1008,8 @@ class AgentLoop:
             budget = state.budget or self._default_budget()
             deadline_expired = self._deadline_expired(budget)
             if state.pending_steering and not unresolved:
+                # Steering 只能在“没有工具悬空、下一步尚未调用模型”的边界生效。这就是验收
+                # 脚本检查的 safe_point=before_model。
                 yield await self._record(
                     run_id,
                     EventType.STEERING_APPLIED,
@@ -949,6 +1023,8 @@ class AgentLoop:
                 )
                 continue
             if unresolved:
+                # MODEL_COMPLETED 已把 tool_calls 写成事实; 即使进程此时退出, 恢复后也会再次
+                # 发现这些 unresolved calls, 而不会重复请求模型。
                 tool_active = self._tool_execution_active(run_events)
                 if deadline_expired and not tool_active:
                     async for event in self._emit_budget_exhausted(
@@ -1010,6 +1086,8 @@ class AgentLoop:
             if budget.reasoning_effort is not None and not (
                 state.model_capabilities and state.model_capabilities.reasoning_effort
             ):
+                # 能力检查先于 ContextBuilder 和 Provider 调用, 保证不支持的请求及正文不会
+                # 被意外发送给厂商。这对应验收中的 reasoning_guarded_before_provider。
                 async for event in self._emit_budget_exhausted(
                     run_id,
                     dimension="reasoning_capability",
@@ -1048,7 +1126,8 @@ class AgentLoop:
                 yield compaction_event
                 await self._refresh_projection(run_id, state, run_events)
 
-            # ContextBuilder 决定模型能看到哪些历史, AgentLoop 不直接拼厂商消息格式.
+            # ContextBuilder 决定模型能看到哪些历史, AgentLoop 不直接拼厂商消息格式。
+            # prior_messages 来自之前的 Run, state.items 属于当前 Run; 顺序不能颠倒。
             selected_prior_messages = list(prior_messages)
             context_state = state.model_copy(
                 update={"items": [*selected_prior_messages, *state.items]}
@@ -1060,6 +1139,8 @@ class AgentLoop:
                 and threshold is not None
                 and self._token_estimator.estimate_request(request) >= threshold
             ):
+                # 即使分段数量未超上限, Token 估算仍可能超阈值。此时只从最旧的历史段开始
+                # 丢弃, 不修改当前 Run 的输入和结果, 也不回写原始事实。
                 selected_prior_messages.pop(0)
                 context_state = state.model_copy(
                     update={"items": [*selected_prior_messages, *state.items]}
@@ -1123,7 +1204,8 @@ class AgentLoop:
             if output_cap is not None:
                 request = request.model_copy(update={"max_output_tokens": output_cap})
 
-            # 先记录 turn/model started, 再真正请求模型. 即使请求超时也能知道失败位置.
+            # 先记录 context.window_selected、turn.started 和 model.started, 再真正请求模型。
+            # 即使请求超时或进程退出, 事件也能准确指出中断发生在第几轮、哪次模型调用。
             turn_id = uuid4()
             window_payload: dict[str, Any] = {
                 "turn": state.turns + 1,
@@ -1223,6 +1305,8 @@ class AgentLoop:
                                 if stream_event is None:
                                     break
                                 if stream_event.type in {"route_selected", "route_fallback"}:
+                                    # 路由器通过流事件公开选路证据。Runtime 将其持久化, 而不是只
+                                    # 放在日志中, 后续才能复现实际供应商、价格版本和降级次数。
                                     signal = stream_event.route_signal
                                     if signal is None:
                                         raise ValueError("Routing stream event omitted evidence.")
@@ -1268,6 +1352,8 @@ class AgentLoop:
                                         model_call_id=model_call_id,
                                     )
                                 elif stream_event.type == "text_delta":
+                                    # 每个增量先落事件再发给调用方, 最终可通过拼接 MESSAGE_DELTA
+                                    # 与 MESSAGE_COMPLETED 交叉验证流式传输是否完整。
                                     delta = stream_event.delta or ""
                                     if delta:
                                         yield await self._record(
@@ -1337,7 +1423,8 @@ class AgentLoop:
                 if active_pricing is not None:
                     model_span.set_attribute(ESTIMATED_COST_USD, float(response_cost))
 
-            # 保存归一化响应和 usage, 不保存不可序列化的厂商 SDK 对象.
+            # 保存归一化响应和 usage, 不保存不可序列化的厂商 SDK 对象。Reducer 会累计用量
+            # 和成本, 并把 tool_calls 加入当前 Run 的 ModelInputItem 列表。
             yield await self._record(
                 run_id,
                 EventType.MODEL_COMPLETED,
@@ -1832,17 +1919,17 @@ class AgentLoop:
         )
         return _PreparedToolCall(call=call, events=events, ready=True)
 
-    async def _session_authorizations(self, run_id: UUID) -> list[SessionAuthorization]:
+    async def _session_authorizations(self, run_id: UUID) -> list[ConversationToolGrant]:
         run_events = await self._event_store.load(run_id)
         if not run_events:
             return []
         conversation_events = await self._event_store.load_conversation(
             run_events[0].resolved_conversation_id
         )
-        active: dict[UUID, SessionAuthorization] = {}
+        active: dict[UUID, ConversationToolGrant] = {}
         for event in conversation_events:
             if event.type == EventType.AUTHORIZATION_GRANTED:
-                active[event.id] = SessionAuthorization(
+                active[event.id] = ConversationToolGrant(
                     grant_event_id=event.id,
                     tool_name=str(event.payload["tool_name"]),
                     tool_version=str(event.payload["tool_version"]),
@@ -2113,7 +2200,12 @@ class AgentLoop:
                         await execution
 
     async def _maybe_compact(self, run_id: UUID, state: RunState) -> AgentEvent | None:
-        """达到配置阈值时压缩历史前缀, 并记录完整审计元数据."""
+        """达到阈值时压缩当前 Run 的历史前缀, 并记录完整审计元数据。
+
+        这是“Run 内压缩”, 只处理 ``state.items``; 它与
+        ``_prior_conversation_messages`` 的“跨 Run 会话分段摘要”互不替代。压缩时保留最近
+        若干项, 并且永远不把已有摘要再次交给 Compactor, 所以 nesting_depth 固定为 1。
+        """
 
         threshold = self._options.compaction_threshold_tokens
         if self._context_compactor is None or threshold is None:
@@ -2129,12 +2221,15 @@ class AgentLoop:
             for index, item in enumerate(state.items[:source_end])
             if item.context_origin == "compacted_summary"
         ]
+        # 从最后一个已有摘要之后开始选源内容, 避免“摘要再摘要”逐轮放大误差。
         source_start = max(prior_summary_indexes, default=-1) + 1
         if (
             source_start < source_end < len(state.items)
             and state.items[source_end - 1].kind == "tool_call"
             and state.items[source_end].kind == "tool_result"
         ):
+            # tool_call 与紧随其后的 tool_result 是一个语义整体。若候选结束边界正好从两者
+            # 中间切开, 则把 tool_call 留在近期原文区。
             source_end -= 1
         if (
             source_start < source_end
@@ -2142,6 +2237,7 @@ class AgentLoop:
             and state.items[source_start - 1].kind == "tool_call"
             and state.items[source_start].kind == "tool_result"
         ):
+            # 同理, 若候选开始边界落在一对工具项中间, 则跳过孤立的 tool_result。
             source_start += 1
         if source_start >= source_end:
             return None
@@ -2189,6 +2285,8 @@ class AgentLoop:
                 result = await self._context_compactor.compact(source_items)
             except Exception as error:
                 context_span.set_error(type(error).__name__)
+                # 压缩失败不会丢弃原上下文。记录失败事实后回退到 full_context, 主循环仍可
+                # 用未修改的 state.items 调用模型。
                 return await self._record(
                     run_id,
                     EventType.CONTEXT_COMPACTION_FAILED,
@@ -2238,7 +2336,13 @@ class AgentLoop:
         artifact_id: str | None = None,
         sensitivity: SensitivityLevel | None = None,
     ) -> AgentEvent:
-        """以乐观并发方式追加事件, 防止两个写者静默覆盖同一个 run."""
+        """以乐观并发方式追加事件, 防止两个写者静默覆盖同一个 Run。
+
+        进程内 lock 串行化同一 AgentLoop 的写入; ``expected_sequence`` 再处理其他进程或
+        WebSocket 控制协程造成的竞争。普通冲突向上抛出, 只有两个具有明确语义的竞争会被
+        特殊处理: Cancel 立即终止主循环; Steering 抢先写入后, 当前写者重读末事件并重试,
+        让纠偏有机会在完成 Run 之前进入下一安全点。
+        """
 
         lock = self._record_locks.setdefault(run_id, asyncio.Lock())
         async with lock:
@@ -2259,10 +2363,15 @@ class AgentLoop:
                         sensitivity=sensitivity,
                     )
                 except ConcurrencyError:
+                    # append 失败说明读取 latest 后又有别的写者提交了事实, 必须重新读取, 不能
+                    # 直接使用旧 expected_sequence 猜测新位置。
                     latest = await self._event_store.load_latest(run_id)
                     if latest and latest.type == EventType.RUN_CANCELLED:
                         raise _RunCancelled from None
                     if latest and latest.type == EventType.STEERING_REQUESTED:
+                        # Steering 与模型完成事件竞争时, 允许本次事件接在 requested 后面;
+                        # 随后 _refresh_projection 会将请求放入 pending_steering, Run 不会越过
+                        # 用户刚提交的纠偏直接结束。
                         continue
                     raise
 
@@ -2272,7 +2381,12 @@ class AgentLoop:
         state: RunState,
         collected_events: list[AgentEvent],
     ) -> None:
-        """从当前 sequence 增量追赶; 游标状态可随时由完整事件重建。"""
+        """从当前 sequence 增量追赶内存投影。
+
+        ``state`` 是本次循环的工作副本, ``collected_events`` 用于调用方继续向外 yield 或做
+        本地判断。并发 Steering/Cancel 可能由另一协程写入, 因此每个安全点都用
+        ``load_after`` 追赶; 若工作副本丢失, 仍可用完整事件调用 ``reduce_run`` 重建。
+        """
 
         new_events = await self._event_store.load_after(run_id, state.last_sequence)
         for event in new_events:
@@ -2281,8 +2395,20 @@ class AgentLoop:
 
     async def _prior_conversation_messages(
         self, run_id: UUID, *, run_events: list[AgentEvent] | None = None
-    ) -> tuple[list[ConversationItem], list[AgentEvent]]:
-        """选择近期原文和一级分段摘要, 并返回本次新写入的审计事件。"""
+    ) -> tuple[list[ModelInputItem], list[AgentEvent]]:
+        """选择跨 Run 的近期原文和一级分段摘要。
+
+        使用 ``segmented_summary_recent_raw_v1`` 策略:
+
+        1. 重建整个会话, 选出当前 Run 之前且仍可见的用户/助手消息;
+        2. Retry 时排除源 Run, 避免相同输入和回答在上下文中重复出现;
+        3. 保留最近 ``conversation_history_max_messages`` 条原文;
+        4. 更早的消息优先复用已有合法摘要, 尚未覆盖的消息按固定 segment 大小压缩;
+        5. 最终返回“最近若干摘要段 + 最近原文”, 以及本次新写入的压缩审计事件。
+
+        所有摘要必须引用当前仍然有效的原始 message event_id, 并保持
+        ``structure_validated_untrusted``。Undo 后来源消息不再 active, 对应旧摘要也会失效。
+        """
 
         resolved_run_events = run_events or await self._event_store.load(run_id)
         if not resolved_run_events:
@@ -2296,12 +2422,14 @@ class AgentLoop:
         run_order = [run.run_id for run in projection.runs]
         current_index = run_order.index(run_id)
         prior_run_ids = set(run_order[:current_index])
-        state = reduce_events(resolved_run_events, run_id=run_id)
+        state = reduce_run(resolved_run_events, run_id=run_id)
         selected = [
             message
             for message in projection.messages
             if message.run_id in prior_run_ids and message.run_id != state.retry_of_run_id
         ]
+        # selected 已由 reduce_conversation 排除控制 Run 和 undone Run; 这里再排除 retry 源,
+        # 因为当前 Retry Run 自己已复制源输入, 若同时带入源消息会重复任务。
         limit = self._options.conversation_history_max_messages
         if limit == 0:
             return [], []
@@ -2319,9 +2447,11 @@ class AgentLoop:
             ),
             key=lambda event: (run_order_index[event.run_id], event.sequence),
         )
-        valid_summaries: list[tuple[AgentEvent, ConversationItem]] = []
+        valid_summaries: list[tuple[AgentEvent, ModelInputItem]] = []
         covered_ids: set[UUID] = set()
         for event in summary_events:
+            # 摘要不是“存在就信任”: 必须校验来源 ID 仍属于当前可见会话、replacement 结构
+            # 合法、来源/信任标签正确且角色为 user 数据项。
             source = event.payload.get("source")
             replacement = event.payload.get("replacement")
             if not isinstance(source, dict) or not isinstance(replacement, dict):
@@ -2334,7 +2464,7 @@ class AgentLoop:
             raw_ids = cast(list[Any], raw_ids)
             try:
                 source_ids = {UUID(str(value)) for value in raw_ids}
-                item = ConversationItem.model_validate(replacement)
+                item = ModelInputItem.model_validate(replacement)
             except (TypeError, ValueError):
                 continue
             if (
@@ -2347,6 +2477,7 @@ class AgentLoop:
                 valid_summaries.append((event, item))
                 covered_ids.update(source_ids)
 
+        # recent 永远保留原文; older 中已被合法摘要覆盖的消息无需重复压缩或再次发送。
         recent = selected[-limit:]
         older = selected[:-limit]
         uncovered = [message for message in older if message.event_id not in covered_ids]
@@ -2357,9 +2488,11 @@ class AgentLoop:
             and self._options.conversation_summary_max_segments > 0
             and len(uncovered) >= segment_size
         ):
+            # 每次进入只压缩最早一个完整 segment。新摘要先写事件; 下一轮/下次 Follow-up 会
+            # 复用它并继续处理后面的未覆盖 segment, 避免一次调用产生无界数量的摘要请求。
             segment = uncovered[:segment_size]
             source_items = [
-                ConversationItem.message(message.role, message.content) for message in segment
+                ModelInputItem.message(message.role, message.content) for message in segment
             ]
             fingerprint = hashlib.sha256(
                 json.dumps(
@@ -2399,6 +2532,8 @@ class AgentLoop:
                     result = await self._context_compactor.compact(source_items)
                 except Exception as error:
                     context_span.set_error(type(error).__name__)
+                    # 会话级压缩失败时只保留有界的近期原文, 防止因摘要服务故障把无限历史
+                    # 重新塞回请求; 失败原因和回退策略都会成为审计事件。
                     emitted.append(
                         await self._record(
                             run_id,
@@ -2446,8 +2581,10 @@ class AgentLoop:
                     covered_ids.update(message.event_id for message in segment)
 
         summary_limit = self._options.conversation_summary_max_segments
+        # 摘要和原文分别限制数量: 摘要保留长期事实, recent 保留最近对话细节。两者合并后
+        # 还会在主循环中接受一次 Token 阈值裁剪。
         summary_items = (
             [item for _, item in valid_summaries[-summary_limit:]] if summary_limit else []
         )
-        raw_items = [ConversationItem.message(message.role, message.content) for message in recent]
+        raw_items = [ModelInputItem.message(message.role, message.content) for message in recent]
         return [*summary_items, *raw_items], emitted

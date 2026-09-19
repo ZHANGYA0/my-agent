@@ -1,6 +1,18 @@
-"""面向 CLI 和 HTTP 的应用用例层.
+"""面向 CLI 和 HTTP 的应用用例层。
 
-这里负责编排 Runtime 与 EventStore, 但不包含模型、权限或数据库细节.
+阅读位置:
+``CLI / HTTP / 验收脚本 -> AgentService -> AgentLoop -> EventStore``。
+
+这一层刻意保持很薄, 主要解决“调用方希望等待一个完整结果, 而 Runtime 返回异步事件流”
+之间的接口差异:
+
+* ``start``、``follow_up``、``retry`` 等方法消费 Runtime 产生的全部事件;
+* 事件流结束后, 再从 EventStore 读取事实并通过 reducer 重建最终视图;
+* 不缓存 RunState, 也不自行判断模型、权限、预算或数据库行为;
+* 因此 HTTP、CLI 和本地验收脚本可以共享同一套执行语义。
+
+如果要理解某个事件为什么产生, 继续读 ``runtime.loop.AgentLoop``; 如果要理解事件如何变成
+``RunState`` 或 ``ConversationProjection``, 读 ``runtime.reducer``。
 """
 
 from __future__ import annotations
@@ -18,26 +30,39 @@ from my_agent.domain.models import (
     RunState,
 )
 from my_agent.runtime.protocol import AgentRuntime
-from my_agent.runtime.reducer import reduce_conversation, reduce_events
+from my_agent.runtime.reducer import reduce_conversation, reduce_run
 from my_agent.storage.protocol import EventStore
 
 
 class RunView(BaseModel):
-    """一次 API/CLI 查询返回的当前状态和完整证据事件."""
+    """一次 Run 的对外视图。
+
+    ``state`` 是 reducer 根据事件现场计算出的便捷状态; ``events`` 是不可变事实证据。
+    两者同时返回, 既方便业务方读取结果, 也方便调试者追踪状态为何会变成当前值。
+    """
 
     state: RunState
     events: list[AgentEvent]
 
 
 class ConversationView(BaseModel):
-    """从 AgentEvent 即时重建的连续会话及完整证据。"""
+    """整个连续会话的对外视图。
+
+    ``conversation`` 包含按父子 Run 链排序后的运行和可见消息; ``events`` 保留这些投影所依据
+    的原始事实。撤销只改变前者的可见性, 不会删除后者。
+    """
 
     conversation: ConversationProjection
     events: list[AgentEvent]
 
 
 class AgentService:
-    """把异步事件流收集成适合普通请求/响应接口的 RunView."""
+    """把异步事件流收集成适合普通请求/响应接口的视图。
+
+    AgentLoop 使用 ``AsyncIterator[AgentEvent]``, 便于 SSE/WebSocket 边运行边推送;
+    普通 HTTP 和脚本则通常希望 ``await`` 后直接拿最终结果。AgentService 负责消费事件流并
+    在结束后调用 ``get``, 但不会复制 AgentLoop 的状态机逻辑。
+    """
 
     def __init__(self, runtime: AgentRuntime, event_store: EventStore) -> None:
         self._runtime = runtime
@@ -51,7 +76,11 @@ class AgentService:
         instructions: str,
         budget: RunBudget | None = None,
     ) -> RunView:
-        """启动 run, 等待其完成、失败或暂停后返回当前视图."""
+        """启动根 Run, 等待运行到完成、失败或暂停, 再返回重建后的视图。
+
+        循环里的 ``run_id`` 取自 Runtime 发出的事件, 而不是在应用层预先生成。这样 ID 的
+        所有权仍归 Runtime, 应用层只负责确认至少产生过一条事件。
+        """
 
         run_id: UUID | None = None
         async for event in self._runtime.start(
@@ -100,7 +129,11 @@ class AgentService:
         return await self._runtime.steer(run_id, user_input)
 
     async def retry(self, run_id: UUID) -> RunView:
-        """以新 Run 重试最新终态任务, 保留原 Run 的不可变事实。"""
+        """以新 Run 重试最新终态任务, 保留原 Run 的不可变事实。
+
+        Runtime 返回的是新 Run 的事件, 因此这里从最后一条事件取得 ``new_run_id``, 再读取
+        新事件流重建状态。源 Run 不会被覆盖, 也不会复用原来的模型调用 ID。
+        """
 
         new_run_id: UUID | None = None
         async for event in self._runtime.retry(run_id):
@@ -110,7 +143,11 @@ class AgentService:
         return await self.get(new_run_id)
 
     async def undo(self, conversation_id: UUID) -> ConversationView:
-        """追加上下文撤销控制 Run, 并返回重建后的 Conversation。"""
+        """追加上下文撤销控制 Run, 并返回重建后的 Conversation。
+
+        Undo 是“后续组装上下文时忽略目标 Run”, 不是数据库回滚。消费控制 Run 的事件后必须
+        重建整个会话, 才能看到目标消息从可见上下文中消失、原始事件仍然存在的效果。
+        """
 
         emitted = False
         async for _ in self._runtime.undo(conversation_id):
@@ -140,7 +177,11 @@ class AgentService:
         instructions: str,
         budget: RunBudget | None = None,
     ) -> RunView:
-        """向已有 Conversation 追加用户消息, 返回新 Run 的视图."""
+        """向已有 Conversation 追加用户消息, 并返回新 Run 的视图。
+
+        一条用户追问对应一个全新的 Run。Runtime 会把该 Run 的 ``parent_run_id`` 指向会话
+        当前末尾 Run, 再从历史会话中选择摘要和近期原始消息作为模型上下文。
+        """
 
         run_id: UUID | None = None
         async for event in self._runtime.follow_up(
@@ -156,15 +197,23 @@ class AgentService:
         return await self.get(run_id)
 
     async def get(self, run_id: UUID) -> RunView:
-        """读取事件并现场重放状态, 不读取另一份可能过期的状态记录."""
+        """读取事件并现场重放状态, 不读取另一份可能过期的状态记录。
+
+        EventStore 是事实源; RunState 只是 ``reduce_run`` 的计算结果。即使内存状态丢失或
+        进程重启, 只要事件完整, 同一事件序列就必须得到相同结果。
+        """
 
         events = await self._event_store.load(run_id)
         if not events:
             raise KeyError(f"Run {run_id} was not found.")
-        return RunView(state=reduce_events(events), events=events)
+        return RunView(state=reduce_run(events), events=events)
 
     async def get_conversation(self, conversation_id: UUID) -> ConversationView:
-        """读取并重放一个 Conversation, 不依赖独立会话状态表."""
+        """读取并重放整个 Conversation, 不依赖独立会话状态表。
+
+        数据库返回顺序可能受时间戳或不同 Run 影响, 所以先由 ``reduce_conversation`` 根据
+        ``parent_run_id`` 建立确定顺序, 再按照投影后的 Run 顺序整理证据事件。
+        """
 
         events = await self._event_store.load_conversation(conversation_id)
         if not events:

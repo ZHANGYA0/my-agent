@@ -11,8 +11,8 @@ from my_agent.context.builder import DefaultContextBuilder
 from my_agent.domain.events import EventType
 from my_agent.domain.models import (
     ApprovalDecision,
-    ModelCapabilities,
     ModelPricing,
+    ModelProviderCapabilities,
     ModelRequest,
     ModelResponse,
     RiskLevel,
@@ -24,8 +24,8 @@ from my_agent.domain.models import (
 )
 from my_agent.policy.default import DefaultPolicyEngine
 from my_agent.runtime.loop import AgentLoop, RunOptions
-from my_agent.runtime.reducer import reduce_events
-from my_agent.storage.memory import InMemoryEventStore
+from my_agent.runtime.reducer import reduce_run
+from my_agent.storage.in_memory_event_store import InMemoryEventStore
 from my_agent.tools.builtin.echo import EchoTool
 from my_agent.tools.executor import DefaultToolExecutor
 from my_agent.tools.protocol import ToolExecutionContext
@@ -46,8 +46,8 @@ class _Provider:
 
 class _ReasoningProvider(_Provider):
     @property
-    def capabilities(self) -> ModelCapabilities:
-        return ModelCapabilities(reasoning_effort=True)
+    def capabilities(self) -> ModelProviderCapabilities:
+        return ModelProviderCapabilities(reasoning_effort=True)
 
 
 class _SlowProvider(_Provider):
@@ -133,7 +133,7 @@ async def test_output_budget_is_forwarded_to_provider_and_snapshotted(
     )
     runtime, _ = _runtime(tmp_path, provider, max_output_tokens_per_call=5)
     events = [event async for event in runtime.start("small", model="test", instructions="safe")]
-    state = reduce_events(events)
+    state = reduce_run(events)
 
     assert state.status == RunStatus.COMPLETED
     assert state.budget is not None
@@ -232,7 +232,7 @@ async def test_retry_keeps_source_budget_snapshot_across_runtime_change(
     )
     retried = [event async for event in retry_runtime.retry(first[0].run_id)]
 
-    assert reduce_events(retried).budget == reduce_events(first).budget
+    assert reduce_run(retried).budget == reduce_run(first).budget
     assert retry_provider.requests[0].max_output_tokens == 7
 
 
@@ -352,7 +352,7 @@ async def test_cost_budget_derives_output_cap_and_records_estimate(tmp_path: Pat
             ),
         )
     ]
-    state = reduce_events(events)
+    state = reduce_run(events)
 
     assert provider.requests[0].max_output_tokens == 3
     assert state.status == RunStatus.COMPLETED
@@ -426,7 +426,7 @@ async def test_reasoning_is_forwarded_when_capability_is_snapshotted(tmp_path: P
         )
     ]
 
-    assert reduce_events(events).status == RunStatus.COMPLETED
+    assert reduce_run(events).status == RunStatus.COMPLETED
     assert provider.requests[0].reasoning_effort == "low"
 
 

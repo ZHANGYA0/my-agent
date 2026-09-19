@@ -8,8 +8,8 @@ from typing import Any, cast
 from openai import AsyncOpenAI
 
 from my_agent.domain.models import (
-    ConversationItem,
-    ModelCapabilities,
+    ModelInputItem,
+    ModelProviderCapabilities,
     ModelRequest,
     ModelResponse,
     TokenUsage,
@@ -37,9 +37,9 @@ class OpenAICompatibleChatProvider:
         return "compatible"
 
     @property
-    def capabilities(self) -> ModelCapabilities:
+    def capabilities(self) -> ModelProviderCapabilities:
         # Only capabilities covered by the generic Chat Completions contract are declared.
-        return ModelCapabilities(tool_calling=True)
+        return ModelProviderCapabilities(tool_calling=True)
 
     async def generate(self, request: ModelRequest) -> ModelResponse:
         response = cast(
@@ -105,10 +105,13 @@ class OpenAICompatibleChatProvider:
             )
         if request.max_output_tokens is not None:
             arguments["max_tokens"] = request.max_output_tokens
+        if request.output_format == "json_object":
+            # Chat Completions 与 Responses API 使用不同参数名, 在 adapter 边界完成转换。
+            arguments["response_format"] = {"type": "json_object"}
         return arguments
 
     @staticmethod
-    def _message(item: ConversationItem) -> dict[str, Any]:
+    def _message(item: ModelInputItem) -> dict[str, Any]:
         if item.kind == "message":
             return {"role": item.role, "content": item.content or ""}
         if item.kind == "tool_call":

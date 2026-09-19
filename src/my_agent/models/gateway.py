@@ -1,4 +1,9 @@
-"""带超时、退避、错误分类和客户端限流的模型门面."""
+"""给单个厂商 Provider 增加统一可靠性语义的模型门面。
+
+调用链通常是 ``AgentLoop -> RoutedModelProvider(可选)-> ModelGateway -> 厂商 adapter``。
+厂商 adapter 只转换请求/响应; 本类统一处理限流、单次超时、指数退避和异常分类, 使 Runtime
+不需要了解 OpenAI、DeepSeek、Anthropic 等 SDK 的具体异常类型。
+"""
 
 from __future__ import annotations
 
@@ -11,7 +16,7 @@ from dataclasses import dataclass
 from typing import Any, cast
 
 from my_agent.domain.models import (
-    ModelCapabilities,
+    ModelProviderCapabilities,
     ModelRequest,
     ModelResponse,
     ModelStreamEvent,
@@ -42,6 +47,8 @@ class ModelGatewayOptions:
 
 
 class _SlidingWindowRateLimiter:
+    """进程内滑动窗口限流器, 控制最近 60 秒允许开始的请求数。"""
+
     def __init__(
         self,
         requests_per_minute: int,
@@ -54,6 +61,8 @@ class _SlidingWindowRateLimiter:
         self._lock = asyncio.Lock()
 
     async def acquire(self) -> None:
+        """等待直到窗口出现名额; 限制为 0 时表示不启用客户端限流。"""
+
         if self._limit == 0:
             return
         async with self._lock:
@@ -68,7 +77,12 @@ class _SlidingWindowRateLimiter:
 
 
 class ModelGateway:
-    """把任意 Provider 包装成一致的可靠调用语义."""
+    """把任意 Provider 包装成一致、可预测的可靠调用语义。
+
+    非流式调用可在可恢复错误后重试; 流式调用只有在尚未向上游交付任何事件时才可重试。
+    这一区别很重要: 若已经输出部分文本再从头重试, 用户会收到重复前缀, 事件流也无法通过
+    拼接还原最终答案。
+    """
 
     def __init__(
         self,
@@ -91,15 +105,21 @@ class ModelGateway:
         return self.name
 
     @property
-    def capabilities(self) -> ModelCapabilities:
+    def capabilities(self) -> ModelProviderCapabilities:
         """透传显式声明; 旧 adapter 只保守推断可检测的 streaming。"""
 
         if isinstance(self._provider, CapabilityAwareModelProvider):
             return self._provider.capabilities
-        return ModelCapabilities(streaming=isinstance(self._provider, StreamingModelProvider))
+        return ModelProviderCapabilities(
+            streaming=isinstance(self._provider, StreamingModelProvider)
+        )
 
     async def generate(self, request: ModelRequest) -> ModelResponse:
-        """仅重试可恢复错误, 并在最终失败时给出稳定分类."""
+        """执行非流式请求, 仅重试可恢复错误, 并在最终失败时给出稳定分类。
+
+        每次尝试都先经过限流器, 再使用 ``asyncio.wait_for`` 施加网关超时。退避时间按尝试
+        次数指数增长但不超过上限; 认证和参数错误不会重试。
+        """
 
         last_error: ModelProviderError | None = None
         for attempt in range(1, self._options.max_attempts + 1):
@@ -124,7 +144,11 @@ class ModelGateway:
         raise last_error
 
     async def stream(self, request: ModelRequest) -> AsyncIterator[ModelStreamEvent]:
-        """只在首个流事件前重试; 已交付 delta 后失败不得重放前缀."""
+        """执行流式请求, 只在首个流事件前重试。
+
+        不支持流式协议的旧 Provider 会降级为一次 ``generate``, 再合成一个文本增量和一个
+        completed 事件, 使 AgentLoop 始终只需处理统一流接口。
+        """
 
         if not isinstance(self._provider, StreamingModelProvider):
             response = await self.generate(request)
@@ -143,6 +167,8 @@ class ModelGateway:
                         cast(AsyncGenerator[ModelStreamEvent, None], provider_stream)
                     ) as stream:
                         async for event in stream:
+                            # emitted 在 yield 前设置; 从这一刻起, 即使后续错误可恢复, 也不能
+                            # 重新发起请求, 否则调用方会收到重复事件。
                             emitted = True
                             yield event
                 return
@@ -158,7 +184,11 @@ class ModelGateway:
 
 
 def classify_provider_error(error: Exception, *, attempts: int) -> ModelProviderError:
-    """按 HTTP 状态和常见 SDK 异常名分类, 不导入厂商异常类型."""
+    """按 HTTP 状态和常见 SDK 异常名分类, 不导入厂商异常类型。
+
+    分类结果会进入 ``model.failed`` 事件, 供路由降级、诊断和重试策略使用。这里采用保守
+    默认值: 无法识别的异常视为不可重试 fatal, 避免未知错误触发重复请求或副作用。
+    """
 
     if isinstance(error, ModelProviderError):
         return error

@@ -28,7 +28,7 @@ class ExampleProvider:
 ## OpenAI adapter 的关键选择
 
 当前 adapter 使用 Responses API、`parallel_tool_calls=False` 和 `store=False`。工具调用被转换成统一
-`ConversationItem`，下一轮再转换回 `function_call` 与 `function_call_output`，因此不依赖远端
+`ModelInputItem`，下一轮再转换回 `function_call` 与 `function_call_output`，因此不依赖远端
 `previous_response_id` 才能恢复本地 run。
 
 DeepSeek 已通过独立 adapter 接入，并固定公开 Endpoint 与默认模型；密钥仍从环境注入。如果未来

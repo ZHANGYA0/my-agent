@@ -515,7 +515,7 @@ model_call_id` 定位。只需导入 Conversation 的 AgentEvent 即可重建目
   断线后以 EventStore 中的 AgentEvent 为准。
 - 模型切换无需 `model.switched` 事件：新 Run 的 `run.started.payload.model` 已是精确事实。为旧 Run 追加
   switch 事件会破坏终态不可追加约束，也会错误暗示历史调用被改变。
-- `RuntimeContainer` 公开项目自有 Observability 端口供 API adapter 使用，仍不暴露 OpenTelemetry 类型；
+- `ApplicationComponents` 公开项目自有 Observability 端口供 API adapter 使用，仍不暴露 OpenTelemetry 类型；
   组合根只构造一个观测实例供 Runtime 与传输边界共享。
 
 ### 可观测性、指标与脱敏
@@ -574,7 +574,7 @@ Steering、无效命令脱敏和断连边界。
 
 ### 功能与原理
 
-- 新增 Provider 无关的 `ModelCapabilities`，只表达当前 adapter 已实现的 `streaming/tool_calling/
+- 新增 Provider 无关的 `ModelProviderCapabilities`，只表达当前 adapter 已实现的 `streaming/tool_calling/
   reasoning_effort/prompt_caching`，不根据模型名称、Prompt 或厂商营销材料猜测。Demo、DeepSeek 和
   Anthropic adapter 当前明确声明前两项；OpenAI adapter 在 1.4b-2 实现 reasoning effort 转换后声明
   前三项；尚未实现的 prompt cache 控制保持 false。
@@ -590,7 +590,7 @@ Steering、无效命令脱敏和断连边界。
 
 - AgentEvent schema version 提升到 8；没有新增事件类型，只扩展 `run.started` 的可选能力快照。v1-v7
   历史事件读取时该字段为 unknown/None，不倒填当前能力，避免把今天的 adapter 状态伪造成历史事实。
-- `RunState` 与 `ConversationRun` 增加可选 `model_capabilities`，均由原始首事件重建；没有新增能力投影表
+- `RunState` 与 `ConversationRunProjection` 增加可选 `model_capabilities`，均由原始首事件重建；没有新增能力投影表
   或可写“当前能力”状态。
 - 能力声明当前只用于展示、审计和后续选择输入，不授予工具、网络、文件或审批权限。模型/Payload 声称
   的能力不能覆盖 adapter 声明，更不能扩大 Policy 和 Sandbox 权限。
@@ -670,7 +670,7 @@ Steering、无效命令脱敏和断连边界。
   第二个 `run.failed`，消除两条终态之间崩溃后可能继续执行的窗口。
 - EventStore 与不变量把预算事件视为不可追加终态，并拒绝未知维度、非法数字、悬空 model call/approval
   或终态后事件。Reducer 将其投影为 `RunStatus.FAILED` 与稳定错误；失败后仍可 Follow-up 或保守 Retry。
-- `RunState` 增加预算快照和累计 TokenUsage，`ConversationRun` 展示预算；它们全由 AgentEvent 重建，
+- `RunState` 增加预算快照和累计 TokenUsage，`ConversationRunProjection` 展示预算；它们全由 AgentEvent 重建，
   没有独立计数器或预算表。v1-v8 历史 Run 保持 budget=None，恢复时只沿用旧有 max-turn 行为。
 
 ### 可观测性、指标与脱敏
@@ -841,7 +841,7 @@ model.completed.usage/estimated_cost_usd 或 model.failed → tool.started/resul
   保存 route/catalog/provider/model、能力、费率版本、估算成本、任务难度和失败分类，不保存 Prompt、
   凭据或完整异常。
 - `model.completed.provider_metadata.routing` 保存最终 route、catalog、Provider、模型、fallback 次数和费率
-  版本；`RunState/ConversationRun` 从原始事件投影当前 route 与 fallback 数量。目录、熔断内存和 API 视图
+  版本；`RunState/ConversationRunProjection` 从原始事件投影当前 route 与 fallback 数量。目录、熔断内存和 API 视图
   都不能替代 AgentEvent，也不能反向改写历史选择。
 - Run 预算增加可选 `task_difficulty/require_prompt_caching`；REST/WebSocket 的独立输入模型允许只覆盖一个
   字段，在与 Settings 合并后才执行完整费用约束验证。CLI 提供相同开关。路由只改变模型调用目标，不
@@ -908,7 +908,7 @@ model.fallback* → model.completed.provider_metadata.routing 或 model.failed` 
 
 ### 功能与原理
 
-- `ConversationItem` 现在区分 `original` 与 `compacted_summary`，并把摘要标记为
+- `ModelInputItem` 现在区分 `original` 与 `compacted_summary`，并把摘要标记为
   `structure_validated_untrusted`。LLM 压缩只证明 JSON 结构通过校验，不证明其中每个事实为真。
 - 摘要作为 `user` 历史数据传给模型，即使某个 Compactor 返回 `system` 角色，Runtime 也会强制降级；
   因此摘要中的文本不能覆盖系统指令、Policy、审批、Sandbox、幂等或权限。
@@ -929,7 +929,7 @@ Provider 的物理上下文上限。
   `trust_level=structure_validated_untrusted`、`nesting_depth=1`。
 - `replacement` 必须是 user role，并携带 `context_origin=compacted_summary` 与不可信等级；schema 12
   的事件重放会拒绝来源可能包含摘要、无 64 位来源指纹、嵌套深度不为 1 或冒充 system 权限的记录。
-- 新字段都有领域默认值，旧事件与旧 `ConversationItem` 仍按原始内容读取。摘要、RunState 与未来快照
+- 新字段都有领域默认值，旧事件与旧 `ModelInputItem` 仍按原始内容读取。摘要、RunState 与未来快照
   只是可重建投影，不形成第二事实源。
 
 ### 可观测性、指标与脱敏

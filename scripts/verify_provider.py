@@ -9,7 +9,7 @@ from typing import Literal, cast
 
 from my_agent.composition.bootstrap import build_provider
 from my_agent.composition.settings import Settings
-from my_agent.domain.models import ConversationItem, ModelRequest, ToolSpec
+from my_agent.domain.models import ModelInputItem, ModelRequest, ToolSpec
 
 type ProviderName = Literal["openai", "deepseek", "anthropic"]
 
@@ -42,7 +42,7 @@ async def verify(provider_name: str, *, require_tool: bool) -> None:
                 if require_tool
                 else "Return a short acknowledgement."
             ),
-            items=[ConversationItem.message("user", prompt)],
+            items=[ModelInputItem.message("user", prompt)],
             tools=tools,
             max_output_tokens=128 if require_tool else 32,
         )

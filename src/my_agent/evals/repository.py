@@ -11,7 +11,7 @@ from my_agent.evals.models import (
     EvalAttempt,
     EvalDatasetManifest,
     EvalRecord,
-    EvalRunView,
+    EvalRunProjection,
     QualityGatePolicy,
     QualityGateResult,
 )
@@ -117,7 +117,7 @@ class EventBackedEvalRepository:
         *,
         runtime_snapshot: dict[str, str],
         eval_run_id: UUID | None = None,
-    ) -> EvalRunView:
+    ) -> EvalRunProjection:
         await self._validate_dataset_identity(dataset)
         run_id = eval_run_id or uuid4()
         started = await self._event_store.append(
@@ -173,7 +173,7 @@ class EventBackedEvalRepository:
             conversation_id=run_id,
             sensitivity=SensitivityLevel.INTERNAL,
         )
-        return EvalRunView(
+        return EvalRunProjection(
             eval_run_id=run_id,
             dataset_id=dataset.dataset_id,
             dataset_version=dataset.dataset_version,
@@ -231,7 +231,7 @@ class EventBackedEvalRepository:
         self,
         eval_run_id: UUID,
         policy: QualityGatePolicy,
-    ) -> EvalRunView:
+    ) -> EvalRunProjection:
         view = await self.get_run(eval_run_id)
         if view.completed_at is not None:
             raise ValueError("Completed Eval runs are immutable.")
@@ -273,7 +273,7 @@ class EventBackedEvalRepository:
         )
         return await self.get_run(eval_run_id)
 
-    async def get_run(self, eval_run_id: UUID) -> EvalRunView:
+    async def get_run(self, eval_run_id: UUID) -> EvalRunProjection:
         events = await self._event_store.load(eval_run_id)
         if not events:
             raise KeyError(f"Eval run {eval_run_id} was not found.")
@@ -295,7 +295,7 @@ class EventBackedEvalRepository:
             (event for event in events if event.type == EventType.EVAL_GATE_EVALUATED), None
         )
         gate_payload = gate_event.payload.get("gate") if gate_event is not None else None
-        return EvalRunView(
+        return EvalRunProjection(
             eval_run_id=eval_run_id,
             dataset_id=str(frozen.payload["dataset_id"]),
             dataset_version=int(frozen.payload["dataset_version"]),

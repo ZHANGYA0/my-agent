@@ -24,7 +24,7 @@ from my_agent.models.gateway import ModelGateway, ModelGatewayOptions
 from my_agent.models.providers.deepseek import DEEPSEEK_BASE_URL
 from my_agent.policy.default import DefaultPolicyEngine
 from my_agent.runtime.loop import AgentLoop, RunOptions
-from my_agent.storage.memory import InMemoryEventStore
+from my_agent.storage.in_memory_event_store import InMemoryEventStore
 from my_agent.tools.executor import DefaultToolExecutor
 from my_agent.tools.registry import ToolRegistry
 

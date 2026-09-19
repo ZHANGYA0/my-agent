@@ -12,8 +12,8 @@ from my_agent.domain.events import EventType
 from my_agent.domain.models import ModelRequest, ModelResponse, ModelStreamEvent, RunStatus
 from my_agent.policy.default import DefaultPolicyEngine
 from my_agent.runtime.loop import AgentLoop, RunOptions
-from my_agent.runtime.reducer import reduce_events
-from my_agent.storage.memory import InMemoryEventStore
+from my_agent.runtime.reducer import reduce_run
+from my_agent.storage.in_memory_event_store import InMemoryEventStore
 from my_agent.tools.executor import DefaultToolExecutor
 from my_agent.tools.registry import ToolRegistry
 
@@ -80,7 +80,7 @@ async def test_versioned_streaming_cases(tmp_path: Path) -> None:
     await cancel_runtime.cancel(started.run_id)
     _ = [event async for event in stream]
     cancelled_events = await cancel_store.load(started.run_id)
-    cancelled_state = reduce_events(cancelled_events)
+    cancelled_state = reduce_run(cancelled_events)
 
     fallback_runtime, _ = _runtime(tmp_path, _LegacyProvider())
     fallback = [

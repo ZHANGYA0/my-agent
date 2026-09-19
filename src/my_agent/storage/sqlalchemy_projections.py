@@ -1,4 +1,9 @@
-"""SQLAlchemy 可丢弃投影; 所有行都可从 AgentEvent 重建。"""
+"""面向查询的 SQLAlchemy 可丢弃投影; 所有行都可从 AgentEvent 重建。
+
+与 ``sqlalchemy_store.agent_events`` 的事实表不同, 这些表为了搜索、列表和 UI 展示而按
+查询方式展开数据。Runtime 和 AgentService 不依赖它们恢复状态; 投影损坏或丢失时,
+``ProjectingEventStore.rebuild_projections`` 会清空后按事件顺序重新生成。
+"""
 
 from __future__ import annotations
 
@@ -106,6 +111,8 @@ eval_record_projections = Table(
     Column("recorded_at", DateTime(timezone=True), nullable=False),
 )
 
+# 每个 Run 一条消费游标。apply 要求下一条事件 sequence 恰好等于 last_sequence + 1:
+# 更小表示重复投影, 可安全跳过; 更大表示中间事实缺失, 必须报错并全量 rebuild, 不能猜。
 projection_cursors = Table(
     "projection_cursors",
     metadata,
@@ -148,12 +155,18 @@ class ProjectionConflictError(RuntimeError):
 
 
 class SqlAlchemyProjectionStore:
-    """SQLite/PostgreSQL 共用的查询投影 adapter。"""
+    """SQLite/PostgreSQL 共用的查询投影 adapter。
+
+    ``apply`` 保证单 Run 顺序消费; ``rebuild`` 清空全部派生表后重放事实; 搜索和 artifact
+    查询只读派生表, 以换取简单、快速的 SQL。
+    """
 
     def __init__(self, engine: AsyncEngine) -> None:
         self.engine = engine
 
     async def apply(self, event: AgentEvent) -> None:
+        """在单事务中应用一条事件, 并在成功后推进该 Run 的投影游标。"""
+
         async with self.engine.begin() as connection:
             current = (
                 await connection.execute(
@@ -164,8 +177,10 @@ class SqlAlchemyProjectionStore:
             ).scalar_one_or_none()
             current_sequence = int(current or 0)
             if event.sequence <= current_sequence:
+                # 同一事实可能因启动重建或调用方重试再次到达; 游标已覆盖时视为幂等成功。
                 return
             if event.sequence != current_sequence + 1:
+                # 不允许跨过缺失事件更新视图, 否则查询结果会呈现一个从未真实存在的状态。
                 raise ProjectionGapError(
                     f"Projection expected sequence {current_sequence + 1}, got {event.sequence}."
                 )
@@ -178,6 +193,12 @@ class SqlAlchemyProjectionStore:
             )
 
     async def rebuild(self, events: list[AgentEvent]) -> None:
+        """清空派生数据并按 Run、sequence 的稳定顺序重放全部事实。
+
+        先删引用/明细表再删 Run 表, 兼容未来可能增加的外键约束; 清空与逐条 apply 分开事务,
+        若中途失败, 外层会把投影标记为 dirty, 下次启动可再次完整重建。
+        """
+
         async with self.engine.begin() as connection:
             for table in (
                 projection_cursors,
@@ -291,6 +312,13 @@ class SqlAlchemyProjectionStore:
         return result
 
     async def _apply_event(self, connection: AsyncConnection, event: AgentEvent) -> None:
+        """把领域事件映射到一个或多个查询表。
+
+        这里的 update/upsert 只改变“如何查询和展示”, 不改变 AgentEvent。Run 生命周期更新
+        run_projections; 可见消息更新 message_projections; 工具、审批、评测和产物分别进入
+        专用表。
+        """
+
         payload = event.payload
         run_id = str(event.run_id)
         conversation_id = str(event.resolved_conversation_id)
@@ -367,6 +395,8 @@ class SqlAlchemyProjectionStore:
                     },
                 )
         elif event.type == EventType.STEERING_REQUESTED:
+            # requested 时先保存但不可见: 用户纠偏尚未到 Runtime 安全点, 不能提前出现在
+            # 会话搜索或 UI 历史中。
             await _upsert(
                 connection,
                 message_projections,
@@ -383,6 +413,7 @@ class SqlAlchemyProjectionStore:
                 },
             )
         elif event.type == EventType.STEERING_APPLIED:
+            # applied 事件引用一个或多个 request_event_id; 此刻这些用户消息才真正进入会话。
             request_ids = [str(value) for value in payload.get("request_event_ids", [])]
             if request_ids:
                 await connection.execute(
@@ -391,6 +422,8 @@ class SqlAlchemyProjectionStore:
                     .values(visible=True)
                 )
         elif event.type == EventType.CONVERSATION_UNDO_APPLIED:
+            # Undo 不删除消息行, 只标记 excluded。这样搜索默认隐藏它, 审计和重建仍能证明
+            # 消息曾存在以及后来被哪个控制 Run 撤销。
             await connection.execute(
                 update(message_projections)
                 .where(message_projections.c.run_id == str(payload.get("target_run_id", "")))
@@ -561,6 +594,8 @@ async def _upsert(
     keys: dict[str, Any],
     values: dict[str, Any],
 ) -> None:
+    """先按稳定键更新, 找不到再插入, 使事件重放保持幂等。"""
+
     predicate = and_(*(table.c[name] == value for name, value in keys.items()))
     result = await connection.execute(update(table).where(predicate).values(**values))
     if result.rowcount == 0:

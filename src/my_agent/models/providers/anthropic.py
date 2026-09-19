@@ -9,8 +9,8 @@ from anthropic import AsyncAnthropic
 from anthropic.types import MessageParam, ToolParam
 
 from my_agent.domain.models import (
-    ConversationItem,
-    ModelCapabilities,
+    ModelInputItem,
+    ModelProviderCapabilities,
     ModelRequest,
     ModelResponse,
     ModelStreamEvent,
@@ -37,8 +37,8 @@ class AnthropicMessagesProvider:
         return "anthropic"
 
     @property
-    def capabilities(self) -> ModelCapabilities:
-        return ModelCapabilities(streaming=True, tool_calling=True)
+    def capabilities(self) -> ModelProviderCapabilities:
+        return ModelProviderCapabilities(streaming=True, tool_calling=True)
 
     async def generate(self, request: ModelRequest) -> ModelResponse:
         response = cast(Any, await self._client.messages.create(**self._request_arguments(request)))
@@ -114,7 +114,7 @@ class AnthropicMessagesProvider:
     @staticmethod
     def _to_anthropic_messages(
         instructions: str,
-        items: list[ConversationItem],
+        items: list[ModelInputItem],
     ) -> tuple[str, list[MessageParam]]:
         system_parts = [instructions]
         messages: list[MessageParam] = []

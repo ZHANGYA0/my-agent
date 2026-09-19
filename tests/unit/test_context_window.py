@@ -13,15 +13,15 @@ from my_agent.application.service import AgentService
 from my_agent.context.builder import DefaultContextBuilder
 from my_agent.context.protocol import ContextCompactionResult
 from my_agent.domain.events import AgentEvent, EventType
-from my_agent.domain.models import ConversationItem, ModelRequest, ModelResponse, RunState
+from my_agent.domain.models import ModelInputItem, ModelRequest, ModelResponse, RunState
 from my_agent.observability.opentelemetry import OpenTelemetryObservability
 from my_agent.observability.protocol import Observability
 from my_agent.observability.semantics import CONTEXT_SCOPE, CONTEXT_SPAN
 from my_agent.policy.default import DefaultPolicyEngine
 from my_agent.runtime.invariants import validate_conversation_events
 from my_agent.runtime.loop import AgentLoop, RunOptions
-from my_agent.runtime.reducer import apply_run_event, reduce_events
-from my_agent.storage.memory import InMemoryEventStore
+from my_agent.runtime.reducer import apply_run_event, reduce_run
+from my_agent.storage.in_memory_event_store import InMemoryEventStore
 from my_agent.tools.executor import DefaultToolExecutor
 from my_agent.tools.registry import ToolRegistry
 
@@ -40,13 +40,13 @@ class _Provider:
 
 class _SegmentCompactor:
     def __init__(self) -> None:
-        self.inputs: list[list[ConversationItem]] = []
+        self.inputs: list[list[ModelInputItem]] = []
 
-    async def compact(self, items: list[ConversationItem]) -> ContextCompactionResult:
+    async def compact(self, items: list[ModelInputItem]) -> ContextCompactionResult:
         self.inputs.append(items)
         marker = f"segment-{len(self.inputs)}"
         return ContextCompactionResult(
-            replacement=ConversationItem.message("system", marker),
+            replacement=ModelInputItem.message("system", marker),
             summary={"goal": marker},
             prompt_version="segment-test-v1",
             compactor="segment-test",
@@ -54,7 +54,7 @@ class _SegmentCompactor:
 
 
 class _FailingCompactor(_SegmentCompactor):
-    async def compact(self, items: list[ConversationItem]) -> ContextCompactionResult:
+    async def compact(self, items: list[ModelInputItem]) -> ContextCompactionResult:
         self.inputs.append(items)
         raise ValueError("deterministic segment failure")
 
@@ -318,7 +318,7 @@ async def test_runtime_replays_once_then_advances_projection_by_event_cursor(
 
     assert store.full_loads == 1
     assert store.incremental_loads >= 3
-    rebuilt = reduce_events(events)
+    rebuilt = reduce_run(events)
     incremental = RunState(run_id=events[0].run_id, conversation_id=events[0].conversation_id)
     for event in events:
         apply_run_event(incremental, event)

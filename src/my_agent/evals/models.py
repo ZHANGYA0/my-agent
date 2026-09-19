@@ -288,7 +288,7 @@ class QualityGateResult(BaseModel):
     blocking_reasons: list[str] = Field(default_factory=list)
 
 
-class EvalRunView(BaseModel):
+class EvalRunProjection(BaseModel):
     schema_version: int = 1
     eval_run_id: UUID
     dataset_id: str
@@ -299,6 +299,10 @@ class EvalRunView(BaseModel):
     completed_at: datetime | None = None
     attempts: list[EvalAttempt] = Field(default_factory=list[EvalAttempt])
     gate: QualityGateResult | None = None
+
+
+EvalRunView = EvalRunProjection
+"""Deprecated compatibility alias for :class:`EvalRunProjection`."""
 
 
 def migrate_real_cases(

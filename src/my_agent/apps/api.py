@@ -1,6 +1,15 @@
-"""前后端分离的 FastAPI 边界.
+"""前后端分离的 FastAPI 边界。
 
-HTTP 层只负责输入校验、状态码和序列化. Agent 行为由 Application Service 和 Runtime 决定.
+本层只负责协议适配: 输入校验、认证、状态码、错误信封、序列化, 以及 HTTP/SSE/WebSocket
+连接生命周期。Agent 行为由 Application Service 和 Runtime 决定。
+
+三种主要调用方式:
+
+* 普通 HTTP 调用 ``AgentService``, 等待事件流结束后返回 RunView;
+* SSE 直接迭代 ``AgentLoop``, 把每条 AgentEvent 编码成标准 SSE frame;
+* WebSocket 一边运行流式操作, 一边继续接收 steer/cancel 控制命令。
+
+无论入口是哪一种, 都不会在 API 层维护旁路 RunState; 最终事实统一写入同一个 EventStore。
 """
 
 from __future__ import annotations
@@ -27,7 +36,7 @@ from starlette.staticfiles import StaticFiles
 from my_agent.application.service import AgentService, ConversationView, RunView
 from my_agent.artifacts.models import ArtifactMetadata, ArtifactPreview
 from my_agent.artifacts.service import ArtifactAccessError, ArtifactService
-from my_agent.composition.bootstrap import RuntimeContainer, build_container
+from my_agent.composition.bootstrap import ApplicationComponents, build_container
 from my_agent.composition.settings import Settings
 from my_agent.domain.events import (
     CURRENT_EVENT_SCHEMA_VERSION,
@@ -38,8 +47,8 @@ from my_agent.domain.events import (
 from my_agent.domain.models import (
     ApprovalDecision,
     ApprovalScope,
-    ModelCapabilities,
     ModelPricing,
+    ModelProviderCapabilities,
     RunBudget,
 )
 from my_agent.observability.recent import ObservabilitySnapshot
@@ -116,7 +125,7 @@ class RuntimeCapabilitiesView(BaseModel):
 
     provider: str
     default_model: str
-    capabilities: ModelCapabilities
+    capabilities: ModelProviderCapabilities
 
 
 class WebSocketCommand(BaseModel):
@@ -289,7 +298,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @application.get("/v1/capabilities", response_model=RuntimeCapabilitiesView)
     async def capabilities(
-        container: Annotated[RuntimeContainer, Depends(_container)],
+        container: Annotated[ApplicationComponents, Depends(_container)],
     ) -> RuntimeCapabilitiesView:
         return RuntimeCapabilitiesView(
             provider="router" if container.settings.model_routes else container.settings.provider,
@@ -300,7 +309,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @application.post("/v1/runs", response_model=RunView)
     async def start_run(
         body: StartRunRequest,
-        container: Annotated[RuntimeContainer, Depends(_container)],
+        container: Annotated[ApplicationComponents, Depends(_container)],
     ) -> RunView:
         # 普通接口等待当前 run 到达完成、失败或暂停后返回完整 RunView.
         return await container.service.start(
@@ -313,7 +322,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @application.post("/v1/runs/stream")
     async def stream_run(
         body: StartRunRequest,
-        container: Annotated[RuntimeContainer, Depends(_container)],
+        container: Annotated[ApplicationComponents, Depends(_container)],
     ) -> StreamingResponse:
         async def generate() -> AsyncIterator[str]:
             # 一行一个 JSON 事件, 浏览器或桌面前端可以边执行边渲染时间线.
@@ -330,7 +339,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @application.post("/v1/runs/sse")
     async def stream_run_sse(
         body: StartRunRequest,
-        container: Annotated[RuntimeContainer, Depends(_container)],
+        container: Annotated[ApplicationComponents, Depends(_container)],
     ) -> StreamingResponse:
         async def generate() -> AsyncIterator[str]:
             async for event in container.runtime.start(
@@ -448,7 +457,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @application.get("/v1/conversations/{conversation_id}/timeline")
     async def conversation_timeline(
         conversation_id: UUID,
-        container: Annotated[RuntimeContainer, Depends(_container)],
+        container: Annotated[ApplicationComponents, Depends(_container)],
         include_restricted: bool = False,
     ) -> list[AgentEvent]:
         events = await container.event_store.load_conversation(conversation_id)
@@ -460,7 +469,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @application.get("/v1/observability", response_model=ObservabilitySnapshot)
     async def observability_snapshot(
-        container: Annotated[RuntimeContainer, Depends(_container)],
+        container: Annotated[ApplicationComponents, Depends(_container)],
         conversation_id: UUID | None = None,
         limit: Annotated[int, Query(ge=1, le=1_000)] = 200,
     ) -> ObservabilitySnapshot:
@@ -560,7 +569,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def follow_up(
         conversation_id: UUID,
         body: FollowUpRequest,
-        container: Annotated[RuntimeContainer, Depends(_container)],
+        container: Annotated[ApplicationComponents, Depends(_container)],
     ) -> RunView:
         try:
             return await container.service.follow_up(
@@ -579,7 +588,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def follow_up_sse(
         conversation_id: UUID,
         body: FollowUpRequest,
-        container: Annotated[RuntimeContainer, Depends(_container)],
+        container: Annotated[ApplicationComponents, Depends(_container)],
     ) -> StreamingResponse:
         events = container.runtime.follow_up(
             conversation_id,
@@ -610,19 +619,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @application.websocket("/v1/ws")
     async def runtime_websocket(websocket: WebSocket) -> None:
-        """在一条连接上流式输出事件, 并并发接收 Steering/Cancel 控制。"""
+        """在一条连接上流式输出事件, 并并发接收 Steering/Cancel 控制。
+
+        外层循环始终负责接收命令; 耗时的 start/follow_up/retry 等操作放入 ``active_task``,
+        因而连接仍能收到控制命令。为避免同一连接内多个主运行争抢顺序, 任一时刻只允许一个
+        active_task, 但 steer/cancel 可以并行进入其 Run 的 append-only 事件流。
+        """
 
         if not _websocket_authenticated(websocket):
             await websocket.close(code=4401, reason="Authentication required.")
             return
         await websocket.accept()
-        container: RuntimeContainer = websocket.app.state.container
+        container: ApplicationComponents = websocket.app.state.container
         trace_token = attach(TraceContextTextMapPropagator().extract(websocket.headers))
         send_lock = asyncio.Lock()
         active_task: asyncio.Task[None] | None = None
         seen_request_ids: set[str] = set()
 
         async def send(payload: dict[str, object]) -> None:
+            # 主操作任务和控制命令都可能发送帧; 锁保证单个 JSON frame 不会并发交错。
             async with send_lock:
                 await websocket.send_json(payload)
 
@@ -642,6 +657,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     continue
 
                 if command.request_id in seen_request_ids:
+                    # request_id 只在当前连接内去重, 帮助客户端把事件和操作终态配对。
                     await send(
                         _ws_error(
                             command.request_id,
@@ -653,6 +669,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 seen_request_ids.add(command.request_id)
 
                 if command.action in {"steer", "cancel"}:
+                    # 控制操作必须由接收循环立即处理, 不能排到 active_task 结束之后。
                     await _handle_ws_control(command, container, send)
                     continue
                 if active_task is not None and not active_task.done():
@@ -666,6 +683,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     )
                     continue
                 active_task = asyncio.create_task(_stream_ws_operation(command, container, send))
+                # 不 await 主操作, 接收循环才能继续工作; 回调负责取走后台异常, 避免事件循环
+                # 报出“Task exception was never retrieved”。
                 active_task.add_done_callback(_consume_ws_task_result)
         except WebSocketDisconnect:
             if active_task is not None and not active_task.done():
@@ -683,7 +702,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     return application
 
 
-def _container(request: Request) -> RuntimeContainer:
+def _container(request: Request) -> ApplicationComponents:
     """从应用生命周期状态中取得共享组合根."""
 
     return request.app.state.container
@@ -731,7 +750,7 @@ def _http_authenticated(request: Request) -> bool:
 
 
 def _websocket_authenticated(websocket: WebSocket) -> bool:
-    container = cast(RuntimeContainer, websocket.app.state.container)
+    container = cast(ApplicationComponents, websocket.app.state.container)
     configured = container.settings.api_bearer_token
     if configured is None:
         return True
@@ -844,7 +863,11 @@ def _required(value: object | None, field: str) -> object:
 
 
 def _resolve_budget(budget: RunBudgetInput | None, settings: Settings) -> RunBudget | None:
-    """把请求中显式预算字段覆盖到组合根默认值, 防止缺省字段放宽限制。"""
+    """把请求中显式预算字段覆盖到组合根默认值, 防止缺省字段放宽限制。
+
+    请求只传一个字段时, 其余字段仍继承服务端限制, 而不是由 Pydantic 请求模型的空值覆盖。
+    返回的 RunBudget 稍后会完整写入 run.started, 使进程重启后继续遵守同一预算。
+    """
 
     if budget is None:
         return None
@@ -874,9 +897,13 @@ def _resolve_budget(budget: RunBudgetInput | None, settings: Settings) -> RunBud
 
 async def _command_events(
     command: WebSocketCommand,
-    container: RuntimeContainer,
+    container: ApplicationComponents,
 ) -> AsyncIterator[AgentEvent]:
-    """把边界命令映射到既有 Runtime 事件流, 不产生旁路状态。"""
+    """把 WebSocket 命令映射到既有 Runtime 事件流, 不产生旁路状态。
+
+    该函数只选择对应公开入口并补齐默认配置。下面统一 ``async for`` 的结果就是 Runtime
+    已持久化的 AgentEvent, WebSocket 不自行合成业务事件。
+    """
 
     if command.action == "start":
         user_input = str(_required(command.input, "input"))
@@ -929,10 +956,17 @@ async def _command_events(
 
 async def _stream_ws_operation(
     command: WebSocketCommand,
-    container: RuntimeContainer,
+    container: ApplicationComponents,
     send: Callable[[dict[str, object]], Awaitable[None]],
 ) -> None:
-    """发送稳定事件信封; 失败帧不包含 Prompt、摘要或 Provider 正文。"""
+    """把一个主操作的事件流发送为稳定 WebSocket 信封。
+
+    每条业务事件使用 ``type=event``, 事件流正常结束后再发送
+    ``type=operation.completed``。后者表示“传输操作结束”, 真正的 Run 结果仍以
+    ``run.completed / run.failed / run.budget_exhausted`` 等领域事件为准。
+
+    失败帧只返回稳定错误分类和关联 ID, 不包含 Prompt、摘要或 Provider 正文。
+    """
 
     attributes: dict[str, str] = {OPERATION: f"websocket.{command.action}"}
     if command.run_id is not None:
@@ -974,10 +1008,14 @@ async def _stream_ws_operation(
 
 async def _handle_ws_control(
     command: WebSocketCommand,
-    container: RuntimeContainer,
+    container: ApplicationComponents,
     send: Callable[[dict[str, object]], Awaitable[None]],
 ) -> None:
-    """Steering/Cancel 可在流式操作进行时进入同一 append-only 事件流。"""
+    """让 Steering/Cancel 在主流式操作进行时进入同一 append-only 事件流。
+
+    Steering 追加 requested 事件, 等待 Runtime 在安全点应用; Cancel 追加取消终态。控制
+    命令完成后同样返回事件帧和 operation.completed, 便于客户端独立关联其 request_id。
+    """
 
     attributes = {OPERATION: f"websocket.{command.action}"}
     if command.run_id is not None:

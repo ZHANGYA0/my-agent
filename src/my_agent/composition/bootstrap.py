@@ -1,7 +1,17 @@
-"""项目唯一组合根.
+"""项目唯一组合根: 把配置转换成完整可运行的对象图。
 
-只有这个模块知道具体使用哪个 Provider、EventStore、Policy 和 Sandbox. 核心模块只依赖
-Protocol, 因此替换 adapter 时不需要修改 AgentLoop.
+验收脚本首先调用这里的 ``build_container``。建议按函数从上到下阅读, 它依次完成:
+
+1. 解析 Settings, 创建工作区和 Telemetry;
+2. 初始化 SQLAlchemy 事实事件库;
+3. 创建一个或多个模型 Provider, 并在外层包上可靠性网关和可选路由器;
+4. 创建 Sandbox、工具注册表、工具执行器与权限策略;
+5. 给事实库包上投影、指标和审计装饰器, 并从事实事件重建查询投影;
+6. 把以上依赖注入 AgentLoop, 再用 AgentService 包成普通请求/响应接口;
+7. 返回 ApplicationComponents, 统一管理这些对象的生命周期。
+
+只有这个模块知道具体使用哪个 Provider、EventStore、Policy 和 Sandbox。核心模块只依赖
+Protocol, 因此替换厂商、数据库或执行环境时不需要修改 AgentLoop。
 """
 
 from __future__ import annotations
@@ -63,8 +73,12 @@ from my_agent.tools.secrets import InMemorySecretResolver
 
 
 @dataclass(slots=True)
-class RuntimeContainer:
-    """一次应用进程共享的已装配依赖集合."""
+class ApplicationComponents:
+    """一次应用进程共享的已装配依赖集合。
+
+    ``service`` 供普通 HTTP/CLI 调用, ``runtime`` 供 SSE/WebSocket 直接消费事件流,
+    ``event_store`` 供调试和查询事实。它们不是三套实现, 而是同一对象图的不同入口。
+    """
 
     settings: Settings
     service: AgentService
@@ -77,14 +91,25 @@ class RuntimeContainer:
     telemetry_shutdown: Callable[[], None] | None = None
 
     async def close(self) -> None:
+        """按依赖生命周期关闭数据库连接和 Telemetry 后台导出器。"""
+
         await self.event_store.close()
         if self.telemetry_shutdown is not None:
             await asyncio.to_thread(self.telemetry_shutdown)
 
 
-async def build_container(settings: Settings | None = None) -> RuntimeContainer:
-    """根据配置创建完整可运行对象图."""
+RuntimeContainer = ApplicationComponents
+"""Deprecated compatibility alias for :class:`ApplicationComponents`."""
 
+
+async def build_container(settings: Settings | None = None) -> ApplicationComponents:
+    """根据配置创建完整可运行对象图。
+
+    该函数只做装配, 不执行 Agent Run。返回后, 调用方可以选择 ``container.service`` 的
+    聚合接口, 或 ``container.runtime`` 的流式接口; 两者最终共享同一个 EventStore。
+    """
+
+    # 第一阶段: 解析配置并准备运行目录。后续 adapter 都只读取这个不可变配置快照。
     resolved = settings or Settings()
     workspace = resolved.workspace.resolve()
     workspace.mkdir(parents=True, exist_ok=True)
@@ -106,7 +131,8 @@ async def build_container(settings: Settings | None = None) -> RuntimeContainer:
         )
     )
 
-    # 本地默认 SQLite; 将 URL 换成 postgresql+asyncpg 即可复用同一端口.
+    # 第二阶段: 创建事实存储。先执行迁移, 保证后续 append/load 面对最新表结构。
+    # 本地默认 SQLite; 将 URL 换成 postgresql+asyncpg 即可复用同一 EventStore 端口。
     source_event_store = SqlAlchemyEventStore(resolved.database_url)
     await source_event_store.initialize()
     gateway_options = ModelGatewayOptions(
@@ -114,6 +140,10 @@ async def build_container(settings: Settings | None = None) -> RuntimeContainer:
         timeout_seconds=resolved.model_timeout_seconds,
         requests_per_minute=resolved.model_requests_per_minute,
     )
+
+    # 第三阶段: 创建模型调用链。
+    # 有 model_routes 时, 每个候选先包一层 ModelGateway, 再由 RoutedModelProvider 选路;
+    # 无路由目录时只保留单 Provider 网关。AgentLoop 永远只看到统一 ModelProvider 协议。
     if resolved.model_routes:
         candidates: list[RouteCandidate] = []
         supported_providers = {"demo", "openai", "deepseek", "anthropic", "compatible"}
@@ -147,7 +177,8 @@ async def build_container(settings: Settings | None = None) -> RuntimeContainer:
     else:
         provider = ModelGateway(build_provider(resolved), gateway_options)
 
-    # 工具、权限和 Sandbox 在这里组合, AgentLoop 不直接 new 具体实现.
+    # 第四阶段: 创建工具执行链。Sandbox 决定命令在哪里运行, ObservedSandboxBackend 只添加
+    # 观测, 不改变结果; 工具注册表描述能力, 执行器负责按名称调用具体工具。
     raw_sandbox: SandboxBackend
     if resolved.sandbox_backend == "container":
         raw_sandbox = DockerContainerSandbox(
@@ -207,6 +238,9 @@ async def build_container(settings: Settings | None = None) -> RuntimeContainer:
         result_store=tool_result_store,
         artifact_store=tool_result_store,
     )
+
+    # 第五阶段: 把 SQL 事实库装饰成运行时使用的 EventStore。
+    # append 顺序是“先持久化事实, 再尽力更新指标/审计/查询投影”; 后者失败不能撤销事实。
     observability = telemetry.observability
     projection_store = SqlAlchemyProjectionStore(source_event_store.engine)
     event_store = ProjectingEventStore(
@@ -215,7 +249,7 @@ async def build_container(settings: Settings | None = None) -> RuntimeContainer:
         observability=observability,
         audit=telemetry.audit,
     )
-    # 投影不是事实源; 每次启动从事实事件校准, 兼容升级和上次投影失败.
+    # 投影不是事实源; 每次启动从事实事件校准, 兼容升级和上次投影失败。
     await event_store.rebuild_projections()
     artifact_service = ArtifactService(event_store, tool_result_store, observability)
     pricing = None
@@ -227,6 +261,7 @@ async def build_container(settings: Settings | None = None) -> RuntimeContainer:
             input_usd_per_million_tokens=resolved.input_usd_per_million_tokens,
             output_usd_per_million_tokens=resolved.output_usd_per_million_tokens,
         )
+    # 第六阶段: 注入 Runtime 所需的全部端口和确定性边界。这里之后才形成可执行 Agent。
     runtime = AgentLoop(
         provider=provider,
         context_builder=DefaultContextBuilder(),
@@ -262,8 +297,10 @@ async def build_container(settings: Settings | None = None) -> RuntimeContainer:
         token_estimator=HeuristicTokenEstimator(),
         observability=observability,
     )
+
+    # AgentService 只是消费 Runtime 事件流并读取最终投影, 不拥有另一份状态。
     service = AgentService(runtime, event_store)
-    return RuntimeContainer(
+    return ApplicationComponents(
         settings=resolved,
         service=service,
         runtime=runtime,
@@ -277,7 +314,11 @@ async def build_container(settings: Settings | None = None) -> RuntimeContainer:
 
 
 def build_provider(settings: Settings) -> ModelProvider:
-    """把字符串配置解析为实现统一 ModelProvider 的 adapter."""
+    """把字符串配置解析为实现统一 ModelProvider 的厂商 adapter。
+
+    这里负责密钥和 endpoint 选择; 重试、超时、限流由外层 ModelGateway 负责, 模型路由由
+    RoutedModelProvider 负责, 二者不要混入厂商请求格式适配器。
+    """
 
     if settings.provider == "deepseek":
         # 在创建 SDK client 前失败, 给出明确配置错误且不打印 SecretStr 内容.

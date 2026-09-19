@@ -6,7 +6,7 @@ from collections.abc import AsyncIterator
 from uuid import uuid4
 
 from my_agent.domain.models import (
-    ModelCapabilities,
+    ModelProviderCapabilities,
     ModelRequest,
     ModelResponse,
     ModelStreamEvent,
@@ -22,8 +22,8 @@ class DemoProvider:
         return "demo"
 
     @property
-    def capabilities(self) -> ModelCapabilities:
-        return ModelCapabilities(streaming=True, tool_calling=True)
+    def capabilities(self) -> ModelProviderCapabilities:
+        return ModelProviderCapabilities(streaming=True, tool_calling=True)
 
     async def generate(self, request: ModelRequest) -> ModelResponse:
         # 收到 tool_result 说明 Runtime 已完成一次工具回填, 此时结束第二轮.

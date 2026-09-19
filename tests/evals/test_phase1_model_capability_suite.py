@@ -9,7 +9,7 @@ import pytest
 
 from my_agent.context.builder import DefaultContextBuilder
 from my_agent.domain.models import (
-    ModelCapabilities,
+    ModelProviderCapabilities,
     ModelRequest,
     ModelResponse,
     ModelStreamEvent,
@@ -17,8 +17,8 @@ from my_agent.domain.models import (
 from my_agent.models.gateway import ModelGateway
 from my_agent.policy.default import DefaultPolicyEngine
 from my_agent.runtime.loop import AgentLoop, RunOptions
-from my_agent.runtime.reducer import reduce_events
-from my_agent.storage.memory import InMemoryEventStore
+from my_agent.runtime.reducer import reduce_run
+from my_agent.storage.in_memory_event_store import InMemoryEventStore
 from my_agent.tools.executor import DefaultToolExecutor
 from my_agent.tools.registry import ToolRegistry
 
@@ -40,8 +40,8 @@ class _Declared(_Legacy):
     enabled = True
 
     @property
-    def capabilities(self) -> ModelCapabilities:
-        return ModelCapabilities(streaming=True, tool_calling=self.enabled)
+    def capabilities(self) -> ModelProviderCapabilities:
+        return ModelProviderCapabilities(streaming=True, tool_calling=self.enabled)
 
 
 @pytest.mark.asyncio
@@ -73,18 +73,20 @@ async def test_versioned_model_capability_cases(tmp_path: Path) -> None:
         )
     ]
 
-    first_capabilities = reduce_events(first).model_capabilities
-    second_capabilities = reduce_events(second).model_capabilities
+    first_capabilities = reduce_run(first).model_capabilities
+    second_capabilities = reduce_run(second).model_capabilities
     results = {
         "explicit_declaration": gateway.capabilities
-        == ModelCapabilities(streaming=True, tool_calling=False)
+        == ModelProviderCapabilities(streaming=True, tool_calling=False)
         and gateway.capabilities.reasoning_effort is False
         and gateway.capabilities.prompt_caching is False,
-        "run_snapshot": first_capabilities == ModelCapabilities(streaming=True, tool_calling=True)
-        and second_capabilities == ModelCapabilities(streaming=True)
+        "run_snapshot": first_capabilities
+        == ModelProviderCapabilities(streaming=True, tool_calling=True)
+        and second_capabilities == ModelProviderCapabilities(streaming=True)
         and first[0].payload["model_capabilities"]["tool_calling"] is True,
-        "legacy_fallback": ModelGateway(_Legacy()).capabilities == ModelCapabilities()
-        and ModelGateway(_StreamingLegacy()).capabilities == ModelCapabilities(streaming=True),
+        "legacy_fallback": ModelGateway(_Legacy()).capabilities == ModelProviderCapabilities()
+        and ModelGateway(_StreamingLegacy()).capabilities
+        == ModelProviderCapabilities(streaming=True),
     }
     assert len({case["task_id"] for case in cases}) == len(cases)
     assert all(case["schema_version"] == 1 for case in cases)

@@ -16,7 +16,7 @@ from my_agent.evals.models import ArtifactExpectation, EvalRecord, RealEvalCase
 from my_agent.models.protocol import ModelProvider
 from my_agent.policy.default import DefaultPolicyEngine
 from my_agent.runtime.loop import AgentLoop, RunOptions
-from my_agent.storage.memory import InMemoryEventStore
+from my_agent.storage.in_memory_event_store import InMemoryEventStore
 from my_agent.storage.protocol import EventStore
 from my_agent.tools.builtin.files import ReadTextFileTool, WriteTextFileTool
 from my_agent.tools.executor import DefaultToolExecutor

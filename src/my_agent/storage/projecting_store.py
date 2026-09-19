@@ -1,4 +1,18 @@
-"""EventStore decorator: 投影失败不能回滚或伪造已经持久化的事实。"""
+"""给事实 EventStore 增加投影、指标、审计和观测能力的装饰器。
+
+组合根中的实际结构是:
+``AgentLoop -> ProjectingEventStore -> SqlAlchemyEventStore``。
+
+写入时必须严格遵守以下顺序:
+
+1. 调用底层 ``source.append``, 在数据库中提交不可变事实;
+2. 根据已提交事件更新 Metrics 和 Audit;
+3. 尝试把事件应用到查询 Projection;
+4. 即使投影失败, 也返回已经成功持久化的事实并把投影标记为 dirty。
+
+不能在第 3 步失败后重试第 1 步, 否则同一业务动作可能产生重复事实。查询投影只是可删除、
+可重建的加速结构, EventStore 才是系统恢复和审计的事实源。
+"""
 
 from __future__ import annotations
 
@@ -25,6 +39,8 @@ from my_agent.storage.protocol import EventStore
 
 
 class ProjectingEventStore:
+    """实现 EventStore 协议, 同时维护一组可丢弃的事件副作用投影。"""
+
     def __init__(
         self,
         source: EventStore,
@@ -41,6 +57,8 @@ class ProjectingEventStore:
 
     @property
     def projection_status(self) -> ProjectionStatus:
+        """返回状态副本, 避免调用方修改装饰器内部的 dirty 标记。"""
+
         return self._status.model_copy()
 
     async def append(
@@ -58,6 +76,13 @@ class ProjectingEventStore:
         artifact_id: str | None = None,
         sensitivity: SensitivityLevel | None = None,
     ) -> AgentEvent:
+        """先原子追加事实, 再尽力更新指标、审计与查询投影。
+
+        所有关联 ID、敏感级别和 expected_sequence 都原样传给底层事实库。本装饰器不重新
+        解释并发规则, 也不自行创建 AgentEvent。
+        """
+
+        # STORAGE_SPAN 只包住事实库 append; 这样延迟指标不会把后续投影时间算进数据库写入。
         with self._observability.start_span(
             STORAGE_SPAN,
             {RUN_ID: str(run_id), STORAGE_OPERATION: "append"},
@@ -76,7 +101,8 @@ class ProjectingEventStore:
                 sensitivity=sensitivity,
             )
             span.set_attribute(STORAGE_EVENT_COUNT, 1)
-        # Metrics 和审计只是事实事件的可丢弃投影; 任何失败都不能重试 append.
+        # 此处开始 event 已经提交。Metrics 和审计只是事实事件的可丢弃派生结果;
+        # 任何失败都不能回到上面重试 append。
         self._event_metrics.record(event)
         with suppress(Exception):
             self._audit.record(event)
@@ -87,11 +113,18 @@ class ProjectingEventStore:
             try:
                 await self._projections.apply(event)
             except Exception as error:
+                # 单事件投影失败不影响主写路径, 但 dirty 会提醒运维或下次启动执行全量重建。
                 span.set_error(type(error).__name__)
                 self._status = ProjectionStatus(dirty=True, last_error_type=type(error).__name__)
         return event
 
     async def rebuild_projections(self) -> None:
+        """从全部事实事件清空并重建查询投影。
+
+        组合根在每次启动时调用该方法, 因此上次进程中断、Schema 升级或单事件投影失败都能
+        被统一修复。重建失败会向上抛出, 避免应用带着已知错误的查询视图启动。
+        """
+
         with self._observability.start_span(
             STORAGE_SPAN, {STORAGE_OPERATION: "load_all_for_rebuild"}
         ) as storage_span:
@@ -109,6 +142,8 @@ class ProjectingEventStore:
             self._status = ProjectionStatus()
 
     async def load(self, run_id: UUID) -> list[AgentEvent]:
+        """从事实库读取单 Run 完整事件; 不会从查询投影反向拼装。"""
+
         with self._observability.start_span(
             STORAGE_SPAN, {RUN_ID: str(run_id), STORAGE_OPERATION: "load_run"}
         ) as span:
@@ -133,6 +168,8 @@ class ProjectingEventStore:
             return event
 
     async def load_conversation(self, conversation_id: UUID) -> list[AgentEvent]:
+        """读取会话全部事实, 父子 Run 的确定顺序由 reducer 负责重建。"""
+
         with self._observability.start_span(
             STORAGE_SPAN, {STORAGE_OPERATION: "load_conversation"}
         ) as span:

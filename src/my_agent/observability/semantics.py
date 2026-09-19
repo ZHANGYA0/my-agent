@@ -1,8 +1,15 @@
-"""项目自有的 Agent Telemetry 语义名称.
+"""项目自有的 Agent Telemetry 语义名称。
 
-名称独立于 OpenTelemetry SDK, 使 Runtime 只依赖项目自己的稳定语义。
+Runtime、Storage、API 等核心模块只引用这里的稳定字符串, 不直接依赖 OpenTelemetry SDK。
+``observability.opentelemetry`` 再把这些语义映射成真实 Span 和 Metric。这样关闭 Telemetry
+或更换实现不会改变 Agent 事件及状态机行为。
+
+本文件从上到下分为三组: Span 名称、Span 属性名称、Metric 与低基数标签名称。Span 属性
+可以包含单次调用 ID; Metric 标签不能包含 ID、正文、路径等高基数或敏感值。
 """
 
+# 第一组: Span 表示一次有明确开始/结束边界的操作。Run Span 包含多个 Turn Span,
+# 每个 Turn 通常包含一次 Model Span, 也可能在后续循环中触发 Tool Span。
 RUN_SPAN = "agent.run"
 MODEL_SPAN = "agent.model.generate"
 CONTEXT_SPAN = "agent.context.compact"
@@ -21,6 +28,8 @@ TURN_SPAN = "agent.turn"
 SANDBOX_SPAN = "agent.sandbox.execute"
 STORAGE_SPAN = "agent.storage.operation"
 
+# 第二组: Span 属性用于关联事件与调用阶段。这里只定义名称, 真正允许导出的字段还必须通过
+# OpenTelemetry adapter 中的白名单。
 RUN_ID = "agent.run.id"
 CONVERSATION_ID = "agent.conversation.id"
 TURN_ID = "agent.turn.id"
@@ -89,7 +98,8 @@ SANDBOX_EXIT_CODE = "agent.sandbox.exit_code"
 STORAGE_OPERATION = "agent.storage.operation"
 STORAGE_EVENT_COUNT = "agent.storage.event_count"
 
-# Metrics 使用固定名称和低基数属性. ID、正文、路径、文件名和异常消息都不能成为 label.
+# 第三组: Metrics 使用固定名称和低基数属性。ID、正文、路径、文件名和异常消息都不能成为
+# label, 否则会造成时间序列数量爆炸, 并增加敏感内容泄漏风险。
 OPERATION_COUNT_METRIC = "agent.operation.count"
 OPERATION_DURATION_METRIC = "agent.operation.duration"
 EVENT_COUNT_METRIC = "agent.event.count"

@@ -17,9 +17,9 @@ from my_agent.domain.events import AgentEvent, EventType
 from my_agent.domain.models import ApprovalDecision, ModelRequest, ModelResponse, ToolCall
 from my_agent.policy.default import DefaultPolicyEngine
 from my_agent.runtime.loop import AgentLoop, RunOptions
-from my_agent.runtime.reducer import reduce_events
+from my_agent.runtime.reducer import reduce_run
 from my_agent.sandbox.local import LocalProcessSandbox
-from my_agent.storage.memory import InMemoryEventStore
+from my_agent.storage.in_memory_event_store import InMemoryEventStore
 from my_agent.tools.adapters.httpx_web import HttpxWebClient
 from my_agent.tools.adapters.sandbox_browser import SandboxedChromiumBrowser
 from my_agent.tools.adapters.stdio_mcp import StdioMcpClient
@@ -70,7 +70,7 @@ async def _run_approved_tool(tmp_path: Path, tool: Any, call: ToolCall) -> list[
     )
     paused = [event async for event in runtime.start("use tool", model="test", instructions="safe")]
     assert paused[-1].type == EventType.RUN_PAUSED
-    state = reduce_events(paused)
+    state = reduce_run(paused)
     assert state.pending_action_preview is not None
     return [
         event

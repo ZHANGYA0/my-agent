@@ -14,8 +14,8 @@ from openai import AsyncOpenAI
 from openai.types.responses import ResponseInputParam
 
 from my_agent.domain.models import (
-    ConversationItem,
-    ModelCapabilities,
+    ModelInputItem,
+    ModelProviderCapabilities,
     ModelRequest,
     ModelResponse,
     ModelStreamEvent,
@@ -46,8 +46,8 @@ class OpenAIResponsesProvider:
         return self._provider_name
 
     @property
-    def capabilities(self) -> ModelCapabilities:
-        return ModelCapabilities(streaming=True, tool_calling=True, reasoning_effort=True)
+    def capabilities(self) -> ModelProviderCapabilities:
+        return ModelProviderCapabilities(streaming=True, tool_calling=True, reasoning_effort=True)
 
     async def generate(self, request: ModelRequest) -> ModelResponse:
         """发起一次模型调用, 将输出归一化为文本、ToolCall 和 TokenUsage."""
@@ -98,6 +98,9 @@ class OpenAIResponsesProvider:
         }
         if request.reasoning_effort is not None:
             arguments["reasoning"] = {"effort": request.reasoning_effort}
+        if request.output_format == "json_object":
+            # Responses API 通过 text.format 启用 JSON mode; 核心请求不暴露 SDK 类型。
+            arguments["text"] = {"format": {"type": "json_object"}}
         return arguments
 
     def _normalize(self, response: Any) -> ModelResponse:
@@ -132,7 +135,7 @@ class OpenAIResponsesProvider:
         )
 
     @staticmethod
-    def _to_openai_item(item: ConversationItem) -> dict[str, Any]:
+    def _to_openai_item(item: ModelInputItem) -> dict[str, Any]:
         """把三种领域历史项转换为 Responses API input item."""
 
         if item.kind == "message":

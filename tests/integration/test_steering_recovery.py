@@ -10,7 +10,7 @@ from my_agent.domain.events import EventType
 from my_agent.domain.models import ModelRequest, ModelResponse, ModelStreamEvent, RunStatus
 from my_agent.policy.default import DefaultPolicyEngine
 from my_agent.runtime.loop import AgentLoop, RunOptions
-from my_agent.runtime.reducer import reduce_events
+from my_agent.runtime.reducer import reduce_run
 from my_agent.storage.sqlalchemy_store import SqlAlchemyEventStore
 from my_agent.tools.executor import DefaultToolExecutor
 from my_agent.tools.registry import ToolRegistry
@@ -84,5 +84,5 @@ async def test_pending_steering_recovers_after_sqlite_reopen(tmp_path: Path) -> 
     )
     assert failed_index < applied_index
     assert recovered[applied_index].payload["request_event_ids"] == [str(requested.id)]
-    assert reduce_events(events).status == RunStatus.COMPLETED
+    assert reduce_run(events).status == RunStatus.COMPLETED
     assert recovered_provider.requests[0].items[-1].content == "persisted correction"

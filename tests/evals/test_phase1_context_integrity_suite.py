@@ -9,10 +9,10 @@ import pytest
 from my_agent.context.builder import DefaultContextBuilder
 from my_agent.context.protocol import ContextCompactionResult
 from my_agent.domain.events import EventType
-from my_agent.domain.models import ConversationItem, ModelRequest, ModelResponse, ToolCall
+from my_agent.domain.models import ModelInputItem, ModelRequest, ModelResponse, ToolCall
 from my_agent.policy.default import DefaultPolicyEngine
 from my_agent.runtime.loop import AgentLoop, RunOptions
-from my_agent.storage.memory import InMemoryEventStore
+from my_agent.storage.in_memory_event_store import InMemoryEventStore
 from my_agent.tools.builtin.echo import EchoTool
 from my_agent.tools.executor import DefaultToolExecutor
 from my_agent.tools.registry import ToolRegistry
@@ -33,14 +33,14 @@ class _Provider:
 class _Compactor:
     def __init__(self, *, fail: bool = False) -> None:
         self.fail = fail
-        self.inputs: list[list[ConversationItem]] = []
+        self.inputs: list[list[ModelInputItem]] = []
 
-    async def compact(self, items: list[ConversationItem]) -> ContextCompactionResult:
+    async def compact(self, items: list[ModelInputItem]) -> ContextCompactionResult:
         self.inputs.append(items)
         if self.fail:
             raise ValueError("deterministic compaction failure")
         return ContextCompactionResult(
-            replacement=ConversationItem.message("system", "historical data"),
+            replacement=ModelInputItem.message("system", "historical data"),
             summary={"goal": "historical data"},
             prompt_version="context-eval-v1",
             compactor="eval",

@@ -12,8 +12,8 @@ import pytest
 from my_agent.composition.bootstrap import build_provider
 from my_agent.composition.settings import Settings
 from my_agent.domain.models import (
-    ConversationItem,
-    ModelCapabilities,
+    ModelInputItem,
+    ModelProviderCapabilities,
     ModelRequest,
     ModelResponse,
     ModelRoute,
@@ -97,7 +97,7 @@ def _route(route_id: str, provider: str, model: str, priority: int) -> ModelRout
         catalog_version="local-compatible-v1",
         provider=provider,
         model=model,
-        capabilities=ModelCapabilities(tool_calling=True),
+        capabilities=ModelProviderCapabilities(tool_calling=True),
         max_task_difficulty="complex",
         priority=priority,
     )
@@ -144,7 +144,7 @@ async def test_real_local_compatible_endpoint_is_a_safe_fallback(
             ModelRequest(
                 model="auto",
                 instructions="safe",
-                items=[ConversationItem.message("user", str(case["input"]))],
+                items=[ModelInputItem.message("user", str(case["input"]))],
             )
         )
     ]

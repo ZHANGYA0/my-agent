@@ -89,8 +89,8 @@ class ToolCall(BaseModel):
     arguments: dict[str, Any] = Field(default_factory=dict)
 
 
-class ConversationItem(BaseModel):
-    """与 Provider 无关的对话历史项.
+class ModelInputItem(BaseModel):
+    """与 Provider 无关的模型输入项.
 
     这是一个 tagged union: 三种形状共用一个类, 用 kind 区分.
     message 只用 role/content; tool_call 只用 call_id/name/arguments;
@@ -101,9 +101,9 @@ class ConversationItem(BaseModel):
     Pydantic 的普通构造仍然可用, 但调用方必须自己填 kind 并记住哪些字段
     该留空, 容易拼错. 因此用下面三个 @classmethod 作为具名构造 / 静态工厂,
     把合法字段组合收口到对应入口. 它们不是 C# 那种类型初始化器;
-    调用方式与静态方法相同: ConversationItem.message(...), 不需要先有实例.
+    调用方式与静态方法相同: ModelInputItem.message(...), 不需要先有实例.
     第一个参数 cls 是当前类本身 (惯例名, 不是关键字). cls(...) 等价于
-    ConversationItem(...); 写成 cls 是为了子类调用时仍能得到子类实例.
+    ModelInputItem(...); 写成 cls 是为了子类调用时仍能得到子类实例.
     """
 
     kind: Literal["message", "tool_call", "tool_result"]
@@ -119,14 +119,12 @@ class ConversationItem(BaseModel):
     )
 
     @classmethod
-    def message(
-        cls, role: Literal["system", "user", "assistant"], content: str
-    ) -> ConversationItem:
+    def message(cls, role: Literal["system", "user", "assistant"], content: str) -> ModelInputItem:
         """构造一条普通对话消息."""
         return cls(kind="message", role=role, content=content)
 
     @classmethod
-    def tool_call(cls, call: ToolCall) -> ConversationItem:
+    def tool_call(cls, call: ToolCall) -> ModelInputItem:
         """从 ToolCall 构造一条助手提出的工具调用."""
         return cls(
             kind="tool_call",
@@ -144,7 +142,7 @@ class ConversationItem(BaseModel):
         *,
         is_error: bool = False,
         context_trust: Literal["original", "untrusted_external"] = "original",
-    ) -> ConversationItem:
+    ) -> ModelInputItem:
         """构造一条工具执行结果; is_error 区分成功与失败."""
         return cls(
             kind="tool_result",
@@ -164,7 +162,7 @@ class TokenUsage(BaseModel):
     total_tokens: int = 0
 
 
-class ModelCapabilities(BaseModel):
+class ModelProviderCapabilities(BaseModel):
     """当前 adapter 确实实现的能力, 不是厂商营销能力或授权声明。"""
 
     streaming: bool = False
@@ -188,13 +186,13 @@ class ModelRoute(BaseModel):
     catalog_version: str = Field(min_length=1, max_length=100)
     provider: str = Field(min_length=1, max_length=100)
     model: str = Field(min_length=1, max_length=200)
-    capabilities: ModelCapabilities = Field(default_factory=ModelCapabilities)
+    capabilities: ModelProviderCapabilities = Field(default_factory=ModelProviderCapabilities)
     pricing: ModelPricing | None = None
     max_task_difficulty: Literal["simple", "standard", "complex"] = "standard"
     priority: int = Field(default=100, ge=0, le=10_000)
 
 
-class ModelRouteSignal(BaseModel):
+class ModelRoutingDecision(BaseModel):
     """Router 交给 Runtime 持久化的低敏选择事实。"""
 
     route: ModelRoute
@@ -235,9 +233,10 @@ class ModelRequest(BaseModel):
 
     model: str
     instructions: str
-    items: list[ConversationItem]
+    items: list[ModelInputItem]
     tools: list[ToolSpec] = []
     max_output_tokens: int | None = None
+    output_format: Literal["text", "json_object"] = "text"
     reasoning_effort: Literal["minimal", "low", "medium", "high"] | None = None
     task_difficulty: Literal["simple", "standard", "complex"] = "standard"
     require_prompt_caching: bool = False
@@ -261,7 +260,7 @@ class ModelStreamEvent(BaseModel):
     type: Literal["text_delta", "completed", "route_selected", "route_fallback"]
     delta: str | None = None
     response: ModelResponse | None = None
-    route_signal: ModelRouteSignal | None = None
+    route_signal: ModelRoutingDecision | None = None
 
     @classmethod
     def text_delta(cls, delta: str) -> ModelStreamEvent:
@@ -272,7 +271,7 @@ class ModelStreamEvent(BaseModel):
         return cls(type="completed", response=response)
 
     @classmethod
-    def routed(cls, signal: ModelRouteSignal) -> ModelStreamEvent:
+    def routed(cls, signal: ModelRoutingDecision) -> ModelStreamEvent:
         event_type = "route_fallback" if signal.reason == "fallback" else "route_selected"
         return cls(type=event_type, route_signal=signal)
 
@@ -304,7 +303,7 @@ class ActionPreview(BaseModel):
     action_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
-class SessionAuthorization(BaseModel):
+class ConversationToolGrant(BaseModel):
     """从 append-only 授权事件重建的会话级最小权限。"""
 
     grant_event_id: UUID
@@ -326,7 +325,7 @@ class RunState(BaseModel):
     status: RunStatus = RunStatus.NEW
     model: str = ""
     instructions: str = ""
-    model_capabilities: ModelCapabilities | None = None
+    model_capabilities: ModelProviderCapabilities | None = None
     budget: RunBudget | None = None
     usage: TokenUsage = Field(default_factory=TokenUsage)
     estimated_cost_usd: Decimal = Decimal(0)
@@ -334,7 +333,7 @@ class RunState(BaseModel):
     model_route_provider: str | None = None
     model_route_model: str | None = None
     model_fallback_count: int = 0
-    items: list[ConversationItem] = []
+    items: list[ModelInputItem] = []
     pending_tool_call: ToolCall | None = None
     pending_model_call_id: UUID | None = None
     pending_approval_id: UUID | None = None
@@ -372,8 +371,8 @@ class ConversationMessage(BaseModel):
     occurred_at: datetime
 
 
-class ConversationRun(BaseModel):
-    """Conversation 中一次独立 Run 的可重建摘要。"""
+class ConversationRunProjection(BaseModel):
+    """单次 Run 的可重建投影, 用于 ConversationProjection 中的 runs 列表。"""
 
     run_id: UUID
     parent_run_id: UUID | None = None
@@ -383,7 +382,7 @@ class ConversationRun(BaseModel):
     undone: bool = False
     status: RunStatus
     model: str
-    model_capabilities: ModelCapabilities | None = None
+    model_capabilities: ModelProviderCapabilities | None = None
     budget: RunBudget | None = None
     model_route_id: str | None = None
     model_route_provider: str | None = None
@@ -397,12 +396,21 @@ class ConversationProjection(BaseModel):
     """由同一 conversation_id 的 AgentEvent 重建, 不是第二事实源。"""
 
     conversation_id: UUID
-    runs: list[ConversationRun] = []
+    runs: list[ConversationRunProjection] = []
     messages: list[ConversationMessage] = []
     undone_run_ids: list[UUID] = []
 
     @property
-    def latest_run(self) -> ConversationRun:
+    def latest_run(self) -> ConversationRunProjection:
         if not self.runs:
             raise ValueError("Conversation has no runs.")
         return self.runs[-1]
+
+
+# 兼容旧 Python 导入; 序列化结构从未包含类名。项目内部只使用上面的规范名称。
+ConversationItem = ModelInputItem
+ModelCapabilities = ModelProviderCapabilities
+ModelRouteSignal = ModelRoutingDecision
+SessionAuthorization = ConversationToolGrant
+RunSummary = ConversationRunProjection
+ConversationRun = ConversationRunProjection

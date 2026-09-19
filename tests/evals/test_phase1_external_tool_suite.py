@@ -14,7 +14,7 @@ from my_agent.domain.events import EventType
 from my_agent.domain.models import ModelRequest, ModelResponse, RiskLevel, ToolCall, ToolSpec
 from my_agent.policy.default import DefaultPolicyEngine
 from my_agent.runtime.loop import AgentLoop, RunOptions
-from my_agent.storage.memory import InMemoryEventStore
+from my_agent.storage.in_memory_event_store import InMemoryEventStore
 from my_agent.tools.adapters.httpx_web import HttpxWebClient
 from my_agent.tools.builtin.browser import BrowserRenderTool
 from my_agent.tools.builtin.mcp import McpCallTool

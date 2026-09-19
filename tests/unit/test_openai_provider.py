@@ -6,7 +6,7 @@ import pytest
 from openai import AsyncOpenAI
 
 from my_agent.composition.settings import Settings
-from my_agent.domain.models import ConversationItem, ModelRequest, ToolSpec
+from my_agent.domain.models import ModelInputItem, ModelRequest, ToolSpec
 from my_agent.models.providers.openai import OpenAIResponsesProvider
 
 
@@ -86,7 +86,7 @@ async def test_openai_adapter_normalizes_tool_call_without_remote_state() -> Non
         ModelRequest(
             model="test-model",
             instructions="test",
-            items=[ConversationItem.message("user", "echo hello")],
+            items=[ModelInputItem.message("user", "echo hello")],
             tools=[
                 ToolSpec(
                     name="echo",
@@ -117,6 +117,23 @@ def test_openai_adapter_forwards_reasoning_effort_only_when_requested() -> None:
 
     assert "reasoning" not in plain
     assert reasoned["reasoning"] == {"effort": "low"}
+
+
+def test_openai_adapter_forwards_json_object_only_when_requested() -> None:
+    provider = OpenAIResponsesProvider(cast(AsyncOpenAI, cast(object, FakeClient())))
+
+    plain = provider._request_arguments(ModelRequest(model="test", instructions="safe", items=[]))
+    structured = provider._request_arguments(
+        ModelRequest(
+            model="test",
+            instructions="return JSON",
+            items=[],
+            output_format="json_object",
+        )
+    )
+
+    assert "text" not in plain
+    assert structured["text"] == {"format": {"type": "json_object"}}
 
 
 def test_openai_key_is_loaded_as_secret(monkeypatch: pytest.MonkeyPatch) -> None:

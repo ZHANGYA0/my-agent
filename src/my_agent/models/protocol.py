@@ -6,7 +6,7 @@ from collections.abc import AsyncIterator
 from typing import Protocol, runtime_checkable
 
 from my_agent.domain.models import (
-    ModelCapabilities,
+    ModelProviderCapabilities,
     ModelRequest,
     ModelResponse,
     ModelStreamEvent,
@@ -34,4 +34,4 @@ class CapabilityAwareModelProvider(ModelProvider, Protocol):
     """可显式声明当前 adapter 已实现能力的可选端口。"""
 
     @property
-    def capabilities(self) -> ModelCapabilities: ...
+    def capabilities(self) -> ModelProviderCapabilities: ...

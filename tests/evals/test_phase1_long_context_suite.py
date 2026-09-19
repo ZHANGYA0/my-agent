@@ -10,11 +10,11 @@ from my_agent.application.service import AgentService
 from my_agent.context.builder import DefaultContextBuilder
 from my_agent.context.protocol import ContextCompactionResult
 from my_agent.domain.events import AgentEvent, EventType
-from my_agent.domain.models import ConversationItem, ModelRequest, ModelResponse, RunState
+from my_agent.domain.models import ModelInputItem, ModelRequest, ModelResponse, RunState
 from my_agent.policy.default import DefaultPolicyEngine
 from my_agent.runtime.loop import AgentLoop, RunOptions
-from my_agent.runtime.reducer import apply_run_event, reduce_events
-from my_agent.storage.memory import InMemoryEventStore
+from my_agent.runtime.reducer import apply_run_event, reduce_run
+from my_agent.storage.in_memory_event_store import InMemoryEventStore
 from my_agent.tools.executor import DefaultToolExecutor
 from my_agent.tools.registry import ToolRegistry
 
@@ -33,13 +33,13 @@ class _Provider:
 
 class _Compactor:
     def __init__(self) -> None:
-        self.inputs: list[list[ConversationItem]] = []
+        self.inputs: list[list[ModelInputItem]] = []
 
-    async def compact(self, items: list[ConversationItem]) -> ContextCompactionResult:
+    async def compact(self, items: list[ModelInputItem]) -> ContextCompactionResult:
         self.inputs.append(items)
         fact = items[0].content or "missing"
         return ContextCompactionResult(
-            replacement=ConversationItem.message("system", f"retained:{fact}"),
+            replacement=ModelInputItem.message("system", f"retained:{fact}"),
             summary={"important_facts": [fact]},
             prompt_version="eval-segment-v1",
             compactor="incumbent-model",
@@ -146,7 +146,7 @@ async def test_versioned_long_context_cases(tmp_path: Path) -> None:
         and "FACT-ONE" not in repr(window.payload),
         "incremental_replay": counting_store.full_loads == 1
         and counting_store.incremental_loads >= 3
-        and incremental == reduce_events(cursor_events),
+        and incremental == reduce_run(cursor_events),
         "model_switch_drift": compactor.inputs[0][0].content == "FACT-ONE"
         and provider.requests[2].model == "candidate-model"
         and provider.requests[2].items[0].role == "user"

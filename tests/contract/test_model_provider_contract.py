@@ -6,7 +6,7 @@ import pytest
 from anthropic import AsyncAnthropic
 from openai import AsyncOpenAI
 
-from my_agent.domain.models import ConversationItem, ModelRequest, ModelResponse, ToolSpec
+from my_agent.domain.models import ModelInputItem, ModelRequest, ModelResponse, ToolSpec
 from my_agent.models.protocol import ModelProvider
 from my_agent.models.providers.anthropic import AnthropicMessagesProvider
 from my_agent.models.providers.compatible import OpenAICompatibleChatProvider
@@ -107,7 +107,7 @@ def request() -> ModelRequest:
     return ModelRequest(
         model="contract-model",
         instructions="contract",
-        items=[ConversationItem.message("user", "echo hello")],
+        items=[ModelInputItem.message("user", "echo hello")],
         tools=[ToolSpec(name="echo", description="echo", input_schema={"type": "object"})],
     )
 
@@ -156,7 +156,7 @@ async def test_demo_provider_is_an_explicit_synthetic_contract_substitute() -> N
         ModelRequest(
             model="synthetic",
             instructions="contract",
-            items=[ConversationItem.message("user", "/echo hello")],
+            items=[ModelInputItem.message("user", "/echo hello")],
             tools=[ToolSpec(name="echo", description="echo", input_schema={"type": "object"})],
         )
     )

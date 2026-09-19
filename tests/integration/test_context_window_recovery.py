@@ -8,7 +8,7 @@ from my_agent.application.service import AgentService
 from my_agent.context.builder import DefaultContextBuilder
 from my_agent.context.protocol import ContextCompactionResult
 from my_agent.domain.events import EventType
-from my_agent.domain.models import ConversationItem, ModelRequest, ModelResponse
+from my_agent.domain.models import ModelInputItem, ModelRequest, ModelResponse
 from my_agent.policy.default import DefaultPolicyEngine
 from my_agent.runtime.invariants import validate_conversation_events
 from my_agent.runtime.loop import AgentLoop, RunOptions
@@ -32,12 +32,12 @@ class _Provider:
 class _Compactor:
     def __init__(self, marker: str) -> None:
         self.marker = marker
-        self.inputs: list[list[ConversationItem]] = []
+        self.inputs: list[list[ModelInputItem]] = []
 
-    async def compact(self, items: list[ConversationItem]) -> ContextCompactionResult:
+    async def compact(self, items: list[ModelInputItem]) -> ContextCompactionResult:
         self.inputs.append(items)
         return ContextCompactionResult(
-            replacement=ConversationItem.message("system", self.marker),
+            replacement=ModelInputItem.message("system", self.marker),
             summary={"goal": self.marker},
             prompt_version="recovery-v1",
             compactor="recovery",

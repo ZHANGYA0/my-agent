@@ -10,7 +10,7 @@ import pytest
 from my_agent.apps.api import create_app
 from my_agent.composition.settings import Settings
 from my_agent.domain.events import EventType
-from my_agent.domain.models import ModelCapabilities, ModelPricing, ModelRoute
+from my_agent.domain.models import ModelPricing, ModelProviderCapabilities, ModelRoute
 
 
 @pytest.mark.asyncio
@@ -155,7 +155,7 @@ async def test_api_merges_new_budget_dimensions_and_rejects_reasoning_preflight(
 
 @pytest.mark.asyncio
 async def test_api_routes_with_explicit_versioned_catalog(tmp_path: Path) -> None:
-    capabilities = ModelCapabilities(streaming=True, tool_calling=True)
+    capabilities = ModelProviderCapabilities(streaming=True, tool_calling=True)
     routes = [
         ModelRoute(
             route_id="costly",

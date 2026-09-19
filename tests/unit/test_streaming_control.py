@@ -12,8 +12,8 @@ from my_agent.domain.events import EventType, SensitivityLevel
 from my_agent.domain.models import ModelRequest, ModelResponse, ModelStreamEvent, RunStatus
 from my_agent.policy.default import DefaultPolicyEngine
 from my_agent.runtime.loop import AgentLoop, RunOptions
-from my_agent.runtime.reducer import reduce_events
-from my_agent.storage.memory import InMemoryEventStore
+from my_agent.runtime.reducer import reduce_run
+from my_agent.storage.in_memory_event_store import InMemoryEventStore
 from my_agent.tools.executor import DefaultToolExecutor
 from my_agent.tools.registry import ToolRegistry
 
@@ -69,7 +69,7 @@ async def test_runtime_persists_text_deltas_before_completed_message(tmp_path: P
     assert emitted.index(deltas[-1]) < next(
         index for index, event in enumerate(emitted) if event.type == EventType.MESSAGE_COMPLETED
     )
-    state = reduce_events(await store.load(emitted[0].run_id))
+    state = reduce_run(await store.load(emitted[0].run_id))
     assert state.partial_output == "first second"
     assert state.output == "first second"
 
@@ -95,7 +95,7 @@ async def test_cancel_stops_stream_at_next_delta_safe_point(tmp_path: Path) -> N
     assert events[-1].type == EventType.RUN_CANCELLED
     assert sum(event.type == EventType.RUN_CANCELLED for event in events) == 1
     assert all(event.payload.get("delta") != "second" for event in events)
-    state = reduce_events(events)
+    state = reduce_run(events)
     assert state.status == RunStatus.CANCELLED
     assert state.partial_output == "first "
     assert state.pending_model_call_id is None
@@ -110,7 +110,7 @@ async def test_cancel_stops_stream_at_next_delta_safe_point(tmp_path: Path) -> N
         )
     ]
     assert follow_up[0].parent_run_id == started.run_id
-    assert reduce_events(follow_up).status == RunStatus.COMPLETED
+    assert reduce_run(follow_up).status == RunStatus.COMPLETED
 
 
 @pytest.mark.asyncio

@@ -19,9 +19,9 @@ from my_agent.domain.models import (
 )
 from my_agent.policy.default import DefaultPolicyEngine
 from my_agent.runtime.loop import AgentLoop, RunOptions
-from my_agent.runtime.reducer import reduce_events
+from my_agent.runtime.reducer import reduce_run
 from my_agent.sandbox.protocol import CommandRequest, CommandResult
-from my_agent.storage.memory import InMemoryEventStore
+from my_agent.storage.in_memory_event_store import InMemoryEventStore
 from my_agent.tools.adapters.stdio_mcp import StdioMcpClient
 from my_agent.tools.builtin.web import WebFetchTool
 from my_agent.tools.executor import DefaultToolExecutor
@@ -127,7 +127,7 @@ async def test_secret_reference_is_scoped_and_never_persisted_or_sent_to_model(
         options=RunOptions(workspace=tmp_path),
     )
     first = [event async for event in runtime.start("fetch", model="test", instructions="safe")]
-    state = reduce_events(first)
+    state = reduce_run(first)
     assert state.pending_action_preview is not None
     resumed = [
         event

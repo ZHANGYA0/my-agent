@@ -7,7 +7,7 @@ from anthropic import AsyncAnthropic
 from pydantic import SecretStr
 
 from my_agent.composition.settings import Settings
-from my_agent.domain.models import ConversationItem, ModelRequest, ToolCall, ToolSpec
+from my_agent.domain.models import ModelInputItem, ModelRequest, ToolCall, ToolSpec
 from my_agent.models.providers.anthropic import (
     ANTHROPIC_DEFAULT_MODEL,
     AnthropicMessagesProvider,
@@ -79,12 +79,12 @@ async def test_anthropic_adapter_round_trips_tool_history() -> None:
             model="test-model",
             instructions="base instructions",
             items=[
-                ConversationItem.message("system", "compacted facts"),
-                ConversationItem.message("user", "echo"),
-                ConversationItem.tool_call(
+                ModelInputItem.message("system", "compacted facts"),
+                ModelInputItem.message("user", "echo"),
+                ModelInputItem.tool_call(
                     ToolCall(call_id="old-call", name="echo", arguments={"text": "old"})
                 ),
-                ConversationItem.tool_result("old-call", "echo", "old"),
+                ModelInputItem.tool_result("old-call", "echo", "old"),
             ],
             tools=[ToolSpec(name="echo", description="echo", input_schema={"type": "object"})],
         )

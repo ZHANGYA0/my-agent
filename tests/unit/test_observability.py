@@ -18,9 +18,9 @@ from my_agent.context.protocol import ContextCompactionResult
 from my_agent.domain.events import EventType
 from my_agent.domain.models import (
     ApprovalDecision,
-    ConversationItem,
-    ModelCapabilities,
+    ModelInputItem,
     ModelPricing,
+    ModelProviderCapabilities,
     ModelRequest,
     ModelResponse,
     ModelRoute,
@@ -87,8 +87,8 @@ from my_agent.observability.semantics import (
 )
 from my_agent.policy.default import DefaultPolicyEngine
 from my_agent.runtime.loop import AgentLoop, RunOptions
-from my_agent.runtime.reducer import reduce_events
-from my_agent.storage.memory import InMemoryEventStore
+from my_agent.runtime.reducer import reduce_run
+from my_agent.storage.in_memory_event_store import InMemoryEventStore
 from my_agent.tools.builtin.echo import EchoTool
 from my_agent.tools.executor import DefaultToolExecutor
 from my_agent.tools.protocol import ToolExecutionContext
@@ -166,8 +166,8 @@ class PlainProvider:
     name = "plain"
 
     @property
-    def capabilities(self) -> ModelCapabilities:
-        return ModelCapabilities(streaming=True, tool_calling=True)
+    def capabilities(self) -> ModelProviderCapabilities:
+        return ModelProviderCapabilities(streaming=True, tool_calling=True)
 
     async def generate(self, request: ModelRequest) -> ModelResponse:
         del request
@@ -178,8 +178,8 @@ class ReasoningCostProvider:
     name = "reasoning-cost"
 
     @property
-    def capabilities(self) -> ModelCapabilities:
-        return ModelCapabilities(reasoning_effort=True)
+    def capabilities(self) -> ModelProviderCapabilities:
+        return ModelProviderCapabilities(reasoning_effort=True)
 
     async def generate(self, request: ModelRequest) -> ModelResponse:
         assert request.reasoning_effort == "low"
@@ -190,10 +190,10 @@ class ReasoningCostProvider:
 
 
 class TraceCompactor:
-    async def compact(self, items: list[ConversationItem]) -> ContextCompactionResult:
+    async def compact(self, items: list[ModelInputItem]) -> ContextCompactionResult:
         assert items
         return ContextCompactionResult(
-            replacement=ConversationItem.message("user", "PRIVATE-SUMMARY"),
+            replacement=ModelInputItem.message("user", "PRIVATE-SUMMARY"),
             summary={"goal": "PRIVATE-SUMMARY"},
             prompt_version="trace-v1",
             compactor="trace",
@@ -324,7 +324,7 @@ async def test_resume_run_span_carries_approval_id_without_approval_content(
     )
     assert approval_id is not None
 
-    state = reduce_events(first)
+    state = reduce_run(first)
     assert state.pending_action_preview is not None
     _ = [
         event
@@ -599,7 +599,7 @@ async def test_model_route_trace_uses_low_cardinality_evidence_only(tmp_path: Pa
         catalog_version="catalog-v1",
         provider="plain",
         model="plain-model",
-        capabilities=ModelCapabilities(streaming=True, tool_calling=True),
+        capabilities=ModelProviderCapabilities(streaming=True, tool_calling=True),
     )
     registry = ToolRegistry()
     runtime = AgentLoop(

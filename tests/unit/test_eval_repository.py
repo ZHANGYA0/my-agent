@@ -19,7 +19,7 @@ from my_agent.evals.models import (
     QualityGatePolicy,
 )
 from my_agent.evals.repository import EventBackedEvalRepository
-from my_agent.storage.memory import InMemoryEventStore
+from my_agent.storage.in_memory_event_store import InMemoryEventStore
 
 
 def _manifest(content_hash: str = "a" * 64) -> EvalDatasetManifest:

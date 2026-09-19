@@ -19,8 +19,8 @@ from my_agent.models.errors import ModelProviderError, ProviderErrorKind
 from my_agent.models.routing import RouteCandidate, RoutedModelProvider, RouterOptions
 from my_agent.policy.default import DefaultPolicyEngine
 from my_agent.runtime.loop import AgentLoop, RunOptions
-from my_agent.runtime.reducer import reduce_events
-from my_agent.storage.memory import InMemoryEventStore
+from my_agent.runtime.reducer import reduce_run
+from my_agent.storage.in_memory_event_store import InMemoryEventStore
 from my_agent.tools.executor import DefaultToolExecutor
 from my_agent.tools.registry import ToolRegistry
 
@@ -271,6 +271,6 @@ async def test_runtime_persists_route_and_fallback_as_correlated_facts(
     assert selected.payload["route_id"] == "primary"
     assert fallback.payload["route_id"] == "backup"
     assert fallback.payload["failure_category"] == "transient"
-    state = reduce_events(events)
+    state = reduce_run(events)
     assert state.output == "done"
     assert state.estimated_cost_usd == Decimal("0.000004")

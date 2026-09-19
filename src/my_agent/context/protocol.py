@@ -6,13 +6,13 @@ from typing import Literal, Protocol
 
 from pydantic import BaseModel, Field
 
-from my_agent.domain.models import ConversationItem, ModelRequest, RunState, ToolSpec
+from my_agent.domain.models import ModelInputItem, ModelRequest, RunState, ToolSpec
 
 
 class ContextCompactionResult(BaseModel):
     """一次成功压缩的可审计结果."""
 
-    replacement: ConversationItem
+    replacement: ModelInputItem
     summary: dict[str, object]
     prompt_version: str
     compactor: str
@@ -30,12 +30,12 @@ class ContextBuilder(Protocol):
 class ContextCompactor(Protocol):
     """在不改变 AgentLoop 的情况下替换压缩策略."""
 
-    async def compact(self, items: list[ConversationItem]) -> ContextCompactionResult: ...
+    async def compact(self, items: list[ModelInputItem]) -> ContextCompactionResult: ...
 
 
 class TokenEstimator(Protocol):
     """估算上下文占用, 不绑定具体 Provider tokenizer."""
 
-    def estimate_items(self, items: list[ConversationItem]) -> int: ...
+    def estimate_items(self, items: list[ModelInputItem]) -> int: ...
 
     def estimate_request(self, request: ModelRequest) -> int: ...

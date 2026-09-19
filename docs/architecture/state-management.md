@@ -700,7 +700,7 @@ Event Sourcing 的代价是：
 1. `src/my_agent/domain/events.py`
    - 查看 EventType 和 AgentEvent。
 2. `src/my_agent/domain/models.py`
-   - 查看 RunStatus、RunState、ToolCall、ConversationItem。
+   - 查看 RunStatus、RunState、ToolCall、ModelInputItem。
 3. `src/my_agent/runtime/reducer.py`
    - 查看 Event 如何改变 State。
 4. `src/my_agent/runtime/loop.py`

@@ -1,4 +1,14 @@
-"""OpenTelemetry tracing adapter, 默认执行字段白名单和内容脱敏."""
+"""把项目观测端口适配到 OpenTelemetry, 并默认执行字段白名单和内容脱敏。
+
+业务模块只调用 ``Observability.start_span / increment / record``。本文件负责:
+
+* 只允许 ``semantics.py`` 中审核过的 Span 属性和 Metric;
+* 截断字符串, 丢弃 Prompt、模型正文、工具参数等未知字段;
+* 错误只记录异常类型, 不自动导出异常消息和堆栈;
+* Telemetry 后端失败时静默降级, 绝不影响 Runtime 或重复外部副作用。
+
+Telemetry 是事实事件的旁路观察者, 不参与预算、路由、状态和权限判断。
+"""
 
 from __future__ import annotations
 
@@ -100,6 +110,8 @@ from my_agent.observability.semantics import (
     UNDO_TARGET_RUN_ID,
 )
 
+# Span 属性允许携带调用关联 ID, 便于沿 Run -> Turn -> Model/Tool 追踪单次请求。正文和 Secret
+# 没有进入该集合, 即使业务代码误传也会在 TelemetryPolicy 中被丢弃。
 _ALLOWED_ATTRIBUTES = frozenset(
     {
         RUN_ID,
@@ -172,6 +184,7 @@ _ALLOWED_ATTRIBUTES = frozenset(
     }
 )
 
+# Metric 名称必须预注册, 避免动态名称持续创建新 instrument。
 _ALLOWED_METRICS = frozenset(
     {
         OPERATION_COUNT_METRIC,
@@ -191,6 +204,7 @@ _ALLOWED_METRICS = frozenset(
     }
 )
 
+# Metric 标签要求比 Span 更严格: 不能包含 run_id 等高基数标识, 只保留可聚合维度。
 _ALLOWED_METRIC_ATTRIBUTES = frozenset(
     {
         METRIC_OPERATION,
@@ -213,7 +227,11 @@ _ALLOWED_METRIC_ATTRIBUTES = frozenset(
 
 @dataclass(frozen=True, slots=True)
 class TelemetryPolicy:
-    """默认最小采集策略; 未知字段一律丢弃."""
+    """Span 的默认最小采集策略, 未知字段一律丢弃。
+
+    这是防止正文泄漏的最后一道通用边界。调用处仍应主动只传必要语义字段, 不能把白名单
+    当作随意传入敏感对象的理由。
+    """
 
     allowed_attributes: frozenset[str] = _ALLOWED_ATTRIBUTES
     max_string_length: int = 256
@@ -221,6 +239,8 @@ class TelemetryPolicy:
     def filter_attributes(
         self, attributes: Mapping[str, TelemetryValue] | None
     ) -> dict[str, TelemetryValue]:
+        """过滤未批准字段, 并截断过长字符串以限制导出体积。"""
+
         if not attributes:
             return {}
         filtered: dict[str, TelemetryValue] = {}
@@ -233,7 +253,7 @@ class TelemetryPolicy:
 
 @dataclass(frozen=True, slots=True)
 class MetricPolicy:
-    """Metrics 只允许预注册名称和低基数 label."""
+    """Metrics 只允许预注册名称和低基数标签, 防止基数爆炸。"""
 
     allowed_metrics: frozenset[str] = _ALLOWED_METRICS
     allowed_attributes: frozenset[str] = _ALLOWED_METRIC_ATTRIBUTES
@@ -252,6 +272,8 @@ class MetricPolicy:
 
 
 class _OpenTelemetrySpanHandle:
+    """包装 SDK Span, 为核心代码提供受策略约束的最小操作面。"""
+
     def __init__(self, span: Span, policy: TelemetryPolicy) -> None:
         self._span = span
         self._policy = policy
@@ -270,7 +292,11 @@ class _OpenTelemetrySpanHandle:
 
 
 class OpenTelemetryObservability:
-    """把项目观测端口投影到调用方提供的 OpenTelemetry Tracer."""
+    """把项目观测端口投影到调用方提供的 Tracer 和可选 Meter。
+
+    ``start_span`` 还会自动记录统一的操作次数与耗时; ``increment`` 和 ``record`` 中的所有
+    SDK 异常都被吞掉, 因为观测失败不能改变 Agent 的业务结果。
+    """
 
     def __init__(
         self,
@@ -293,6 +319,8 @@ class OpenTelemetryObservability:
         name: str,
         attributes: Mapping[str, TelemetryValue] | None = None,
     ) -> Generator[SpanHandle, None, None]:
+        """建立 Span, 上下文退出时统一记录状态、次数和耗时。"""
+
         safe_attributes = self._policy.filter_attributes(attributes)
         started = perf_counter()
         with self._tracer.start_as_current_span(
@@ -305,6 +333,8 @@ class OpenTelemetryObservability:
             try:
                 yield handle
             except Exception as error:
+                # 禁止 SDK 默认 record_exception, 以免异常消息或堆栈夹带 Prompt、工具参数和
+                # Secret; 这里只记录经过策略允许的异常类型。
                 handle.set_error(type(error).__name__)
                 raise
             finally:
@@ -325,6 +355,8 @@ class OpenTelemetryObservability:
         value: int = 1,
         attributes: Mapping[str, TelemetryValue] | None = None,
     ) -> None:
+        """增加白名单 Counter; 未配置 Meter 或发生导出错误时直接降级为空操作。"""
+
         if self._meter is None or name not in self._metric_policy.allowed_metrics:
             return
         try:
@@ -343,6 +375,8 @@ class OpenTelemetryObservability:
         value: int | float,
         attributes: Mapping[str, TelemetryValue] | None = None,
     ) -> None:
+        """记录白名单 Histogram; 观测后端失败不会向业务调用方传播。"""
+
         if self._meter is None or name not in self._metric_policy.allowed_metrics:
             return
         try:

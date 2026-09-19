@@ -8,7 +8,12 @@ from typer.testing import CliRunner
 from my_agent.application.service import ConversationView, RunView
 from my_agent.apps import cli
 from my_agent.domain.events import AgentEvent, EventType
-from my_agent.domain.models import ConversationProjection, ModelCapabilities, RunState, RunStatus
+from my_agent.domain.models import (
+    ConversationProjection,
+    ModelProviderCapabilities,
+    RunState,
+    RunStatus,
+)
 
 
 class _SteeringService:
@@ -142,7 +147,7 @@ def test_cli_undo_reports_target_without_message_content(
 
 
 class _CapabilityRuntime:
-    model_capabilities = ModelCapabilities(streaming=True, tool_calling=True)
+    model_capabilities = ModelProviderCapabilities(streaming=True, tool_calling=True)
 
 
 class _CapabilitySettings:

@@ -12,8 +12,8 @@ from my_agent.domain.events import AgentEvent, EventType, SensitivityLevel
 from my_agent.domain.models import ModelRequest, ModelResponse, ModelStreamEvent, RunStatus
 from my_agent.policy.default import DefaultPolicyEngine
 from my_agent.runtime.loop import AgentLoop, RunOptions
-from my_agent.runtime.reducer import reduce_conversation, reduce_events
-from my_agent.storage.memory import InMemoryEventStore
+from my_agent.runtime.reducer import reduce_conversation, reduce_run
+from my_agent.storage.in_memory_event_store import InMemoryEventStore
 from my_agent.tools.executor import DefaultToolExecutor
 from my_agent.tools.registry import ToolRegistry
 
@@ -118,7 +118,7 @@ async def test_steering_applies_after_current_model_turn_and_continues_run(
     requested = await runtime.steer(emitted[0].run_id, "change direction")
     emitted.extend([event async for event in stream])
     events = await store.load(emitted[0].run_id)
-    state = reduce_events(events)
+    state = reduce_run(events)
 
     applied = next(event for event in events if event.type == EventType.STEERING_APPLIED)
     first_message = next(event for event in events if event.type == EventType.MESSAGE_COMPLETED)
@@ -194,7 +194,7 @@ async def test_recovery_replays_pending_steering_after_interrupted_model(
         and event.payload["request_event_ids"] == [str(requested.id)]
         for event in recovered
     )
-    assert reduce_events(events).status == RunStatus.COMPLETED
+    assert reduce_run(events).status == RunStatus.COMPLETED
     assert recovered_provider.requests[0].items[-1].content == "recover with this"
 
 
@@ -219,7 +219,7 @@ async def test_steering_wins_atomic_race_with_run_completion(tmp_path: Path) -> 
     runtime, _ = build_runtime(tmp_path, provider, store)
 
     emitted = [event async for event in runtime.start("initial", model="test", instructions="safe")]
-    state = reduce_events(await store.load(emitted[0].run_id))
+    state = reduce_run(await store.load(emitted[0].run_id))
 
     assert store.injected is True
     assert state.status == RunStatus.COMPLETED

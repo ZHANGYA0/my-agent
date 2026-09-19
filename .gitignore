@@ -14,6 +14,7 @@ build/
 htmlcov/
 web/node_modules/
 web/coverage/
+logs/*.log
 
 # Agent runtime files are isolated from source code.
 workspace/*

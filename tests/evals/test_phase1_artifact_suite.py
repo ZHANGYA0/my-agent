@@ -7,7 +7,7 @@ from uuid import uuid4
 from my_agent.artifacts.local import LocalArtifactStore
 from my_agent.artifacts.service import ArtifactAccessError, ArtifactService
 from my_agent.domain.events import EventType
-from my_agent.storage.memory import InMemoryEventStore
+from my_agent.storage.in_memory_event_store import InMemoryEventStore
 
 
 async def test_versioned_phase1_artifact_cases(tmp_path: Path) -> None:

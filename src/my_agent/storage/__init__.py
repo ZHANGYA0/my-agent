@@ -1,4 +1,4 @@
-from my_agent.storage.memory import InMemoryEventStore
+from my_agent.storage.in_memory_event_store import InMemoryEventStore
 from my_agent.storage.projecting_store import ProjectingEventStore
 from my_agent.storage.projection_protocol import ConversationSearchHit, ProjectionStore
 from my_agent.storage.protocol import ConcurrencyError, EventStore

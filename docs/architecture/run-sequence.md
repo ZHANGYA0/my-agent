@@ -58,7 +58,7 @@ sequenceDiagram
     Bootstrap->>Registry: 注册内置工具
     Bootstrap->>Loop: 注入所有端口和配置
     Bootstrap->>Service: 创建 AgentService
-    Bootstrap-->>CLI: RuntimeContainer
+    Bootstrap-->>CLI: ApplicationComponents
 
     CLI->>Service: start(prompt, model, instructions)
     Service->>Loop: start(...) 异步事件流

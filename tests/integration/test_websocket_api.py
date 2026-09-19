@@ -16,7 +16,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from my_agent.application.service import AgentService
 from my_agent.apps import api
-from my_agent.composition.bootstrap import RuntimeContainer
+from my_agent.composition.bootstrap import ApplicationComponents
 from my_agent.composition.settings import Settings
 from my_agent.context.builder import DefaultContextBuilder
 from my_agent.domain.models import ModelRequest, ModelResponse, ModelStreamEvent
@@ -26,7 +26,7 @@ from my_agent.observability.protocol import NoopObservability, Observability
 from my_agent.observability.semantics import OPERATION, WEBSOCKET_COMMAND_SPAN
 from my_agent.policy.default import DefaultPolicyEngine
 from my_agent.runtime.loop import AgentLoop, RunOptions
-from my_agent.storage.memory import InMemoryEventStore
+from my_agent.storage.in_memory_event_store import InMemoryEventStore
 from my_agent.tools.executor import DefaultToolExecutor
 from my_agent.tools.registry import ToolRegistry
 
@@ -108,7 +108,7 @@ def _container(
     tmp_path: Path,
     provider: ModelProvider,
     observability: Observability | None = None,
-) -> RuntimeContainer:
+) -> ApplicationComponents:
     settings = Settings(provider="demo", workspace=tmp_path, compaction_enabled=False)
     store = InMemoryEventStore()
     registry = ToolRegistry()
@@ -123,7 +123,7 @@ def _container(
         options=RunOptions(workspace=tmp_path),
         observability=resolved_observability,
     )
-    return RuntimeContainer(
+    return ApplicationComponents(
         settings=settings,
         service=AgentService(runtime, store),
         runtime=runtime,
@@ -143,7 +143,7 @@ def test_websocket_accepts_steering_while_events_are_streaming(
     observability = OpenTelemetryObservability(tracer_provider.get_tracer("websocket-test"))
     container = _container(tmp_path, provider, observability)
 
-    async def fake_build_container(settings: Settings | None = None) -> RuntimeContainer:
+    async def fake_build_container(settings: Settings | None = None) -> ApplicationComponents:
         del settings
         return container
 
@@ -270,7 +270,7 @@ def test_websocket_disconnect_does_not_falsely_cancel_the_run(
     provider = _DisconnectProvider()
     container = _container(tmp_path, provider)
 
-    async def fake_build_container(settings: Settings | None = None) -> RuntimeContainer:
+    async def fake_build_container(settings: Settings | None = None) -> ApplicationComponents:
         del settings
         return container
 

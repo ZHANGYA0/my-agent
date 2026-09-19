@@ -1,4 +1,8 @@
-"""从 append-only AgentEvent 派生低基数 Metrics."""
+"""从 append-only AgentEvent 派生低基数 Metrics。
+
+这是“事件 -> 可丢弃派生数据”的另一条路径: SQL 查询投影用于检索, Metrics 用于聚合趋势。
+两者都不能成为 Runtime 的事实依据, 也不能因写入失败让 EventStore 重复 append。
+"""
 
 from __future__ import annotations
 
@@ -31,18 +35,27 @@ from my_agent.observability.semantics import (
 
 
 class EventMetricProjector:
-    """Metric 是可丢弃投影; 失败不能回滚事实或触发重试."""
+    """把关键生命周期事件转换成计数器、Token、费用和大小指标。
+
+    只使用事件类型、结果、Provider、工具名等受控低基数标签; run_id、conversation_id、
+    Prompt、输出和异常消息不能成为 Metric 标签。``record`` 捕获所有异常, 确保指标 SDK
+    故障不会回滚事实或触发业务重试。
+    """
 
     def __init__(self, observability: Observability) -> None:
         self._observability = observability
 
     def record(self, event: AgentEvent) -> None:
+        """尽力投影一条已提交事件; 任何异常都降级为丢失该条指标。"""
+
         try:
             self._record(event)
         except Exception:
             return
 
     def _record(self, event: AgentEvent) -> None:
+        """按事件类型映射指标; 每条事件首先统一增加 EVENT_COUNT_METRIC。"""
+
         event_type = event.type
         self._observability.increment(
             EVENT_COUNT_METRIC,

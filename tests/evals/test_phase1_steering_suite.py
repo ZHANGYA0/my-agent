@@ -12,8 +12,8 @@ from my_agent.domain.events import EventType
 from my_agent.domain.models import ModelRequest, ModelResponse, ModelStreamEvent, RunStatus
 from my_agent.policy.default import DefaultPolicyEngine
 from my_agent.runtime.loop import AgentLoop, RunOptions
-from my_agent.runtime.reducer import reduce_events
-from my_agent.storage.memory import InMemoryEventStore
+from my_agent.runtime.reducer import reduce_run
+from my_agent.storage.in_memory_event_store import InMemoryEventStore
 from my_agent.tools.executor import DefaultToolExecutor
 from my_agent.tools.registry import ToolRegistry
 
@@ -100,7 +100,7 @@ async def test_versioned_steering_cases(tmp_path: Path) -> None:
 
     results = {
         "mid_stream": mid_applied.payload["request_event_ids"] == [str(mid_request.id)]
-        and reduce_events(mid_events).status == RunStatus.COMPLETED
+        and reduce_run(mid_events).status == RunStatus.COMPLETED
         and mid_provider.requests[1].items[-1].content == "correct",
         "ordered_batch": len(order_applied) == 1
         and order_applied[0].payload["request_event_ids"]

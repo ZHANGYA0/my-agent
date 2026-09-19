@@ -9,7 +9,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
-from my_agent.domain.models import SessionAuthorization, ToolSpec
+from my_agent.domain.models import ConversationToolGrant, ToolSpec
 
 
 class ToolProgress(BaseModel):
@@ -28,8 +28,8 @@ class ToolExecutionContext(BaseModel):
     workspace: Path
     idempotency_key: str | None = None
     is_recovery: bool = False
-    session_authorizations: list[SessionAuthorization] = Field(
-        default_factory=list[SessionAuthorization]
+    session_authorizations: list[ConversationToolGrant] = Field(
+        default_factory=list[ConversationToolGrant]
     )
     progress_reporter: Callable[[ToolProgress], Awaitable[None]] | None = Field(
         default=None, exclude=True

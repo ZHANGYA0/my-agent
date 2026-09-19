@@ -10,7 +10,7 @@ import pytest
 from sqlalchemy import text
 
 from my_agent.domain.events import EventType, SensitivityLevel
-from my_agent.storage.memory import InMemoryEventStore
+from my_agent.storage.in_memory_event_store import InMemoryEventStore
 from my_agent.storage.protocol import ConcurrencyError, EventStore
 from my_agent.storage.sqlalchemy_store import SqlAlchemyEventStore
 

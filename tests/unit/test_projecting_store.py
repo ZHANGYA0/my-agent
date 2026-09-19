@@ -3,7 +3,7 @@ from __future__ import annotations
 from uuid import uuid4
 
 from my_agent.domain.events import AgentEvent, EventType
-from my_agent.storage.memory import InMemoryEventStore
+from my_agent.storage.in_memory_event_store import InMemoryEventStore
 from my_agent.storage.projecting_store import ProjectingEventStore
 from my_agent.storage.projection_protocol import ConversationSearchHit
 

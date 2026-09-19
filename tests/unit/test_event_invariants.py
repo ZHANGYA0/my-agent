@@ -10,7 +10,7 @@ from my_agent.runtime.invariants import (
     validate_conversation_events,
     validate_run_events,
 )
-from my_agent.runtime.reducer import reduce_events
+from my_agent.runtime.reducer import reduce_run
 
 
 def test_legacy_event_without_new_envelope_fields_remains_readable() -> None:
@@ -210,8 +210,8 @@ def test_legacy_pending_approval_gets_a_stable_projection_id() -> None:
         schema_version=3,
     )
 
-    first = reduce_events([started, required, paused])
-    second = reduce_events([started, required, paused])
+    first = reduce_run([started, required, paused])
+    second = reduce_run([started, required, paused])
     assert first.pending_approval_id is not None
     assert first.pending_approval_id == second.pending_approval_id
 
@@ -362,7 +362,7 @@ def test_budget_exhausted_is_a_validated_terminal_fact() -> None:
     )
 
     assert validate_run_events([started, exhausted]) == [started, exhausted]
-    assert reduce_events([started, exhausted]).status.value == "failed"
+    assert reduce_run([started, exhausted]).status.value == "failed"
     with pytest.raises(EventStreamInvariantError, match="terminal event"):
         validate_run_events([started, exhausted, late])
 

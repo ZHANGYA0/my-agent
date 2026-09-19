@@ -9,8 +9,8 @@ from my_agent.domain.events import EventType
 from my_agent.domain.models import ModelRequest, ModelResponse, RunStatus, ToolCall
 from my_agent.policy.default import DefaultPolicyEngine
 from my_agent.runtime.loop import AgentLoop, RunOptions
-from my_agent.runtime.reducer import reduce_conversation, reduce_events
-from my_agent.storage.memory import InMemoryEventStore
+from my_agent.runtime.reducer import reduce_conversation, reduce_run
+from my_agent.storage.in_memory_event_store import InMemoryEventStore
 from my_agent.tools.builtin.echo import EchoTool
 from my_agent.tools.executor import DefaultToolExecutor
 from my_agent.tools.registry import ToolRegistry
@@ -61,7 +61,7 @@ async def test_retry_creates_child_run_without_source_run_context(tmp_path: Path
         event async for event in runtime.start("same input", model="test", instructions="safe")
     ]
     retried = [event async for event in runtime.retry(first[0].run_id)]
-    state = reduce_events(retried)
+    state = reduce_run(retried)
 
     assert state.status == RunStatus.COMPLETED
     assert state.output == "fresh"
@@ -123,7 +123,7 @@ async def test_undo_removes_latest_run_only_from_future_context(tmp_path: Path) 
             instructions="safe",
         )
     ]
-    assert reduce_events(followed).output == "after undo"
+    assert reduce_run(followed).output == "after undo"
     assert [(item.role, item.content) for item in provider.requests[2].items] == [
         ("user", "first"),
         ("assistant", "first answer"),

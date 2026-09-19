@@ -119,7 +119,7 @@ uv run my-agent run "/echo hello" --show-events
 ToolCall(call_id=..., name="echo", arguments={"text": "hello"})
 ```
 
-AgentLoop 记录 `model.completed`，reducer 将它转换成 `ConversationItem.tool_call`。
+AgentLoop 记录 `model.completed`，reducer 将它转换成 `ModelInputItem.tool_call`。
 
 ### 工具阶段
 
@@ -134,7 +134,7 @@ tool.proposed
 → tool.completed
 ```
 
-reducer 把 `tool.completed` 转成 `ConversationItem.tool_result`。
+reducer 把 `tool.completed` 转成 `ModelInputItem.tool_result`。
 
 ### 第二轮模型
 
@@ -175,7 +175,7 @@ Pending ToolCall 存在事件中，不依赖原 Python 进程的内存。
 - 相同事件永远得到相同状态。
 
 例如 `tool.completed` 不直接修改某个数据库状态行，而是在重放时增加一条
-`ConversationItem.tool_result`。模型下一轮需要的历史由此自然恢复。
+`ModelInputItem.tool_result`。模型下一轮需要的历史由此自然恢复。
 
 ## Provider 在哪里结束
 

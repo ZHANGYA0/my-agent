@@ -1,4 +1,9 @@
-"""显式模型目录、确定性成本选择和受控 Provider fallback。"""
+"""在显式模型目录中确定性选路, 并在安全条件下受控降级。
+
+组合根为每条 ModelRoute 创建一个候选 Provider。本类根据请求模型、任务难度、能力要求、
+剩余预算、候选健康状态和预计成本筛选排序, 并通过 ``route_selected / route_fallback``
+流事件把决策依据交给 Runtime 持久化。
+"""
 
 from __future__ import annotations
 
@@ -10,11 +15,11 @@ from decimal import Decimal
 from typing import Literal, cast
 
 from my_agent.domain.models import (
-    ModelCapabilities,
+    ModelProviderCapabilities,
     ModelRequest,
     ModelResponse,
     ModelRoute,
-    ModelRouteSignal,
+    ModelRoutingDecision,
     ModelStreamEvent,
 )
 from my_agent.models.errors import ModelProviderError, ProviderErrorKind
@@ -52,7 +57,11 @@ class _Health:
 
 
 class RoutedModelProvider:
-    """按显式目录选择候选; 只在未交付正文且错误可重试时 fallback。"""
+    """按显式目录选择候选, 只在未交付正文且错误可重试时 fallback。
+
+    路由器自身不做同一 Provider 的网络重试, 那是每个候选外层 ModelGateway 的职责。
+    它只决定“当前候选最终失败后是否换下一个候选”, 并维护一个简单熔断健康状态。
+    """
 
     name = "router"
 
@@ -74,8 +83,14 @@ class RoutedModelProvider:
         self._health = {route_id: _Health() for route_id in route_ids}
 
     @property
-    def capabilities(self) -> ModelCapabilities:
-        return ModelCapabilities(
+    def capabilities(self) -> ModelProviderCapabilities:
+        """返回整个路由目录能力的并集, 供入口展示和初步能力快照使用。
+
+        具体请求仍会在 ``_eligible_candidates`` 中筛选真正满足要求的候选, 因此并集声明
+        不代表每个候选都支持所有能力。
+        """
+
+        return ModelProviderCapabilities(
             streaming=any(candidate.route.capabilities.streaming for candidate in self._candidates),
             tool_calling=any(
                 candidate.route.capabilities.tool_calling for candidate in self._candidates
@@ -109,6 +124,8 @@ class RoutedModelProvider:
         raise last_error
 
     async def stream(self, request: ModelRequest) -> AsyncIterator[ModelStreamEvent]:
+        """流式调用候选, 并把选路及降级过程作为显式流事件向上游报告。"""
+
         candidates = self._eligible_candidates(request)
         selected = candidates[0]
         yield ModelStreamEvent.routed(self._signal(selected.route, request, reason="selected"))
@@ -143,6 +160,8 @@ class RoutedModelProvider:
                 classified = classify_provider_error(error, attempts=1)
                 self._record_failure(candidate.route.route_id, classified)
                 if emitted_content or not classified.retryable or index == len(candidates) - 1:
+                    # 一旦正文已交付就禁止 fallback, 否则第二个模型的输出会接在第一个模型
+                    # 的半截文本后, 无法形成可信答案。
                     raise classified from error
                 fallback = candidates[index + 1]
                 yield ModelStreamEvent.routed(
@@ -159,6 +178,12 @@ class RoutedModelProvider:
             return
 
     def _eligible_candidates(self, request: ModelRequest) -> list[RouteCandidate]:
+        """过滤不满足硬约束的候选, 再按预计成本、优先级和 route_id 稳定排序。
+
+        ``route_id`` 是最后的确定性兜底键, 保证相同目录与请求在不同进程中选择同一路由。
+        预计成本未知的候选排在已知成本之后; 请求存在费用上限时则直接排除无法估价的候选。
+        """
+
         now = self._monotonic()
         eligible: list[tuple[Decimal | None, RouteCandidate]] = []
         for candidate in self._candidates:
@@ -218,8 +243,8 @@ class RoutedModelProvider:
         reason: Literal["selected", "fallback"],
         fallback_from_route_id: str | None = None,
         failure_category: str | None = None,
-    ) -> ModelRouteSignal:
-        return ModelRouteSignal(
+    ) -> ModelRoutingDecision:
+        return ModelRoutingDecision(
             route=route,
             reason=reason,
             estimated_cost_usd=self._estimated_cost(route, request),
@@ -228,6 +253,8 @@ class RoutedModelProvider:
         )
 
     def _record_failure(self, route_id: str, error: ModelProviderError) -> None:
+        """累计可恢复失败; 达到阈值后暂时熔断该候选。"""
+
         if not error.retryable:
             return
         health = self._health[route_id]
@@ -236,6 +263,8 @@ class RoutedModelProvider:
             health.unhealthy_until = self._monotonic() + self._options.cooldown_seconds
 
     def _record_success(self, route_id: str) -> None:
+        """成功调用后清空连续失败和熔断状态。"""
+
         self._health[route_id] = _Health()
 
     @staticmethod

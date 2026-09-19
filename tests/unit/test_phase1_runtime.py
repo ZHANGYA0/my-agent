@@ -12,7 +12,7 @@ from my_agent.context.protocol import ContextCompactionResult
 from my_agent.domain.events import EventType
 from my_agent.domain.models import (
     ApprovalDecision,
-    ConversationItem,
+    ModelInputItem,
     ModelRequest,
     ModelResponse,
     RiskLevel,
@@ -22,9 +22,9 @@ from my_agent.domain.models import (
 from my_agent.policy.default import DefaultPolicyEngine
 from my_agent.policy.protocol import PolicyDecision, PolicyOutcome
 from my_agent.runtime.loop import AgentLoop, RunOptions
-from my_agent.runtime.reducer import reduce_events
+from my_agent.runtime.reducer import reduce_run
 from my_agent.sandbox.protocol import CommandRequest, CommandResult
-from my_agent.storage.memory import InMemoryEventStore
+from my_agent.storage.in_memory_event_store import InMemoryEventStore
 from my_agent.tools.builtin.command import RunCommandTool
 from my_agent.tools.builtin.echo import EchoTool
 from my_agent.tools.executor import DefaultToolExecutor
@@ -46,13 +46,13 @@ class ScriptedProvider:
 
 class FixedCompactor:
     def __init__(self) -> None:
-        self.calls: list[list[ConversationItem]] = []
+        self.calls: list[list[ModelInputItem]] = []
 
-    async def compact(self, items: list[ConversationItem]) -> ContextCompactionResult:
+    async def compact(self, items: list[ModelInputItem]) -> ContextCompactionResult:
         assert items
         self.calls.append(items)
         return ContextCompactionResult(
-            replacement=ConversationItem.message("system", "summary: preserve test"),
+            replacement=ModelInputItem.message("system", "summary: preserve test"),
             summary={"goal": "preserve test"},
             prompt_version="test-v1",
             compactor="fixed",
@@ -288,7 +288,7 @@ async def test_approved_command_streams_correlated_progress_with_contract_snapsh
     runtime, _ = build_loop(tmp_path, provider, [RunCommandTool(sandbox)])
 
     paused = await collect(runtime.start("test", model="test", instructions="safe"))
-    state = reduce_events(paused)
+    state = reduce_run(paused)
     assert state.pending_action_preview is not None
     resumed = await collect(
         runtime.resume(
@@ -563,5 +563,5 @@ async def test_recovery_restores_pause_after_approval_required_crash(tmp_path: P
     assert len(emitted) == 1
     assert emitted[0].type == EventType.RUN_PAUSED
     assert emitted[0].approval_id == approval_id
-    state = reduce_events(await store.load(run_id))
+    state = reduce_run(await store.load(run_id))
     assert state.pending_approval_id == approval_id

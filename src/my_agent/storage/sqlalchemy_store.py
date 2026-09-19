@@ -1,7 +1,18 @@
-"""基于 SQLAlchemy 的持久化 EventStore.
+"""基于 SQLAlchemy 的持久化事实 EventStore。
 
-同一实现可通过异步 URL 连接 SQLite 或 PostgreSQL. SQLAlchemy 只存在于 storage adapter,
-不会进入 Runtime 和领域模型.
+同一实现可通过异步 URL 连接 SQLite 或 PostgreSQL。SQLAlchemy 只存在于 storage adapter,
+不会进入 Runtime 和领域模型。
+
+每个 Run 是一条 append-only 事件流:
+
+* ``(run_id, sequence)`` 保证 Run 内顺序唯一;
+* ``conversation_id`` 把多个 Run 归到同一会话;
+* ``parent_run_id`` 连接会话轮次, ``parent_event_id`` 连接精确事件因果链;
+* ``model_call_id / approval_id / artifact_id`` 关联跨事件操作;
+* ``payload`` 保存领域数据, ``sensitivity`` 控制读取和观测时的暴露级别。
+
+写入不更新独立 RunState 表。读取后由 ``runtime.reducer`` 重放事件得到当前状态, 因此本类
+最重要的职责是保证事件顺序、归属和因果引用永远合法。
 """
 
 from __future__ import annotations
@@ -50,8 +61,9 @@ agent_events = Table(
 class SqlAlchemyEventStore:
     """SQLite 与 PostgreSQL 共用的 EventStore adapter.
 
-    PostgreSQL 使用事务级 advisory lock 串行化同一 run 的 sequence 分配;
-    expected_sequence 继续负责发现过期写者.
+    PostgreSQL 使用事务级 advisory lock 串行化同一 Run 的 sequence 分配;
+    ``expected_sequence`` 继续负责发现读取旧状态后才提交的过期写者。SQLite 由数据库事务
+    和复合主键提供最终冲突保护。
     """
 
     def __init__(self, database_url: str, *, echo: bool = False) -> None:
@@ -78,8 +90,19 @@ class SqlAlchemyEventStore:
         artifact_id: str | None = None,
         sensitivity: SensitivityLevel | None = None,
     ) -> AgentEvent:
-        """在一个事务内读取最新序号、检查并追加事件."""
+        """在一个事务内读取最新序号、校验因果关系并追加事件。
 
+        写入步骤:
+
+        1. 校验事件类型要求的关联 ID;
+        2. 对 PostgreSQL 的相同 run_id 获取事务锁;
+        3. 读取当前最大 sequence, 并检查调用方的 expected_sequence;
+        4. 固定 conversation_id, 解析应该指向的 parent_event_id;
+        5. 构造领域 AgentEvent 并插入数据库;
+        6. 唯一键冲突统一转换成 ConcurrencyError。
+        """
+
+        # 某些事件必须携带对应关联 ID, 例如 model.completed 必须能追溯到 model.started。
         correlation_error = correlation_field_error(
             event_type,
             model_call_id=model_call_id,
@@ -101,6 +124,8 @@ class SqlAlchemyEventStore:
             )
             current = (await connection.execute(statement)).scalar_one_or_none() or 0
             if expected_sequence is not None and expected_sequence != current:
+                # 调用方基于旧 sequence 做出的决定已经过期, 必须重新加载事件并重新判断,
+                # 不能盲目把事件接到别人刚写入的新事实之后。
                 raise ConcurrencyError(
                     f"Run {run_id} expected sequence {expected_sequence}, actual {current}."
                 )
@@ -133,6 +158,8 @@ class SqlAlchemyEventStore:
                 conversation_id=resolved_conversation_id,
             )
             event = AgentEvent(
+                # sequence 和 parent_event_id 都由存储层在同一事务中确定, 避免 Runtime 在并发
+                # 环境下猜测最终位置。
                 run_id=run_id,
                 conversation_id=resolved_conversation_id,
                 parent_run_id=parent_run_id,
@@ -182,6 +209,12 @@ class SqlAlchemyEventStore:
         parent_event_id: UUID | None,
         conversation_id: UUID,
     ) -> UUID | None:
+        """计算新事件的唯一合法父事件, 并验证调用方显式指定值。
+
+        Run 内后续事件必须指向同 Run 的上一条事件; 新子 Run 的首事件必须指向父 Run 的
+        最后一条事件; 根 Run 首事件没有父事件。三种情况共同形成验收脚本检查的完整因果链。
+        """
+
         if current:
             previous_row = (
                 (
@@ -201,6 +234,8 @@ class SqlAlchemyEventStore:
                 EventType.RUN_CANCELLED.value,
                 EventType.RUN_BUDGET_EXHAUSTED.value,
             }:
+                # 一旦出现终态事件, 事件流永久封口。重试或撤销必须创建新 Run, 不能追加到
+                # 已结束的 Run 上。
                 raise ConcurrencyError(f"Run {run_id} is terminal and cannot accept new events.")
             previous_id = UUID(str(previous_row["id"]))
             if parent_event_id is not None and parent_event_id != previous_id:
@@ -272,7 +307,11 @@ class SqlAlchemyEventStore:
         return _row_to_event(row) if row is not None else None
 
     async def load_conversation(self, conversation_id: UUID) -> list[AgentEvent]:
-        """读取会话内全部 Run 事件, 具体顺序由 parent_run_id 投影。"""
+        """读取会话内全部 Run 事件, 具体语义顺序由 parent_run_id 投影。
+
+        SQL 的排序只提供稳定返回结果, 不代表会话因果顺序; 不同 Run 的时钟可能相同或漂移,
+        所以 ``reduce_conversation`` 会再次按父子链排序并检查分叉、断链和环。
+        """
 
         statement = (
             select(agent_events)

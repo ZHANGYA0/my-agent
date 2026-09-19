@@ -20,8 +20,8 @@ from my_agent.domain.models import (
 )
 from my_agent.policy.default import DefaultPolicyEngine
 from my_agent.runtime.loop import AgentLoop, RunOptions
-from my_agent.runtime.reducer import reduce_events
-from my_agent.storage.memory import InMemoryEventStore
+from my_agent.runtime.reducer import reduce_run
+from my_agent.storage.in_memory_event_store import InMemoryEventStore
 from my_agent.tools.builtin.echo import EchoTool
 from my_agent.tools.executor import DefaultToolExecutor
 from my_agent.tools.protocol import ToolExecutionContext
@@ -115,7 +115,7 @@ async def test_loop_calls_tool_and_returns_final_answer(tmp_path: Path) -> None:
 
     emitted = await collect(runtime.start("test", model="test-model", instructions="test"))
     run_id: UUID = emitted[0].run_id
-    state = reduce_events(await store.load(run_id))
+    state = reduce_run(await store.load(run_id))
 
     assert state.status == RunStatus.COMPLETED
     assert state.output == "done"
@@ -159,7 +159,7 @@ async def test_high_risk_tool_pauses_and_resumes(tmp_path: Path) -> None:
 
     first = await collect(runtime.start("test", model="test-model", instructions="test"))
     run_id = first[0].run_id
-    paused = reduce_events(await store.load(run_id))
+    paused = reduce_run(await store.load(run_id))
     assert paused.status == RunStatus.PAUSED
     assert paused.pending_tool_call is not None
     assert paused.pending_approval_id is not None
@@ -179,7 +179,7 @@ async def test_high_risk_tool_pauses_and_resumes(tmp_path: Path) -> None:
     )
     approved = next(event for event in resumed if event.type == EventType.TOOL_APPROVED)
     assert approved.approval_id == approval_id
-    completed = reduce_events(await store.load(run_id))
+    completed = reduce_run(await store.load(run_id))
     assert completed.status == RunStatus.COMPLETED
     assert completed.output == "resumed"
     assert completed.pending_approval_id is None
@@ -201,13 +201,13 @@ async def test_denied_tool_becomes_error_result(tmp_path: Path) -> None:
     first = await collect(runtime.start("test", model="test-model", instructions="test"))
     run_id = first[0].run_id
 
-    paused = reduce_events(await store.load(run_id))
+    paused = reduce_run(await store.load(run_id))
     assert paused.pending_approval_id is not None
     approval_id = paused.pending_approval_id
     resumed = await collect(runtime.resume(run_id, ApprovalDecision.DENY))
     denied = next(event for event in resumed if event.type == EventType.TOOL_DENIED)
     assert denied.approval_id == approval_id
-    state = reduce_events(await store.load(run_id))
+    state = reduce_run(await store.load(run_id))
 
     assert state.status == RunStatus.COMPLETED
     assert provider.requests[-1].items[-1].is_error is True
@@ -233,7 +233,7 @@ async def test_cancel_paused_approval_never_executes_tool(tmp_path: Path) -> Non
 
     await runtime.cancel(first[0].run_id)
     events = await store.load(first[0].run_id)
-    state = reduce_events(events)
+    state = reduce_run(events)
 
     assert state.status == RunStatus.CANCELLED
     assert state.pending_approval_id is None
@@ -262,7 +262,7 @@ async def test_cancel_rejects_active_tool_without_poisoning_run(tmp_path: Path) 
     tool.release.set()
     await asyncio.wait_for(running, timeout=1)
     events = await store.load(tool.run_id)
-    state = reduce_events(events)
+    state = reduce_run(events)
     assert state.status == RunStatus.COMPLETED
     assert state.output == "finished safely"
     assert EventType.RUN_CANCELLED not in [event.type for event in events]
@@ -328,7 +328,7 @@ async def test_steering_while_paused_does_not_approve_or_execute_tool(
 
     requested = await runtime.steer(run_id, "do not broaden permissions")
     queued = await store.load(run_id)
-    queued_state = reduce_events(queued)
+    queued_state = reduce_run(queued)
     assert queued[-1].id == requested.id
     assert queued_state.status == RunStatus.PAUSED
     assert EventType.TOOL_APPROVED not in [event.type for event in queued]

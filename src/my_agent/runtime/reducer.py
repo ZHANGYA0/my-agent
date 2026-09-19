@@ -1,7 +1,15 @@
-"""把不可变事件重放为当前 RunState.
+"""把不可变事件重放为当前 RunState 或 ConversationProjection。
 
-Reducer 是纯函数式投影: 相同事件序列必须得到相同状态. 它不访问网络、数据库或模型,
-因此可以独立测试, 也可以在进程重启后用于恢复.
+这是理解事件驱动设计的第二个核心文件:
+
+* ``reduce_run`` 处理单个 Run, 回答“这次运行目前进行到哪里”;
+* ``apply_run_event`` 定义每一种事件如何改变 RunState;
+* ``reduce_conversation`` 处理多个 Run, 回答“整段会话有哪些可见消息和控制操作”;
+* ``unresolved_tool_calls`` 比较工具请求与结果, 帮助 Runtime 在崩溃后继续执行。
+
+Reducer 是纯函数式投影: 相同事件序列必须得到相同状态。它不访问网络、数据库或模型,
+因此可以独立测试, 也可以在进程重启后用于恢复。若这里与 Runtime 各自维护一套状态规则,
+两者迟早会不一致, 所以 Runtime 每次判断前都应以事件重放结果为准。
 """
 
 from __future__ import annotations
@@ -15,11 +23,11 @@ from uuid import UUID
 from my_agent.domain.events import AgentEvent, EventType, legacy_correlation_id
 from my_agent.domain.models import (
     ActionPreview,
-    ConversationItem,
     ConversationMessage,
     ConversationProjection,
-    ConversationRun,
-    ModelCapabilities,
+    ConversationRunProjection,
+    ModelInputItem,
+    ModelProviderCapabilities,
     RunBudget,
     RunState,
     RunStatus,
@@ -30,8 +38,12 @@ from my_agent.domain.models import (
 from my_agent.runtime.invariants import validate_conversation_events, validate_run_events
 
 
-def reduce_events(events: Iterable[AgentEvent], *, run_id: UUID | None = None) -> RunState:
-    """按 sequence 顺序应用事件, 得到当前可执行状态."""
+def reduce_run(events: Iterable[AgentEvent], *, run_id: UUID | None = None) -> RunState:
+    """按 sequence 顺序应用单 Run 事件, 得到当前可执行状态。
+
+    ``validate_run_events`` 先检查事件归属、连续序号、因果链和终态约束; 之后从空 RunState
+    开始逐条调用 ``apply_run_event``。这里没有数据库查询, 因此调用方必须先提供完整事件流。
+    """
 
     ordered = validate_run_events(events)
     if not ordered and run_id is None:
@@ -48,7 +60,16 @@ def reduce_events(events: Iterable[AgentEvent], *, run_id: UUID | None = None) -
 
 
 def apply_run_event(state: RunState, event: AgentEvent) -> None:
-    """把一条新事实增量应用到投影; 丢失游标时调用方可用 reduce_events 重建。"""
+    """把一条新事实增量应用到投影。
+
+    该函数原地修改传入的 RunState, 适合 Runtime 已有投影时应用新事件; 若游标丢失, 则应
+    重新调用 ``reduce_run`` 全量重建。下面的分支可以按四组理解:
+
+    1. Run/Turn/Model 生命周期和预算累计;
+    2. 文本、Steering 与模型路由;
+    3. 工具审批、执行结果和上下文压缩;
+    4. 完成、失败、预算耗尽、取消等终态清理。
+    """
 
     if event.run_id != state.run_id:
         raise ValueError(f"Event {event.id} does not belong to run {state.run_id}.")
@@ -60,6 +81,8 @@ def apply_run_event(state: RunState, event: AgentEvent) -> None:
     state.last_sequence = event.sequence
 
     if event.type == EventType.RUN_STARTED:
+        # run.started 是恢复所需的“创世事件”: 输入、模型、指令、能力和预算都从这里装载。
+        # 控制 Run(undo 等)没有普通用户消息, 因此不会把空 input 放进模型上下文。
         state.status = RunStatus.RUNNING
         state.conversation_id = event.resolved_conversation_id
         state.parent_run_id = event.parent_run_id
@@ -72,12 +95,12 @@ def apply_run_event(state: RunState, event: AgentEvent) -> None:
         state.instructions = str(payload["instructions"])
         raw_capabilities = payload.get("model_capabilities")
         if isinstance(raw_capabilities, dict):
-            state.model_capabilities = ModelCapabilities.model_validate(raw_capabilities)
+            state.model_capabilities = ModelProviderCapabilities.model_validate(raw_capabilities)
         raw_budget = payload.get("budget")
         if isinstance(raw_budget, dict):
             state.budget = RunBudget.model_validate(raw_budget)
         if state.operation not in {"undo", "authorization_revoke", "eval_record"}:
-            state.items.append(ConversationItem.message("user", str(payload["input"])))
+            state.items.append(ModelInputItem.message("user", str(payload["input"])))
     elif event.type == EventType.TURN_STARTED:
         state.turns += 1
     elif event.type == EventType.MODEL_STARTED:
@@ -85,8 +108,10 @@ def apply_run_event(state: RunState, event: AgentEvent) -> None:
             "model_call", event.id
         )
     elif event.type == EventType.MODEL_COMPLETED:
+        # 模型响应里的工具调用先进入 items, 下一轮 Runtime 会把尚无 tool_result 的调用识别为
+        # unresolved; Token 与费用则累计到整个 Run 的预算视图。
         for raw_call in payload.get("tool_calls", []):
-            state.items.append(ConversationItem.tool_call(ToolCall.model_validate(raw_call)))
+            state.items.append(ModelInputItem.tool_call(ToolCall.model_validate(raw_call)))
         usage = TokenUsage.model_validate(payload.get("usage", {}))
         state.usage.input_tokens += usage.input_tokens
         state.usage.output_tokens += usage.output_tokens
@@ -102,8 +127,9 @@ def apply_run_event(state: RunState, event: AgentEvent) -> None:
         if event.type == EventType.MODEL_FALLBACK:
             state.model_fallback_count += 1
     elif event.type == EventType.MESSAGE_COMPLETED:
+        # MESSAGE_DELTA 只用于流式展示和校验; 真正进入后续上下文的是完成后的整条消息。
         content = str(payload["content"])
-        state.items.append(ConversationItem.message("assistant", content))
+        state.items.append(ModelInputItem.message("assistant", content))
         state.output = content
     elif event.type == EventType.MESSAGE_DELTA:
         state.partial_output += str(payload.get("delta", ""))
@@ -112,11 +138,13 @@ def apply_run_event(state: RunState, event: AgentEvent) -> None:
             SteeringRequest(request_event_id=event.id, content=str(payload["input"]))
         )
     elif event.type == EventType.STEERING_APPLIED:
+        # requested 先进入待处理队列; 只有 applied 才把纠偏作为新的用户消息加入模型历史。
+        # 这使“提出纠偏”和“纠偏实际生效”两个时刻都可审计。
         applied_ids = {UUID(str(value)) for value in payload["request_event_ids"]}
         remaining: list[SteeringRequest] = []
         for request in state.pending_steering:
             if request.request_event_id in applied_ids:
-                state.items.append(ConversationItem.message("user", request.content))
+                state.items.append(ModelInputItem.message("user", request.content))
             else:
                 remaining.append(request)
         state.pending_steering = remaining
@@ -141,7 +169,7 @@ def apply_run_event(state: RunState, event: AgentEvent) -> None:
     elif event.type == EventType.TOOL_DENIED:
         call = ToolCall.model_validate(payload["call"])
         state.items.append(
-            ConversationItem.tool_result(
+            ModelInputItem.tool_result(
                 call.call_id,
                 call.name,
                 str(payload.get("reason", "Tool execution was denied.")),
@@ -164,8 +192,10 @@ def apply_run_event(state: RunState, event: AgentEvent) -> None:
             and side_effect_type in {"network_read", "network_write", "browser", "mcp"}
             else "original"
         )
+        # 网络、浏览器和 MCP 返回值属于外部不可信数据。ContextBuilder 后续会给这些内容加
+        # 数据边界提示, 防止工具结果中的文字被当作系统指令或授权。
         state.items.append(
-            ConversationItem.tool_result(
+            ModelInputItem.tool_result(
                 call.call_id,
                 call.name,
                 str(payload["output"]),
@@ -176,6 +206,8 @@ def apply_run_event(state: RunState, event: AgentEvent) -> None:
         if state.pending_tool_call and state.pending_tool_call.call_id == call.call_id:
             state.pending_tool_call = None
     elif event.type == EventType.CONTEXT_COMPACTED:
+        # 压缩事件必须明确声明替换范围和替代项; Reducer 不调用模型, 只按已验证事件执行
+        # 切片替换, 因此重放时不会再次压缩, 也不会产生摘要嵌套。
         source = payload["source"]
         start = int(source["item_start"])
         end = int(source["item_end_exclusive"])
@@ -183,7 +215,7 @@ def apply_run_event(state: RunState, event: AgentEvent) -> None:
             raise ValueError(
                 f"Invalid context.compacted range [{start}, {end}) for {len(state.items)} items."
             )
-        replacement = ConversationItem.model_validate(payload["replacement"])
+        replacement = ModelInputItem.model_validate(payload["replacement"])
         state.items[start:end] = [replacement]
     elif event.type == EventType.RUN_PAUSED:
         state.status = RunStatus.PAUSED
@@ -193,6 +225,8 @@ def apply_run_event(state: RunState, event: AgentEvent) -> None:
         state.status = RunStatus.FAILED
         state.error = str(payload.get("error", "Unknown runtime error."))
     elif event.type == EventType.RUN_BUDGET_EXHAUSTED:
+        # 预算耗尽是明确失败终态, 同时清空所有瞬时“待处理”引用, 避免恢复逻辑误以为仍可
+        # 继续模型调用或工具审批。
         state.status = RunStatus.FAILED
         state.error = f"Run budget exhausted: {payload.get('dimension', 'unknown')}."
         state.pending_model_call_id = None
@@ -212,11 +246,51 @@ def apply_run_event(state: RunState, event: AgentEvent) -> None:
 def reduce_conversation(
     events: Iterable[AgentEvent], *, conversation_id: UUID | None = None
 ) -> ConversationProjection:
-    """从多个 Run 的原始事件重建顺序会话投影。
+    """将一个会话的全部原始事件重建为有序、可直接读取的会话投影。
 
-    会话顺序只由 run.started 上的 parent_run_id 定义, 不依赖数据库返回顺序或
-    occurred_at 时钟。上下文消息只取原始用户输入和已完成助手消息, 故不会把
-    context.compacted 的摘要再次当作下一轮事实。
+    输入:
+        events:
+            同一个 Conversation 下所有 Run 的 ``AgentEvent`` 可迭代对象。输入不要求提前
+            排序, 因为函数会先按 ``run_id`` 分组, 再按每个 Run 的 ``sequence`` 排序。
+            每条事件都必须属于同一个 ``conversation_id``, 并满足事件流不变量。
+        conversation_id:
+            期望重建的会话 ID。通常可以省略, 此时从第一条事件中推导; 当 ``events`` 为空
+            时必须显式提供, 用于返回一个空的 ``ConversationProjection``。
+
+    输出:
+        一个新的 ``ConversationProjection``, 主要包含:
+
+        * ``conversation_id``: 本次重建的会话 ID;
+        * ``runs``: 按照 ``parent_run_id`` 从根 Run 到末 Run 排好的运行列表, 包含普通运行、
+          Retry、Undo 等控制 Run, 以及每个 Run 的状态、模型、预算和输出;
+        * ``messages``: 后续模型真正可使用的有序会话消息, 只包含未撤销普通 Run 的用户输入、
+          已完成助手消息和已经生效的 Steering;
+        * ``undone_run_ids``: 已经被 Undo 控制事件排除出上下文的 Run ID。
+
+    处理流程:
+        1. 调用 ``validate_conversation_events`` 校验事件 ID、Run 内顺序、父子因果链、
+           Retry、Undo 和会话摘要来源;
+        2. 按 ``run_id`` 分组, 并确认每个 Run 都从 ``run.started`` 开始;
+        3. 根据 ``parent_run_id`` 检查会话只有一个根、没有分叉、环或断链;
+        4. 按父子链顺序对每个 Run 调用 ``reduce_run``, 生成 ``ConversationRunProjection``;
+        5. 过滤控制 Run 和已撤销 Run, 将仍然有效的消息生成 ``ConversationMessage``。
+
+    顺序与上下文规则:
+        会话顺序只由 ``run.started.parent_run_id`` 定义, 不依赖数据库返回顺序或
+        ``occurred_at`` 时钟。消息只取原始用户输入和已完成助手消息, 因此不会把某个 Run
+        内部生成的 ``context.compacted`` 摘要再次当作下一轮原始事实。
+
+    异常:
+        ``EventStreamInvariantError``:
+            输入事件违反事件流不变量, 例如事件 ID 重复、Run 序号错误、父事件错误、
+            Retry 来源非法、Undo 目标非法或摘要来源指纹不匹配。
+        ``ValueError``:
+            无法确定会话 ID, 事件混入多个会话, 或者 Run 链没有唯一根、存在分叉、环、
+            缺失父 Run、断链等无法形成线性会话的情况。
+
+    注意:
+        本函数不查询数据库、不调用模型, 也不修改输入事件。它是确定性纯投影: 相同的合法
+        事件集合必须得到相同的会话结果。
     """
 
     all_events = validate_conversation_events(events)
@@ -243,6 +317,8 @@ def reduce_conversation(
     if len(roots) != 1:
         raise ValueError(f"Conversation must have exactly one root run; found {len(roots)}.")
     child_by_parent: dict[UUID, UUID] = {}
+    # 当前会话模型是一条线性链而不是树; 同一父 Run 出现两个子 Run 会造成“下一条消息”
+    # 不唯一, 因此直接拒绝分叉。
     for run_id, start in starts.items():
         parent_run_id = start.parent_run_id
         if parent_run_id is None:
@@ -269,13 +345,15 @@ def reduce_conversation(
         for event in all_events
         if event.type == EventType.CONVERSATION_UNDO_APPLIED
     }
+    # Undo 事件只是可见性控制。目标 Run 仍保留在 projection.runs 和原始事件中, 但下面构建
+    # messages 时会跳过它, 因此下一轮模型看不到被撤销内容。
     projection.undone_run_ids = [run_id for run_id in ordered_run_ids if run_id in undone_run_ids]
     for current_run_id in ordered_run_ids:
         run_events = sorted(by_run[current_run_id], key=lambda item: item.sequence)
-        state = reduce_events(run_events, run_id=current_run_id)
+        state = reduce_run(run_events, run_id=current_run_id)
         start = starts[current_run_id]
         projection.runs.append(
-            ConversationRun(
+            ConversationRunProjection(
                 run_id=current_run_id,
                 parent_run_id=start.parent_run_id,
                 operation=state.operation,
@@ -344,9 +422,11 @@ def reduce_conversation(
 
 
 def unresolved_tool_calls(state: RunState) -> list[ToolCall]:
-    """找出已有 tool_call 但尚无对应 tool_result 的调用.
+    """找出已有 tool_call 但尚无对应 tool_result 的调用。
 
-    这是崩溃恢复的关键: Runtime 不依赖内存队列, 只需要比较事件投影中的 call_id.
+    这是崩溃恢复的关键: 模型调用完成时 tool_call 已经持久化; 工具执行完成时才会出现相同
+    ``call_id`` 的 tool_result。Runtime 不依赖内存队列, 只需比较两者即可知道是否应继续
+    执行工具。
     """
     # 将 state.items 转换为 ToolCall 的集合, 方便后续比较.
     calls = {
@@ -360,3 +440,7 @@ def unresolved_tool_calls(state: RunState) -> list[ToolCall]:
     }
     resolved = {item.call_id for item in state.items if item.kind == "tool_result" and item.call_id}
     return [call for call_id, call in calls.items() if call_id not in resolved]
+
+
+reduce_events = reduce_run
+"""Deprecated alias for :func:`reduce_run`."""
