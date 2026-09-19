@@ -46,6 +46,7 @@ from my_agent.observability.recent import RecentSpanStore
 from my_agent.observability.sandbox import ObservedSandboxBackend
 from my_agent.observability.sdk import TelemetryOptions, build_telemetry
 from my_agent.policy.default import DefaultPolicyEngine
+from my_agent.projects.service import ProjectService
 from my_agent.runtime.loop import AgentLoop, RunOptions
 from my_agent.sandbox.container import DockerContainerSandbox
 from my_agent.sandbox.local import LocalProcessSandbox
@@ -88,6 +89,7 @@ class ApplicationComponents:
     recent_spans: RecentSpanStore = field(default_factory=RecentSpanStore)
     projection_store: ProjectionStore | None = None
     artifact_service: ArtifactService | None = None
+    project_service: ProjectService | None = None
     telemetry_shutdown: Callable[[], None] | None = None
 
     async def close(self) -> None:
@@ -252,6 +254,13 @@ async def build_container(settings: Settings | None = None) -> ApplicationCompon
     # 投影不是事实源; 每次启动从事实事件校准, 兼容升级和上次投影失败。
     await event_store.rebuild_projections()
     artifact_service = ArtifactService(event_store, tool_result_store, observability)
+    project_service = ProjectService(
+        event_store,
+        tool_result_store,
+        workspace,
+        max_attachment_bytes=resolved.project_attachment_max_bytes,
+        observability=observability,
+    )
     pricing = None
     if resolved.pricing_version is not None:
         assert resolved.input_usd_per_million_tokens is not None
@@ -309,6 +318,7 @@ async def build_container(settings: Settings | None = None) -> ApplicationCompon
         recent_spans=telemetry.recent_spans,
         projection_store=projection_store,
         artifact_service=artifact_service,
+        project_service=project_service,
         telemetry_shutdown=telemetry.shutdown,
     )
 

@@ -49,6 +49,10 @@ class EventType(StrEnum):
     TOOL_FAILED = "tool.failed"
     AUTHORIZATION_GRANTED = "authorization.granted"
     AUTHORIZATION_REVOKED = "authorization.revoked"
+    PROJECT_CREATED = "project.created"
+    PROJECT_UPDATED = "project.updated"
+    PROJECT_CONVERSATION_LINKED = "project.conversation_linked"
+    PROJECT_ATTACHMENT_REMOVED = "project.attachment_removed"
     ARTIFACT_CREATED = "artifact.created"
     EVAL_RECORDED = "eval.recorded"
     EVAL_DATASET_FROZEN = "eval.dataset_frozen"
@@ -148,7 +152,7 @@ def correlation_field_error(
     return None
 
 
-CURRENT_EVENT_SCHEMA_VERSION = 18
+CURRENT_EVENT_SCHEMA_VERSION = 19
 MINIMUM_READABLE_EVENT_SCHEMA_VERSION = 1
 
 

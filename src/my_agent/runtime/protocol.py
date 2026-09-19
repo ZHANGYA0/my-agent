@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from pathlib import Path
 from typing import Protocol
 from uuid import UUID
 
@@ -29,6 +30,7 @@ class AgentRuntime(Protocol):
         instructions: str,
         budget: RunBudget | None = None,
         run_id: UUID | None = None,
+        workspace: Path | None = None,
     ) -> AsyncIterator[AgentEvent]: ...
 
     def resume(

@@ -84,6 +84,7 @@ class Settings(BaseSettings):
     # 非 loopback 服务入口另行拒绝匿名启动, 避免无意暴露 Runtime.
     api_bearer_token: SecretStr | None = None
     auto_approve_workspace_writes: bool = True
+    project_attachment_max_bytes: int = Field(default=25 * 1024 * 1024, ge=1, le=250 * 1024 * 1024)
     instructions: str = (
         "You are a careful local Agent. Use tools when needed, respect the workspace boundary, "
         "and explain the completed outcome clearly."

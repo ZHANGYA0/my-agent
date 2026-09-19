@@ -24,7 +24,17 @@ from typing import Annotated, Literal, cast
 from urllib.parse import quote
 from uuid import UUID, uuid4
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi import (
+    Depends,
+    FastAPI,
+    File,
+    HTTPException,
+    Query,
+    Request,
+    UploadFile,
+    WebSocket,
+    WebSocketDisconnect,
+)
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from opentelemetry.context import attach, detach
@@ -66,6 +76,8 @@ from my_agent.observability.semantics import (
 from my_agent.observability.semantics import (
     API_VERSION as API_VERSION_ATTRIBUTE,
 )
+from my_agent.projects.models import ProjectAttachment, ProjectProjection
+from my_agent.projects.service import ProjectConflictError, ProjectService
 from my_agent.storage.projection_protocol import ConversationSearchHit, ProjectionStore
 from my_agent.storage.protocol import ConcurrencyError
 
@@ -176,6 +188,16 @@ class ProtocolView(BaseModel):
     minimum_readable_event_schema_version: int
     transports: list[str]
     compatibility_policy: str
+
+
+class CreateProjectRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    instructions: str = Field(default="", max_length=20_000)
+
+
+class UpdateProjectRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    instructions: str | None = Field(default=None, max_length=20_000)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -304,6 +326,176 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             provider="router" if container.settings.model_routes else container.settings.provider,
             default_model=container.settings.resolved_model,
             capabilities=container.runtime.model_capabilities,
+        )
+
+    @application.get("/v1/projects", response_model=list[ProjectProjection])
+    async def list_projects(
+        projects: Annotated[ProjectService, Depends(_project_service)],
+    ) -> list[ProjectProjection]:
+        return [_active_project_view(project) for project in await projects.list()]
+
+    @application.post("/v1/projects", response_model=ProjectProjection, status_code=201)
+    async def create_project(
+        body: CreateProjectRequest,
+        projects: Annotated[ProjectService, Depends(_project_service)],
+    ) -> ProjectProjection:
+        try:
+            return _active_project_view(
+                await projects.create(body.name, instructions=body.instructions)
+            )
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+
+    @application.get("/v1/projects/{project_id}", response_model=ProjectProjection)
+    async def get_project(
+        project_id: UUID,
+        projects: Annotated[ProjectService, Depends(_project_service)],
+    ) -> ProjectProjection:
+        try:
+            return _active_project_view(await projects.get(project_id))
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+
+    @application.patch("/v1/projects/{project_id}", response_model=ProjectProjection)
+    async def update_project(
+        project_id: UUID,
+        body: UpdateProjectRequest,
+        projects: Annotated[ProjectService, Depends(_project_service)],
+    ) -> ProjectProjection:
+        try:
+            return _active_project_view(
+                await projects.update(
+                    project_id,
+                    name=body.name,
+                    instructions=body.instructions,
+                )
+            )
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        except ProjectConflictError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+
+    @application.post(
+        "/v1/projects/{project_id}/attachments",
+        response_model=ProjectAttachment,
+        status_code=201,
+    )
+    async def upload_project_attachment(
+        project_id: UUID,
+        file: Annotated[UploadFile, File()],
+        container: Annotated[ApplicationComponents, Depends(_container)],
+    ) -> ProjectAttachment:
+        projects = _required_project_service(container)
+        content = await file.read(container.settings.project_attachment_max_bytes + 1)
+        try:
+            return await projects.upload(
+                project_id,
+                filename=file.filename or "attachment.bin",
+                media_type=file.content_type or "application/octet-stream",
+                content=content,
+            )
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        except ProjectConflictError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+
+    @application.delete(
+        "/v1/projects/{project_id}/attachments/{attachment_id}",
+        response_model=ProjectProjection,
+    )
+    async def remove_project_attachment(
+        project_id: UUID,
+        attachment_id: UUID,
+        projects: Annotated[ProjectService, Depends(_project_service)],
+    ) -> ProjectProjection:
+        try:
+            return _active_project_view(await projects.remove_attachment(project_id, attachment_id))
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+
+    @application.get("/v1/projects/{project_id}/attachments/{attachment_id}/content")
+    async def download_project_attachment(
+        project_id: UUID,
+        attachment_id: UUID,
+        projects: Annotated[ProjectService, Depends(_project_service)],
+    ) -> Response:
+        try:
+            attachment, content = await projects.attachment_content(project_id, attachment_id)
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        return Response(
+            content,
+            media_type=attachment.media_type,
+            headers={
+                "Content-Disposition": (
+                    f"attachment; filename*=UTF-8''{quote(attachment.filename)}"
+                ),
+                "X-Content-SHA256": attachment.sha256,
+            },
+        )
+
+    @application.post("/v1/projects/{project_id}/runs", response_model=RunView)
+    async def start_project_run(
+        project_id: UUID,
+        body: StartRunRequest,
+        container: Annotated[ApplicationComponents, Depends(_container)],
+    ) -> RunView:
+        projects = _required_project_service(container)
+        try:
+            project, instructions = await projects.runtime_instructions(
+                project_id,
+                body.instructions or container.settings.instructions,
+            )
+            view = await container.service.start(
+                body.input,
+                model=body.model or container.settings.resolved_model,
+                instructions=instructions,
+                budget=_resolve_budget(body.budget, container.settings),
+                workspace=container.settings.workspace / project.workspace_path,
+            )
+            assert view.state.conversation_id is not None
+            await projects.link_conversation(project_id, view.state.conversation_id)
+            return view
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+
+    @application.post("/v1/projects/{project_id}/runs/sse")
+    async def stream_project_run_sse(
+        project_id: UUID,
+        body: StartRunRequest,
+        container: Annotated[ApplicationComponents, Depends(_container)],
+    ) -> StreamingResponse:
+        projects = _required_project_service(container)
+        try:
+            project, instructions = await projects.runtime_instructions(
+                project_id,
+                body.instructions or container.settings.instructions,
+            )
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+
+        async def generate() -> AsyncIterator[str]:
+            linked = False
+            async for event in container.runtime.start(
+                body.input,
+                model=body.model or container.settings.resolved_model,
+                instructions=instructions,
+                budget=_resolve_budget(body.budget, container.settings),
+                workspace=container.settings.workspace / project.workspace_path,
+            ):
+                if not linked:
+                    await projects.link_conversation(project_id, event.resolved_conversation_id)
+                    linked = True
+                yield _format_sse(event)
+
+        return StreamingResponse(
+            generate(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
 
     @application.post("/v1/runs", response_model=RunView)
@@ -572,11 +764,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         container: Annotated[ApplicationComponents, Depends(_container)],
     ) -> RunView:
         try:
+            instructions = await _follow_up_instructions(
+                container,
+                conversation_id,
+                body.instructions or container.settings.instructions,
+            )
             return await container.service.follow_up(
                 conversation_id,
                 body.input,
                 model=body.model or container.settings.resolved_model,
-                instructions=body.instructions or container.settings.instructions,
+                instructions=instructions,
                 budget=_resolve_budget(body.budget, container.settings),
             )
         except KeyError as error:
@@ -590,11 +787,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         body: FollowUpRequest,
         container: Annotated[ApplicationComponents, Depends(_container)],
     ) -> StreamingResponse:
+        instructions = await _follow_up_instructions(
+            container,
+            conversation_id,
+            body.instructions or container.settings.instructions,
+        )
         events = container.runtime.follow_up(
             conversation_id,
             body.input,
             model=body.model or container.settings.resolved_model,
-            instructions=body.instructions or container.settings.instructions,
+            instructions=instructions,
             budget=_resolve_budget(body.budget, container.settings),
         )
         try:
@@ -735,6 +937,34 @@ def _artifact_service(request: Request) -> ArtifactService:
     if service is None:
         raise HTTPException(status_code=503, detail="Artifact service is unavailable.")
     return service
+
+
+def _project_service(request: Request) -> ProjectService:
+    return _required_project_service(_container(request))
+
+
+def _required_project_service(container: ApplicationComponents) -> ProjectService:
+    service = container.project_service
+    if service is None:
+        raise HTTPException(status_code=503, detail="Project service is unavailable.")
+    return service
+
+
+def _active_project_view(project: ProjectProjection) -> ProjectProjection:
+    return project.model_copy(update={"attachments": project.active_attachments})
+
+
+async def _follow_up_instructions(
+    container: ApplicationComponents,
+    conversation_id: UUID,
+    base_instructions: str,
+) -> str:
+    projects = _required_project_service(container)
+    project = await projects.project_for_conversation(conversation_id)
+    if project is None:
+        return base_instructions
+    _, instructions = await projects.runtime_instructions(project.project_id, base_instructions)
+    return instructions
 
 
 def _http_authenticated(request: Request) -> bool:

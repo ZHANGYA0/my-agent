@@ -69,6 +69,31 @@ export interface ArtifactPreview {
   binary: boolean;
 }
 
+export interface ProjectAttachment {
+  attachment_id: string;
+  artifact_id: string;
+  filename: string;
+  relative_path: string;
+  media_type: string;
+  total_bytes: number;
+  sha256: string;
+  sensitivity: Sensitivity;
+  created_at: string;
+  removed: boolean;
+}
+
+export interface Project {
+  project_id: string;
+  name: string;
+  instructions: string;
+  workspace_path: string;
+  attachments: ProjectAttachment[];
+  conversation_ids: string[];
+  created_at: string;
+  updated_at: string;
+  last_sequence: number;
+}
+
 export interface SpanRecord {
   trace_id: string;
   span_id: string;

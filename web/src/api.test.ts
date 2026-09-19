@@ -11,7 +11,7 @@ describe("AgentApi", () => {
       expect(headers.get("X-My-Agent-API-Version")).toBe("1");
       return Response.json({
         api_version: "1",
-        event_schema_version: 18,
+        event_schema_version: 19,
         minimum_readable_event_schema_version: 1,
         transports: ["http", "sse", "websocket"],
         compatibility_policy: "additive",
@@ -19,7 +19,7 @@ describe("AgentApi", () => {
     }) as unknown as typeof fetch;
     const api = new AgentApi("test-token", fetcher);
 
-    await expect(api.protocol()).resolves.toMatchObject({ event_schema_version: 18 });
+    await expect(api.protocol()).resolves.toMatchObject({ event_schema_version: 19 });
     expect(localStorage.length).toBe(0);
     expect(sessionStorage.length).toBe(0);
   });
@@ -70,5 +70,27 @@ describe("AgentApi", () => {
       correlationId: "correlation-1",
       retryable: false,
     });
+  });
+
+  it("uploads project attachments as multipart and starts inside the selected project", async () => {
+    const requested: string[] = [];
+    const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      requested.push(String(input));
+      if (String(input).endsWith("/attachments")) {
+        expect(init?.body).toBeInstanceOf(FormData);
+        expect(new Headers(init?.headers).has("Content-Type")).toBe(false);
+        return Response.json({ attachment_id: "attachment-1" });
+      }
+      return new Response("", { status: 200 });
+    }) as unknown as typeof fetch;
+    const api = new AgentApi("", fetcher);
+
+    await api.uploadAttachment("project-1", new File(["hello"], "note.txt"));
+    await api.streamStart("use the file", () => undefined, "project-1");
+
+    expect(requested).toEqual([
+      "/v1/projects/project-1/attachments",
+      "/v1/projects/project-1/runs/sse",
+    ]);
   });
 });

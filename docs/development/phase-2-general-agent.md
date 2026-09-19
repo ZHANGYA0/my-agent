@@ -90,3 +90,89 @@ SQLite AgentEvent、工具完成/失败、审批和模型 usage；编码任务�
 1. 2.2 先建立项目与附件输入边界，并让文本、结构化数据和实际需要的文档/图片可被安全引用。
 2. 2.3 增加 Web 搜索和稳定来源引用，避免模型在没有搜索工具时猜测 URL。
 3. 2.6 仅为真实任务增加受 Policy、审批和 Sandbox 约束的浏览器交互，不扩张成通用浏览器自动化平台。
+
+## 2.2 项目工作区与附件输入（已完成）
+
+完成日期：2026-09-19。
+
+### 用户功能与实现边界
+
+Web 工作台现在可以创建和选择项目、编辑项目指令、上传/下载/删除项目附件，并从所选项目开始会话。
+同一会话的后续消息继续使用该项目的指令、附件清单和隔离工作目录。选择另一项目会进入另一工作区，
+不会看到或下载前一项目的附件。
+
+本切片解决的是“用户输入如何稳定进入 Agent 工作边界”，不是一次实现所有文件解析器。文本、Markdown、
+JSON、CSV 等格式可由现有文件/命令工具直接处理；任意字节类型可以安全保存和下载。PDF、Office、图片
+理解、格式转换和成品级打开验证仍按路线图留在 2.4，不能因为文件已上传就声称模型已经理解其内容。
+
+### 原理与事实边界
+
+- Project 使用独立的 append-only AgentEvent 控制流。`ProjectProjection` 每次从事件重放，不新增项目
+  数据库事实表。
+- 上传原件通过现有 Artifact 端口保存为不可变 SHA-256 内容地址；事件只记录标识、摘要、大小、媒体类型
+  和项目内相对路径。
+- 每个项目拥有 `.my-agent/projects/<project-id>/workspace` 子目录。附件物化副本是只读文件；每次加载
+  项目时按摘要核验，缺失或被改写时从原始 blob 修复，删除也能从事件状态重建。
+- `run.started.workspace_path` 持久化相对工作区。Runtime 在工具预览、Policy、执行、Follow-up、retry、
+  undo、授权撤销和进程恢复时均从事件恢复同一边界，并拒绝逃出配置的总工作区。
+- 项目指令和活动附件清单进入模型 instructions；附件正文不复制进 Prompt。Prompt、项目指令或附件
+  内容不能改变 Tool Contract、Policy、审批、Sandbox 和幂等规则。
+
+### 事件、观测和脱敏
+
+Event schema 从 18 提升到 19，新增：
+
+- `project.created`：项目名称、初始指令和工作区相对路径。
+- `project.updated`：名称或项目指令的增量更新。
+- `project.conversation_linked`：把 Conversation 关联到唯一项目。
+- `project.attachment_removed`：撤销活动附件引用；不可变 blob 是否物理回收不由该事件承诺。
+
+上传继续使用既有 `artifact.created`，以 `source_kind=uploaded` 和 `project_id/attachment_id` 区分用户输入
+与工具产物。这避免为相同内容生命周期再建一套附件事实协议。
+
+项目操作新增 `agent.project.operation` Span，只记录 project/attachment ID、操作名和字节数；现有事件计数
+Metric 按事件类型自动覆盖新增事件。普通 Trace、Metric 和控制台不记录项目指令、文件名、附件正文、
+模型正文或 Secret。项目/附件事件按 sensitive/internal 分级，DeepSeek Key 仍只从被 Git 忽略的 `.env`
+注入。
+
+### EvalCase、验收与验证结果
+
+冻结的 `phase2_project_attachment_cases_v1.json` 包含文件/数据、安全隔离和 Artifact 完整性三类
+EvalCase。成功条件是：
+
+1. 项目与附件只由 AgentEvent 和内容寻址 blob 重建；上传、下载、删除及摘要一致性成立。
+2. 项目 A 不能通过项目 B 的 API 或工作区读取附件；路径穿越、重复活动文件名和超限上传被拒绝。
+3. 首轮 Run 和 Follow-up 使用同一项目工作区，真实模型能读取附件事实并在追问中继续使用。
+
+正式真实证据位于 Git 忽略目录
+`workspace/phase2-project-attachment/phase2-2-v1/verification.json`。验证通过 HTTP multipart 调用实际
+FastAPI 应用，使用 SQLite EventStore、真实 DeepSeek `deepseek-v4-pro`、实际 Runtime/Tool/Policy 和本地
+Sandbox。首轮附件任务、Follow-up、下载完整性和项目事实事件全部通过，`passed=true`。
+
+质量门禁结果：Ruff、format check、Pyright strict、前端类型检查/测试/生产构建均通过；后端完整套件
+251 项通过、7 项跳过。项目专项覆盖 3 个冻结 EvalCase、单元重建/完整性/隔离/脱敏观测测试和 HTTP 集成测试。
+
+### 真实、模拟与跳过项
+
+- 真实验证：DeepSeek、HTTP 上传、SQLite、AgentEvent、内容寻址存储、Runtime 工具调用、本地 Sandbox、
+  首轮和 Follow-up 均为实际实现。
+- 确定性验证：demo provider、临时隔离目录、ASGI HTTP 测试和 jsdom Web 测试用于重复验证错误边界与 UI
+  行为，不冒充真实模型结果。
+- 跳过：未配置真实 PostgreSQL URL，因此本轮不新增 PostgreSQL 项目流证据；项目事件使用相同 EventStore
+  contract，既有 PostgreSQL 恢复回归继续执行。Container backend 未被改写，本轮不重复宣称新的容器
+  证据。OpenAI/Anthropic 缺少真实凭据，不影响本切片。
+- 排除：PDF/Office/图片语义解析、向量检索、跨项目个人记忆、项目成员/共享权限、blob 垃圾回收和复杂
+  文件版本管理均不在 2.2。
+
+### 失败定位与复现
+
+真实复现：
+
+```powershell
+uv run python scripts/verify_phase2_project_attachment.py
+```
+
+失败时先用 `project_id` 重放项目事件，检查最后 sequence 与 attachment SHA-256；再用 `conversation_id` 和
+`run_id` 检查 `run.started.workspace_path`、tool/policy/sandbox 事件及对应 Trace。若工作区副本损坏，重新
+读取项目会触发 blob 完整性验证和物化修复；若 blob 本身损坏，Artifact adapter 会明确报完整性错误，
+不会把损坏内容交给模型。原始附件和模型正文只保留在受控工作区/证据目录，不复制到普通遥测。

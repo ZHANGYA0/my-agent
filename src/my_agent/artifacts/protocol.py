@@ -10,6 +10,14 @@ from my_agent.artifacts.models import StoredArtifact
 
 
 class ArtifactBlobStore(Protocol):
+    async def save_upload(
+        self,
+        content: bytes,
+        *,
+        filename: str,
+        media_type: str,
+    ) -> StoredArtifact: ...
+
     async def save_text(
         self,
         run_id: UUID,

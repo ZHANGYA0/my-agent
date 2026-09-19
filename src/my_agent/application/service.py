@@ -17,6 +17,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from uuid import UUID
 
 from pydantic import BaseModel
@@ -75,6 +76,7 @@ class AgentService:
         model: str,
         instructions: str,
         budget: RunBudget | None = None,
+        workspace: Path | None = None,
     ) -> RunView:
         """启动根 Run, 等待运行到完成、失败或暂停, 再返回重建后的视图。
 
@@ -84,7 +86,11 @@ class AgentService:
 
         run_id: UUID | None = None
         async for event in self._runtime.start(
-            user_input, model=model, instructions=instructions, budget=budget
+            user_input,
+            model=model,
+            instructions=instructions,
+            budget=budget,
+            workspace=workspace,
         ):
             run_id = event.run_id
         if run_id is None:

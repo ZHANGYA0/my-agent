@@ -57,8 +57,15 @@ async def test_retry_creates_child_run_without_source_run_context(tmp_path: Path
         [ModelResponse(final_text="stale"), ModelResponse(final_text="fresh")]
     )
     runtime, store = build_runtime(tmp_path, provider)
+    project_workspace = tmp_path / "project-workspace"
     first = [
-        event async for event in runtime.start("same input", model="test", instructions="safe")
+        event
+        async for event in runtime.start(
+            "same input",
+            model="test",
+            instructions="safe",
+            workspace=project_workspace,
+        )
     ]
     retried = [event async for event in runtime.retry(first[0].run_id)]
     state = reduce_run(retried)
@@ -66,6 +73,7 @@ async def test_retry_creates_child_run_without_source_run_context(tmp_path: Path
     assert state.status == RunStatus.COMPLETED
     assert state.output == "fresh"
     assert state.retry_of_run_id == first[0].run_id
+    assert state.workspace_path == "project-workspace"
     assert retried[0].run_id != first[0].run_id
     assert retried[0].parent_run_id == first[0].run_id
     assert any(event.type == EventType.RUN_RETRY_STARTED for event in retried)
@@ -85,7 +93,15 @@ async def test_undo_removes_latest_run_only_from_future_context(tmp_path: Path) 
         ]
     )
     runtime, store = build_runtime(tmp_path, provider)
-    first = [event async for event in runtime.start("first", model="test", instructions="safe")]
+    first = [
+        event
+        async for event in runtime.start(
+            "first",
+            model="test",
+            instructions="safe",
+            workspace=tmp_path / "project-workspace",
+        )
+    ]
     second = [
         event
         async for event in runtime.follow_up(
@@ -107,6 +123,7 @@ async def test_undo_removes_latest_run_only_from_future_context(tmp_path: Path) 
         EventType.CONVERSATION_UNDO_APPLIED,
         EventType.RUN_COMPLETED,
     ]
+    assert reduce_run(undo_events).workspace_path == "project-workspace"
     assert projection.undone_run_ids == [second[0].run_id]
     assert [message.content for message in projection.messages] == [
         "first",
@@ -124,6 +141,7 @@ async def test_undo_removes_latest_run_only_from_future_context(tmp_path: Path) 
         )
     ]
     assert reduce_run(followed).output == "after undo"
+    assert reduce_run(followed).workspace_path == "project-workspace"
     assert [(item.role, item.content) for item in provider.requests[2].items] == [
         ("user", "first"),
         ("assistant", "first answer"),

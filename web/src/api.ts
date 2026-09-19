@@ -4,6 +4,8 @@ import type {
   ArtifactMetadata,
   ArtifactPreview,
   ObservabilitySnapshot,
+  Project,
+  ProjectAttachment,
   ProtocolView,
   SearchHit,
 } from "./protocol";
@@ -36,6 +38,52 @@ export class AgentApi {
 
   protocol(): Promise<ProtocolView> {
     return this.json<ProtocolView>("/v1/protocol");
+  }
+
+  projects(): Promise<Project[]> {
+    return this.json<Project[]>("/v1/projects");
+  }
+
+  createProject(name: string, instructions: string): Promise<Project> {
+    return this.json<Project>("/v1/projects", {
+      method: "POST",
+      body: JSON.stringify({ name, instructions }),
+    });
+  }
+
+  updateProject(projectId: string, instructions: string): Promise<Project> {
+    return this.json<Project>(`/v1/projects/${projectId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ instructions }),
+    });
+  }
+
+  uploadAttachment(projectId: string, file: File): Promise<ProjectAttachment> {
+    const body = new FormData();
+    body.append("file", file);
+    return this.json<ProjectAttachment>(`/v1/projects/${projectId}/attachments`, {
+      method: "POST",
+      body,
+    });
+  }
+
+  removeAttachment(projectId: string, attachmentId: string): Promise<Project> {
+    return this.json<Project>(`/v1/projects/${projectId}/attachments/${attachmentId}`, {
+      method: "DELETE",
+    });
+  }
+
+  async downloadAttachment(projectId: string, attachment: ProjectAttachment): Promise<void> {
+    const response = await this.request(
+      `/v1/projects/${projectId}/attachments/${attachment.attachment_id}/content`,
+    );
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = attachment.filename;
+    anchor.click();
+    URL.revokeObjectURL(url);
   }
 
   search(query: string): Promise<SearchHit[]> {
@@ -77,8 +125,13 @@ export class AgentApi {
     URL.revokeObjectURL(url);
   }
 
-  streamStart(input: string, onEvent: (event: AgentEvent) => void): Promise<void> {
-    return this.stream("/v1/runs/sse", { input }, onEvent);
+  streamStart(
+    input: string,
+    onEvent: (event: AgentEvent) => void,
+    projectId?: string,
+  ): Promise<void> {
+    const path = projectId ? `/v1/projects/${projectId}/runs/sse` : "/v1/runs/sse";
+    return this.stream(path, { input }, onEvent);
   }
 
   streamFollowUp(
@@ -153,7 +206,7 @@ export class AgentApi {
     const headers = new Headers(init.headers);
     headers.set("Accept", "application/json");
     headers.set("X-My-Agent-API-Version", API_VERSION);
-    if (init.body) headers.set("Content-Type", "application/json");
+    if (init.body && !(init.body instanceof FormData)) headers.set("Content-Type", "application/json");
     if (this.token) headers.set("Authorization", `Bearer ${this.token}`);
     const response = await this.fetcher(path, { ...init, headers });
     if (!response.ok) {

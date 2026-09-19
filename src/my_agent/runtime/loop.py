@@ -321,6 +321,7 @@ class AgentLoop:
         instructions: str,
         budget: RunBudget | None = None,
         run_id: UUID | None = None,
+        workspace: Path | None = None,
     ) -> AsyncIterator[AgentEvent]:
         """创建根 Run, 写入首条事实后持续推进到终态或暂停态。
 
@@ -329,6 +330,7 @@ class AgentLoop:
         """
 
         current_run_id = run_id or uuid4()
+        _, workspace_path = self._resolve_workspace(workspace)
         # 调用方可以指定 run_id 以便关联外部任务, 但绝不允许覆盖已有事件流.
         if await self._event_store.load_latest(current_run_id):
             raise ValueError(f"Run {current_run_id} already exists.")
@@ -341,6 +343,7 @@ class AgentLoop:
                 "input": user_input,
                 "model": model,
                 "instructions": instructions,
+                "workspace_path": workspace_path,
                 "provider": self._provider.name,
                 "model_capabilities": self._capability_snapshot(),
                 "budget": self._budget_snapshot(
@@ -404,7 +407,9 @@ class AgentLoop:
                     "Approval action_digest does not match the pending action preview."
                 )
             spec = self._registry.get(call.name).spec
-            current_preview = self._action_previewer.build(spec, call, self._options.workspace)
+            current_preview = self._action_previewer.build(
+                spec, call, self._workspace_from_state(state)
+            )
             if current_preview.action_digest != expected_digest:
                 raise ValueError(
                     "The action changed after preview; request a new approval preview."
@@ -451,7 +456,9 @@ class AgentLoop:
                 and state.pending_approval_stage != "confirmation"
             ):
                 confirmation_id = uuid4()
-                preview = self._action_previewer.build(spec, call, self._options.workspace)
+                preview = self._action_previewer.build(
+                    spec, call, self._workspace_from_state(state)
+                )
                 yield await self._record(
                     run_id,
                     EventType.TOOL_APPROVAL_REQUIRED,
@@ -653,6 +660,7 @@ class AgentLoop:
                 "input": str(source_events[0].payload["input"]),
                 "model": source.model,
                 "instructions": source.instructions,
+                "workspace_path": source.workspace_path,
                 "provider": self._provider.name,
                 "operation": "retry",
                 "retry_of_run_id": str(run_id),
@@ -730,6 +738,7 @@ class AgentLoop:
                     "input": "",
                     "model": target_state.model,
                     "instructions": target_state.instructions,
+                    "workspace_path": target_state.workspace_path,
                     "provider": self._provider.name,
                     "operation": "undo",
                     "undo_of_run_id": str(target.run_id),
@@ -797,6 +806,7 @@ class AgentLoop:
                 "input": "",
                 "model": latest_state.model,
                 "instructions": latest_state.instructions,
+                "workspace_path": latest_state.workspace_path,
                 "provider": self._provider.name,
                 "operation": "authorization_revoke",
             },
@@ -864,6 +874,7 @@ class AgentLoop:
                 "input": user_input,
                 "model": model,
                 "instructions": instructions,
+                "workspace_path": latest.workspace_path,
                 "provider": self._provider.name,
                 "operation": "follow_up",
                 "model_capabilities": self._capability_snapshot(),
@@ -1554,6 +1565,24 @@ class AgentLoop:
     def _deadline_expired(self, budget: RunBudget) -> bool:
         return budget.deadline_at is not None and self._now() >= budget.deadline_at
 
+    def _resolve_workspace(self, requested: Path | None) -> tuple[Path, str]:
+        root = self._options.workspace.resolve()
+        target = (requested or root).resolve()
+        if not target.is_relative_to(root):
+            raise ValueError("Run workspace must stay inside the configured workspace root.")
+        target.mkdir(parents=True, exist_ok=True)
+        relative = target.relative_to(root).as_posix()
+        return target, relative or "."
+
+    def _workspace_from_state(self, state: RunState) -> Path:
+        return self._resolve_workspace(self._options.workspace / state.workspace_path)[0]
+
+    async def _workspace_for_run(self, run_id: UUID) -> Path:
+        events = await self._event_store.load(run_id)
+        if not events:
+            raise KeyError(f"Run {run_id} was not found.")
+        return self._workspace_from_state(reduce_run(events, run_id=run_id))
+
     @staticmethod
     def _task_difficulty(
         estimated_input: int,
@@ -1810,9 +1839,10 @@ class AgentLoop:
             )
             return _PreparedToolCall(call=call, events=events, ready=False)
 
+        workspace = await self._workspace_for_run(run_id)
         context = ToolExecutionContext(
             run_id=run_id,
-            workspace=self._options.workspace,
+            workspace=workspace,
             session_authorizations=await self._session_authorizations(run_id),
         )
         with self._observability.start_span(
@@ -1850,7 +1880,7 @@ class AgentLoop:
             )
             return _PreparedToolCall(call=call, events=events, ready=False)
         if decision.outcome == PolicyOutcome.REQUIRE_APPROVAL:
-            preview = self._action_previewer.build(spec, call, self._options.workspace)
+            preview = self._action_previewer.build(spec, call, workspace)
             events.append(
                 await self._record(
                     run_id,
@@ -2099,7 +2129,7 @@ class AgentLoop:
 
         context = ToolExecutionContext(
             run_id=run_id,
-            workspace=self._options.workspace,
+            workspace=await self._workspace_for_run(run_id),
             idempotency_key=idempotency_key,
             is_recovery=recovery,
             progress_reporter=report_progress,

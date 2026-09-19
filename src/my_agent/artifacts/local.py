@@ -27,6 +27,21 @@ class LocalArtifactStore:
     def __init__(self, root: Path) -> None:
         self._root = root.resolve()
 
+    async def save_upload(
+        self,
+        content: bytes,
+        *,
+        filename: str,
+        media_type: str,
+    ) -> StoredArtifact:
+        return await asyncio.to_thread(
+            self._save_bytes,
+            content,
+            media_type=media_type or "application/octet-stream",
+            filename=_safe_filename(filename),
+            source_kind="uploaded",
+        )
+
     async def save_text(
         self,
         run_id: UUID,

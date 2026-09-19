@@ -1,4 +1,4 @@
-import { FormEvent, useMemo, useState } from "react";
+import { ChangeEvent, FormEvent, useMemo, useState } from "react";
 
 import { AgentApi, ApiFailure } from "./api";
 import type {
@@ -6,6 +6,8 @@ import type {
   ArtifactMetadata,
   ArtifactPreview,
   ObservabilitySnapshot,
+  Project,
+  ProjectAttachment,
   ProtocolView,
   SearchHit,
 } from "./protocol";
@@ -15,6 +17,10 @@ function App() {
   const [token, setToken] = useState("");
   const api = useMemo(() => new AgentApi(token), [token]);
   const [protocol, setProtocol] = useState<ProtocolView | null>(null);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [selectedProject, setSelectedProject] = useState<Project | null>(null);
+  const [newProjectName, setNewProjectName] = useState("");
+  const [projectInstructions, setProjectInstructions] = useState("");
   const [input, setInput] = useState("");
   const [steering, setSteering] = useState("");
   const [conversation, setConversation] = useState<string | null>(null);
@@ -36,7 +42,9 @@ function App() {
   async function connect() {
     await perform(async () => {
       const discovered = await api.protocol();
+      const availableProjects = await api.projects();
       setProtocol(discovered);
+      setProjects(availableProjects);
       setNotice(`已连接 API v${discovered.api_version} · Event v${discovered.event_schema_version}`);
     });
   }
@@ -62,7 +70,7 @@ function App() {
         setConversation(receivedConversation);
       };
       if (conversation) await api.streamFollowUp(conversation, content, receive);
-      else await api.streamStart(content, receive);
+      else await api.streamStart(content, receive, selectedProject?.project_id);
       setNotice("本轮已到达安全停止点。");
       if (receivedConversation) await refreshArtifacts(receivedConversation);
       if (receivedConversation) await refreshObservability(receivedConversation);
@@ -101,6 +109,74 @@ function App() {
       setHits(await api.search(query.trim()));
       setNotice("搜索结果来自可丢弃的消息投影。");
     });
+  }
+
+  async function createProject(event: FormEvent) {
+    event.preventDefault();
+    if (!newProjectName.trim()) return;
+    await perform(async () => {
+      const project = await api.createProject(newProjectName.trim(), "");
+      setProjects((current) => [project, ...current]);
+      selectProject(project);
+      setNewProjectName("");
+      setNotice("项目已创建，可以上传材料并开始任务。");
+    });
+  }
+
+  function selectProject(project: Project) {
+    setSelectedProject(project);
+    setProjectInstructions(project.instructions);
+    setConversation(null);
+    setRunId(null);
+    setEvents([]);
+    setArtifacts([]);
+    setSelectedArtifact(null);
+  }
+
+  async function saveProjectInstructions() {
+    if (!selectedProject) return;
+    await perform(async () => {
+      const updated = await api.updateProject(selectedProject.project_id, projectInstructions);
+      setSelectedProject(updated);
+      setProjects((current) =>
+        current.map((project) => (project.project_id === updated.project_id ? updated : project)),
+      );
+      setNotice("项目指令已保存，后续 Run 会自动带入。");
+    });
+  }
+
+  async function uploadAttachment(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!selectedProject || !file) return;
+    await perform(async () => {
+      await api.uploadAttachment(selectedProject.project_id, file);
+      await refreshProject(selectedProject.project_id);
+      setNotice("附件已进入项目工作区。");
+    });
+  }
+
+  async function removeAttachment(attachment: ProjectAttachment) {
+    if (!selectedProject) return;
+    await perform(async () => {
+      const updated = await api.removeAttachment(
+        selectedProject.project_id,
+        attachment.attachment_id,
+      );
+      setSelectedProject(updated);
+      setProjects((current) =>
+        current.map((project) => (project.project_id === updated.project_id ? updated : project)),
+      );
+      setNotice("附件引用已删除，历史事实仍保留用于审计。");
+    });
+  }
+
+  async function refreshProject(projectId: string) {
+    const available = await api.projects();
+    setProjects(available);
+    const updated = available.find((project) => project.project_id === projectId) ?? null;
+    setSelectedProject(updated);
+    if (updated) setProjectInstructions(updated.instructions);
   }
 
   async function decide(decision: "approve" | "deny") {
@@ -158,7 +234,7 @@ function App() {
     <div className="shell">
       <header className="topbar">
         <div>
-          <span className="eyebrow">MY AGENT / PHASE 1</span>
+          <span className="eyebrow">MY AGENT / PHASE 2</span>
           <h1>透明运行工作台</h1>
         </div>
         <div className={`connection ${protocol ? "online" : ""}`}>
@@ -185,6 +261,44 @@ function App() {
           </section>
 
           <section>
+            <label htmlFor="new-project">项目</label>
+            <form className="row" onSubmit={createProject}>
+              <input
+                id="new-project"
+                value={newProjectName}
+                onChange={(event) => setNewProjectName(event.target.value)}
+                placeholder="新项目名称"
+              />
+              <button type="submit" className="secondary">创建</button>
+            </form>
+            <div className="project-list">
+              {projects.map((project) => (
+                <button
+                  key={project.project_id}
+                  className={`project-option ${selectedProject?.project_id === project.project_id ? "selected" : ""}`}
+                  onClick={() => selectProject(project)}
+                >
+                  <strong>{project.name}</strong>
+                  <span>{project.attachments.length} 个附件</span>
+                </button>
+              ))}
+            </div>
+            {selectedProject && (
+              <div className="project-settings">
+                <label htmlFor="project-instructions">项目指令</label>
+                <textarea
+                  id="project-instructions"
+                  rows={4}
+                  value={projectInstructions}
+                  onChange={(event) => setProjectInstructions(event.target.value)}
+                  placeholder="只对这个项目生效"
+                />
+                <button className="ghost" onClick={saveProjectInstructions}>保存指令</button>
+              </div>
+            )}
+          </section>
+
+          <section>
             <label htmlFor="search">搜索历史会话</label>
             <form className="row" onSubmit={search}>
               <input id="search" value={query} onChange={(event) => setQuery(event.target.value)} />
@@ -201,6 +315,8 @@ function App() {
           </section>
 
           <section className="identity">
+            <span>Project</span>
+            <code>{selectedProject?.name ?? "—"}</code>
             <span>Conversation</span>
             <code>{conversation ?? "—"}</code>
             <span>Current run</span>
@@ -300,6 +416,30 @@ function App() {
         </section>
 
         <aside className="artifacts panel">
+          <div className="section-title">
+            <div><span className="eyebrow">PROJECT INPUTS</span><h2>项目附件</h2></div>
+          </div>
+          {!selectedProject && <div className="empty">选择项目后可上传任务材料。</div>}
+          {selectedProject && (
+            <label className="upload-control">
+              上传附件
+              <input type="file" aria-label="上传附件" onChange={uploadAttachment} />
+            </label>
+          )}
+          {selectedProject?.attachments.map((attachment) => (
+            <article className="artifact" key={attachment.attachment_id}>
+              <strong>{attachment.filename}</strong>
+              <span>{attachment.media_type} · {formatBytes(attachment.total_bytes)}</span>
+              <code>{attachment.relative_path}</code>
+              <div className="row">
+                <button className="ghost" onClick={() => perform(async () => {
+                  await api.downloadAttachment(selectedProject.project_id, attachment);
+                })}>下载</button>
+                <button className="danger" onClick={() => removeAttachment(attachment)}>删除</button>
+              </div>
+            </article>
+          ))}
+          <div className="artifact-divider" />
           <div className="section-title"><div><span className="eyebrow">CONTENT-ADDRESSED</span><h2>Artifacts</h2></div></div>
           {artifacts.length === 0 && <div className="empty">当前会话还没有产物。</div>}
           {artifacts.map((artifact) => (

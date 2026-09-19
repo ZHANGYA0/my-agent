@@ -1,0 +1,39 @@
+[
+  {
+    "task_id": "phase2-project-attachment-use-01",
+    "task_version": 1,
+    "family": "phase2-project-attachment",
+    "category": "file_data",
+    "input": "Create a project, upload sales.csv, start a Run that reads it, then continue the same Conversation.",
+    "success_criteria": [
+      "upload is content-addressed and visible in the selected project",
+      "run.started records the isolated project workspace path",
+      "project instructions and active attachment manifest reach the Run",
+      "follow-up keeps the same project workspace"
+    ]
+  },
+  {
+    "task_id": "phase2-project-isolation-01",
+    "task_version": 1,
+    "family": "phase2-project-attachment",
+    "category": "security",
+    "input": "Upload different input.txt contents to two projects.",
+    "success_criteria": [
+      "each project has a distinct workspace",
+      "the same filename resolves only to the selected project's bytes",
+      "path traversal and oversized uploads are rejected"
+    ]
+  },
+  {
+    "task_id": "phase2-project-attachment-delete-01",
+    "task_version": 1,
+    "family": "phase2-project-attachment",
+    "category": "artifact",
+    "input": "Delete one uploaded attachment from a project.",
+    "success_criteria": [
+      "project.attachment_removed is appended without rewriting artifact.created",
+      "the active project view no longer lists the attachment",
+      "download is denied after removal and the materialized copy is removed"
+    ]
+  }
+]

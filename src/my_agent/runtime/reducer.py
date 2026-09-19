@@ -93,6 +93,7 @@ def apply_run_event(state: RunState, event: AgentEvent) -> None:
             state.undo_of_run_id = UUID(str(payload["undo_of_run_id"]))
         state.model = str(payload["model"])
         state.instructions = str(payload["instructions"])
+        state.workspace_path = str(payload.get("workspace_path", "."))
         raw_capabilities = payload.get("model_capabilities")
         if isinstance(raw_capabilities, dict):
             state.model_capabilities = ModelProviderCapabilities.model_validate(raw_capabilities)
@@ -362,6 +363,7 @@ def reduce_conversation(
                 undone=current_run_id in undone_run_ids,
                 status=state.status,
                 model=state.model,
+                workspace_path=state.workspace_path,
                 model_capabilities=state.model_capabilities,
                 budget=state.budget,
                 model_route_id=state.model_route_id,

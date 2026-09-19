@@ -325,6 +325,7 @@ class RunState(BaseModel):
     status: RunStatus = RunStatus.NEW
     model: str = ""
     instructions: str = ""
+    workspace_path: str = "."
     model_capabilities: ModelProviderCapabilities | None = None
     budget: RunBudget | None = None
     usage: TokenUsage = Field(default_factory=TokenUsage)
@@ -382,6 +383,7 @@ class ConversationRunProjection(BaseModel):
     undone: bool = False
     status: RunStatus
     model: str
+    workspace_path: str = "."
     model_capabilities: ModelProviderCapabilities | None = None
     budget: RunBudget | None = None
     model_route_id: str | None = None
