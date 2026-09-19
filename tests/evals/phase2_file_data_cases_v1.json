@@ -1,0 +1,65 @@
+[
+  {
+    "task_id": "phase2-file-parse-01",
+    "task_version": 1,
+    "family": "phase2-file-data",
+    "category": "file_input",
+    "input": "Read controlled text, Markdown, JSON, CSV, and PDF attachments.",
+    "success_criteria": [
+      "each supported format is parsed from content rather than accepted by extension alone",
+      "JSON and CSV structure and PDF page text are actually validated",
+      "extracted model-visible content is bounded",
+      "unsupported, malformed, encrypted, oversized, or escaping inputs fail with a reproducible safe error"
+    ]
+  },
+  {
+    "task_id": "phase2-data-transform-01",
+    "task_version": 1,
+    "family": "phase2-file-data",
+    "category": "data_output",
+    "input": "Calculate a controlled CSV total and write a JSON result.",
+    "success_criteria": [
+      "the result contains the exact expected aggregate",
+      "the generated JSON opens and parses successfully",
+      "workspace write policy, idempotency, and Artifact capture remain active",
+      "the result is previewable and downloadable from Web"
+    ]
+  },
+  {
+    "task_id": "phase2-artifact-lineage-01",
+    "task_version": 1,
+    "family": "phase2-file-data",
+    "category": "lineage",
+    "input": "Generate one report from a CSV and PDF input.",
+    "success_criteria": [
+      "artifact.created records both input content addresses as derived_from",
+      "the relation is rebuilt from AgentEvent and not maintained as a second fact source",
+      "input paths cannot escape the project workspace",
+      "Web preview exposes the input relationship without exposing file content in telemetry"
+    ]
+  },
+  {
+    "task_id": "phase2-pdf-preview-01",
+    "task_version": 1,
+    "family": "phase2-file-data",
+    "category": "preview",
+    "input": "Preview and download a controlled PDF Artifact.",
+    "success_criteria": [
+      "PDF text is extracted without executing embedded scripts or links",
+      "preview is byte bounded and identifies itself as extracted PDF text",
+      "download returns the original hash-verified bytes"
+    ]
+  },
+  {
+    "task_id": "phase2-file-observability-01",
+    "task_version": 1,
+    "family": "phase2-file-data",
+    "category": "observability",
+    "input": "Diagnose one malformed controlled file.",
+    "success_criteria": [
+      "tool.failed identifies the parser failure type and correlated call",
+      "Trace contains safe tool status and timing but no file content, prompt, or secret",
+      "the same attachment and event stream can reproduce the failure"
+    ]
+  }
+]

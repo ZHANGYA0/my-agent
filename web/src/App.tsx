@@ -483,7 +483,24 @@ function App() {
           {selectedArtifact && (
             <section className="preview">
               <div className="section-title"><strong>{selectedArtifact.metadata.filename}</strong><button className="ghost" onClick={() => setSelectedArtifact(null)}>关闭</button></div>
-              {selectedArtifact.binary ? <p>二进制内容不在页面执行或解码。</p> : <pre>{selectedArtifact.content}</pre>}
+              {selectedArtifact.binary ? (
+                <p>二进制内容不在页面执行或解码。</p>
+              ) : (
+                <>
+                  {selectedArtifact.preview_kind === "pdf_text" && (
+                    <p className="hint">以下为 PDF 中实际解析出的文本。</p>
+                  )}
+                  <pre>{selectedArtifact.content}</pre>
+                </>
+              )}
+              {selectedArtifact.metadata.derived_from.length > 0 && (
+                <details>
+                  <summary>基于 {selectedArtifact.metadata.derived_from.length} 个输入生成</summary>
+                  {selectedArtifact.metadata.derived_from.map((source) => (
+                    <code key={`${source.artifact_id}-${source.path}`}>{source.path}</code>
+                  ))}
+                </details>
+              )}
               {selectedArtifact.truncated && <p className="hint">仅展示前 {selectedArtifact.returned_bytes} 字节。</p>}
             </section>
           )}

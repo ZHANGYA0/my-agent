@@ -40,7 +40,11 @@ class _FileProvider:
                     ToolCall(
                         call_id="write-report",
                         name="write_text_file",
-                        arguments={"path": "report.txt", "content": "alpha artifact\n"},
+                        arguments={
+                            "path": "report.txt",
+                            "content": "alpha artifact\n",
+                            "source_paths": ["input.txt"],
+                        },
                     )
                 ]
             )
@@ -55,6 +59,7 @@ async def _runtime(
     SqlAlchemyProjectionStore,
     LocalToolResultStore,
 ]:
+    (tmp_path / "input.txt").write_text("source material", encoding="utf-8")
     source = SqlAlchemyEventStore(f"sqlite+aiosqlite:///{(tmp_path / 'artifacts.db').as_posix()}")
     await source.initialize()
     projections = SqlAlchemyProjectionStore(source.engine)
@@ -89,6 +94,33 @@ async def test_workspace_file_becomes_event_backed_previewable_artifact(tmp_path
         artifact_event = created[0]
         assert artifact_event.artifact_id == f"sha256:{artifact_event.payload['sha256']}"
         assert artifact_event.payload["filename"] == "report.txt"
+        source_digest = hashlib.sha256(b"source material").hexdigest()
+        assert artifact_event.payload["derived_from"] == [
+            {
+                "path": "input.txt",
+                "artifact_id": f"sha256:{source_digest}",
+                "sha256": source_digest,
+            }
+        ]
+        invalid_artifact = artifact_event.model_copy(
+            update={
+                "payload": {
+                    **artifact_event.payload,
+                    "derived_from": [
+                        {
+                            "path": "../outside.txt",
+                            "artifact_id": f"sha256:{source_digest}",
+                            "sha256": source_digest,
+                        }
+                    ],
+                }
+            }
+        )
+        invalid_events = [
+            invalid_artifact if event.id == artifact_event.id else event for event in view.events
+        ]
+        with pytest.raises(ValueError, match="valid active tool content reference"):
+            validate_run_events(invalid_events)
         assert [event.type for event in view.events].index(EventType.ARTIFACT_CREATED) < [
             event.type for event in view.events
         ].index(EventType.TOOL_COMPLETED)
@@ -107,6 +139,7 @@ async def test_workspace_file_becomes_event_backed_previewable_artifact(tmp_path
             conversation_id=view.state.conversation_id,
         )
         assert preview.content == "alpha ar"
+        assert preview.metadata.derived_from[0].path == "input.txt"
         assert preview.truncated is True
         assert metadata.filename == "report.txt"
         assert exported == (tmp_path / "report.txt").read_bytes()

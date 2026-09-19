@@ -72,6 +72,16 @@ MY_AGENT_NETWORK_ALLOWED_DOMAINS=["search.example.com","docs.example.com"]
 `web_fetch`、`browser_render` 或 `web_download` 才能实际读取。`web_download` 还要求相对工作区路径，超限
 响应不会写入部分文件，成功文件会进入现有内容寻址 Artifact 生命周期。
 
+### 文件解析与成品
+
+`inspect_file` 当前支持 UTF-8 文本、Markdown、JSON、CSV 和带文本层的 PDF。它会实际解析内容：损坏的
+JSON、列数不一致的 CSV、加密/损坏 PDF 或不支持的扩展名都会失败。单个源文件上限 10 MiB、PDF 上限
+100 页，返回模型的正文默认 20,000、最大 40,000 字符。扫描 PDF 和图片不会自动 OCR。
+
+`write_text_file` 可选接收 `source_paths`，用于把生成文件与输入文件的 SHA-256 内容地址写入
+`artifact.created.derived_from`。这不是权限参数：所有源和目标仍必须在当前 workspace 内，命令型清洗或
+转换仍按 `MY_AGENT_SANDBOX_BACKEND` 进入既有 Sandbox，写入继续受 Policy、审批和幂等约束。
+
 工具参数和 MCP environment 只携带 `secret://name`。组合根在最终执行边界按 `allowed_tools` 和可选
 `allowed_domains` 解析；模型、AgentEvent、普通 Trace 和工具返回都只保留 reference。示例 JSON 中的值
 必须由部署环境注入，不能提交真实凭据：

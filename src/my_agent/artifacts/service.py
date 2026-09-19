@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from io import BytesIO
 from uuid import UUID
 
-from my_agent.artifacts.models import ArtifactMetadata, ArtifactPreview
+from pypdf import PdfReader
+
+from my_agent.artifacts.models import ArtifactLineage, ArtifactMetadata, ArtifactPreview
 from my_agent.artifacts.protocol import ArtifactBlobStore
 from my_agent.domain.events import AgentEvent, EventType, SensitivityLevel
 from my_agent.observability.protocol import NoopObservability, Observability
@@ -63,6 +66,11 @@ class ArtifactService:
                 if payload.get("source_call_id") is not None
                 else None
             ),
+            derived_from=[
+                ArtifactLineage.model_validate(item)
+                for item in payload.get("derived_from", [])
+                if isinstance(item, dict)
+            ],
             event_id=event.id,
             run_id=event.run_id,
             conversation_id=event.resolved_conversation_id,
@@ -111,6 +119,16 @@ class ArtifactService:
             conversation_id=conversation_id,
             include_restricted=include_restricted,
         )
+        if metadata.media_type == "application/pdf":
+            preview_content, truncated = _pdf_text_preview(content, limit_bytes=limit_bytes)
+            return ArtifactPreview(
+                metadata=metadata,
+                content=preview_content,
+                returned_bytes=len(preview_content.encode("utf-8")),
+                truncated=truncated,
+                binary=False,
+                preview_kind="pdf_text",
+            )
         binary = not _is_text(metadata.media_type)
         returned = min(len(content), limit_bytes)
         return ArtifactPreview(
@@ -121,6 +139,7 @@ class ArtifactService:
             returned_bytes=returned,
             truncated=len(content) > limit_bytes,
             binary=binary,
+            preview_kind="binary" if binary else "text",
         )
 
     async def export(
@@ -165,3 +184,15 @@ def _is_text(media_type: str) -> bool:
         "application/xml",
         "application/javascript",
     }
+
+
+def _pdf_text_preview(content: bytes, *, limit_bytes: int) -> tuple[str, bool]:
+    if len(content) > 10 * 1024 * 1024:
+        raise ValueError("PDF preview is limited to 10 MiB source files.")
+    reader = PdfReader(BytesIO(content))
+    if reader.is_encrypted:
+        raise ValueError("Encrypted PDFs cannot be previewed.")
+    extracted = "\n\n".join((page.extract_text() or "") for page in reader.pages[:100])
+    encoded = extracted.encode("utf-8")
+    returned = encoded[:limit_bytes].decode("utf-8", errors="ignore")
+    return returned, len(reader.pages) > 100 or len(encoded) > limit_bytes

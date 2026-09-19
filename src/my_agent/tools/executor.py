@@ -11,7 +11,7 @@ from jsonschema.exceptions import ValidationError
 from jsonschema.validators import validator_for
 from pydantic import BaseModel, Field
 
-from my_agent.artifacts.models import StoredArtifact
+from my_agent.artifacts.models import ArtifactLineage, StoredArtifact
 from my_agent.artifacts.protocol import ArtifactBlobStore
 from my_agent.domain.models import (
     SourceReference,
@@ -108,14 +108,19 @@ class DefaultToolExecutor:
             and isinstance(typed_result.get("path"), str)
         ):
             try:
-                artifacts.append(
-                    await self._artifact_store.save_file(
-                        context.run_id,
-                        call.call_id,
-                        Path(str(typed_result["path"])),
-                        workspace=context.workspace,
-                    )
+                stored = await self._artifact_store.save_file(
+                    context.run_id,
+                    call.call_id,
+                    Path(str(typed_result["path"])),
+                    workspace=context.workspace,
                 )
+                raw_lineage = typed_result.get("derived_from", [])
+                lineage = (
+                    [ArtifactLineage.model_validate(item) for item in cast(list[Any], raw_lineage)]
+                    if isinstance(raw_lineage, list)
+                    else []
+                )
+                artifacts.append(stored.model_copy(update={"derived_from": lineage}))
             except Exception as error:
                 # 工具副作用已经成功; Artifact 捕获失败不能诱导 Runtime 重试该副作用.
                 capture_errors.append(type(error).__name__)

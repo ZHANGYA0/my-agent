@@ -22,6 +22,26 @@ class EventStreamInvariantError(ValueError):
     """持久事实无法形成合法、可确定重放的事件流。"""
 
 
+def _valid_artifact_lineage(value: Any) -> bool:
+    if not isinstance(value, dict):
+        return False
+    typed_value = cast(dict[str, Any], value)
+    artifact_id = typed_value.get("artifact_id")
+    sha256 = typed_value.get("sha256")
+    path = typed_value.get("path")
+    return (
+        isinstance(path, str)
+        and bool(path)
+        and "\\" not in path
+        and not path.startswith("/")
+        and ".." not in path.split("/")
+        and isinstance(sha256, str)
+        and len(sha256) == 64
+        and all(character in "0123456789abcdef" for character in sha256)
+        and artifact_id == f"sha256:{sha256}"
+    )
+
+
 def validate_run_events(events: Iterable[AgentEvent]) -> list[AgentEvent]:
     """校验单 Run 的顺序、生命周期和 v3 因果链接, 并返回有序副本。"""
 
@@ -270,6 +290,7 @@ def _validate_correlations(events: list[AgentEvent]) -> None:
             filename = event.payload.get("filename")
             source_kind = event.payload.get("source_kind")
             source_call_id = event.payload.get("source_call_id")
+            derived_from = event.payload.get("derived_from", [])
             if (
                 artifact_id is None
                 or not isinstance(sha256, str)
@@ -293,6 +314,16 @@ def _validate_correlations(events: list[AgentEvent]) -> None:
                     )
                 )
                 or (source_kind == "uploaded" and source_call_id is not None)
+                or (
+                    event.schema_version >= 21
+                    and (
+                        not isinstance(derived_from, list)
+                        or any(
+                            not _valid_artifact_lineage(item)
+                            for item in cast(list[Any], derived_from)
+                        )
+                    )
+                )
             ):
                 raise EventStreamInvariantError(
                     "artifact.created requires a valid active tool content reference."

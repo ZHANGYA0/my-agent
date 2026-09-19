@@ -2210,6 +2210,9 @@ class AgentLoop:
                             "source_kind": artifact.source_kind,
                             "source_call_id": call.call_id,
                             "deduplicated": artifact.deduplicated,
+                            "derived_from": [
+                                item.model_dump(mode="json") for item in artifact.derived_from
+                            ],
                         },
                         artifact_id=artifact.artifact_id,
                     )

@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
 import pytest
+from pypdf import PdfWriter
+from pypdf.errors import PdfReadError
 
 from my_agent.artifacts.local import LocalArtifactStore
 from my_agent.artifacts.models import StoredArtifact
@@ -21,7 +24,7 @@ from my_agent.domain.models import (
 from my_agent.sandbox.container import DockerContainerSandbox
 from my_agent.sandbox.local import LocalProcessSandbox
 from my_agent.sandbox.protocol import CommandRequest
-from my_agent.tools.builtin.files import ReadTextFileTool, WriteTextFileTool
+from my_agent.tools.builtin.files import InspectFileTool, ReadTextFileTool, WriteTextFileTool
 from my_agent.tools.builtin.results import ReadToolResultTool
 from my_agent.tools.executor import DefaultToolExecutor, ToolExecutionError, ToolOutputError
 from my_agent.tools.protocol import ToolExecutionContext
@@ -107,6 +110,66 @@ async def test_file_tools_stay_inside_workspace(tmp_path: Path) -> None:
     assert await reader.execute({"path": "notes/test.txt"}, context) == "hello"
     with pytest.raises(PermissionError):
         await reader.execute({"path": "../outside.txt"}, context)
+
+
+@pytest.mark.asyncio
+async def test_inspect_file_parses_json_csv_markdown_and_pdf(tmp_path: Path) -> None:
+    (tmp_path / "data.json").write_text('{"ready": true}', encoding="utf-8")
+    (tmp_path / "sales.csv").write_text("item,amount\nalpha,12\nbeta,30\n", encoding="utf-8")
+    (tmp_path / "notes.md").write_text("# Notes\nverified\n", encoding="utf-8")
+    (tmp_path / "brief.pdf").write_bytes(_minimal_pdf("Phase 2 PDF evidence"))
+    context = ToolExecutionContext(run_id=uuid4(), workspace=tmp_path)
+    tool = InspectFileTool()
+
+    json_result = await tool.execute({"path": "data.json"}, context)
+    csv_result = await tool.execute({"path": "sales.csv"}, context)
+    markdown_result = await tool.execute({"path": "notes.md", "max_chars": 7}, context)
+    pdf_result = await tool.execute({"path": "brief.pdf"}, context)
+
+    assert json_result["metadata"] == {"root_type": "dict", "item_count": 1}
+    assert csv_result["metadata"] == {
+        "row_count": 3,
+        "column_count": 2,
+        "header": ["item", "amount"],
+    }
+    assert markdown_result["content"] == "# Notes"
+    assert markdown_result["truncated"] is True
+    assert pdf_result["metadata"] == {"page_count": 1}
+    assert "Phase 2 PDF evidence" in str(pdf_result["content"])
+    assert all(
+        result["validation"] == "parsed"
+        for result in (json_result, csv_result, markdown_result, pdf_result)
+    )
+
+
+@pytest.mark.asyncio
+async def test_inspect_file_rejects_invalid_or_unsupported_content(tmp_path: Path) -> None:
+    (tmp_path / "bad.json").write_text("{", encoding="utf-8")
+    (tmp_path / "bad.csv").write_text("a,b\n1\n", encoding="utf-8")
+    (tmp_path / "image.png").write_bytes(b"not-an-image")
+    (tmp_path / "bad.pdf").write_bytes(b"%PDF-1.4\nnot-a-valid-pdf")
+    encrypted = PdfWriter()
+    encrypted.add_blank_page(width=100, height=100)
+    encrypted.encrypt("secret")
+    encrypted_bytes = io.BytesIO()
+    encrypted.write(encrypted_bytes)
+    (tmp_path / "encrypted.pdf").write_bytes(encrypted_bytes.getvalue())
+    (tmp_path / "too-large.txt").write_bytes(b"x" * (10 * 1024 * 1024 + 1))
+    context = ToolExecutionContext(run_id=uuid4(), workspace=tmp_path)
+    tool = InspectFileTool()
+
+    with pytest.raises(json.JSONDecodeError):
+        await tool.execute({"path": "bad.json"}, context)
+    with pytest.raises(ValueError, match="inconsistent"):
+        await tool.execute({"path": "bad.csv"}, context)
+    with pytest.raises(ValueError, match="Unsupported"):
+        await tool.execute({"path": "image.png"}, context)
+    with pytest.raises(PdfReadError, match=r"EOF marker|Stream has ended"):
+        await tool.execute({"path": "bad.pdf"}, context)
+    with pytest.raises(ValueError, match="Encrypted"):
+        await tool.execute({"path": "encrypted.pdf"}, context)
+    with pytest.raises(ValueError, match="10 MiB"):
+        await tool.execute({"path": "too-large.txt"}, context)
 
 
 @pytest.mark.asyncio
@@ -278,6 +341,37 @@ def test_explicit_side_effect_type_enables_conservative_execution_flags() -> Non
     )
 
     assert spec.has_side_effects is True
+
+
+def _minimal_pdf(text: str) -> bytes:
+    escaped = text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+    stream = f"BT /F1 12 Tf 72 720 Td ({escaped}) Tj ET".encode()
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        (
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            b"/Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>"
+        ),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        b"<< /Length " + str(len(stream)).encode() + b" >>\nstream\n" + stream + b"\nendstream",
+    ]
+    content = bytearray(b"%PDF-1.4\n")
+    offsets = [0]
+    for number, body in enumerate(objects, start=1):
+        offsets.append(len(content))
+        content.extend(f"{number} 0 obj\n".encode())
+        content.extend(body)
+        content.extend(b"\nendobj\n")
+    xref = len(content)
+    content.extend(f"xref\n0 {len(objects) + 1}\n".encode())
+    content.extend(b"0000000000 65535 f \n")
+    for offset in offsets[1:]:
+        content.extend(f"{offset:010d} 00000 n \n".encode())
+    content.extend(
+        f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
+    )
+    return bytes(content)
 
 
 @pytest.mark.asyncio

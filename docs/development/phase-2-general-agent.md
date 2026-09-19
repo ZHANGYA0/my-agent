@@ -262,3 +262,85 @@ uv run python scripts/verify_phase2_web_sources.py
 `source.discovered/read` 的 source ID 和 URL，最后用 `artifact.created.source_call_id` 对应下载文件摘要。
 若搜索 endpoint 返回非 JSON、禁用 JSON format、超时或不在白名单，工具会给出明确失败类型并出现在来源/
 时间线；响应正文不会进入普通 Trace。外部实例配置、域名白名单和私网开关见配置指南。
+
+## 2.4 文件与数据成品（已完成）
+
+完成日期：2026-09-19。
+
+### 用户功能与范围
+
+Agent 现在可以对项目中的 UTF-8 文本、Markdown、JSON、CSV 和 PDF 使用统一 `inspect_file`：JSON 必须
+实际反序列化，CSV 必须实际逐行解析且列数一致，PDF 必须由解析器打开并提取页面文本。工具返回内容地址、
+媒体类型、大小、格式结构和有界正文，模型不能只依据扩展名声称“已读取”。生成文本、Markdown、JSON、
+CSV 等可编辑结果继续复用 `write_text_file` 和既有 Artifact 捕获；Web 可预览或下载结果，PDF Artifact 的
+预览显示解析出的文本，下载仍是原始 SHA-256 校验字节。
+
+本切片没有增加另一套文档流水线。数据清洗、计算和转换仍可由现有 `run_command` 在所选 Sandbox 中执行，
+写文件仍经过 Tool Contract、Policy、审批、幂等与恢复。`inspect_file` 是受限只读解析器：只访问当前
+workspace，源文件上限 10 MiB、PDF 上限 100 页、返回正文上限 40,000 字符；不会执行 PDF 脚本、外链或
+附件。DOCX/XLSX、OCR、图片理解、扫描 PDF 和内置 Office 编辑器因当前冻结任务没有需求证据而排除，后续
+只有真实任务失败时才增量加入。
+
+### 事实、事件与派生关系
+
+Event schema 从 20 提升到 21，没有新增重复事件类型，而是扩充既有 `artifact.created`：
+
+- `write_text_file.source_paths` 在写入前解析并核验每个工作区输入，计算 SHA-256 内容地址；路径穿越或不是
+  文件时工具失败，Prompt 或摘要不能跳过这一判断。
+- 生成文件捕获为不可变 Artifact 时，`artifact.created.derived_from` 保存输入相对路径、SHA-256 和
+  `sha256:<digest>` 内容地址。项目上传附件本来就使用同一内容地址，因此输入与输出可稳定关联。
+- 派生关系属于 append-only AgentEvent payload；Artifact/Web 视图从事件重建，不新建 lineage 数据库或
+  第二事实源。旧事件没有该字段时按空列表读取，保持向后兼容。
+
+### 观测、脱敏与失败定位
+
+文件读取、解析和生成继续使用既有 `agent.tool`、Policy、Artifact 和 Event 指标；本切片不增加文件名、
+路径或正文等高基数 Metric。Span 只含 tool 名、状态、耗时、产物数/字节数等安全字段，不记录 CSV 数据、
+PDF 文本、输出正文、Prompt 或 Secret。解析失败写为既有 `tool.failed`，保留关联 run/call、错误类型和受限
+错误摘要；同一附件内容地址、事件流和工具参数可复现。Artifact 读取仍在返回前验证大小和 SHA-256。
+
+### EvalCase 与验收结果
+
+冻结的 `phase2_file_data_cases_v1.json` 含 5 个 Case，覆盖格式真实解析、CSV 到 JSON 成品、输入输出
+lineage、PDF Web 预览和解析失败观测。确定性测试验证合法及损坏 JSON/CSV、真实可提取文本的 PDF、路径
+边界、产物派生事件、内容寻址预览/下载和 Web 协议。
+
+正式真实证据位于 Git 忽略目录 `workspace/phase2-file-data/phase2-4-v3/verification.json`。真实 DeepSeek
+`deepseek-v4-pro` 经实际 FastAPI multipart、项目工作区、SQLite EventStore、Runtime 和文件工具完成：
+
+1. 上传 CSV 与一个能由 PDF parser 实际提取文本的 PDF；
+2. 分别调用 `inspect_file`，验证 CSV 为 3 行 2 列并取得 PDF 标记；
+3. 经一次 R2 审批，在本地 Sandbox 中用 Python 标准库重新解析 CSV 并输出金额总和 42，再以有效 JSON
+   生成 `result.json`；
+4. 将两个上传原件的内容地址写入结果 Artifact 的 `derived_from`；
+5. 通过 HTTP Web 预览重新解析 JSON，并从事件元数据得到相同的两个输入地址。
+
+全部检查通过，`passed=true`。第一次 `phase2-4-v1` 运行中，模型生成文件、解析和 lineage 实际均正确，
+但验收脚本把项目相对工作区路径误当绝对路径，导致 `output_parsed/preview_passed` 假阴性；修正 verifier 后
+在全新项目 `phase2-4-v2` 重跑通过，保留 v1 证据便于审计而未覆盖历史结果。
+随后为避免把“现有 Sandbox 可调用”当成本轮真实验证，正式 v3 又强制通过 `run_command` 计算并经审批；
+解析、Sandbox 计算、成品、lineage 和预览均通过。v1/v2 历史证据均保留且不覆盖。
+
+质量门禁结果：Ruff、format check、Pyright strict、前端类型检查/7 项测试/生产构建均通过；后端完整
+套件 262 项通过、7 项按外部环境条件跳过。
+
+### 真实、模拟与跳过项
+
+- 真实验证：DeepSeek、HTTP 上传、PDF/CSV 解析、SQLite、AgentEvent、Runtime 工具调用、JSON 文件生成、
+  SHA-256 Artifact、lineage 和 Web 预览均走实际实现。
+- 确定性验证：临时目录、脚本化 Provider、ASGI 和 jsdom 用于错误、协议与 UI 回归，不冒充真实模型证据。
+- 跳过：未配置真实 PostgreSQL URL，且本切片未改 EventStore adapter；PostgreSQL 既有契约回归继续跳过。
+  Container backend 未改写，`run_command` 容器证据沿用既有验收，本轮真实文件任务使用本地 Sandbox。
+  OpenAI/Anthropic 凭据仍不影响本切片。
+- 排除：DOCX/XLSX 语义编辑、图片/OCR、扫描 PDF、宏、密码文档、超大数据流处理和内置 Office 编辑器。
+
+### 复现
+
+```powershell
+uv run python scripts/verify_phase2_file_data.py
+```
+
+失败时先按 conversation/run/call 检查两个 `inspect_file` 的 `tool.completed/failed`，再检查
+`write_text_file` 的参数、`artifact.created.derived_from` 和 `tool.completed.artifact_ids`；最后通过 Artifact
+预览/下载核对解析结果和原始字节。PDF 无文本时应区分“合法但只有图像”与 parser 失败；当前不自动 OCR，
+不能把空文本猜成成功理解。

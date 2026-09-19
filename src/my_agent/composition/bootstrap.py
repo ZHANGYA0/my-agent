@@ -65,7 +65,7 @@ from my_agent.tools.builtin.browser import BrowserRenderTool
 from my_agent.tools.builtin.command import RunCommandTool
 from my_agent.tools.builtin.download import WebDownloadTool
 from my_agent.tools.builtin.echo import EchoTool
-from my_agent.tools.builtin.files import ReadTextFileTool, WriteTextFileTool
+from my_agent.tools.builtin.files import InspectFileTool, ReadTextFileTool, WriteTextFileTool
 from my_agent.tools.builtin.mcp import McpCallTool, McpListToolsTool
 from my_agent.tools.builtin.results import ReadToolResultTool
 from my_agent.tools.builtin.search import WebSearchTool
@@ -211,6 +211,7 @@ async def build_container(settings: Settings | None = None) -> ApplicationCompon
     )
     tools: list[AgentTool] = [
         EchoTool(),
+        InspectFileTool(),
         ReadTextFileTool(),
         WriteTextFileTool(),
         RunCommandTool(sandbox),

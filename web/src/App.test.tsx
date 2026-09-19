@@ -48,6 +48,7 @@ const artifact: ArtifactMetadata = {
   filename: "report.txt",
   source_kind: "workspace_file",
   source_call_id: "call-1",
+  derived_from: [],
   event_id: "artifact-event",
   run_id: "run-1",
   conversation_id: "conversation-1",
@@ -64,7 +65,7 @@ describe("workbench", () => {
       if (path === "/v1/protocol") {
         return Response.json({
           api_version: "1",
-          event_schema_version: 20,
+          event_schema_version: 21,
           minimum_readable_event_schema_version: 1,
           transports: ["http", "sse", "websocket"],
           compatibility_policy: "additive",
@@ -77,6 +78,25 @@ describe("workbench", () => {
           .map((item) => `id: ${item.id}\nevent: ${item.type}\ndata: ${JSON.stringify(item)}\n\n`)
           .join("");
         return new Response(frames, { status: 200 });
+      }
+      if (path.endsWith("/preview")) {
+        return Response.json({
+          metadata: {
+            ...artifact,
+            derived_from: [
+              {
+                path: "attachments/source.csv",
+                artifact_id: `sha256:${"d".repeat(64)}`,
+                sha256: "d".repeat(64),
+              },
+            ],
+          },
+          content: "artifact preview",
+          returned_bytes: 16,
+          truncated: false,
+          binary: false,
+          preview_kind: "text",
+        });
       }
       if (path.endsWith("/artifacts")) return Response.json([artifact]);
       if (path.endsWith("/sources")) {
@@ -126,7 +146,7 @@ describe("workbench", () => {
 
     fireEvent.change(screen.getByLabelText("访问令牌"), { target: { value: "page-token" } });
     fireEvent.click(screen.getByText("连接"));
-    await screen.findByText("API 1 · Event 20");
+    await screen.findByText("API 1 · Event 21");
 
     fireEvent.change(screen.getByPlaceholderText("交给 Agent 一个任务…"), {
       target: { value: "private task" },
@@ -146,6 +166,10 @@ describe("workbench", () => {
       "https://source.example/article",
     );
     expect(screen.getByText("restricted")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("预览"));
+    await screen.findByText("artifact preview");
+    expect(screen.getByText("基于 1 个输入生成")).toBeInTheDocument();
+    expect(screen.getByText("attachments/source.csv")).toBeInTheDocument();
     await waitFor(() => expect(screen.getByText("本轮已到达安全停止点。")).toBeInTheDocument());
     expect(localStorage.length).toBe(0);
   });

@@ -11,7 +11,7 @@ describe("AgentApi", () => {
       expect(headers.get("X-My-Agent-API-Version")).toBe("1");
       return Response.json({
         api_version: "1",
-        event_schema_version: 20,
+        event_schema_version: 21,
         minimum_readable_event_schema_version: 1,
         transports: ["http", "sse", "websocket"],
         compatibility_policy: "additive",
@@ -19,7 +19,7 @@ describe("AgentApi", () => {
     }) as unknown as typeof fetch;
     const api = new AgentApi("test-token", fetcher);
 
-    await expect(api.protocol()).resolves.toMatchObject({ event_schema_version: 20 });
+    await expect(api.protocol()).resolves.toMatchObject({ event_schema_version: 21 });
     expect(localStorage.length).toBe(0);
     expect(sessionStorage.length).toBe(0);
   });

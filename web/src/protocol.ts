@@ -54,6 +54,7 @@ export interface ArtifactMetadata {
   filename: string;
   source_kind: string;
   source_call_id: string | null;
+  derived_from: ArtifactLineage[];
   event_id: string;
   run_id: string;
   conversation_id: string;
@@ -67,6 +68,13 @@ export interface ArtifactPreview {
   returned_bytes: number;
   truncated: boolean;
   binary: boolean;
+  preview_kind: "text" | "pdf_text" | "binary";
+}
+
+export interface ArtifactLineage {
+  path: string;
+  artifact_id: string;
+  sha256: string;
 }
 
 export interface ProjectAttachment {

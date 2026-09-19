@@ -20,7 +20,8 @@ Agents SDK 只作为对照组，不进入主 Runtime。
 - OpenAI、DeepSeek Responses API 与 Anthropic Messages API Provider，厂商对象只存在于 adapter 内。
 - SQLite 本地持久化；同一适配器已通过 PostgreSQL 真实进程与跨进程恢复验证。
 - CLI、普通 HTTP API 和 NDJSON 流式事件 API。
-- 工作区文件工具，以及可切换的受限本地进程和 Docker 容器 Sandbox adapter。
+- 工作区文件工具（含文本/Markdown/JSON/CSV/PDF 真实解析和产物 lineage），以及可切换的受限本地进程和
+  Docker 容器 Sandbox adapter。
 - OpenAI Agents SDK 独立对照 runner，可输出归一化 JSON 评测记录。
 - 可配置 Token 估算和上下文自动压缩；压缩范围、摘要、Prompt 版本与校验结果均可重放。
 - Provider 超时、客户端限流、错误分类和指数退避重试。
