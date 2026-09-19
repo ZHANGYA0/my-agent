@@ -423,3 +423,87 @@ uv run python scripts/verify_phase2_code_task.py
 失败时按工具顺序检查 list/search/read 是否找到正确文件，再比较两次 `run_command` 的审批摘要、exit code 与
 有界输出，最后检查写文件的 Artifact 和 `inspect_git_changes` 结果。若本地通过但 Container 失败，优先核对
 镜像内是否安装 Git、Python/Node 和项目依赖，而不是绕过 Sandbox 在宿主直接执行。
+
+## 2.6 安全网页操作、Web 体验与阶段验收（已完成）
+
+完成日期：2026-09-19。
+
+### 用户功能与执行机制
+
+Agent 在普通 `web_fetch` 或只读 `browser_render` 不足以完成任务时，可以使用 `browser_interact`。一次工具
+调用包含初始 URL 和最多 20 个明确步骤，当前支持填写、点击、提交、等待与下载一个文件。整个序列先生成
+稳定 action digest 和用户可读动作摘要，按 R2 逐次审批；批准后才由当前 `SandboxBackend` 启动 Node.js 22+
+和 Chrome DevTools Protocol。每次调用创建独立临时浏览器 profile，完成、失败或超时都会清理。
+
+该能力不是常驻浏览器服务，也不是通用 RPA 平台。本地模式可自动发现 Node 与 Chrome；container 模式必须
+由部署方提供同时包含两者的镜像和显式可执行路径。初始 URL、跳转和子资源都受域名白名单约束；下载目标
+必须是尚不存在的工作区相对路径，最多一个，成功后由既有工具执行器捕获为内容寻址 Artifact。明显包含
+付款或 CAPTCHA 标记的 URL、选择器和目标在浏览器启动前拒绝；这只是保守产品边界，不宣称能理解所有网站
+业务语义，也不支持绕过 CAPTCHA。
+
+### Secret、事件与可观测性
+
+表单敏感值只能以 `secret://name` 进入模型参数和 AgentEvent。`InMemorySecretResolver` 在确认工具名与目标
+域名后，于最终工具执行边界解析明文；明文只经 base64 编码后的 stdin 进入 Sandbox 进程，不出现在命令行。
+网页可能主动回显输入，因此 adapter 在结果返回前还会从 URL、标题和 DOM 中删除所有敏感填写值。单元测试
+同时验证事件参数仍为 reference、backend 只在执行时看到明文、命令行/stdin 无明文以及网页回显被消毒。
+
+2.6 没有新增 AgentEvent 或提升 schema。动作由既有 `tool.action_previewed`、审批、`tool.started/progress/
+completed/failed` 表达；最终页面 URL 形成 `source.read`，下载形成 `artifact.created`。Web 的项目、会话、附件、
+来源、代码 diff、审批、产物、错误、恢复与 Trace 面板继续从事件和内容寻址对象重建，不增加第二事实源。
+Trace/Metric 只记录现有低基数 tool/backend、状态、耗时、进度和产物计数，不记录 URL、selector、填写值、
+DOM、Prompt 或 Secret。失败可按 run/call/action digest 关联审批、Sandbox span、tool.failed 和临时环境。
+
+### EvalCase 与真实验证
+
+`phase2_browser_action_cases_v1.json` 冻结 5 个 Case，覆盖表单提交、下载、secret 边界、付款/CAPTCHA 与路径
+安全、统一 Web 工作台。真实集成测试使用本机 Chrome、Node、本地 HTTP 表单和实际文件下载，验证填写、
+GET 提交、页面跳转、最终 DOM、下载字节和临时 profile 清理；路径逃逸、覆盖、多下载、缺少 selector、
+明显付款/CAPTCHA 和 secret 回显由确定性测试覆盖。
+
+单项正式证据位于 Git 忽略目录
+`workspace/phase2-browser-action/phase2-6-v1/verification.json`：真实 DeepSeek `deepseek-v4-pro` 只调用一次
+`browser_interact`，经一次审批填写受控表单、提交、等待导航、下载确认文件，并在最终回答、来源事件、
+Artifact 和 profile 清理检查中全部通过。
+
+阶段退出另冻结 `phase2_exit_cases_v1.json`，将 2.3 研究来源、2.4 文件数据、2.5 代码修复和 2.6 浏览器
+动作四个真实任务作为一个不可拆分回归轮次。正式退出证据位于
+`workspace/phase2-exit/phase2-exit-v2/exit-report.json`：最终代码版本连续两轮均为 4/4，总计 8/8 通过；
+每轮实际完成网页搜索/阅读/下载与三次审批、CSV/PDF 解析/Sandbox 计算/成品 lineage 与一次审批、失败测试/
+代码修改/成功测试/diff 与两次审批、真实 Chrome 表单/下载与一次审批。退出汇总只保存 ID、布尔检查和子证据
+路径，不汇总模型正文、网页正文、代码、文件内容或密钥。
+
+最终质量门禁：Ruff 与 format check、Pyright strict、后端 272 项测试、前端类型检查/7 项测试/生产构建均
+通过；后端 7 项按外部环境条件跳过。
+
+### 真实、确定性与跳过项
+
+- 真实验证：两轮 8 个任务均调用真实 DeepSeek；研究、HTTP、PDF/CSV、SQLite、Git、Sandbox、审批、
+  Artifact、Chrome/Node 和 Web/API 投影按各任务走实际实现。
+- 确定性验证：受控本地 HTTP 页面、临时项目/仓库、脚本化 Provider、ASGI 与 jsdom 用于固定输入、安全、
+  故障和 UI 回归，不冒充公网或真实模型证据。
+- 跳过：当前 Docker daemon 未运行，且 2.6 未改 container backend；浏览器 container 组合要求自备含
+  Chrome/Node 的镜像，本轮未重验。未配置公网 SearXNG、真实 PostgreSQL URL、OpenAI/Anthropic 凭据，
+  也未采集等价 ChatGPT/Claude 产品结果，全部在退出报告明确列为 skipped。
+- 排除：付款、CAPTCHA 绕过、网站级脚本录制器、常驻浏览器、远程浏览器农场、Playwright 平台、任意站点
+  兼容承诺和复杂 RPA 编排。登录/发送/删除可由相同 fill/click/submit 原语表达，但仍必须核对该次动作预览。
+
+### 失败定位与复现
+
+单项复现：
+
+```powershell
+uv run python scripts/verify_phase2_browser_action.py
+```
+
+完整退出矩阵（连续两轮，共 8 个真实模型任务）：
+
+```powershell
+uv run python scripts/verify_phase2_exit.py
+```
+
+失败时先查看 `exit-report.json` 定位 round/task，再进入对应子目录的 `verification.json`；按 conversation/run
+和 call ID 检查 action preview、审批、tool/Sandbox、source 与 artifact 事件。浏览器进程启动失败时分别核对
+Node.js 22+、Chrome 可执行路径与 Sandbox 路径映射；页面步骤失败时检查白名单、最终 URL、selector 和有界
+DOM；下载失败时检查目标是否已存在或逃逸工作区。不得为了复现把 secret 明文、DOM 或工具正文复制到普通
+日志。

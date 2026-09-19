@@ -46,6 +46,7 @@ class Settings(BaseSettings):
     network_allowed_domains: list[str] = Field(default_factory=list[str])
     web_search_endpoint: str | None = None
     browser_executable: str | None = None
+    browser_automation_runtime: str | None = None
     mcp_servers: list[McpServerDefinition] = Field(default_factory=list[McpServerDefinition])
     secret_definitions: list[SecretDefinition] = Field(default_factory=list[SecretDefinition])
     max_turns: int = Field(default=12, ge=1, le=100)

@@ -6,7 +6,7 @@ import difflib
 import hashlib
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from my_agent.domain.models import ActionPreview, ToolCall, ToolSpec
 from my_agent.tools.builtin.files import resolve_workspace_path
@@ -48,6 +48,13 @@ class ActionPreviewBuilder:
             summary = f"Run {executable} inside the workspace sandbox."
         elif spec.name in {"web_fetch", "browser_render"}:
             summary = f"Access {call.arguments.get('url', '')}."
+        elif spec.name == "browser_interact":
+            steps = call.arguments.get("steps", [])
+            summary = (
+                f"Perform {len(cast(list[Any], steps)) if isinstance(steps, list) else 0} "
+                "approved browser "
+                f"steps at {call.arguments.get('url', '')}."
+            )
         elif spec.name == "web_download":
             summary = (
                 f"Download {call.arguments.get('url', '')} to {call.arguments.get('path', '')}."

@@ -19,6 +19,7 @@
 | `MY_AGENT_NETWORK_ALLOWED_DOMAINS` | `[]` | Web/浏览器域名 JSON 白名单；支持精确域名与显式 `*.example.com`，空列表拒绝全部目标 |
 | `MY_AGENT_WEB_SEARCH_ENDPOINT` | 空 | 可选 SearXNG JSON Search API 绝对 URL；配置后注册 `web_search`，endpoint 域名仍须进入网络白名单 |
 | `MY_AGENT_BROWSER_EXECUTABLE` | 自动发现 | Chrome/Chromium/Edge 可执行文件；container 模式需显式配置镜像内路径 |
+| `MY_AGENT_BROWSER_AUTOMATION_RUNTIME` | 本地自动发现 `node` | 交互式浏览器使用的 Node.js 22+ 可执行文件；container 模式必须显式配置镜像内路径 |
 | `MY_AGENT_MCP_SERVERS` | `[]` | JSON 数组；预先配置 MCP server 名、executable、arguments、cwd、timeout 和协议版本 |
 | `MY_AGENT_SECRET_DEFINITIONS` | `[]` | Secret reference JSON；每项含名称、SecretStr 值、允许工具和可选允许域名，明文不得进入 Prompt/事件 |
 | `MY_AGENT_MAX_TURNS` | `12` | 一次 run 最多模型轮数 |
@@ -71,6 +72,18 @@ MY_AGENT_NETWORK_ALLOWED_DOMAINS=["search.example.com","docs.example.com"]
 搜索结果中的任意 URL 只是外部不可信数据，不会自动获得访问权；只有目标域名已在白名单且用户批准后，
 `web_fetch`、`browser_render` 或 `web_download` 才能实际读取。`web_download` 还要求相对工作区路径，超限
 响应不会写入部分文件，成功文件会进入现有内容寻址 Artifact 生命周期。
+
+### 交互式浏览器
+
+配置 Chrome/Chromium/Edge 后始终提供只读 `browser_render`。同时发现 Node.js 22+ 时，本地模式还会注册
+`browser_interact`；container 模式不会猜测镜像内容，必须同时显式配置镜像内的浏览器路径和
+`MY_AGENT_BROWSER_AUTOMATION_RUNTIME`。一次调用最多执行 20 个明确步骤，可填写、点击、提交、等待和下载
+一个文件；整个步骤序列绑定到一次 R2 动作预览和审批。浏览器使用每次调用独立的临时 profile，结束后删除。
+
+初始 URL、跳转和子资源继续受域名白名单约束；下载只能写入不存在的工作区相对路径，成功后进入 Artifact。
+凭据用 `secret://name` 传入，只在已允许工具和域名的最终执行边界解析，返回的 URL、标题与 DOM 还会再次
+消除秘密回显。付款与 CAPTCHA 操作不在支持范围；当前拒绝明显相关的 URL、选择器和下载目标，但这不是对
+任意网站业务语义的完美分类器，用户仍须核对动作预览。
 
 ### 文件解析与成品
 

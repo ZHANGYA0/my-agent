@@ -15,6 +15,7 @@ async def test_composition_registers_configured_external_tools(tmp_path: Path) -
             workspace=tmp_path,
             database_url=f"sqlite+aiosqlite:///{tmp_path / 'events.db'}",
             browser_executable="browser-test",
+            browser_automation_runtime="node-test",
             web_search_endpoint="https://search.example/search",
             mcp_servers=[{"name": "fixture", "executable": "server-test"}],
         )
@@ -26,6 +27,7 @@ async def test_composition_registers_configured_external_tools(tmp_path: Path) -
             "web_download",
             "web_search",
             "browser_render",
+            "browser_interact",
             "mcp_list_tools",
             "mcp_call",
         } <= specs.keys()

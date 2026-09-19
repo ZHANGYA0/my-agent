@@ -6,10 +6,10 @@
 上下文、工具协议、权限、暂停恢复、事件存储、沙箱接口与评测体系都由本项目掌握。OpenAI
 Agents SDK 只作为对照组，不进入主 Runtime。
 
-> 当前版本已完成 Phase 0A；Phase 0B 的 30 个真实模型任务、OpenAI Agents SDK 同条件配对、真实
-> PostgreSQL 恢复、容器 Sandbox 和最小观测均已验证。因缺少额外 API 凭据，三真实 Provider 是
-> 唯一明确保留并已接受的风险，不能把 fake-wire contract 表述为真实 Provider 证据。Phase 1 已
-> 开始，首个持久连续会话与 Follow-up 子里程碑已完成，但产品级退出标准尚未满足。
+> 当前版本已完成 Phase 0A、Phase 0B、Phase 1 和 Phase 2。Phase 2 已形成项目/附件、网页来源、
+> 文件与数据成品、代码任务和受审批浏览器操作闭环，冻结的四类真实 DeepSeek 任务连续两轮 8/8
+> 通过。OpenAI/Anthropic 云端凭据缺失仍是明确接受的外部条件风险，不能把 contract 测试表述为
+> 真实 Provider 证据。
 
 ## 现在能做什么
 
@@ -23,6 +23,7 @@ Agents SDK 只作为对照组，不进入主 Runtime。
 - 工作区文件工具（含文本/Markdown/JSON/CSV/PDF 真实解析和产物 lineage），以及可切换的受限本地进程和
   Docker 容器 Sandbox adapter。
 - 有界仓库文件浏览、文本搜索、Sandbox 内测试/构建和只读 Git diff；commit/push 等写操作保持明确审批。
+- Web 搜索、普通/JavaScript 页面读取、来源引用，以及经逐次审批的表单填写、点击、提交和下载。
 - OpenAI Agents SDK 独立对照 runner，可输出归一化 JSON 评测记录。
 - 可配置 Token 估算和上下文自动压缩；压缩范围、摘要、Prompt 版本与校验结果均可重放。
 - Provider 超时、客户端限流、错误分类和指数退避重试。
@@ -184,6 +185,8 @@ src/my_agent/
 - [调试指南](docs/development/debugging.md)
 - [项目路线图](docs/development/roadmap.md)
 - [Phase 1 实施记录](docs/development/phase-1-daily-agent.md)
+- [Phase 2 实施记录](docs/development/phase-2-general-agent.md)
+- [Phase 2 退出报告](docs/development/phase-2-exit-report.md)
 
 ## 验证
 
@@ -196,9 +199,9 @@ uv run pytest
 ## 当前最重要的边界
 
 - `LocalProcessSandbox` 不是强安全边界；不可信代码应切换 `DockerContainerSandbox`。当前容器后端已有
-  基础隔离和资源限制，但域名级网络放行、workspace 磁盘配额及 artifact manifest 留到 Phase 1。
+  基础隔离和资源限制；交互式浏览器在 container 模式还要求镜像内显式提供 Node.js 22+ 与 Chrome。
 - 上下文压缩是估算触发器，不是 Provider 精确计费 tokenizer；真实模型升级时仍应运行压缩回归集。
 - PostgreSQL 已串行化同一 run 的事件追加；跨 worker 的 run lease、取消和心跳属于 Phase 3。
-- 长期记忆目前只有端口，未默认写入任何“推断出的用户偏好”。
+- 跨项目长期记忆、个人连接器和主动调度是有真实需求门槛的条件候选，不默认写入“推断出的用户偏好”。
 
 这些限制是明确的工程边界，不会用模糊的“SDK 已支持”来代替实现细节。

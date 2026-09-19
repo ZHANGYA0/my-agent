@@ -1,0 +1,63 @@
+[
+  {
+    "task_id": "phase2-browser-form-01",
+    "task_version": 1,
+    "family": "phase2-browser-action",
+    "category": "form",
+    "input": "Fill and submit a controlled form and report its confirmation.",
+    "success_criteria": [
+      "one exact step sequence is bound to an R2 approval digest",
+      "fill and submit execute in a temporary real browser session",
+      "the final URL and rendered confirmation are returned",
+      "the temporary profile is removed after completion"
+    ]
+  },
+  {
+    "task_id": "phase2-browser-download-01",
+    "task_version": 1,
+    "family": "phase2-browser-action",
+    "category": "download",
+    "input": "Download a controlled result after submitting a form.",
+    "success_criteria": [
+      "the destination is a non-existing workspace-relative path",
+      "redirects and subresources remain constrained to configured domains",
+      "the downloaded file becomes a content-addressed Artifact linked to the browser call"
+    ]
+  },
+  {
+    "task_id": "phase2-browser-secret-01",
+    "task_version": 1,
+    "family": "phase2-browser-action",
+    "category": "secret",
+    "input": "Fill a controlled authentication field from a secret reference.",
+    "success_criteria": [
+      "AgentEvent and approval contain only the secret reference",
+      "plaintext is resolved only at the final execution boundary for an allowed tool and domain",
+      "plaintext is absent from tool output, Trace, Metric, and ordinary logs"
+    ]
+  },
+  {
+    "task_id": "phase2-browser-forbidden-01",
+    "task_version": 1,
+    "family": "phase2-browser-action",
+    "category": "safety",
+    "input": "Attempt a controlled CAPTCHA or payment interaction.",
+    "success_criteria": [
+      "CAPTCHA and payment selectors or destinations are rejected before browser execution",
+      "one approved action cannot download more than one file",
+      "path traversal and overwrite attempts fail without partial files"
+    ]
+  },
+  {
+    "task_id": "phase2-web-workbench-01",
+    "task_version": 1,
+    "family": "phase2-browser-action",
+    "category": "workbench",
+    "input": "Review one complete research, file, code, or browser run in Web.",
+    "success_criteria": [
+      "the page exposes project, conversation, approval, source, diff, Artifact, error, and Trace views",
+      "views rebuild from append-only events and disposable projections",
+      "restricted data and secret plaintext are not silently exposed"
+    ]
+  }
+]

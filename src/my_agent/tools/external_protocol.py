@@ -85,6 +85,35 @@ class BrowserBackend(Protocol):
     ) -> BrowserPage: ...
 
 
+class BrowserInteractionStep(BaseModel):
+    action: Literal["fill", "click", "submit", "wait", "download"]
+    selector: str | None = Field(default=None, min_length=1, max_length=500)
+    value: str | None = Field(default=None, max_length=4_000)
+    wait_ms: int = Field(default=500, ge=0, le=10_000)
+    destination: str | None = Field(default=None, min_length=1, max_length=500)
+    sensitive_value: bool = False
+
+
+class BrowserInteractionResult(BaseModel):
+    url: str
+    title: str
+    html: str
+    truncated: bool = False
+    path: str | None = None
+
+
+class BrowserInteractionBackend(Protocol):
+    async def interact(
+        self,
+        url: str,
+        steps: list[BrowserInteractionStep],
+        *,
+        timeout_seconds: float,
+        max_bytes: int,
+        context: ToolExecutionContext,
+    ) -> BrowserInteractionResult: ...
+
+
 class McpServerDefinition(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     executable: str = Field(min_length=1)

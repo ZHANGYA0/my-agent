@@ -1,0 +1,51 @@
+{
+  "dataset_id": "phase2-exit",
+  "dataset_version": 1,
+  "required_consecutive_rounds": 2,
+  "cases": [
+    {
+      "task_id": "phase2-exit-research-01",
+      "task_version": 1,
+      "family": "phase2-exit",
+      "category": "research",
+      "verifier": "verify_phase2_web_sources.py",
+      "success_criteria": [
+        "search, page read, download, citation, source projection, and approvals pass",
+        "the result is traceable to controlled URLs and a content-addressed artifact"
+      ]
+    },
+    {
+      "task_id": "phase2-exit-file-data-01",
+      "task_version": 1,
+      "family": "phase2-exit",
+      "category": "file-data",
+      "verifier": "verify_phase2_file_data.py",
+      "success_criteria": [
+        "uploaded CSV and PDF are actually parsed",
+        "sandbox calculation, generated JSON, lineage, preview, and approvals pass"
+      ]
+    },
+    {
+      "task_id": "phase2-exit-code-01",
+      "task_version": 1,
+      "family": "phase2-exit",
+      "category": "code",
+      "verifier": "verify_phase2_code_task.py",
+      "success_criteria": [
+        "repository discovery, failing test, minimal edit, passing test, and diff pass",
+        "the repository remains uncommitted and command actions were approved"
+      ]
+    },
+    {
+      "task_id": "phase2-exit-browser-01",
+      "task_version": 1,
+      "family": "phase2-exit",
+      "category": "browser",
+      "verifier": "verify_phase2_browser_action.py",
+      "success_criteria": [
+        "an approved temporary browser fills and submits the controlled form",
+        "navigation, download, source, artifact, and profile cleanup pass"
+      ]
+    }
+  ]
+}

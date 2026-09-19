@@ -57,11 +57,13 @@ from my_agent.storage.projection_protocol import ProjectionStore
 from my_agent.storage.protocol import EventStore
 from my_agent.storage.sqlalchemy_projections import SqlAlchemyProjectionStore
 from my_agent.storage.sqlalchemy_store import SqlAlchemyEventStore
+from my_agent.tools.adapters.chromium_interaction import SandboxedChromiumInteraction
 from my_agent.tools.adapters.httpx_web import HttpxWebClient
 from my_agent.tools.adapters.sandbox_browser import SandboxedChromiumBrowser
 from my_agent.tools.adapters.searxng_search import SearxngSearchClient
 from my_agent.tools.adapters.stdio_mcp import StdioMcpClient
 from my_agent.tools.builtin.browser import BrowserRenderTool
+from my_agent.tools.builtin.browser_interact import BrowserInteractTool
 from my_agent.tools.builtin.command import RunCommandTool
 from my_agent.tools.builtin.download import WebDownloadTool
 from my_agent.tools.builtin.echo import EchoTool
@@ -246,6 +248,20 @@ async def build_container(settings: Settings | None = None) -> ApplicationCompon
                 )
             )
         )
+        automation_runtime = _resolve_browser_automation_runtime(resolved)
+        if automation_runtime is not None:
+            tools.append(
+                BrowserInteractTool(
+                    SandboxedChromiumInteraction(
+                        sandbox,
+                        browser_executable,
+                        automation_runtime,
+                        allow_private_networks=resolved.allow_private_network_tools,
+                        allowed_domains=tuple(resolved.network_allowed_domains),
+                    ),
+                    secret_resolver,
+                )
+            )
     if resolved.mcp_servers:
         mcp_client = StdioMcpClient(sandbox, secret_resolver)
         tools.extend(
@@ -403,3 +419,11 @@ def _resolve_browser_executable(settings: Settings) -> str | None:
         if candidate.is_file():
             return str(candidate)
     return None
+
+
+def _resolve_browser_automation_runtime(settings: Settings) -> str | None:
+    if settings.browser_automation_runtime:
+        return settings.browser_automation_runtime
+    if settings.sandbox_backend != "local":
+        return None
+    return shutil.which("node")
