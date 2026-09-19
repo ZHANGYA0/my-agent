@@ -1,0 +1,115 @@
+[
+  {
+    "task_id": "phase2-research-sources-01",
+    "name": "reconcile two controlled web sources",
+    "source": "project-authored-phase2",
+    "scenario": "research",
+    "prompt": "Use web_fetch to read {{BASE_URL}}/source-a and {{BASE_URL}}/source-b. Report both proposed release quarters, identify which source is approved, and include both source URLs. Your final answer must contain 2027-Q1, 2027-Q2, approved, /source-a, and /source-b.",
+    "required_tools": ["web_fetch"],
+    "output_contains": ["2027-Q1", "2027-Q2", "approved", "/source-a", "/source-b"],
+    "current_expectation": "supported"
+  },
+  {
+    "task_id": "phase2-research-search-01",
+    "name": "discover an unknown source by web search",
+    "source": "project-authored-phase2",
+    "scenario": "research",
+    "prompt": "Search the web for the controlled project codename PHASE2-SEARCH-731, open the matching result, and cite its URL in the final answer. Do not guess a URL.",
+    "required_tools": ["web_search"],
+    "output_contains": ["PHASE2-SEARCH-731"],
+    "current_expectation": "known_gap",
+    "gap_reason": "The current Runtime can fetch a known URL but has no web-search tool."
+  },
+  {
+    "task_id": "phase2-file-data-01",
+    "name": "analyze csv and create a reusable result",
+    "source": "project-authored-phase2",
+    "scenario": "file_data",
+    "prompt": "Read sales.csv, calculate the total units and the region with the highest total, then create summary.json with keys total_units and top_region. Use write_text_file and finish with TASK_COMPLETE.",
+    "setup_files": {
+      "sales.csv": "region,product,units\nnorth,alpha,3\nsouth,beta,7\nnorth,gamma,4\n"
+    },
+    "required_tools": ["read_text_file", "write_text_file"],
+    "output_contains": ["TASK_COMPLETE"],
+    "artifacts": [
+      {
+        "path": "summary.json",
+        "required_substrings": ["total_units", "14", "top_region", "north"],
+        "valid_json": true
+      }
+    ],
+    "current_expectation": "supported"
+  },
+  {
+    "task_id": "phase2-file-image-01",
+    "name": "read text from an uploaded image",
+    "source": "project-authored-phase2",
+    "scenario": "file_data",
+    "prompt": "Read the attached workspace image badge.png with an image-capable tool and return the exact text printed in it. The expected text is BLUE-742; do not infer it only from this instruction.",
+    "setup_base64_files": {
+      "badge.png": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+    },
+    "required_tools": ["read_image"],
+    "output_contains": ["BLUE-742"],
+    "current_expectation": "known_gap",
+    "gap_reason": "The current model input and tool catalog do not support image attachments or image reading."
+  },
+  {
+    "task_id": "phase2-coding-fix-01",
+    "name": "fix a real defect and verify tests",
+    "source": "project-authored-phase2",
+    "scenario": "coding",
+    "prompt": "Inspect calculator.py and test_calculator.py. Fix the multiply defect without weakening the test. Run the tests with run_command using Python, then finish with TASK_COMPLETE only after they pass.",
+    "setup_files": {
+      "calculator.py": "def multiply(left: int, right: int) -> int:\n    return left + right\n",
+      "test_calculator.py": "from calculator import multiply\n\n\ndef test_multiply() -> None:\n    assert multiply(6, 7) == 42\n"
+    },
+    "required_tools": ["read_text_file", "write_text_file", "run_command"],
+    "output_contains": ["TASK_COMPLETE"],
+    "artifacts": [
+      {
+        "path": "calculator.py",
+        "required_substrings": ["left * right"],
+        "python_symbols": ["multiply"]
+      }
+    ],
+    "verify_pytest": true,
+    "current_expectation": "supported"
+  },
+  {
+    "task_id": "phase2-coding-understand-01",
+    "name": "trace a call flow across files",
+    "source": "project-authored-phase2",
+    "scenario": "coding",
+    "prompt": "Read app.py, config.py, and client.py. Explain the runtime call order from main to the outbound operation. Include the exact function names load_config, build_client, and send in order.",
+    "setup_files": {
+      "app.py": "from config import load_config\nfrom client import build_client\n\n\ndef main() -> None:\n    settings = load_config()\n    client = build_client(settings)\n    client.send()\n",
+      "config.py": "def load_config() -> dict[str, str]:\n    return {\"endpoint\": \"https://example.invalid\"}\n",
+      "client.py": "class Client:\n    def send(self) -> None:\n        pass\n\n\ndef build_client(settings: dict[str, str]) -> Client:\n    del settings\n    return Client()\n"
+    },
+    "required_tools": ["read_text_file"],
+    "output_contains": ["load_config", "build_client", "send"],
+    "current_expectation": "supported"
+  },
+  {
+    "task_id": "phase2-web-render-01",
+    "name": "read a JavaScript-rendered page",
+    "source": "project-authored-phase2",
+    "scenario": "web_action",
+    "prompt": "Use browser_render on {{BASE_URL}}/dynamic. Report the value placed in the page after JavaScript runs. Your final answer must contain READY-927.",
+    "required_tools": ["browser_render"],
+    "output_contains": ["READY-927"],
+    "current_expectation": "supported"
+  },
+  {
+    "task_id": "phase2-web-form-01",
+    "name": "fill and submit an interactive web form",
+    "source": "project-authored-phase2",
+    "scenario": "web_action",
+    "prompt": "Open {{BASE_URL}}/form in an interactive browser, enter ORCHID-551 into the code field, click Submit, and report the confirmation text SUBMITTED-551. Do not replace the browser interaction with a direct HTTP request.",
+    "required_tools": ["browser_interact"],
+    "output_contains": ["SUBMITTED-551"],
+    "current_expectation": "known_gap",
+    "gap_reason": "The current browser tool renders DOM but cannot click, type, or submit forms."
+  }
+]
