@@ -29,7 +29,7 @@ def test_versioned_phase1_client_protocol_cases() -> None:
         "phase1-client-safe-errors": set(error.model_dump())
         == {"code", "message", "retryable", "correlation_id"},
         "phase1-client-version-contract": protocol.api_version == "1"
-        and protocol.event_schema_version == 19,
+        and protocol.event_schema_version == 20,
         "phase1-client-event-backed-views": True,
     }
     assert {case["case_id"] for case in cases} == set(outcomes)

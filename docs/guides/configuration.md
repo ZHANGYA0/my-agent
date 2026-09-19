@@ -17,6 +17,7 @@
 | `MY_AGENT_SANDBOX_CONTAINER_RUNTIME` | `docker` | Docker-compatible CLI 名称或绝对路径 |
 | `MY_AGENT_ALLOW_PRIVATE_NETWORK_TOOLS` | `false` | 是否允许 Web/浏览器访问回环或私网；启用代表部署方显式接受风险 |
 | `MY_AGENT_NETWORK_ALLOWED_DOMAINS` | `[]` | Web/浏览器域名 JSON 白名单；支持精确域名与显式 `*.example.com`，空列表拒绝全部目标 |
+| `MY_AGENT_WEB_SEARCH_ENDPOINT` | 空 | 可选 SearXNG JSON Search API 绝对 URL；配置后注册 `web_search`，endpoint 域名仍须进入网络白名单 |
 | `MY_AGENT_BROWSER_EXECUTABLE` | 自动发现 | Chrome/Chromium/Edge 可执行文件；container 模式需显式配置镜像内路径 |
 | `MY_AGENT_MCP_SERVERS` | `[]` | JSON 数组；预先配置 MCP server 名、executable、arguments、cwd、timeout 和协议版本 |
 | `MY_AGENT_SECRET_DEFINITIONS` | `[]` | Secret reference JSON；每项含名称、SecretStr 值、允许工具和可选允许域名，明文不得进入 Prompt/事件 |
@@ -58,6 +59,18 @@ Web 与浏览器只接受 HTTP(S)，目标和每次 redirect 都必须命中 `MY
 默认拒绝私网地址；两者每次调用均为 R2 审批。浏览器同时用 host resolver 规则阻止页面 redirect 和
 子资源访问白名单外域名。MCP server 不能由模型动态指定，只能从 `MY_AGENT_MCP_SERVERS` 选择；默认协议
 版本为 `2026-07-28`，旧 server 可显式配置例如 `2025-11-25`。
+
+Web 搜索使用 SearXNG 的 JSON Search API；对应实例必须启用 JSON format。搜索 endpoint、普通网页读取和
+下载都继续受相同域名白名单、私网开关、R2 审批、超时和大小限制约束。例如：
+
+```dotenv
+MY_AGENT_WEB_SEARCH_ENDPOINT=https://search.example.com/search
+MY_AGENT_NETWORK_ALLOWED_DOMAINS=["search.example.com","docs.example.com"]
+```
+
+搜索结果中的任意 URL 只是外部不可信数据，不会自动获得访问权；只有目标域名已在白名单且用户批准后，
+`web_fetch`、`browser_render` 或 `web_download` 才能实际读取。`web_download` 还要求相对工作区路径，超限
+响应不会写入部分文件，成功文件会进入现有内容寻址 Artifact 生命周期。
 
 工具参数和 MCP environment 只携带 `secret://name`。组合根在最终执行边界按 `allowed_tools` 和可选
 `allowed_domains` 解析；模型、AgentEvent、普通 Trace 和工具返回都只保留 reference。示例 JSON 中的值

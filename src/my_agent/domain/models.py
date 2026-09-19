@@ -6,10 +6,12 @@
 
 from __future__ import annotations
 
+import hashlib
 from datetime import datetime
 from decimal import Decimal
 from enum import StrEnum
 from typing import Any, Literal
+from urllib.parse import urlsplit
 from uuid import UUID
 
 from pydantic import BaseModel, Field, model_validator
@@ -42,6 +44,38 @@ class ToolIdempotency(StrEnum):
     NONE = "none"
     KEYED = "keyed"
     INTRINSIC = "intrinsic"
+
+
+class SourceReferenceKind(StrEnum):
+    """Agent 发现或实际读取外部来源的方式。"""
+
+    SEARCH_RESULT = "search_result"
+    PAGE_READ = "page_read"
+
+
+class SourceReference(BaseModel):
+    """工具输出中可提升为来源事实的最小、Provider 无关结构。"""
+
+    kind: SourceReferenceKind
+    url: str = Field(min_length=1, max_length=4_096)
+    title: str | None = Field(default=None, max_length=500)
+    snippet: str | None = Field(default=None, max_length=4_000)
+    rank: int | None = Field(default=None, ge=1, le=100)
+    status_code: int | None = Field(default=None, ge=100, le=599)
+
+    @model_validator(mode="after")
+    def validate_url(self) -> SourceReference:
+        parsed = urlsplit(self.url)
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+            raise ValueError("Source URL must be an absolute HTTP(S) URL.")
+        if parsed.username is not None or parsed.password is not None:
+            raise ValueError("Source URL cannot contain credentials.")
+        return self
+
+    @property
+    def source_id(self) -> str:
+        digest = hashlib.sha256(self.url.encode("utf-8")).hexdigest()
+        return f"sha256:{digest}"
 
 
 class ToolRetryPolicy(BaseModel):

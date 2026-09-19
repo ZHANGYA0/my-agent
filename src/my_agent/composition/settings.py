@@ -44,6 +44,7 @@ class Settings(BaseSettings):
     sandbox_container_runtime: str = "docker"
     allow_private_network_tools: bool = False
     network_allowed_domains: list[str] = Field(default_factory=list[str])
+    web_search_endpoint: str | None = None
     browser_executable: str | None = None
     mcp_servers: list[McpServerDefinition] = Field(default_factory=list[McpServerDefinition])
     secret_definitions: list[SecretDefinition] = Field(default_factory=list[SecretDefinition])
@@ -114,6 +115,12 @@ class Settings(BaseSettings):
                 raise ValueError("compatible_base_url must be an absolute HTTP(S) URL.")
             if parsed.username is not None or parsed.password is not None:
                 raise ValueError("compatible_base_url must not contain credentials.")
+        if self.web_search_endpoint is not None:
+            search = urlsplit(self.web_search_endpoint)
+            if search.scheme not in {"http", "https"} or not search.netloc:
+                raise ValueError("web_search_endpoint must be an absolute HTTP(S) URL.")
+            if search.username is not None or search.password is not None:
+                raise ValueError("web_search_endpoint must not contain credentials.")
         return self
 
     @property

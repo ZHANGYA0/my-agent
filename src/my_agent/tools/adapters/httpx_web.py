@@ -6,7 +6,7 @@ from urllib.parse import urljoin
 
 import httpx
 
-from my_agent.tools.external_protocol import WebFetchResult
+from my_agent.tools.external_protocol import WebDownloadResult, WebFetchResult
 from my_agent.tools.network import validate_network_target
 
 
@@ -32,6 +32,50 @@ class HttpxWebClient:
         max_bytes: int,
         headers: dict[str, str] | None = None,
     ) -> WebFetchResult:
+        result = await self._fetch_bytes(
+            url,
+            timeout_seconds=timeout_seconds,
+            max_bytes=max_bytes,
+            headers=headers,
+        )
+        encoding = (
+            httpx.Response(
+                result.status_code,
+                content=result.content,
+                headers={"content-type": result.content_type},
+            ).encoding
+            or "utf-8"
+        )
+        return WebFetchResult(
+            url=result.url,
+            status_code=result.status_code,
+            content_type=result.content_type,
+            body=result.content.decode(encoding, errors="replace"),
+            truncated=result.truncated,
+        )
+
+    async def download(
+        self,
+        url: str,
+        *,
+        timeout_seconds: float,
+        max_bytes: int,
+    ) -> WebDownloadResult:
+        return await self._fetch_bytes(
+            url,
+            timeout_seconds=timeout_seconds,
+            max_bytes=max_bytes,
+            headers=None,
+        )
+
+    async def _fetch_bytes(
+        self,
+        url: str,
+        *,
+        timeout_seconds: float,
+        max_bytes: int,
+        headers: dict[str, str] | None,
+    ) -> WebDownloadResult:
         current_url = url
         async with httpx.AsyncClient(
             transport=self._transport,
@@ -68,12 +112,11 @@ class HttpxWebClient:
                         if len(chunk) > remaining:
                             truncated = True
                             break
-                    encoding = response.encoding or "utf-8"
-                    return WebFetchResult(
+                    return WebDownloadResult(
                         url=str(response.url),
                         status_code=response.status_code,
                         content_type=response.headers.get("content-type", ""),
-                        body=bytes(raw).decode(encoding, errors="replace"),
+                        content=bytes(raw),
                         truncated=truncated,
                     )
         raise RuntimeError("Web request did not produce a response.")

@@ -13,8 +13,13 @@ from pydantic import BaseModel, Field
 
 from my_agent.artifacts.models import StoredArtifact
 from my_agent.artifacts.protocol import ArtifactBlobStore
-from my_agent.domain.models import ToolCall, ToolIdempotency, ToolSideEffect, ToolSpec
-from my_agent.tools.protocol import ToolExecutionContext
+from my_agent.domain.models import (
+    SourceReference,
+    ToolCall,
+    ToolIdempotency,
+    ToolSpec,
+)
+from my_agent.tools.protocol import SourceProducingTool, ToolExecutionContext
 from my_agent.tools.registry import ToolRegistry
 from my_agent.tools.results import ToolResultStore
 
@@ -43,6 +48,7 @@ class ToolExecutionOutcome(BaseModel):
     output: str
     artifacts: list[StoredArtifact] = Field(default_factory=lambda: list[StoredArtifact]())
     artifact_capture_error_types: list[str] = Field(default_factory=lambda: list[str]())
+    sources: list[SourceReference] = Field(default_factory=lambda: list[SourceReference]())
 
 
 class DefaultToolExecutor:
@@ -92,12 +98,13 @@ class DefaultToolExecutor:
                     if spec.retry.backoff_seconds:
                         await asyncio.sleep(spec.retry.backoff_seconds * attempt)
         self._validate_output(spec, result)
+        sources = tool.source_references(result) if isinstance(tool, SourceProducingTool) else []
         artifacts: list[StoredArtifact] = []
         capture_errors: list[str] = []
         typed_result = cast(dict[str, Any], result) if isinstance(result, dict) else {}
         if (
             self._artifact_store is not None
-            and spec.side_effect_type == ToolSideEffect.WORKSPACE_WRITE
+            and "workspace:write" in spec.resource_scopes
             and isinstance(typed_result.get("path"), str)
         ):
             try:
@@ -123,6 +130,7 @@ class DefaultToolExecutor:
                 output=serialized,
                 artifacts=artifacts,
                 artifact_capture_error_types=capture_errors,
+                sources=sources,
             )
         if self._result_store is None:
             raise ToolOutputError(
@@ -166,6 +174,7 @@ class DefaultToolExecutor:
             ),
             artifacts=_unique_artifacts(artifacts),
             artifact_capture_error_types=capture_errors,
+            sources=sources,
         )
 
     def validate(self, call: ToolCall) -> None:

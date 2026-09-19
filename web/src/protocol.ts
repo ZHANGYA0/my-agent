@@ -94,6 +94,23 @@ export interface Project {
   last_sequence: number;
 }
 
+export interface SourceView {
+  source_id: string;
+  url: string;
+  kind: "search_result" | "page_read";
+  status: "discovered" | "read" | "failed";
+  tool: string;
+  call_id: string;
+  title: string | null;
+  snippet: string | null;
+  rank: number | null;
+  status_code: number | null;
+  failure_type: string | null;
+  first_observed_at: string;
+  last_observed_at: string;
+  sensitivity: Sensitivity;
+}
+
 export interface SpanRecord {
   trace_id: string;
   span_id: string;

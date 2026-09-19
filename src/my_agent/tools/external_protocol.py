@@ -28,6 +28,46 @@ class WebClient(Protocol):
     ) -> WebFetchResult: ...
 
 
+class WebDownloadResult(BaseModel):
+    url: str
+    status_code: int
+    content_type: str
+    content: bytes
+    truncated: bool = False
+
+
+class WebDownloader(Protocol):
+    async def download(
+        self,
+        url: str,
+        *,
+        timeout_seconds: float,
+        max_bytes: int,
+    ) -> WebDownloadResult: ...
+
+
+class WebSearchHit(BaseModel):
+    title: str = Field(min_length=1, max_length=500)
+    url: str = Field(min_length=1, max_length=4_096)
+    snippet: str = Field(default="", max_length=4_000)
+
+
+class WebSearchResult(BaseModel):
+    query: str
+    results: list[WebSearchHit]
+
+
+class WebSearchClient(Protocol):
+    async def search(
+        self,
+        query: str,
+        *,
+        max_results: int,
+        language: str | None,
+        timeout_seconds: float,
+    ) -> WebSearchResult: ...
+
+
 class BrowserPage(BaseModel):
     url: str
     html: str

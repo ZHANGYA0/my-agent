@@ -48,6 +48,12 @@ class ActionPreviewBuilder:
             summary = f"Run {executable} inside the workspace sandbox."
         elif spec.name in {"web_fetch", "browser_render"}:
             summary = f"Access {call.arguments.get('url', '')}."
+        elif spec.name == "web_download":
+            summary = (
+                f"Download {call.arguments.get('url', '')} to {call.arguments.get('path', '')}."
+            )
+        elif spec.name == "web_search":
+            summary = f"Search the Web for {call.arguments.get('query', '')}."
         elif spec.name in {"mcp_list_tools", "mcp_call"}:
             summary = f"Use configured MCP server {call.arguments.get('server', '')}."
 

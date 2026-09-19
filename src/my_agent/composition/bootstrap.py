@@ -51,6 +51,7 @@ from my_agent.runtime.loop import AgentLoop, RunOptions
 from my_agent.sandbox.container import DockerContainerSandbox
 from my_agent.sandbox.local import LocalProcessSandbox
 from my_agent.sandbox.protocol import SandboxBackend
+from my_agent.sources.service import SourceService
 from my_agent.storage.projecting_store import ProjectingEventStore
 from my_agent.storage.projection_protocol import ProjectionStore
 from my_agent.storage.protocol import EventStore
@@ -58,13 +59,16 @@ from my_agent.storage.sqlalchemy_projections import SqlAlchemyProjectionStore
 from my_agent.storage.sqlalchemy_store import SqlAlchemyEventStore
 from my_agent.tools.adapters.httpx_web import HttpxWebClient
 from my_agent.tools.adapters.sandbox_browser import SandboxedChromiumBrowser
+from my_agent.tools.adapters.searxng_search import SearxngSearchClient
 from my_agent.tools.adapters.stdio_mcp import StdioMcpClient
 from my_agent.tools.builtin.browser import BrowserRenderTool
 from my_agent.tools.builtin.command import RunCommandTool
+from my_agent.tools.builtin.download import WebDownloadTool
 from my_agent.tools.builtin.echo import EchoTool
 from my_agent.tools.builtin.files import ReadTextFileTool, WriteTextFileTool
 from my_agent.tools.builtin.mcp import McpCallTool, McpListToolsTool
 from my_agent.tools.builtin.results import ReadToolResultTool
+from my_agent.tools.builtin.search import WebSearchTool
 from my_agent.tools.builtin.web import WebFetchTool
 from my_agent.tools.executor import DefaultToolExecutor
 from my_agent.tools.protocol import AgentTool
@@ -90,6 +94,7 @@ class ApplicationComponents:
     projection_store: ProjectionStore | None = None
     artifact_service: ArtifactService | None = None
     project_service: ProjectService | None = None
+    source_service: SourceService | None = None
     telemetry_shutdown: Callable[[], None] | None = None
 
     async def close(self) -> None:
@@ -200,20 +205,29 @@ async def build_container(settings: Settings | None = None) -> ApplicationCompon
         legacy_root=workspace / ".my-agent" / "tool-results",
     )
     secret_resolver = InMemorySecretResolver(resolved.secret_definitions)
+    web_client = HttpxWebClient(
+        allow_private_networks=resolved.allow_private_network_tools,
+        allowed_domains=tuple(resolved.network_allowed_domains),
+    )
     tools: list[AgentTool] = [
         EchoTool(),
         ReadTextFileTool(),
         WriteTextFileTool(),
         RunCommandTool(sandbox),
         ReadToolResultTool(tool_result_store),
-        WebFetchTool(
-            HttpxWebClient(
-                allow_private_networks=resolved.allow_private_network_tools,
-                allowed_domains=tuple(resolved.network_allowed_domains),
-            ),
-            secret_resolver,
-        ),
+        WebFetchTool(web_client, secret_resolver),
+        WebDownloadTool(web_client),
     ]
+    if resolved.web_search_endpoint is not None:
+        tools.append(
+            WebSearchTool(
+                SearxngSearchClient(
+                    resolved.web_search_endpoint,
+                    allow_private_networks=resolved.allow_private_network_tools,
+                    allowed_domains=tuple(resolved.network_allowed_domains),
+                )
+            )
+        )
     browser_executable = _resolve_browser_executable(resolved)
     if browser_executable is not None:
         tools.append(
@@ -261,6 +275,7 @@ async def build_container(settings: Settings | None = None) -> ApplicationCompon
         max_attachment_bytes=resolved.project_attachment_max_bytes,
         observability=observability,
     )
+    source_service = SourceService(event_store)
     pricing = None
     if resolved.pricing_version is not None:
         assert resolved.input_usd_per_million_tokens is not None
@@ -319,6 +334,7 @@ async def build_container(settings: Settings | None = None) -> ApplicationCompon
         projection_store=projection_store,
         artifact_service=artifact_service,
         project_service=project_service,
+        source_service=source_service,
         telemetry_shutdown=telemetry.shutdown,
     )
 

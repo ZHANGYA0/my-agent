@@ -4,12 +4,12 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Protocol, runtime_checkable
 from uuid import UUID
 
 from pydantic import BaseModel, Field
 
-from my_agent.domain.models import ConversationToolGrant, ToolSpec
+from my_agent.domain.models import ConversationToolGrant, SourceReference, ToolSpec
 
 
 class ToolProgress(BaseModel):
@@ -47,3 +47,10 @@ class AgentTool(Protocol):
     def spec(self) -> ToolSpec: ...
 
     async def execute(self, arguments: dict[str, Any], context: ToolExecutionContext) -> Any: ...
+
+
+@runtime_checkable
+class SourceProducingTool(Protocol):
+    """工具可把已验证输出映射成来源事实; Runtime 无需认识具体工具名。"""
+
+    def source_references(self, result: Any) -> list[SourceReference]: ...

@@ -2,9 +2,15 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, cast
 
-from my_agent.domain.models import RiskLevel, ToolSideEffect, ToolSpec
+from my_agent.domain.models import (
+    RiskLevel,
+    SourceReference,
+    SourceReferenceKind,
+    ToolSideEffect,
+    ToolSpec,
+)
 from my_agent.tools.external_protocol import BrowserBackend
 from my_agent.tools.protocol import ToolExecutionContext, ToolProgress
 
@@ -62,3 +68,12 @@ class BrowserRenderTool:
             ToolProgress(completed=1, total=1, unit="page", message="rendered")
         )
         return page.model_dump(mode="json")
+
+    def source_references(self, result: Any) -> list[SourceReference]:
+        payload = cast(dict[str, Any], result) if isinstance(result, dict) else {}
+        return [
+            SourceReference(
+                kind=SourceReferenceKind.PAGE_READ,
+                url=str(payload["url"]),
+            )
+        ]

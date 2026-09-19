@@ -46,6 +46,7 @@ from my_agent.domain.models import (
     RunBudget,
     RunState,
     RunStatus,
+    SourceReferenceKind,
     TokenUsage,
     ToolCall,
     ToolSpec,
@@ -104,6 +105,7 @@ from my_agent.observability.semantics import (
     RUN_ID,
     RUN_SPAN,
     RUN_STATUS,
+    SOURCE_COUNT,
     STEERING_APPLIED_COUNT,
     STEERING_REQUEST_ID,
     STEERING_SPAN,
@@ -2190,6 +2192,7 @@ class AgentLoop:
                     if isinstance(total_bytes, int):
                         tool_span.set_attribute(TOOL_RESULT_BYTES, total_bytes)
                 tool_span.set_attribute(ARTIFACT_COUNT, len(outcome.artifacts))
+                tool_span.set_attribute(SOURCE_COUNT, len(outcome.sources))
                 if outcome.artifacts:
                     tool_span.set_attribute(
                         ARTIFACT_BYTES,
@@ -2209,6 +2212,22 @@ class AgentLoop:
                             "deduplicated": artifact.deduplicated,
                         },
                         artifact_id=artifact.artifact_id,
+                    )
+                for source in outcome.sources:
+                    source_event_type = (
+                        EventType.SOURCE_DISCOVERED
+                        if source.kind == SourceReferenceKind.SEARCH_RESULT
+                        else EventType.SOURCE_READ
+                    )
+                    yield await self._record(
+                        run_id,
+                        source_event_type,
+                        {
+                            "source_id": source.source_id,
+                            "tool": call.name,
+                            "call_id": call.call_id,
+                            **source.model_dump(mode="json"),
+                        },
                     )
                 yield await self._record(
                     run_id,

@@ -10,6 +10,7 @@ import type {
   ProjectAttachment,
   ProtocolView,
   SearchHit,
+  SourceView,
 } from "./protocol";
 import { conversationId, numberValue, pendingApproval, stringValue } from "./protocol";
 
@@ -27,6 +28,7 @@ function App() {
   const [runId, setRunId] = useState<string | null>(null);
   const [events, setEvents] = useState<AgentEvent[]>([]);
   const [artifacts, setArtifacts] = useState<ArtifactMetadata[]>([]);
+  const [sources, setSources] = useState<SourceView[]>([]);
   const [selectedArtifact, setSelectedArtifact] = useState<ArtifactPreview | null>(null);
   const [traceSnapshot, setTraceSnapshot] = useState<ObservabilitySnapshot | null>(null);
   const [query, setQuery] = useState("");
@@ -59,6 +61,7 @@ function App() {
     if (!conversation) {
       setEvents([]);
       setArtifacts([]);
+      setSources([]);
       setSelectedArtifact(null);
     }
     try {
@@ -73,6 +76,7 @@ function App() {
       else await api.streamStart(content, receive, selectedProject?.project_id);
       setNotice("本轮已到达安全停止点。");
       if (receivedConversation) await refreshArtifacts(receivedConversation);
+      if (receivedConversation) await refreshSources(receivedConversation);
       if (receivedConversation) await refreshObservability(receivedConversation);
     } catch (error) {
       showError(error);
@@ -88,6 +92,7 @@ function App() {
       setEvents(timeline);
       setRunId(timeline.at(-1)?.run_id ?? null);
       await refreshArtifacts(id);
+      await refreshSources(id);
       await refreshObservability(id);
       setNotice("已从 AgentEvent 重建会话时间线。");
     });
@@ -96,6 +101,11 @@ function App() {
   async function refreshArtifacts(id = conversation) {
     if (!id) return;
     setArtifacts(await api.artifacts(id));
+  }
+
+  async function refreshSources(id = conversation) {
+    if (!id) return;
+    setSources(await api.sources(id, includeRestricted));
   }
 
   async function refreshObservability(id = conversation) {
@@ -130,6 +140,7 @@ function App() {
     setRunId(null);
     setEvents([]);
     setArtifacts([]);
+    setSources([]);
     setSelectedArtifact(null);
   }
 
@@ -186,6 +197,7 @@ function App() {
       setEvents(updated);
       setRunId(updated.at(-1)?.run_id ?? approval.runId);
       if (conversation) await refreshArtifacts(conversation);
+      if (conversation) await refreshSources(conversation);
       setNotice(decision === "approve" ? "动作已批准并继续。" : "动作已拒绝。");
     });
   }
@@ -437,6 +449,19 @@ function App() {
                 })}>下载</button>
                 <button className="danger" onClick={() => removeAttachment(attachment)}>删除</button>
               </div>
+            </article>
+          ))}
+          <div className="artifact-divider" />
+          <div className="section-title"><div><span className="eyebrow">TRACEABLE WEB</span><h2>来源</h2></div></div>
+          {sources.length === 0 && <div className="empty">当前会话还没有外部来源。</div>}
+          {sources.map((source) => (
+            <article className={`source source-${source.status}`} key={source.source_id}>
+              <a href={source.url} target="_blank" rel="noreferrer">
+                {source.title ?? source.url}
+              </a>
+              <span>{source.status} · {source.tool}{source.status_code ? ` · HTTP ${source.status_code}` : ""}</span>
+              {source.snippet && <p>{source.snippet}</p>}
+              {source.failure_type && <p className="source-error">读取失败：{source.failure_type}</p>}
             </article>
           ))}
           <div className="artifact-divider" />

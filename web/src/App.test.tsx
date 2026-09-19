@@ -64,7 +64,7 @@ describe("workbench", () => {
       if (path === "/v1/protocol") {
         return Response.json({
           api_version: "1",
-          event_schema_version: 19,
+          event_schema_version: 20,
           minimum_readable_event_schema_version: 1,
           transports: ["http", "sse", "websocket"],
           compatibility_policy: "additive",
@@ -79,6 +79,26 @@ describe("workbench", () => {
         return new Response(frames, { status: 200 });
       }
       if (path.endsWith("/artifacts")) return Response.json([artifact]);
+      if (path.endsWith("/sources")) {
+        return Response.json([
+          {
+            source_id: `sha256:${"c".repeat(64)}`,
+            url: "https://source.example/article",
+            kind: "page_read",
+            status: "read",
+            tool: "web_fetch",
+            call_id: "fetch-1",
+            title: "Primary source",
+            snippet: "Approved evidence",
+            rank: 1,
+            status_code: 200,
+            failure_type: null,
+            first_observed_at: "2026-09-14T00:00:02Z",
+            last_observed_at: "2026-09-14T00:00:03Z",
+            sensitivity: "sensitive",
+          },
+        ]);
+      }
       if (path.startsWith("/v1/observability")) {
         return Response.json({
           spans: [
@@ -106,7 +126,7 @@ describe("workbench", () => {
 
     fireEvent.change(screen.getByLabelText("访问令牌"), { target: { value: "page-token" } });
     fireEvent.click(screen.getByText("连接"));
-    await screen.findByText("API 1 · Event 19");
+    await screen.findByText("API 1 · Event 20");
 
     fireEvent.change(screen.getByPlaceholderText("交给 Agent 一个任务…"), {
       target: { value: "private task" },
@@ -121,6 +141,10 @@ describe("workbench", () => {
     expect(screen.getByText("3100.0 ms")).toBeInTheDocument();
     expect(screen.getAllByText("4000.0 ms")).not.toHaveLength(0);
     expect(screen.getByText("agent.run")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Primary source" })).toHaveAttribute(
+      "href",
+      "https://source.example/article",
+    );
     expect(screen.getByText("restricted")).toBeInTheDocument();
     await waitFor(() => expect(screen.getByText("本轮已到达安全停止点。")).toBeInTheDocument());
     expect(localStorage.length).toBe(0);

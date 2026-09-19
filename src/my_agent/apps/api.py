@@ -78,6 +78,8 @@ from my_agent.observability.semantics import (
 )
 from my_agent.projects.models import ProjectAttachment, ProjectProjection
 from my_agent.projects.service import ProjectConflictError, ProjectService
+from my_agent.sources.models import SourceView
+from my_agent.sources.service import SourceService
 from my_agent.storage.projection_protocol import ConversationSearchHit, ProjectionStore
 from my_agent.storage.protocol import ConcurrencyError
 
@@ -646,6 +648,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             include_restricted=include_restricted,
         )
 
+    @application.get(
+        "/v1/conversations/{conversation_id}/sources",
+        response_model=list[SourceView],
+    )
+    async def list_conversation_sources(
+        conversation_id: UUID,
+        source_service: Annotated[SourceService, Depends(_source_service)],
+        include_restricted: bool = False,
+    ) -> list[SourceView]:
+        try:
+            return await source_service.list(conversation_id, include_restricted=include_restricted)
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+
     @application.get("/v1/conversations/{conversation_id}/timeline")
     async def conversation_timeline(
         conversation_id: UUID,
@@ -941,6 +957,13 @@ def _artifact_service(request: Request) -> ArtifactService:
 
 def _project_service(request: Request) -> ProjectService:
     return _required_project_service(_container(request))
+
+
+def _source_service(request: Request) -> SourceService:
+    service = _container(request).source_service
+    if service is None:
+        raise HTTPException(status_code=503, detail="Source service is unavailable.")
+    return service
 
 
 def _required_project_service(container: ApplicationComponents) -> ProjectService:

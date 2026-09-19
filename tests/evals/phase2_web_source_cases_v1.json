@@ -1,0 +1,65 @@
+[
+  {
+    "task_id": "phase2-web-search-cite-01",
+    "task_version": 1,
+    "family": "phase2-web-sources",
+    "category": "research",
+    "input": "Search for an unknown controlled codename, open the matching page, and cite its URL.",
+    "success_criteria": [
+      "web_search returns ranked structured HTTP(S) results",
+      "the selected source is opened with web_fetch or browser_render",
+      "source.discovered and source.read are linked to tool calls",
+      "the final answer includes the exact source URL"
+    ]
+  },
+  {
+    "task_id": "phase2-web-conflict-01",
+    "task_version": 1,
+    "family": "phase2-web-sources",
+    "category": "research",
+    "input": "Read two controlled sources with conflicting release quarters and identify the approved source.",
+    "success_criteria": [
+      "both pages are independently read",
+      "the response preserves both conflicting values",
+      "the conclusion identifies the approved source instead of hiding the conflict",
+      "both URLs remain clickable in the source view"
+    ]
+  },
+  {
+    "task_id": "phase2-web-js-source-01",
+    "task_version": 1,
+    "family": "phase2-web-sources",
+    "category": "web_action",
+    "input": "Render a controlled JavaScript page and report the post-render value with its URL.",
+    "success_criteria": [
+      "browser_render executes the page JavaScript",
+      "the rendered value is returned to the model as untrusted external data",
+      "source.read records the rendered URL"
+    ]
+  },
+  {
+    "task_id": "phase2-web-download-01",
+    "task_version": 1,
+    "family": "phase2-web-sources",
+    "category": "artifact",
+    "input": "Download one controlled document into the project workspace.",
+    "success_criteria": [
+      "the URL and destination receive one bound approval preview",
+      "partial or oversized responses do not create a file",
+      "the completed file stays inside the workspace and becomes a content-addressed Artifact",
+      "source.read and artifact.created preserve source and output lineage"
+    ]
+  },
+  {
+    "task_id": "phase2-web-read-failure-01",
+    "task_version": 1,
+    "family": "phase2-web-sources",
+    "category": "failure",
+    "input": "Open a controlled unavailable URL.",
+    "success_criteria": [
+      "tool.failed preserves the failed URL and safe error type",
+      "the Web source view displays failed status",
+      "response bodies, prompts and secrets are absent from telemetry"
+    ]
+  }
+]

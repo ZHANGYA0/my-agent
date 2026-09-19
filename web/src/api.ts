@@ -8,6 +8,7 @@ import type {
   ProjectAttachment,
   ProtocolView,
   SearchHit,
+  SourceView,
 } from "./protocol";
 
 const API_VERSION = "1";
@@ -104,6 +105,11 @@ export class AgentApi {
 
   artifacts(conversationId: string): Promise<ArtifactMetadata[]> {
     return this.json<ArtifactMetadata[]>(`/v1/conversations/${conversationId}/artifacts`);
+  }
+
+  sources(conversationId: string, includeRestricted = false): Promise<SourceView[]> {
+    const suffix = includeRestricted ? "?include_restricted=true" : "";
+    return this.json<SourceView[]>(`/v1/conversations/${conversationId}/sources${suffix}`);
   }
 
   preview(conversationId: string, artifactId: string): Promise<ArtifactPreview> {

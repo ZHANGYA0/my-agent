@@ -176,3 +176,89 @@ uv run python scripts/verify_phase2_project_attachment.py
 `run_id` 检查 `run.started.workspace_path`、tool/policy/sandbox 事件及对应 Trace。若工作区副本损坏，重新
 读取项目会触发 blob 完整性验证和物化修复；若 blob 本身损坏，Artifact adapter 会明确报完整性错误，
 不会把损坏内容交给模型。原始附件和模型正文只保留在受控工作区/证据目录，不复制到普通遥测。
+
+## 2.3 Web 搜索、阅读与引用（已完成）
+
+完成日期：2026-09-19。
+
+### 用户功能与渐进复用
+
+Agent 现在可以用 `web_search` 发现未知 URL，再按页面类型选择既有 `web_fetch` 或只读
+`browser_render`；需要保留原始资料时，可用 `web_download` 下载到当前项目/Run 工作区。Web 工作台为
+当前 Conversation 展示可点击来源、标题、摘要、发现/已读/失败状态和 HTTP 状态，用户可从来源链接核对
+结论，再通过 Follow-up 或 steering 补充来源和纠偏。
+
+搜索 adapter 对接 SearXNG 标准 JSON Search API，只有显式配置 `MY_AGENT_WEB_SEARCH_ENDPOINT` 时才注册；
+没有偷偷抓取搜索结果页，也没有引入搜索服务、向量库或“深度研究”编排平台。现有 `web_fetch`、Headless
+Browser、网络白名单、SSRF 防护、审批、Sandbox 和大结果外置全部复用。搜索结果只是外部不可信数据，
+不会自动扩展可访问域名或其他 Tool 权限。
+
+### 来源与下载原理
+
+- 实现 `SourceProducingTool` 的工具把已验证输出映射为统一 `SourceReference`；Runtime 只识别这一核心
+  协议，不硬编码 SearXNG、HTTPX 或具体工具返回类型。
+- `web_search` 返回有界的 rank/title/url/snippet；非法或带凭据的非 HTTP(S) URL 被 adapter 丢弃。
+- `web_fetch` 与 `browser_render` 继续分别处理普通 HTML/文本和执行 JavaScript 后的 DOM。
+- `web_download` 在发起网络请求前验证相对工作区目标，响应超限或非 2xx 时不写部分文件；成功文件按
+  SHA-256 进入既有 Artifact，来源事件和 `artifact.created.source_call_id` 可追到同一次工具调用。
+- `SourceService` 从 Conversation 事件重建当前来源视图；读取失败从既有 `tool.failed` 仅提取 URL 和安全
+  错误类型，不复制响应正文。来源视图是可丢弃投影，不是第二事实源。
+
+### 事件、Trace、Metric 与脱敏
+
+Event schema 从 19 提升到 20，新增：
+
+- `source.discovered`：搜索发现的 URL、标题、受限摘要、rank、稳定 source ID 和 tool call 关联。
+- `source.read`：普通读取、JS 渲染或下载实际访问的最终 URL、可用 HTTP 状态和 tool call 关联。
+
+失败继续使用既有 `tool.failed`，避免重复表达同一失败事实；Source projection 只从中重建失败状态。
+`agent.tool` Span 新增低敏 `agent.source.count`，现有 Event Metric 自动按新增事件类型计数。Trace/Metric 不记录
+查询词、URL、标题、摘要、网页正文、下载内容、Prompt 或 Secret；这些敏感内容只存在于分级 AgentEvent、
+受控工作区和忽略 Git 的验收证据中。外部页面内容进入模型上下文时继续标记
+`untrusted_external`，不能成为 system 指令或权限依据。
+
+### EvalCase 与验收结果
+
+冻结的 `phase2_web_source_cases_v1.json` 含 5 个 Case，覆盖未知来源搜索/引用、冲突来源、JS 页面、下载
+Artifact 和读取失败。专项成功条件同时检查工具 Contract、事件、可点击 Web 来源、失败定位、工作区边界、
+Artifact lineage 和遥测脱敏。
+
+真实证据位于 Git 忽略目录 `workspace/phase2-web-sources/phase2-3-v1/verification.json`。真实 DeepSeek
+`deepseek-v4-pro` 经实际 FastAPI、SQLite EventStore、HTTP 搜索 adapter、Runtime、Policy 和本地 Sandbox
+完成：
+
+- 用 `web_search` 发现未知受控来源；
+- 经单独 R2 审批用 `web_fetch` 打开来源；
+- 再经 R2 审批用 `web_download` 保存资料并形成 Artifact；
+- 最终回答包含精确来源 URL 和验证标记；Web 来源视图重建为 `read`。
+
+三次外部动作审批、`source.discovered`、至少两次 `source.read`、`artifact.created`、下载字节和最终引用全部
+通过，`passed=true`。2.1 已真实验证现有 Headless Chromium 能执行 JavaScript 后读取 DOM，本切片没有
+重写浏览器 adapter，因此通过回归测试沿用该证据。
+
+质量门禁结果：Ruff、format check、Pyright strict、前端类型检查/7 项测试/生产构建均通过；后端完整
+套件 258 项通过、7 项按既有外部条件跳过。
+
+### 真实、模拟与跳过项
+
+- 真实验证：DeepSeek、HTTP 请求、搜索协议解析、审批、Runtime、SQLite、文件下载、SHA-256 Artifact 和
+  Web/API 来源视图均走实际实现。
+- 受控环境：搜索索引和来源页由本地 HTTP fixture 提供，以稳定验证“未知 URL 不能猜测”的发现过程；
+  这不是 Mock SearchClient，也不证明任意公网 SearXNG 实例、搜索质量或互联网可用性。
+- 确定性验证：HTTPX transport、demo/recording provider、ASGI、临时工作区和 jsdom 用于错误、脱敏、
+  SSRF/路径与 UI 回归，不冒充公网或真实模型证据。
+- 跳过：未配置外部 SearXNG endpoint，因此公网搜索兼容性明确跳过；未改 PostgreSQL、Container Sandbox
+  和浏览器 adapter，不重复宣称新证据。OpenAI/Anthropic 凭据仍不影响本切片。
+- 排除：搜索结果质量排序、登录态搜索、知识图谱、跨会话研究记忆、并行研究 Agent、自动事实裁决、网页
+  点击/填表/提交仍不在 2.3；交互式浏览器动作属于 2.6。
+
+### 失败定位与复现
+
+```powershell
+uv run python scripts/verify_phase2_web_sources.py
+```
+
+失败时先按 `run_id/call_id` 检查 `tool.action_previewed`、审批、`tool.started/completed/failed`；再检查
+`source.discovered/read` 的 source ID 和 URL，最后用 `artifact.created.source_call_id` 对应下载文件摘要。
+若搜索 endpoint 返回非 JSON、禁用 JSON format、超时或不在白名单，工具会给出明确失败类型并出现在来源/
+时间线；响应正文不会进入普通 Trace。外部实例配置、域名白名单和私网开关见配置指南。
