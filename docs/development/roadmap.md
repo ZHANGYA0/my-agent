@@ -6,6 +6,12 @@
 路线图采用渐进建设：早期阶段只实现验证下一步所需的最小能力，后续阶段再扩展为完整产品和治理
 体系。某项能力从早期开始建设，不代表它的最终形态必须在早期一次完成。
 
+项目北极星是建设一个能力强大、可控、可验证的通用 Agent，在研究、文件与数据处理、编码和 Web
+任务上对标 ChatGPT 的用户体验与任务完成能力。这里的“对标”不是复制 ChatGPT 的全部产品形态或
+后台基础设施，而是在同类真实任务上比较完成率、正确性、证据、产物质量、可控性、延迟和成本。
+产品交互面统一采用 Web；CLI 只保留为开发、运维、自动化和故障恢复入口，不规划 Tauri、原生桌面端
+或移动端。
+
 ## 状态口径
 
 - `已完成`：全部退出标准都有可重复的自动测试、评测报告或端到端证据。
@@ -13,6 +19,8 @@
   消除、且由项目负责人明确接受的风险。风险项仍保持未勾选，后续取得条件后补证。
 - `进行中`：已有部分实现，但至少一项退出标准尚未满足。
 - `未开始`：可以有接口或实验代码，但尚未进入该阶段的验收。
+- `条件候选`：不进入当前承诺范围；只有真实用户任务和 Eval 证明收益大于复杂度后，才拆成新的
+  可验收阶段。
 - “代码存在”不等于“阶段完成”；真实 Provider、PostgreSQL、Sandbox 和恢复能力必须在对应环境验证。
 
 ## 当前状态
@@ -22,9 +30,27 @@
 | Phase 0A：核心内核 | 已完成 | 最小 Agent 闭环、事件语义和模块边界成立 |
 | Phase 0B：技术验证闭环 | 已完成（风险接受） | 30 个真实模型任务、SDK 配对、PostgreSQL、容器和最小观测已验证；仅三真实 Provider 凭据风险保留 |
 | Phase 1：每天可用的单 Agent | 已完成（风险接受） | 1.1 至 1.11 和全部退出矩阵已完成；仅 OpenAI/Anthropic 真实凭据缺失风险保留 |
-| Phase 2：个人化 | 未开始 | 只有长期记忆 Protocol |
-| Phase 3：长任务与主动性 | 未开始 | 尚无 scheduler/worker |
-| Phase 4：评测驱动的自我改进 | 未开始 | 尚无发布、实验和回滚闭环 |
+| Phase 2：通用智能体任务能力 | 未开始 | 下一主线；把现有 Runtime 变成能接收真实材料、完成 Web/文件/数据/编码任务并交付成品的 Web 产品 |
+| Phase 3：个人化、连接器与长期任务 | 条件候选 | 项目级上下文优先；长期记忆、主动调度和连接器需由真实任务证明刚需 |
+| Phase 4：自动化改进与规模化发布治理 | 条件候选 | 持续 Eval 保留；Shadow/A-B/Canary、自我改进和复杂发布平台暂不建设 |
+
+## Phase 2+ 产品取舍依据
+
+ChatGPT/Work/Codex 的公开产品能力可以归纳成三条主线：连续对话和分析；结合文件与来源生成可编辑
+成果；理解代码库、修改、测试并迭代修复。浏览器、终端、API/MCP、Sandbox 和可观测性是完成这些
+任务的支撑手段，不应各自演变成独立平台。项目因此优先补齐“输入真实材料 → 调研/执行 → 产生可
+验证成品”的闭环，而不是先建设四层长期记忆、后台调度平台或自动改写自身的系统。
+
+参考基线：
+
+- [ChatGPT agent：research and action](https://openai.com/index/introducing-chatgpt-agent/)
+- [ChatGPT Projects：文件、指令和会话的项目级上下文](https://openai.com/academy/projects/)
+- [ChatGPT Learn：Chat、Work 与 Codex 的核心工作流](https://learn.chatgpt.com/)
+- [ChatGPT usage and adoption patterns at work](https://cdn.openai.com/pdf/3c7f7e1b-36c4-446b-916c-11183e4266b7/chatgpt-usage-and-adoption-patterns-at-work.pdf)
+
+Phase 2 主线只接受能直接提升下列至少一项指标的能力：真实任务完成率、结果正确性、证据与引用质量、
+可编辑产物质量、用户纠偏效率、故障可定位性、速度或成本。仅仅“架构完整”“业界常见”或“以后可能
+需要”不能成为立项理由。
 
 ## 原方案能力覆盖矩阵
 
@@ -39,20 +65,21 @@
 | 事件与状态 | Append-only event、投影、checkpoint、父事件、敏感级别、schema version | 0A、1 | 旧事件重放、invariant 和迁移测试 |
 | Model Gateway | 统一 Provider、stream、token count、capability、routing、fallback、健康和成本 | 0A、0B、1 | 三 Provider contract、切换/回退和配对评测 |
 | 上下文 | 最小上下文、Token 预算、透明压缩、跨模型恢复、不可用不透明摘要替代事实源 | 0B、1 | 压缩前后真实任务回归和事件重建 |
-| 四层记忆 | Working、Episodic、Semantic、Procedural，带来源、审批、纠错和遗忘 | 2 | 召回、冲突、删除、导出和注入测试 |
+| 项目上下文 | 项目级工作目录、指令、文件和会话；不在 Phase 2 引入独立长期记忆系统 | 2 | 跨会话任务、来源追溯、隔离、删除和导出测试 |
+| 长期个人记忆 | 偏好、跨项目事实、Episodic/Semantic Memory 和遗忘治理 | 条件候选 | 仅在项目上下文仍不足且真实 Eval 证明收益后立项 |
 | Tool Runtime | 输入/输出 Schema、副作用、作用域、幂等、超时、并发、重试、风险 | 0A、0B、1 | Tool contract、安全和恢复测试 |
-| 开放协议 | MCP Client、Agent Skills、按需 A2A 映射 | 1、2、3 | 协议兼容、权限、超时和恶意输入测试 |
+| 开放协议 | MCP Client、Agent Skills；A2A 仅在真实远程 Agent 需求出现后评估 | 1、2、条件候选 | 协议兼容、权限、超时和恶意输入测试 |
 | Policy 与审批 | R0–R3、最小权限、具体动作 preview/diff、二次确认和审计 | 0A、0B、1 | 越权、审批疲劳、拒绝和提示注入测试 |
 | Sandbox 与凭据 | 进程/容器/远程 backend、workspace、网络 allowlist、资源限制、secret reference | 0A、0B、1 | Backend contract、逃逸测试和秘密泄漏扫描 |
 | 持久化 | PostgreSQL 事件/投影/会话/工具/审批/记忆/Eval，SQLite 保持同一协议 | 0A、0B、1、3 | Migration、并发、恢复和 adapter contract |
-| Durable Execution | Intent/result、checkpoint、worker、lease/queue、补偿，按需评估 Temporal/Restate | 3 | 跨进程/跨小时故障注入和防重证据 |
+| Durable Execution | Intent/result、checkpoint、worker、lease/queue 和补偿 | 条件候选 | 出现跨小时/定时/可靠等待刚需后再做故障注入和防重验证 |
 | Artifact 与搜索 | 内容寻址 Artifact、元数据/哈希/引用、会话全文搜索 | 1 | 完整性、去重、权限、检索和导出测试 |
-| API 与客户端 | FastAPI、HTTP/SSE/WebSocket、CLI、React/Vite Web、后期 Tauri | 0A、1 | 版本化 DTO/事件兼容和端到端测试 |
-| 可观测性 | OpenTelemetry + AgentEvent、统一 ID/语义、Trace、Metrics、脱敏、SLI/SLO、可选 Langfuse 和质量面板 | 0A、0B、1、3、4 | Span 关联、指标准确性、脱敏、SLO 告警和 Dashboard 验收 |
+| API 与 Web | FastAPI、HTTP/SSE/WebSocket、React/Vite Web；CLI 仅作开发/运维入口 | 0A、1、2 | 版本化 DTO/事件兼容、真实浏览器和端到端测试 |
+| 可观测性 | OpenTelemetry + AgentEvent、统一 ID/语义、Trace、Metrics、脱敏、SLI/SLO、诊断与质量面板 | 0A、0B、1、2，之后持续 | Span 关联、指标准确性、脱敏、SLO 告警、失败复现和 Web Dashboard 验收 |
 | 评测与对照 | Eval 领域模型、版本化数据集、统计规范、真实任务、grader、SDK paired eval、Capability/Regression/Holdout | 0A、0B，之后持续 | 可复现报告、置信度、Judge 校准、环境快照和发布门禁 |
-| Scheduler/Subtask | 定时/事件触发、heartbeat、并发、权限衰减、上下文隔离、结果汇总 | 3 | Lease、取消、预算和收益配对评测 |
-| 个人连接器 | 日历、消息、邮件、云盘等，统一权限和审计 | 2 | 沙箱/审批、幂等和真实任务测试 |
-| 自我改进与发布 | 失败入 Eval、候选变更、Shadow/A-B、审批、版本、回滚和 provenance | 4 | 防回归门禁和一键回滚演练 |
+| Scheduler/Subtask | 定时/事件触发、heartbeat、并发、权限衰减、上下文隔离和结果汇总 | 条件候选 | 真实长任务证明需求后验证 Lease、取消、预算和配对收益 |
+| 个人连接器 | 日历、消息、邮件、云盘等，统一权限和审计 | 条件候选 | 有高频真实任务和明确授权边界后再做幂等与恢复测试 |
+| 自动自我改进与发布 | 失败入 Eval、候选变更、Shadow/A-B、审批、版本、回滚和 provenance | 条件候选 | 只保留人工驱动回归门禁；规模和发布频率达到触发条件后再建设自动化平台 |
 | 工程治理 | Python/uv、Pydantic strict、Pyright/Ruff、模块化单体、Ports/Adapters | 全阶段 | 架构测试、类型检查和依赖锁定 |
 | 产品与部署基线 | Local-first、Windows 优先、跨平台协议、本地/云模型、数据主权 | 0B、1，之后持续 | Windows/Linux 契约、离线模式和数据导出 |
 | 北极星指标 | 完成率、可控性、连续性、个性化、速度/成本、扩展性、安全性 | 0B，之后持续 | 每次里程碑的统一指标报告 |
@@ -76,8 +103,8 @@
 | Telemetry | OpenTelemetry + AgentEvent；Collector 可多路导出，Langfuse 是可选 LLM/Agent 后端；默认脱敏，Prompt/Tool 内容采集 opt-in |
 | Eval | pytest、pytest-asyncio、Hypothesis 属性测试和自有 runner；覆盖结果、trajectory、恢复、成本和延迟 |
 | 质量 | Ruff + Pyright strict + 架构依赖测试 + adapter contract + replay |
-| UI | TypeScript + React + Vite；Tauri 后期作为薄壳；只依赖版本化事件和 JSON Schema |
-| Durable | MVP 使用 PostgreSQL checkpoint + worker；按真实复杂度再评估 Temporal/Restate |
+| UI | TypeScript + React + Vite Web；不建设 Tauri/原生桌面/移动客户端；只依赖版本化事件和 JSON Schema |
+| Durable | 当前依赖 AgentEvent + PostgreSQL/SQLite 恢复；worker/lease 为条件候选，达到真实复杂度阈值后才评估 Temporal/Restate |
 
 ## Phase 0A：核心内核（已完成）
 
@@ -175,7 +202,8 @@ paired eval 通过。完整 UI、SLO、Langfuse、统计治理和发布门禁不
   权限、导出，后续可替换为 S3-compatible backend。
 - API：FastAPI + Uvicorn 提供版本化 HTTP、SSE 和 WebSocket，加入认证、错误模型和兼容策略；
   Runtime 不依赖 FastAPI 类型。
-- 客户端：CLI 与 React + Vite Web 工作台共用自有事件协议；桌面端只预留 Tauri 薄壳，不承载状态。
+- 交互入口：React + Vite Web 工作台是唯一产品界面；CLI 与 Web 共用自有事件协议，但只作为开发、
+  运维、自动化和恢复入口，不再预留 Tauri 或其他客户端。
 - 可观测产品化：实时展示 run/turn/model/tool/approval Span、事件时间线、错误、重试、Token、成本、
   延迟、压缩、artifact 和审批等待；补齐基础 Metrics、正式 Semantic Conventions、SLI/SLO、脱敏
   Trace/审计和通用 OTLP 导出。Langfuse 只作为可选后端，在不改变 Runtime 的前提下接入。
@@ -232,56 +260,121 @@ Git 提交连续两次执行真实 DeepSeek 30 任务，均为 30/30 完成、30
 adapter contract 通过，但因没有相应真实凭据未调用其云端 endpoint；项目负责人已提前接受该外部条件风险，
 所以 Phase 1 按“已完成（风险接受）”关闭，而不是宣称三家云 Provider 都已真实验证。
 
-## Phase 2：真正的个人化（未开始）
+## Phase 2：通用智能体任务能力（未开始）
 
-- Working Memory：当前任务消息、计划和工具结果自动保存，与上下文压缩共同工作。
-- Episodic Memory：过去会话、事件、artifact 和任务结果，使用 PostgreSQL 全文检索和元数据过滤。
-- Semantic Memory：用户偏好、实体和项目事实；记录来源、置信度、创建/确认时间和作用域，支持冲突合并。
-- Procedural Memory：脚本、模板和 Agent Skills 渐进加载，不把全部过程知识常驻上下文。
-- 记忆治理：建议、staging、diff、审批、纠错、冲突、过期、遗忘、删除、导出和 provenance；
-  敏感信息默认不进入长期记忆。
-- 检索策略：全文检索优先，只有真实 Eval 证明召回不足时才增加 embedding/向量索引。
-- Agent Skills：读取、安装、版本、安全扫描和审批更新；从成功/失败 trajectory 只生成改进建议，
-  不静默改写 Skill、Prompt 或代码。
-- 个人连接器：日历、消息、邮件、云盘等共用 Policy、Sandbox、Secret、幂等、审计和 Eval 协议。
-- 个性化可观测性：记录记忆检索/写入命中率、冲突、审批、过期和来源；敏感内容保持脱敏。
+### 阶段目标
 
-退出标准：四层记忆和 Skill 均可查看、纠正、删除、导出和追溯；提示注入不能绕过写入审批；
-连接器通过权限、幂等和恢复测试；真实个人任务评测证明个性化提高成功率且没有不可接受的错误记忆。
+Phase 1 已经证明 Runtime 可连续对话、调用工具、安全审批、恢复、交付 Artifact 并通过 Web 观察。
+Phase 2 不重做这些基础设施，而是把它们组合成用户能直接完成工作的产品能力：用户从 Web 提供项目、
+附件或目标，Agent 可以查找信息、处理文件与数据、修改代码或操作网页，用户能纠偏和审批，最后获得
+可下载、可核验的结果。
 
-## Phase 3：长任务与主动性（未开始）
+对标 ChatGPT/Claude Code 指同类真实任务的完成能力，不要求复制其全部产品、模型、后台架构或 UI。
+Phase 2 的优先级依次是：任务是否完成、结果是否正确、产物是否可用、过程是否可控和可定位，最后才是
+功能数量。
 
-- Scheduler/Worker：PostgreSQL 持久队列、run lease、owner、心跳、取消、重试、退避、优先级和补偿。
-- Durable Execution：checkpoint 只引用事件序号；有副作用操作先写 intent 再写 result；支持可靠等待、
-  定时器、Webhook 和后台通知。
-- 主动任务：定时、事件触发和外部 Webhook 都必须有来源、权限、预算、可暂停入口和通知策略。
-- Subtask：仅在上下文独立、权限不同、可并行、需要不同模型或独立验证时创建；支持上下文隔离、
-  最小权限、权限衰减、预算、并发限制、取消、结果汇总和 artifact 传递。
-- A2A：先维护 task/message/artifact 映射边界，只有出现真实远程独立 Agent 需求时实现 server/client。
-- Durable Runtime 选型：只有跨小时/跨天、可靠消息、补偿或自有 worker 复杂度达到预设条件时，
-  才配对评估 Temporal、Restate；不得替换自有事件、状态、幂等和评测语义。
-- 调度可观测性：队列深度、等待时间、lease 争用/过期、heartbeat、worker 健康、重试、补偿、
-  子任务关键路径和通知结果均进入 Trace/Metrics。
+### 直接复用的当前能力
 
-退出标准：跨进程、跨小时任务通过断网、进程终止、worker 丢失和重复投递故障注入；无重复副作用；
-租约过期、取消、可靠等待和补偿均有确定语义；监控能定位卡住任务；子任务只有在配对评测证明
-成功率或延迟收益大于成本和故障面时才进入默认路径。
+以下能力已经通过 Phase 1 验收，Phase 2 只能扩展或组合，不得重复建设：
 
-## Phase 4：评测驱动的自我改进（未开始）
+| 已有能力 | 当前可复用范围 | Phase 2 仍缺的产品能力 |
+|---|---|---|
+| Conversation/Run | 连续会话、Follow-up、流式输出、steer、cancel、retry、undo、恢复和有界长上下文 | 缺少项目级组织以及附件与会话的稳定关联 |
+| Tool Runtime | 文本文件、受限命令、`web_fetch`、只读 Headless 页面渲染、stdio MCP；统一 Schema、进度、超时、幂等和大型结果 | 缺少 Web 搜索、常用附件解析、交互式浏览器动作和面向编码任务的顺畅闭环 |
+| Policy/Sandbox | R0-R3、动作预览、审批、secret reference、网络白名单、local/container backend | 继续复用；不得因项目指令、网页或附件内容扩大权限 |
+| Artifact | 内容寻址、完整性/去重、会话引用、预览和下载 | 目前偏工具输出；缺少用户上传输入、常用格式解析和更好的结果预览 |
+| API/Web | FastAPI、HTTP/SSE/WebSocket、React/Vite 工作台、时间线、审批、Artifact 和 Trace | 当前更像运行诊断台；缺少项目、附件、来源、代码 diff 和成品导向的任务界面 |
+| Observability/Eval | AgentEvent 事实源、OpenTelemetry、Metrics、脱敏、版本化 Dataset、30 个真实 DeepSeek 回归和质量门禁 | 缺少 Phase 2 真实任务集及附件、来源、代码和浏览器动作的质量指标 |
 
-- 生产失败进入候选 Eval，不直接修改 Prompt 或 Skill。
-- Prompt、Tool Description、Context Policy、模型路由和 Skill 变更先跑离线 Eval。
-- Shadow Run/A-B Test、Canary、Feature Flag、版本发布、完整 provenance 和一键回滚。
-- Skill 修改通过静态检查、Sandbox、Regression Eval 和用户审批。
-- 失败聚类、根因、置信度和未解决疑点；区分执行、交付、正确性、证据和平台影响，避免重复扣分。
-- 完整统计与 Grader 治理：Holdout/污染检查、重复运行、置信区间、方差、效果量、Flaky Case、
-  异常/缺失数据处理以及校准后的 LLM Judge。
-- `ReleaseGateResult` 保存阈值、统计结论、阻断原因、例外审批、发布版本和回滚点。
-- 质量面板关联完成率、trajectory、恢复、Token、成本、P50/P95、人工介入、安全和可复现性趋势。
-- 可观测告警连接发布门禁：已知回归、秘密泄漏、越权、成本失控或恢复失败会阻止推广。
+### 实施原则
 
-退出标准：每次自动建议都有来源、离线证据、审批和回滚点；发布门禁可阻止已知回归；任何自我改进
-都不能扩大权限或绕过安全策略；Shadow/A-B 结果可复现，回滚演练通过。
+- 每个子里程碑必须形成一个用户可直接使用的端到端闭环，不以新增抽象、表或接口作为完成证据。
+- 优先复用现有 AgentEvent、Tool Contract、Artifact、Policy、Sandbox、Trace 和 Eval；只有出现无法表达的
+  新用户事实时才增加事件或领域对象，不能为“以后可能需要”预建模型。
+- 可观测性随功能实现，不单独建设大而全的平台。Web 默认展示用户需要的进度、来源、动作、错误和
+  恢复入口；完整 Trace 作为可展开的诊断信息。
+- 对标任务只复用现有 Eval Repository 和报告格式。OpenAI Agents SDK 仍只是 Runtime 技术对照组，
+  不能冒充 ChatGPT/Codex 产品结果；没有真实对照证据时只报告 my-agent 基线和能力缺口。
+- 文件格式、浏览器动作和工具集按冻结真实任务逐步增加，不追求首轮覆盖所有 Office、媒体、网站和
+  MCP Server。
+
+### 渐进子里程碑
+
+| 顺序 | 子里程碑 | 用户获得的功能 | 最小验收范围 | 状态 |
+|---|---|---|---|---|
+| 2.1 | 真实任务基线与缺口清单 | 暂无新产品按钮；获得一份能驱动开发的当前能力基线 | 冻结少量研究、文件/数据、编码和 Web 行动任务；真实运行 my-agent，记录成功、结果正确性、产物、人工介入、延迟、成本和失败位置；可获得真实 ChatGPT/Codex 结果时做等价输入对照，否则明确标记缺失；不新建评测平台 | 未开始 |
+| 2.2 | 项目工作区与附件输入 | 在 Web 创建/选择项目，把会话、项目指令、工作目录和上传文件放在同一边界内；在后续消息中引用附件 | 先覆盖冻结任务实际需要的文本、结构化数据和文档格式；上传内容进入现有内容寻址 Artifact，项目间隔离，可查看、下载和删除；解析失败可定位；不建设跨项目个人记忆 | 未开始 |
+| 2.3 | Web 搜索、阅读与引用 | Agent 能搜索网页、读取普通/JS 页面和下载资料，回答中给出可点击来源；用户可补充来源或纠偏 | `web_fetch` 和现有 Headless Browser 继续复用，只补搜索和来源引用的最小语义；重要结论可追到 URL/文件和采集时间，来源冲突或读取失败明确显示；不建设知识图谱、复杂研究编排或独立“证据平台” | 未开始 |
+| 2.4 | 文件与数据成品 | Agent 能读取附件、在 Sandbox 中清洗/计算/转换并生成可编辑或可下载结果；Web 可预览和下载 | 以真实任务选择格式，优先文本/Markdown/JSON/CSV/PDF，再按需求增加 DOCX/XLSX/图片等；结果必须实际打开或解析验证，保留输入和生成 Artifact 的关联；不开发内置 Office 编辑器 | 未开始 |
+| 2.5 | 代码任务闭环 | 选择一个真实仓库后，Agent 能检索理解、修改、运行测试/构建/静态检查、查看 diff 并根据失败继续修复 | 使用现有文件、命令、Sandbox、审批和 Artifact；补齐项目文件浏览、diff 与 Git 安全边界；至少覆盖真实缺陷修复、功能修改和代码解释任务；commit/push 等外部副作用保持明确审批 | 未开始 |
+| 2.6 | 安全网页操作、Web 体验与阶段验收 | Agent 可在必要时导航、点击、填写和下载；统一 Web 页面呈现项目、对话、附件、来源、代码 diff、审批、产物、错误和恢复 | 文本抓取优先，只有任务需要时才升级交互式浏览器；登录、提交、发送、删除等动作预览并审批，不处理付款和 CAPTCHA 绕过；冻结任务集连续两轮不退化，形成 Phase 2 退出报告 | 未开始 |
+
+2.1 是轻量测量切片，不允许演变成长期评测平台；2.2 至 2.6 才是主要开发投入。MCP、Skill、模型路由、
+上下文压缩和观测设施没有独立 Phase 2 里程碑，只在上述真实任务暴露明确缺口时做最小改进。
+
+第一个实施切片 2.1 不改变主 Runtime、事件 Schema、数据库和 Web UI。它只复用现有 EvalCase、
+EvalDataset、EvalAttempt、GraderResult、AgentEvent 评测事件和报告脚本，新增一组规模可人工复核的真实
+任务及基线报告。完成条件是每类任务都有明确输入、允许工具、成功条件、真实 my-agent 运行结果和失败
+复现入口；外部对照结果缺失时必须写成“尚未采集”，不能用 OpenAI Agents SDK 或模拟结果代替。
+
+### 每个子里程碑的共同验收
+
+- 定义是否需要新增 AgentEvent；能由既有 `tool.*`、`artifact.created`、Run/Conversation 事件表达时不新增。
+- 增加必要 Span/Metric，但 Metric 只使用低基数标签；Prompt、附件正文、网页正文、代码和 Secret 默认
+  不进入 Trace/Metric/普通日志。
+- 至少包含一个版本化 EvalCase、成功条件、失败分类和最小复现说明；区分真实验证、模拟验证和跳过项。
+- 运行 Ruff、Pyright strict、相关单元/集成/安全/恢复测试；涉及真实 Provider、浏览器、容器或数据库时
+  运行相应真实验证，外部凭据缺失只跳过对应项，不阻塞其他工作。
+- 功能、Web 入口、诊断证据和文档同时完成后才能关闭；不能用静态页面、Mock、单次演示或“代码存在”
+  代替验收。
+
+### Phase 2 明确不做
+
+- 全局四层个人记忆、向量数据库和复杂 RAG 平台。
+- 日历、邮件、消息、云盘等大批个人连接器及其管理平台。
+- 定时主动任务、复杂 worker/lease、Temporal/Restate 和跨小时 durable workflow。
+- 默认多 Agent、Subtask 编排、A2A 和自动任务分解平台。
+- 独立 Skill/MCP 商店或完整安装管理平台；已有配置式 MCP 能满足当前任务时继续使用。
+- 自动修改 Prompt/Skill/代码、Shadow/A-B/Canary 和复杂发布治理。
+- Tauri、原生桌面端、移动端、内置 Office 编辑器以及为了“覆盖格式数量”增加的转换器集合。
+
+若排除项成为冻结真实任务反复失败的主要原因，先用最小实验和 Eval 证明收益，再修改路线图，不能在
+普通功能开发中顺带引入。
+
+### Phase 2 退出标准
+
+- 冻结的研究、附件/数据、编码和 Web 行动任务均达到预登记的完成率、正确性、产物可用性和安全阈值，
+  并在同一版本连续两轮不退化。
+- 用户只通过 Web 就能创建项目、提供材料、开始和继续任务、观察必要进度、纠偏/审批，并取得最终
+  答案或 Artifact；CLI 不承担产品闭环。
+- 研究结论能追溯到网页或附件；生成文件经过实际打开/解析验证；代码修改经过测试或明确说明未验证
+  原因；高风险网页和 Git 动作未经审批不执行。
+- 失败可从 Web 错误入口关联到 AgentEvent、Trace、环境快照和 EvalCase，并能最小复现；任何投影、
+  项目视图和附件索引都可从事实事件与内容寻址对象重建，不能成为第二事实源。
+- OpenAI/Anthropic 凭据缺失只保留为对应 Provider 的真实验证风险，不能阻塞 DeepSeek、本地工具、
+  Web、Sandbox、数据库和确定性 Eval 的 Phase 2 工作。
+
+## Phase 3：个人化、连接器与长期任务（条件候选）
+
+以下能力不再默认作为 Phase 2 后的连续建设计划。满足对应触发条件后，重新拆分范围和退出标准：
+
+| 候选能力 | 触发条件 | 仍需遵守的边界 |
+|---|---|---|
+| 跨项目长期记忆 | 项目级文件、指令和确认事实仍导致一组高频任务反复失败，且配对 Eval 证明长期召回有显著净收益 | 来源、确认、作用域、冲突、纠错、删除、导出；敏感信息默认不写入 |
+| 个人连接器 | 出现稳定高频的日历、邮件、消息或云盘任务，并能明确授权主体、动作和撤销/补偿语义 | 复用 Policy、Secret、审批、幂等、审计和恢复，不做万能账号权限 |
+| Scheduler/主动任务 | 存在必须脱离当前 Web 会话、跨小时运行、定时或等待 Webhook 的真实任务 | 持久状态、预算、暂停、通知、intent/result 和防重复副作用 |
+| Worker/Durable Execution | 单进程恢复已经不能满足已确认长任务，或 PostgreSQL checkpoint 实现复杂度有明确证据 | 先最小 worker/lease；达到选型阈值后才评估 Temporal/Restate |
+| Subtask/多 Agent/A2A | 单 Agent 在上下文隔离、并行、权限分离或独立验证上形成可测瓶颈 | 默认仍是单 Agent；只有配对收益大于成本和故障面才进入默认路径 |
+
+## Phase 4：自动化改进与规模化发布治理（条件候选）
+
+Regression Eval、失败复现、版本记录和人工发布门禁属于全阶段基础能力，继续维护。以下平台化能力暂不
+建设：生产失败自动聚类、自动生成修改、Shadow Run、A/B、Canary、复杂 Feature Flag、完整统计发布
+平台和自动回滚编排。
+
+只有同时满足以下条件时才重新立项：有持续生产流量和足够失败样本；存在多人/多环境发布；普通 CI
+与版本化 Eval 已无法控制回归；能够定义数据授权、Holdout、统计功效、审批和回滚责任。即使启动，
+Agent 也只能提出变更候选，不能静默改写 Prompt、Skill、Tool、路由、权限或代码。
 
 ## 可观测性建设路径
 
@@ -292,9 +385,9 @@ adapter contract 通过，但因没有相应真实凭据未调用其云端 endpo
 | Phase 0A | Append-only AgentEvent、错误事件、usage、重放和 NDJSON 事件流 | 一次 run 可以审计和重建 |
 | Phase 0B | 最小 `observability` Protocol 和 OpenTelemetry adapter；run/model/tool Span、基础关联 ID、默认脱敏和本地测试 exporter | 三类关键操作可以关联；未授权 Prompt/Secret 不外泄 |
 | Phase 1 | 补齐 turn/context/policy/approval/sandbox/storage Span、基础 Metrics、OTLP 导出；Web 时间线和 Token/成本/延迟/重试/审批/Artifact 面板 | 用户可以定位失败位置和成本来源 |
-| Phase 2 | 记忆检索/写入/冲突/审批/过期、Skill 和连接器指标 | 能解释个性化信息从哪里来、为何生效 |
-| Phase 3 | 队列、lease、heartbeat、worker、补偿、通知和 subtask 关键路径 | 能发现并恢复卡住、丢失或重复任务 |
-| Phase 4 | Eval 趋势、失败聚类、根因、A/B、Canary、发布门禁和告警 | 质量退化和安全/成本异常能阻止推广 |
+| Phase 2 | 研究来源、附件解析、文件/数据转换、代码修改、浏览器动作、Artifact 证据链；Web 展示计划/进度、Trace、成本、错误和恢复入口 | 用户能看懂 Agent 正在做什么、依据是什么、产物如何生成；研发能从失败结果定位到具体调用和环境 |
+| Phase 3 条件项 | 若启动记忆/连接器/调度，则增加来源、授权、召回、队列、lease、通知和补偿指标 | 新能力仍可解释、可暂停、可恢复且不产生重复副作用 |
+| Phase 4 条件项 | 若达到规模化发布门槛，则增加失败聚类、实验、发布门禁和回滚指标 | 质量退化和安全/成本异常能阻止推广 |
 
 统一约束：AgentEvent 是运行事实源，OpenTelemetry 是可丢弃、可重建的观测投影；Telemetry 不得反向
 控制领域状态。Prompt、工具参数/结果和模型内容默认不导出，只有明确配置后才能采集。
@@ -330,8 +423,9 @@ OpenTelemetry `trace_id/span_id` 是观测标识，不替代领域 ID。根 Span
 HTTP、MCP、Sandbox 和 Worker 边界必须传播 Trace Context，并在无法保持父子关系时使用 Span Link。
 
 关联链分阶段落地：Phase 0B 只要求 `task_id（Eval 中）→ run_id → turn_id/tool_call_id`；Phase 1
-补齐 model/approval/artifact 和 HTTP/MCP/Sandbox 传播；Phase 3 补齐 attempt、worker、subtask 和 Span Link；
-Phase 4 补齐 eval run、发布与实验关联。不能为了提前得到完整 ID 链而创建尚不存在的领域对象。
+补齐 model/approval/artifact 和 HTTP/MCP/Sandbox 传播；只有 Phase 3 条件项实际启动时才补齐 worker、
+subtask 和 Span Link；只有 Phase 4 条件项实际启动时才增加发布与实验关联。不能为了提前得到完整 ID
+链而创建尚不存在的领域对象。
 
 项目自己的 Agent Telemetry Semantic Conventions 也分阶段扩展：
 
@@ -340,8 +434,8 @@ Phase 4 补齐 eval run、发布与实验关联。不能为了提前得到完整
   错误堆栈作为 Attribute。
 - Phase 1：增加 turn、context、policy、approval、sandbox、storage Span，统一 Metric 名称、单位、
   维度上限、资源属性、Sampling、Baggage、Log 关联和 schema version。
-- Phase 3：增加 scheduler/worker/subtask 的异步传播和 Span Link 语义。
-- Phase 4：增加 eval、实验、发布和回滚语义。
+- Phase 3 条件项：若实际启动 scheduler/worker/subtask，再增加异步传播和 Span Link 语义。
+- Phase 4 条件项：若达到规模化发布门槛，再增加实验、发布和回滚语义。
 
 ## Langfuse 定位与后端策略
 
@@ -365,9 +459,10 @@ Eval 从 Phase 0B 开始，但领域模型和治理能力按使用需要逐步�
 | `EvalRecord` | Phase 0B | 一条轻量版本化记录，包含 task ID、输入/环境、成功条件、配置、trajectory、结果、指标和 grader/对照证据 |
 | `EvalCase` / `EvalDataset` | Phase 1 | 拆分任务定义与 Capability/Regression 数据集，管理版本、冻结、变更和授权 |
 | `EvalRun` / `EvalAttempt` | Phase 1 | 拆分批次配置与每次尝试，区分 retry、changed-input 和环境差异 |
-| `GraderResult` / `PairedComparison` | Phase 1 | 独立保存 grader 版本、证据、置信度、两侧等价条件和比较结论 |
+| `GraderResult` | Phase 1 | 独立保存 grader 版本、证据和置信度 |
+| 配对比较报告 | 0B 已有 SDK 原始报告；Phase 2 按需扩展 | 只在两侧身份、输入和权限等价且原始证据齐全时形成比较结论；当前不预建独立评测平台或强制新增 `PairedComparison` 领域对象 |
 | `FailureClassification` | Phase 1 | execution/delivery/correctness/evidence/platform 分类、根因和候选回归任务 |
-| `ReleaseGateResult` | Phase 4 | 基线、候选、统计结果、阻断原因、例外审批、版本和回滚点 |
+| `ReleaseGateResult` | Phase 4 条件项 | 达到规模化发布门槛后保存基线、候选、统计结果、阻断原因、例外审批、版本和回滚点 |
 
 Phase 0B 只使用项目自有的 `EvalRecord` JSON/NDJSON 和简单 runner，不要求建立数据库平台或提前拆分
 所有领域对象；Phase 1 在真实查询和回归需求出现后再规范化并引入 Eval Repository。对象形成后必须
@@ -392,8 +487,8 @@ Phase 0B 只使用项目自有的 `EvalRecord` JSON/NDJSON 和简单 runner，�
 ## 统计可靠性与 Grader 治理
 
 Phase 0B 只报告全部尝试、通过率、P50/P95、Token、成本和人工介入，并优先使用确定性结果检查；不因
-样本量不足伪造置信度。Phase 1 为日常回归增加重复运行、Flaky Case 和异常分类；Phase 4 在 A/B、Canary
-和发布门禁前完成下列完整统计与 Judge 治理：
+样本量不足伪造置信度。Phase 1 为日常回归增加重复运行、Flaky Case 和异常分类；只有 Phase 4 条件项
+因真实规模化发布需求启动时，才在 A/B、Canary 和发布门禁前完成下列完整统计与 Judge 治理：
 
 - Eval 前预注册主要指标、通过阈值、重复次数、随机种子、超时、预算、canonical attempt 和排除规则。
 - 对非确定任务重复运行，报告样本量、均值/分位数、方差、置信区间和效果量，不只报告单次胜负。
@@ -408,8 +503,9 @@ Phase 0B 只报告全部尝试、通过率、P50/P95、Token、成本和人工�
 ## SLI、SLO 与告警
 
 Phase 0B 只从真实任务记录可获得的基线，不制定缺少样本支撑的正式 SLO。Phase 1 根据基线定义首版
-产品 SLI/SLO 和告警；Phase 3 增加长任务运行指标；Phase 4 才把 SLO 与发布阻断连接。正式 SLO 必须
-定义指标公式、窗口、目标、最小样本量、数据来源、排除规则、告警等级、责任人、处理手册和发布影响。
+产品 SLI/SLO 和告警；Phase 2 继续把可观测 Web 体验、任务质量、证据和产物指标作为重点。只有相应
+条件项启动后，才增加长任务运行指标或把 SLO 与规模化发布阻断连接。正式 SLO 必须定义指标公式、
+窗口、目标、最小样本量、数据来源、排除规则、告警等级、责任人、处理手册和发布影响。
 
 | 类别 | SLI 示例 | SLO 用途 |
 |---|---|---|
@@ -444,9 +540,10 @@ Phase 0B 只从真实任务记录可获得的基线，不制定缺少样本支�
 ```
 
 Phase 0B 只要求失败任务能够凭 Event/Trace 被人工复现并加入 Eval；不建立自动分类、数据集治理或
-发布门禁。Phase 1 接入 CI、问题定位 UI 和 Regression Dataset，Phase 3 覆盖长任务和 Scheduler，
-Phase 4 才完成图中的统计比较、Shadow/A-B/Canary、门禁和回滚。任何阶段都不能让线上异常直接修改
-Prompt、Tool、Skill、路由或代码。
+发布门禁。Phase 1 接入 CI、问题定位 UI 和 Regression Dataset；Phase 2 继续用人工审核的失败复现、
+Regression Eval 和版本回滚支持能力迭代。只有对应条件项启动后，才扩展到长任务/Scheduler 或完整的
+统计比较、Shadow/A-B/Canary、门禁和回滚。任何阶段都不能让线上异常直接修改 Prompt、Tool、Skill、
+路由或代码。
 
 ## 里程碑验收证据格式
 
