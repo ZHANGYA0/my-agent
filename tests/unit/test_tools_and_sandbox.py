@@ -362,8 +362,10 @@ async def test_executor_validates_output_timeout_retry_and_concurrency(tmp_path:
         await DefaultToolExecutor(ToolRegistry([invalid])).execute(call, context)
 
     slow = _ContractTool(delay=0.1)
-    with pytest.raises(ToolExecutionError, match="TimeoutError"):
+    with pytest.raises(ToolExecutionError, match="TimeoutError") as raised:
         await DefaultToolExecutor(ToolRegistry([slow])).execute(call, context)
+    assert raised.value.error_type == "TimeoutError"
+    assert raised.value.public_summary == "The tool exceeded its execution timeout."
 
 
 def test_registry_rejects_retry_for_non_idempotent_side_effect() -> None:

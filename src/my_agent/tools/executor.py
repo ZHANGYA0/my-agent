@@ -27,7 +27,16 @@ from my_agent.tools.results import ToolResultStore
 class ToolExecutionError(RuntimeError):
     """屏蔽具体工具异常类型的统一执行错误."""
 
-    pass
+    def __init__(
+        self,
+        message: str,
+        *,
+        error_type: str | None = None,
+        public_summary: str | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.error_type = error_type or type(self).__name__
+        self.public_summary = public_summary or "The tool failed during execution."
 
 
 class ToolArgumentsError(ToolExecutionError):
@@ -94,7 +103,11 @@ class DefaultToolExecutor:
                         not spec.has_side_effects or spec.idempotency != ToolIdempotency.NONE
                     )
                     if attempt >= spec.retry.max_attempts or not retry_safe:
-                        raise ToolExecutionError(f"{type(error).__name__}: {error}") from error
+                        raise ToolExecutionError(
+                            f"{type(error).__name__}: {error}",
+                            error_type=type(error).__name__,
+                            public_summary=_public_error_summary(error),
+                        ) from error
                     if spec.retry.backoff_seconds:
                         await asyncio.sleep(spec.retry.backoff_seconds * attempt)
         self._validate_output(spec, result)
@@ -210,6 +223,24 @@ class DefaultToolExecutor:
 def _json_path(error: ValidationError) -> str:
     parts = [str(part) for part in error.absolute_path]
     return "$" if not parts else "$." + ".".join(parts)
+
+
+def _public_error_summary(error: Exception) -> str:
+    """Return a bounded message that cannot echo arbitrary tool or Secret content."""
+
+    if isinstance(error, FileNotFoundError):
+        return "The executable or file was not found."
+    if isinstance(error, PermissionError):
+        return "Permission was denied."
+    if isinstance(error, TimeoutError):
+        return "The tool exceeded its execution timeout."
+    if isinstance(error, IsADirectoryError):
+        return "A file was required but the target is a directory."
+    if isinstance(error, NotADirectoryError):
+        return "A directory was required but the target is not a directory."
+    if isinstance(error, OSError):
+        return "The operating system rejected the tool operation."
+    return "The tool failed during execution."
 
 
 def _unique_artifacts(artifacts: list[StoredArtifact]) -> list[StoredArtifact]:

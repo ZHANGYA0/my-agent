@@ -2248,6 +2248,8 @@ class AgentLoop:
                     {
                         "call": call.model_dump(mode="json"),
                         "output": str(error),
+                        "error_type": error.error_type,
+                        "error_summary": error.public_summary,
                         "idempotency_key": idempotency_key,
                         "recovery": recovery,
                         "contract": self._tool_contract_snapshot(spec),

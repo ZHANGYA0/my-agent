@@ -123,3 +123,12 @@
 - 真实用户终端复验发现 Rich 对每个模型 delta 主动 flush 时，Prompt Toolkit 的活动输入提示重绘会擦除
   尚未换行的早期 token。普通模型文本已改为由 `StdoutProxy` 行缓冲，终态等待其批处理窗口后再显示下一
   输入提示；回归测试和真实 DeepSeek Windows PTY 均确认完整回复不再只剩尾部片段。
+- 后续真实 `pwd` 任务发现 TUI 对 R2 命令错误展示了会话级 `s` 授权选项；Runtime 正确拒绝该授权，但
+  producer Task 的异常未传回事件消费队列，界面会永久等待。TUI 现只对 R1 Workspace 写入提供 `s`，
+  R2/R3 只允许单次批准或拒绝；producer 异常进入前台错误路径，不再形成空队列死等。
+- `tool.failed` 现在直接显示工具名、受控 `error_summary` 和错误类型，例如找不到 Windows 可执行文件时
+  显示 `run_command failed: The executable or file was not found. [FileNotFoundError]`。原始异常正文仍只留在
+  敏感事件中，避免把 Secret 或任意工具输出直接回显。真实 DeepSeek Windows PTY 已验证
+  `pwd` 失败、改用 `cmd /c cd`、再次审批和成功完成的整条路径；相关 31 项测试通过，完整非容器回归为
+  286 passed、8 skipped，其中 3 个 Docker 用例因本轮 Docker Desktop 未运行而明确跳过，未改写的
+  container backend 继续沿用本阶段关闭时 3/3 的真实证据。

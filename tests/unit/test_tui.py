@@ -4,6 +4,7 @@ import asyncio
 import sys
 from pathlib import Path
 from typing import Any, cast
+from uuid import uuid4
 
 import pytest
 
@@ -11,8 +12,15 @@ from my_agent.apps.tui import PromptToolkitTerminal, TerminalAgent
 from my_agent.composition.bootstrap import build_container
 from my_agent.composition.settings import Settings
 from my_agent.context.protocol import ContextCompactionResult
-from my_agent.domain.events import EventType
-from my_agent.domain.models import ModelInputItem
+from my_agent.domain.events import AgentEvent, EventType
+from my_agent.domain.models import (
+    ActionPreview,
+    ApprovalDecision,
+    ApprovalScope,
+    ModelInputItem,
+    RiskLevel,
+)
+from my_agent.observability.protocol import NoopObservability
 
 
 class RecordingTerminal:
@@ -35,6 +43,17 @@ class RecordingTerminal:
 
     def show_conversations(self, rows: list[tuple[str, str, str, str]]) -> None:
         self.conversations.extend(rows)
+
+
+class SequencedTerminal(RecordingTerminal):
+    def __init__(self, inputs: list[str]) -> None:
+        super().__init__()
+        self.inputs = inputs
+        self.prompts: list[str] = []
+
+    async def read(self, prompt: str) -> str:
+        self.prompts.append(prompt)
+        return self.inputs.pop(0)
 
 
 class FixedCompactor:
@@ -94,6 +113,92 @@ def test_prompt_toolkit_terminal_does_not_flush_partial_model_deltas(
 
     terminal.write("run.completed", style="dim")
     assert console.calls == [("run.completed", "\n", "dim", False)]
+
+
+@pytest.mark.asyncio
+async def test_terminal_surfaces_stream_producer_failure_instead_of_waiting_forever(
+    tmp_path: Path,
+) -> None:
+    terminal = RecordingTerminal()
+    agent = TerminalAgent(
+        cast(Any, None),
+        terminal,
+        NoopObservability(),
+        workspace=tmp_path,
+        model="test",
+        instructions="safe",
+    )
+
+    async def broken_stream() -> Any:
+        if False:
+            yield None
+        raise ValueError("approval scope is invalid")
+
+    await asyncio.wait_for(
+        cast(Any, agent)._consume_stream(broken_stream()), timeout=1.0
+    )
+
+    output = "".join(terminal.output)
+    assert "运行失败: ValueError" in output
+    assert "approval scope is invalid" not in output
+
+
+@pytest.mark.asyncio
+async def test_r2_approval_prompt_rejects_session_scope(tmp_path: Path) -> None:
+    terminal = SequencedTerminal(["s", "o"])
+    agent = TerminalAgent(
+        cast(Any, None),
+        terminal,
+        NoopObservability(),
+        workspace=tmp_path,
+        model="test",
+        instructions="safe",
+    )
+    preview = ActionPreview(
+        summary="Run a command.",
+        details={"risk_level": RiskLevel.R2_EXTERNAL_OR_COMMAND.value},
+        action_digest="0" * 64,
+    )
+
+    decision, scope = await cast(Any, agent)._read_approval_choice(preview)
+
+    assert decision == ApprovalDecision.APPROVE
+    assert scope == ApprovalScope.ONCE
+    assert terminal.prompts == [
+        "approve once or deny? [o/d] ",
+        "approve once or deny? [o/d] ",
+    ]
+    assert "请输入 o 或 d。" in "".join(terminal.output)
+
+
+def test_tool_failure_renders_safe_structured_reason_without_raw_output(tmp_path: Path) -> None:
+    terminal = RecordingTerminal()
+    agent = TerminalAgent(
+        cast(Any, None),
+        terminal,
+        NoopObservability(),
+        workspace=tmp_path,
+        model="test",
+        instructions="safe",
+    )
+    event = AgentEvent(
+        run_id=uuid4(),
+        sequence=1,
+        type=EventType.TOOL_FAILED,
+        payload={
+            "call": {"call_id": "call-1", "name": "run_command", "arguments": {}},
+            "output": "secret-token-must-not-render",
+            "error_type": "FileNotFoundError",
+            "error_summary": "The executable or file was not found.",
+        },
+    )
+
+    cast(Any, agent)._render_event(event)
+
+    output = "".join(terminal.output)
+    assert "run_command failed: The executable or file was not found." in output
+    assert "FileNotFoundError" in output
+    assert "secret-token-must-not-render" not in output
 
 
 @pytest.mark.asyncio

@@ -25,7 +25,13 @@ from rich.table import Table
 
 from my_agent.application.service import AgentService
 from my_agent.domain.events import AgentEvent, EventType
-from my_agent.domain.models import ApprovalDecision, ApprovalScope, RunStatus
+from my_agent.domain.models import (
+    ActionPreview,
+    ApprovalDecision,
+    ApprovalScope,
+    RiskLevel,
+    RunStatus,
+)
 from my_agent.observability.protocol import Observability
 
 
@@ -260,7 +266,10 @@ class TerminalAgent:
                 await self._consume_with_live_controls(stream)
             except Exception as error:
                 span.set_error(type(error).__name__)
-                self._terminal.write(f"运行失败: {type(error).__name__}: {error}", style="red")
+                self._terminal.write(
+                    f"运行失败: {type(error).__name__}（详细原因可通过 timeline 复现）",
+                    style="red",
+                )
                 self._observability.increment(
                     "my_agent.tui.turn.failed", attributes={"error.type": type(error).__name__}
                 )
@@ -271,12 +280,18 @@ class TerminalAgent:
                 await asyncio.sleep(0.25)
 
     async def _consume_with_live_controls(self, stream: AsyncIterator[AgentEvent]) -> None:
-        queue: asyncio.Queue[AgentEvent | None] = asyncio.Queue()
+        queue: asyncio.Queue[AgentEvent | Exception | None] = asyncio.Queue()
 
         async def produce() -> None:
-            async for event in stream:
-                await queue.put(event)
-            await queue.put(None)
+            try:
+                async for event in stream:
+                    await queue.put(event)
+            except Exception as error:
+                # Async generator failures happen in the producer Task. Forward them to the
+                # consumer so it cannot wait forever on an empty event queue.
+                await queue.put(error)
+            else:
+                await queue.put(None)
 
         producer = asyncio.create_task(produce())
         next_event = asyncio.create_task(queue.get())
@@ -291,6 +306,8 @@ class TerminalAgent:
                     if event is None:
                         await producer
                         break
+                    if isinstance(event, Exception):
+                        raise event
                     self._render_event(event)
                     next_event = asyncio.create_task(queue.get())
                 if control in done:
@@ -346,7 +363,7 @@ class TerminalAgent:
         elif event.type == EventType.TOOL_COMPLETED:
             self._terminal.write("tool completed", style="green")
         elif event.type == EventType.TOOL_FAILED:
-            self._terminal.write("tool failed（使用 timeline 复现）", style="red")
+            self._terminal.write(_tool_failure_message(event), style="red")
         elif event.type == EventType.TOOL_APPROVAL_REQUIRED:
             preview = cast(dict[str, Any] | None, event.payload.get("preview"))
             if isinstance(preview, dict):
@@ -374,11 +391,7 @@ class TerminalAgent:
         if preview is None:
             self._terminal.write("Run 已暂停，但没有可验证的动作预览。", style="red")
             return
-        answer = (
-            await self._terminal.read("approve once/session or deny? [o/s/d] ")
-        ).strip().lower()
-        decision = ApprovalDecision.APPROVE if answer in {"o", "s"} else ApprovalDecision.DENY
-        scope = ApprovalScope.CONVERSATION if answer == "s" else ApprovalScope.ONCE
+        decision, scope = await self._read_approval_choice(preview)
         await self._consume_stream(
             self._service.stream_resume(
                 view.state.run_id,
@@ -387,6 +400,29 @@ class TerminalAgent:
                 scope=scope,
             )
         )
+
+    async def _read_approval_choice(
+        self, preview: ActionPreview
+    ) -> tuple[ApprovalDecision, ApprovalScope]:
+        conversation_allowed = (
+            preview.details.get("risk_level") == RiskLevel.R1_WORKSPACE_WRITE.value
+        )
+        prompt = (
+            "approve once/session or deny? [o/s/d] "
+            if conversation_allowed
+            else "approve once or deny? [o/d] "
+        )
+        allowed = {"o", "s", "d"} if conversation_allowed else {"o", "d"}
+        while True:
+            answer = (await self._terminal.read(prompt)).strip().lower()
+            if answer not in allowed:
+                choices = "o、s 或 d" if conversation_allowed else "o 或 d"
+                self._terminal.write(f"请输入 {choices}。")
+                continue
+            if answer == "d":
+                return ApprovalDecision.DENY, ApprovalScope.ONCE
+            scope = ApprovalScope.CONVERSATION if answer == "s" else ApprovalScope.ONCE
+            return ApprovalDecision.APPROVE, scope
 
 
 async def run_terminal_agent(
@@ -410,3 +446,24 @@ async def run_terminal_agent(
             model=model,
             instructions=instructions,
         ).run()
+
+
+def _tool_failure_message(event: AgentEvent) -> str:
+    """Render structured, bounded error metadata without exposing raw tool output."""
+
+    raw_call = event.payload.get("call")
+    call = cast(dict[str, Any], raw_call) if isinstance(raw_call, dict) else {}
+    tool_name = str(call.get("name", "tool"))[:80]
+    error_type = event.payload.get("error_type")
+    error_code = event.payload.get("error_code")
+    public_summary = event.payload.get("error_summary")
+    if isinstance(public_summary, str) and public_summary:
+        summary = public_summary[:300]
+    elif error_code == "invalid_arguments":
+        summary = "Tool arguments did not match the declared contract."
+    elif isinstance(error_code, str) and error_code:
+        summary = f"Failure code: {error_code[:80]}."
+    else:
+        summary = "Tool execution failed; use timeline for the correlated details."
+    suffix = f" [{str(error_type)[:80]}]" if isinstance(error_type, str) else ""
+    return f"{tool_name} failed: {summary}{suffix}"
