@@ -14,8 +14,8 @@
 - 会话、Run、审批和上下文仍由 append-only AgentEvent 重建。TUI 内存只保存当前选择和显示游标，
   关闭后可丢弃。
 - 工作区写入在 TUI 入口强制关闭自动批准。Prompt、摘要、网页和项目指令均不能改变 Policy。
-- 采用 Prompt Toolkit 负责异步输入/history/Windows 终端兼容，Rich 负责 diff 和表格显示；不引入
-  Textual 全屏组件、Node Runtime、GUI 或新服务。
+- 采用单个 Prompt Toolkit 应用负责异步输入、history、Windows 终端兼容、增量输出、diff 和会话列表；
+  输出区与输入区共享渲染循环，不引入 Node Runtime、GUI 或新服务。
 
 ## 3.1 本地产品边界与 TUI 技术切片（完成）
 
@@ -59,7 +59,7 @@
   `/steer`/普通纠偏输入、`/cancel` 和 `/exit`。
 - `/compact` 追加 `operation=compact` 控制 Run，并只从仍可见的原始 message event 生成一个一级摘要段；
   没有达到完整 segment 时只记录控制 Run，不伪造压缩成功。
-- Prompt Toolkit 输入与 Rich 输出在同一个 stdout patch 内初始化；Provider 事件由单一 producer Task 消费，
+- Prompt Toolkit 的输出区与输入区共享一个 Application 渲染循环；Provider 事件由单一 producer Task 消费，
   避免 OpenTelemetry context 跨 Task 关闭。异常显示类型和可复现入口，不显示 Secret。
 - 真实 Windows PTY 已验证中文/Unicode、流式输出、关闭重启、会话列表、按 ID 恢复和 follow-up；真实
   DeepSeek 会话 `e16b7ff5-f1a7-43dd-868e-0659aaecf028` 在本地 SQLite 重启后恢复 4 条可见消息。
@@ -121,8 +121,12 @@
   真实 TUI 完成 diff 审批写入、读取、连续追问、退出和 SQLite 重启恢复。
 - Phase 3 冻结 Eval 数据集为 `phase3_local_agent_cases_v1.json`，三类任务均要求连续两轮和确定性成功条件。
 - 真实用户终端复验发现 Rich 对每个模型 delta 主动 flush 时，Prompt Toolkit 的活动输入提示重绘会擦除
-  尚未换行的早期 token。普通模型文本已改为由 `StdoutProxy` 行缓冲，终态等待其批处理窗口后再显示下一
-  输入提示；回归测试和真实 DeepSeek Windows PTY 均确认完整回复不再只剩尾部片段。
+  尚未换行的早期 token；临时改用 stdout 行缓冲虽避免丢字，却使单行回复只能在换行或完成后显示。
+  最终修复改为单个 Prompt Toolkit Application 管理有界输出区和输入区，delta 直接更新输出 Document，
+  由 30ms 最小重绘间隔合并刷新；输出投影最多保留最近 250,000 字符，事实事件不受影响。单元测试覆盖
+  无换行 delta 与不中断输入，真实 DeepSeek Windows PTY 已观察到 `[running]` 状态下正文多次增长，之后
+  才出现 `run.completed`，确认是用户可见的真实流式输出而非终态一次性打印。本改动不新增 AgentEvent、
+  Runtime 权限或敏感遥测字段。
 - 后续真实 `pwd` 任务发现 TUI 对 R2 命令错误展示了会话级 `s` 授权选项；Runtime 正确拒绝该授权，但
   producer Task 的异常未传回事件消费队列，界面会永久等待。TUI 现只对 R1 Workspace 写入提供 `s`，
   R2/R3 只允许单次批准或拒绝；producer 异常进入前台错误路径，不再形成空队列死等。
@@ -130,5 +134,5 @@
   显示 `run_command failed: The executable or file was not found. [FileNotFoundError]`。原始异常正文仍只留在
   敏感事件中，避免把 Secret 或任意工具输出直接回显。真实 DeepSeek Windows PTY 已验证
   `pwd` 失败、改用 `cmd /c cd`、再次审批和成功完成的整条路径；相关 31 项测试通过，完整非容器回归为
-  286 passed、8 skipped，其中 3 个 Docker 用例因本轮 Docker Desktop 未运行而明确跳过，未改写的
+  287 passed、8 skipped，其中 3 个 Docker 用例因本轮 Docker Desktop 未运行而明确跳过，未改写的
   container backend 继续沿用本阶段关闭时 3/3 的真实证据。

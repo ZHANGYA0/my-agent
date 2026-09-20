@@ -120,9 +120,10 @@ TUI 是 Runtime 的交互界面，不是另一套 Agent。它只调用应用层 
 
 ### 原理
 
-Prompt Toolkit 负责异步输入、命令历史和 Windows 终端兼容，Rich 负责表格与 unified diff 显示。
-Provider 事件由单一 producer Task 消费，再通过队列交给界面，避免异步 Trace context 在不同 Task 中错误
-关闭。
+单个 Prompt Toolkit 应用同时负责异步输入、命令历史、Windows 终端兼容和增量输出。模型 delta 直接更新
+同一应用内的有界输出区，因此无需等到换行或整轮完成；输入区仍可在运行中接收取消和纠偏。diff 与会话
+列表也进入这个输出区，避免多个终端渲染器互相覆盖。Provider 事件由单一 producer Task 消费，再通过
+队列交给界面，避免异步 Trace context 在不同 Task 中错误关闭。
 
 TUI 只保存当前选中的 Conversation、最近 Run 和显示游标。这些都是可丢弃的交互状态；Conversation、Run、
 消息、审批和工具结果仍从 append-only AgentEvent 重建。

@@ -9,19 +9,18 @@ Tool、数据库或 Runtime 实现，也不保存可影响恢复语义的第二�
 from __future__ import annotations
 
 import asyncio
-import sys
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any, Protocol, cast
 from uuid import UUID
 
-from prompt_toolkit import PromptSession
+from prompt_toolkit.application import Application
+from prompt_toolkit.buffer import Buffer
+from prompt_toolkit.document import Document
 from prompt_toolkit.history import FileHistory
-from prompt_toolkit.patch_stdout import patch_stdout
-from rich.console import Console
-from rich.panel import Panel
-from rich.syntax import Syntax
-from rich.table import Table
+from prompt_toolkit.key_binding import KeyBindings
+from prompt_toolkit.layout import Dimension, HSplit, Layout, Window
+from prompt_toolkit.widgets import TextArea
 
 from my_agent.application.service import AgentService
 from my_agent.domain.events import AgentEvent, EventType
@@ -48,43 +47,125 @@ class TerminalPort(Protocol):
 
 
 class PromptToolkitTerminal:
-    """Prompt Toolkit 输入与 Rich 输出的 Windows 兼容实现。"""
+    """由单个 Prompt Toolkit 应用协调输入和增量输出的终端实现。"""
+
+    _MAX_OUTPUT_CHARS = 250_000
 
     def __init__(self, state_dir: Path) -> None:
         state_dir.mkdir(parents=True, exist_ok=True)
-        self._console = Console(highlight=False, soft_wrap=True)
-        self._session: PromptSession[str] = PromptSession(
-            history=FileHistory(str(state_dir / "history")),
-            enable_open_in_editor=False,
+        self._inputs: asyncio.Queue[str] = asyncio.Queue()
+        self._prompt = "you> "
+        self._output_text = ""
+        self._output = TextArea(
+            text="",
+            read_only=True,
+            focusable=False,
+            scrollbar=True,
+            wrap_lines=True,
+            height=Dimension(min=4, preferred=16, max=24),
+            style="class:output",
         )
+        self._input = TextArea(
+            text="",
+            multiline=False,
+            prompt=lambda: self._prompt,
+            history=FileHistory(str(state_dir / "history")),
+            accept_handler=self._accept_input,
+            style="class:input",
+        )
+        bindings = KeyBindings()
+
+        @bindings.add("c-c")
+        def _cancel_or_clear_input(_event: object) -> None:
+            self._input.buffer.reset()
+            value = "/cancel" if self._prompt.startswith("[running]") else ""
+            if value:
+                self._inputs.put_nowait(value)
+
+        @bindings.add("c-d")
+        def _exit(_event: object) -> None:
+            self._inputs.put_nowait("/exit")
+
+        self._bindings = bindings
+        self._application: Application[None] | None = None
+        self._application_task: asyncio.Task[None] | None = None
+
+    async def start(self) -> None:
+        """启动唯一的终端渲染循环。"""
+
+        if self._application_task is not None:
+            return
+        application: Application[None] = Application(
+            layout=Layout(
+                HSplit(
+                    [
+                        self._output,
+                        Window(height=1, char="─", style="class:separator"),
+                        self._input,
+                    ]
+                ),
+                focused_element=self._input,
+            ),
+            key_bindings=self._bindings,
+            full_screen=False,
+            erase_when_done=False,
+            min_redraw_interval=0.03,
+            max_render_postpone_time=0.05,
+        )
+        self._application = application
+        self._application_task = asyncio.create_task(application.run_async())
+        while not application.is_running:
+            if self._application_task.done():
+                await self._application_task
+                raise RuntimeError("terminal application stopped during startup")
+            await asyncio.sleep(0)
+
+    async def stop(self) -> None:
+        """结束渲染循环并保留最后一屏输出。"""
+
+        task = self._application_task
+        if task is None:
+            return
+        application = self._application
+        if application is not None and application.is_running:
+            application.exit()
+        await task
+        self._application_task = None
+        self._application = None
 
     async def read(self, prompt: str) -> str:
-        return await self._session.prompt_async(prompt)
+        self._prompt = prompt
+        if self._application is not None:
+            self._application.invalidate()
+        return await self._inputs.get()
 
     def write(self, value: str = "", *, end: str = "\n", style: str | None = None) -> None:
-        # StdoutProxy 会缓存没有换行的文本, 直到完整行到达后再安全地绘制到活动
-        # prompt 上方。Rich Console.print 每次都会 flush; 若对每个模型 delta 使用它,
-        # prompt 重绘会擦掉尚未换行的早期 token, 只留下最后一个刷新片段。
-        if style is None:
-            sys.stdout.write(value)
-            sys.stdout.write(end)
-            return
-        self._console.print(value, end=end, style=style, markup=False)
+        del style
+        self._append_output(value + end)
 
     def show_diff(self, diff: str) -> None:
-        self._console.print(
-            Panel(Syntax(diff or "(empty diff)", "diff", word_wrap=True), title="Proposed change")
-        )
+        self._append_output(f"Proposed change\n{diff or '(empty diff)'}\n")
 
     def show_conversations(self, rows: list[tuple[str, str, str, str]]) -> None:
-        table = Table(title="Local conversations")
-        table.add_column("Conversation")
-        table.add_column("Status")
-        table.add_column("Model")
-        table.add_column("Last user message", overflow="fold")
+        lines = ["Local conversations", "Conversation | Status | Model | Last user message"]
         for row in rows:
-            table.add_row(*row)
-        self._console.print(table)
+            lines.append(" | ".join(row))
+        self._append_output("\n".join(lines) + "\n")
+
+    def _accept_input(self, buffer: Buffer) -> bool:
+        self._inputs.put_nowait(buffer.text)
+        return False
+
+    def _append_output(self, value: str) -> None:
+        self._output_text += value
+        if len(self._output_text) > self._MAX_OUTPUT_CHARS:
+            self._output_text = self._output_text[-self._MAX_OUTPUT_CHARS :]
+        self._output.buffer.set_document(
+            Document(self._output_text, cursor_position=len(self._output_text)),
+            bypass_readonly=True,
+        )
+        if self._application is not None:
+            self._application.invalidate()
 
 
 class TerminalAgent:
@@ -275,9 +356,6 @@ class TerminalAgent:
                 )
             finally:
                 self._active_run_id = None
-                # StdoutProxy 默认以 0.2 秒窗口合并终端写入。等待一个完整窗口,
-                # 避免终态状态行排到下一次输入提示之后。
-                await asyncio.sleep(0.25)
 
     async def _consume_with_live_controls(self, stream: AsyncIterator[AgentEvent]) -> None:
         queue: asyncio.Queue[AgentEvent | Exception | None] = asyncio.Queue()
@@ -434,10 +512,11 @@ async def run_terminal_agent(
     model: str,
     instructions: str,
 ) -> None:
-    """生产终端入口；patch_stdout 保证流式输出不会破坏正在编辑的输入行。"""
+    """生产终端入口；输入和增量输出共享一个 Prompt Toolkit 渲染循环。"""
 
-    with patch_stdout(raw=True):
-        terminal = PromptToolkitTerminal(state_dir)
+    terminal = PromptToolkitTerminal(state_dir)
+    await terminal.start()
+    try:
         await TerminalAgent(
             service,
             terminal,
@@ -446,6 +525,8 @@ async def run_terminal_agent(
             model=model,
             instructions=instructions,
         ).run()
+    finally:
+        await terminal.stop()
 
 
 def _tool_failure_message(event: AgentEvent) -> str:

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import sys
 from pathlib import Path
 from typing import Any, cast
 from uuid import uuid4
@@ -66,53 +65,32 @@ class FixedCompactor:
         )
 
 
-class WriteRecordingStream:
-    def __init__(self) -> None:
-        self.parts: list[str] = []
-        self.flush_count = 0
-
-    def write(self, value: str) -> int:
-        self.parts.append(value)
-        return len(value)
-
-    def flush(self) -> None:
-        self.flush_count += 1
-
-
-class ConsoleRecordingStub:
-    def __init__(self) -> None:
-        self.calls: list[tuple[str, str, str | None, bool]] = []
-
-    def print(
-        self,
-        value: str,
-        *,
-        end: str,
-        style: str | None,
-        markup: bool,
-    ) -> None:
-        self.calls.append((value, end, style, markup))
-
-
-def test_prompt_toolkit_terminal_does_not_flush_partial_model_deltas(
-    monkeypatch: pytest.MonkeyPatch,
+def test_prompt_toolkit_terminal_renders_partial_model_deltas_without_newline(
+    tmp_path: Path,
 ) -> None:
-    stream = WriteRecordingStream()
-    console = ConsoleRecordingStub()
-    terminal = object.__new__(PromptToolkitTerminal)
-    cast(Any, terminal)._console = console
-    monkeypatch.setattr(sys, "stdout", cast(Any, stream))
+    terminal = PromptToolkitTerminal(tmp_path)
 
     terminal.write("Hi", end="")
     terminal.write(" there", end="")
-    terminal.write()
 
-    assert "".join(stream.parts) == "Hi there\n"
-    assert stream.flush_count == 0
-    assert console.calls == []
+    assert cast(Any, terminal)._output_text == "Hi there"
+    assert cast(Any, terminal)._output.buffer.text == "Hi there"
 
-    terminal.write("run.completed", style="dim")
-    assert console.calls == [("run.completed", "\n", "dim", False)]
+
+@pytest.mark.asyncio
+async def test_prompt_toolkit_terminal_accepts_input_without_restarting_renderer(
+    tmp_path: Path,
+) -> None:
+    terminal = PromptToolkitTerminal(tmp_path)
+    input_buffer = cast(Any, terminal)._input.buffer
+    input_buffer.text = "/steer shorter"
+
+    input_buffer.validate_and_handle()
+
+    assert await asyncio.wait_for(terminal.read("[running] > "), timeout=0.1) == (
+        "/steer shorter"
+    )
+    assert input_buffer.text == ""
 
 
 @pytest.mark.asyncio
