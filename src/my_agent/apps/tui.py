@@ -9,6 +9,7 @@ Tool、数据库或 Runtime 实现，也不保存可影响恢复语义的第二�
 from __future__ import annotations
 
 import asyncio
+import sys
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any, Protocol, cast
@@ -55,6 +56,13 @@ class PromptToolkitTerminal:
         return await self._session.prompt_async(prompt)
 
     def write(self, value: str = "", *, end: str = "\n", style: str | None = None) -> None:
+        # StdoutProxy 会缓存没有换行的文本, 直到完整行到达后再安全地绘制到活动
+        # prompt 上方。Rich Console.print 每次都会 flush; 若对每个模型 delta 使用它,
+        # prompt 重绘会擦掉尚未换行的早期 token, 只留下最后一个刷新片段。
+        if style is None:
+            sys.stdout.write(value)
+            sys.stdout.write(end)
+            return
         self._console.print(value, end=end, style=style, markup=False)
 
     def show_diff(self, diff: str) -> None:
@@ -258,8 +266,9 @@ class TerminalAgent:
                 )
             finally:
                 self._active_run_id = None
-                # StdoutProxy 在事件循环下一拍重绘 prompt; 先让终态输出完成, 避免新提示抢行.
-                await asyncio.sleep(0.05)
+                # StdoutProxy 默认以 0.2 秒窗口合并终端写入。等待一个完整窗口,
+                # 避免终态状态行排到下一次输入提示之后。
+                await asyncio.sleep(0.25)
 
     async def _consume_with_live_controls(self, stream: AsyncIterator[AgentEvent]) -> None:
         queue: asyncio.Queue[AgentEvent | None] = asyncio.Queue()

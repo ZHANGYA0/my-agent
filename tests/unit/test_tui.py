@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import asyncio
+import sys
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
 
-from my_agent.apps.tui import TerminalAgent
+from my_agent.apps.tui import PromptToolkitTerminal, TerminalAgent
 from my_agent.composition.bootstrap import build_container
 from my_agent.composition.settings import Settings
 from my_agent.context.protocol import ContextCompactionResult
@@ -44,6 +45,55 @@ class FixedCompactor:
             prompt_version="test-v1",
             compactor="test",
         )
+
+
+class WriteRecordingStream:
+    def __init__(self) -> None:
+        self.parts: list[str] = []
+        self.flush_count = 0
+
+    def write(self, value: str) -> int:
+        self.parts.append(value)
+        return len(value)
+
+    def flush(self) -> None:
+        self.flush_count += 1
+
+
+class ConsoleRecordingStub:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, str, str | None, bool]] = []
+
+    def print(
+        self,
+        value: str,
+        *,
+        end: str,
+        style: str | None,
+        markup: bool,
+    ) -> None:
+        self.calls.append((value, end, style, markup))
+
+
+def test_prompt_toolkit_terminal_does_not_flush_partial_model_deltas(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stream = WriteRecordingStream()
+    console = ConsoleRecordingStub()
+    terminal = object.__new__(PromptToolkitTerminal)
+    cast(Any, terminal)._console = console
+    monkeypatch.setattr(sys, "stdout", cast(Any, stream))
+
+    terminal.write("Hi", end="")
+    terminal.write(" there", end="")
+    terminal.write()
+
+    assert "".join(stream.parts) == "Hi there\n"
+    assert stream.flush_count == 0
+    assert console.calls == []
+
+    terminal.write("run.completed", style="dim")
+    assert console.calls == [("run.completed", "\n", "dim", False)]
 
 
 @pytest.mark.asyncio

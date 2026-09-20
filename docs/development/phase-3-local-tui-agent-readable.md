@@ -502,7 +502,7 @@ Phase 3 关闭时的真实结果为：
 
 - Ruff 全仓通过；
 - Pyright strict：0 错误；
-- 完整测试：285 passed、5 skipped；
+- 完整测试：286 passed、5 skipped；
 - Docker 真实集成：3 passed；
 - DeepSeek `deepseek-v4-pro`：代码、文件数据、Headless Browser 三类任务各连续两轮通过；
 - 真实 Windows PTY：中文、流式输出、diff 审批、follow-up、退出和 SQLite 重启恢复通过；

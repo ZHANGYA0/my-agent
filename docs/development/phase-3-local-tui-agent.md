@@ -114,9 +114,12 @@
   从安装产物真实启动 `my-agent --help` 和 demo TUI，并完成一轮消息。
 - 安装验收发现宽泛 Typer 版本会造成环境差异，依赖上界收紧到已验证的 `<0.27.2`；`--help` 和不存在
   workspace 都有确定性 CLI 回归测试，后者不会进入 Runtime。
-- Ruff 全仓通过、Pyright strict 0 错误；显式启用真实 Docker 的完整测试为 285 passed、5 skipped。
+- Ruff 全仓通过、Pyright strict 0 错误；显式启用真实 Docker 的完整测试为 286 passed、5 skipped。
   Docker 的 3 项测试已通过真实 Linux container 复验，不再属于跳过项；剩余 skip 是未配置真实
   PostgreSQL 的 4 项和当前 Windows 无法创建 symlink 的 1 项，未冒充真实通过。
 - 真实 DeepSeek `deepseek-v4-pro`：代码修复两轮、文件数据两轮、headless browser 两轮全部 `passed=true`；
   真实 TUI 完成 diff 审批写入、读取、连续追问、退出和 SQLite 重启恢复。
 - Phase 3 冻结 Eval 数据集为 `phase3_local_agent_cases_v1.json`，三类任务均要求连续两轮和确定性成功条件。
+- 真实用户终端复验发现 Rich 对每个模型 delta 主动 flush 时，Prompt Toolkit 的活动输入提示重绘会擦除
+  尚未换行的早期 token。普通模型文本已改为由 `StdoutProxy` 行缓冲，终态等待其批处理窗口后再显示下一
+  输入提示；回归测试和真实 DeepSeek Windows PTY 均确认完整回复不再只剩尾部片段。
