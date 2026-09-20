@@ -17,12 +17,14 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
+from datetime import datetime
 from pathlib import Path
 from uuid import UUID
 
 from pydantic import BaseModel
 
-from my_agent.domain.events import AgentEvent
+from my_agent.domain.events import AgentEvent, EventType
 from my_agent.domain.models import (
     ApprovalDecision,
     ApprovalScope,
@@ -57,6 +59,18 @@ class ConversationView(BaseModel):
     events: list[AgentEvent]
 
 
+class ConversationSummary(BaseModel):
+    """由事实事件现场重建的本地会话列表项。"""
+
+    conversation_id: UUID
+    latest_run_id: UUID
+    status: str
+    model: str
+    workspace_path: str
+    message_count: int
+    preview: str
+
+
 class AgentService:
     """把异步事件流收集成适合普通请求/响应接口的视图。
 
@@ -85,7 +99,7 @@ class AgentService:
         """
 
         run_id: UUID | None = None
-        async for event in self._runtime.start(
+        async for event in self.stream_start(
             user_input,
             model=model,
             instructions=instructions,
@@ -97,6 +111,25 @@ class AgentService:
             raise RuntimeError("Runtime emitted no events.")
         return await self.get(run_id)
 
+    def stream_start(
+        self,
+        user_input: str,
+        *,
+        model: str,
+        instructions: str,
+        budget: RunBudget | None = None,
+        workspace: Path | None = None,
+    ) -> AsyncIterator[AgentEvent]:
+        """把 Runtime 事件流原样暴露给交互 adapter, 不复制状态机。"""
+
+        return self._runtime.start(
+            user_input,
+            model=model,
+            instructions=instructions,
+            budget=budget,
+            workspace=workspace,
+        )
+
     async def resume(
         self,
         run_id: UUID,
@@ -107,7 +140,7 @@ class AgentService:
     ) -> RunView:
         """提交审批决定并返回恢复后的最新视图."""
 
-        async for _ in self._runtime.resume(
+        async for _ in self.stream_resume(
             run_id,
             decision,
             action_digest=action_digest,
@@ -116,12 +149,30 @@ class AgentService:
             pass
         return await self.get(run_id)
 
+    def stream_resume(
+        self,
+        run_id: UUID,
+        decision: ApprovalDecision,
+        *,
+        action_digest: str | None = None,
+        scope: ApprovalScope = ApprovalScope.ONCE,
+    ) -> AsyncIterator[AgentEvent]:
+        return self._runtime.resume(
+            run_id,
+            decision,
+            action_digest=action_digest,
+            scope=scope,
+        )
+
     async def recover(self, run_id: UUID) -> RunView:
         """从事件事实源继续一个非终态 run."""
 
         async for _ in self._runtime.recover(run_id):
             pass
         return await self.get(run_id)
+
+    def stream_recover(self, run_id: UUID) -> AsyncIterator[AgentEvent]:
+        return self._runtime.recover(run_id)
 
     async def cancel(self, run_id: UUID) -> RunView:
         """请求取消并返回由 run.cancelled 重建的终态视图."""
@@ -147,6 +198,9 @@ class AgentService:
         if new_run_id is None:
             raise RuntimeError("Runtime emitted no retry events.")
         return await self.get(new_run_id)
+
+    def stream_retry(self, run_id: UUID) -> AsyncIterator[AgentEvent]:
+        return self._runtime.retry(run_id)
 
     async def undo(self, conversation_id: UUID) -> ConversationView:
         """追加上下文撤销控制 Run, 并返回重建后的 Conversation。
@@ -190,7 +244,7 @@ class AgentService:
         """
 
         run_id: UUID | None = None
-        async for event in self._runtime.follow_up(
+        async for event in self.stream_follow_up(
             conversation_id,
             user_input,
             model=model,
@@ -201,6 +255,78 @@ class AgentService:
         if run_id is None:
             raise RuntimeError("Runtime emitted no events.")
         return await self.get(run_id)
+
+    def stream_follow_up(
+        self,
+        conversation_id: UUID,
+        user_input: str,
+        *,
+        model: str,
+        instructions: str,
+        budget: RunBudget | None = None,
+    ) -> AsyncIterator[AgentEvent]:
+        return self._runtime.follow_up(
+            conversation_id,
+            user_input,
+            model=model,
+            instructions=instructions,
+            budget=budget,
+        )
+
+    async def list_conversations(self) -> list[ConversationSummary]:
+        """从 append-only 事件分组重建会话列表, 最新会话排在前面。"""
+
+        events = await self._event_store.load_all()
+        conversation_ids = {
+            event.resolved_conversation_id
+            for event in events
+            if event.type == EventType.RUN_STARTED
+        }
+        run_ids = {event.run_id for event in events if event.type == EventType.RUN_STARTED}
+        summaries: list[tuple[datetime, ConversationSummary]] = []
+        for conversation_id in conversation_ids:
+            conversation_events = [
+                event
+                for event in events
+                if event.resolved_conversation_id == conversation_id
+                and event.run_id in run_ids
+            ]
+            if not conversation_events:
+                continue
+            try:
+                projection = reduce_conversation(
+                    conversation_events, conversation_id=conversation_id
+                )
+            except (KeyError, ValueError):
+                continue
+            latest = projection.latest_run
+            preview = next(
+                (
+                    message.content
+                    for message in reversed(projection.messages)
+                    if message.role == "user"
+                ),
+                "",
+            )
+            latest_event = max(
+                conversation_events,
+                key=lambda event: (event.occurred_at, event.sequence),
+            )
+            summaries.append(
+                (
+                    latest_event.occurred_at,
+                    ConversationSummary(
+                        conversation_id=conversation_id,
+                        latest_run_id=latest.run_id,
+                        status=latest.status.value,
+                        model=latest.model,
+                        workspace_path=latest.workspace_path,
+                        message_count=len(projection.messages),
+                        preview=preview[:120],
+                    ),
+                )
+            )
+        return [item for _, item in sorted(summaries, key=lambda pair: pair[0], reverse=True)]
 
     async def get(self, run_id: UUID) -> RunView:
         """读取事件并现场重放状态, 不读取另一份可能过期的状态记录。

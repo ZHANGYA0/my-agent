@@ -1,0 +1,385 @@
+"""本地交互式终端 adapter。
+
+TUI 只消费 :class:`AgentService` 的应用端口与 AgentEvent；它不直接调用 Provider、
+Tool、数据库或 Runtime 实现，也不保存可影响恢复语义的第二份状态。
+"""
+
+# ruff: noqa: RUF001, RUF002
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import AsyncIterator
+from pathlib import Path
+from typing import Any, Protocol, cast
+from uuid import UUID
+
+from prompt_toolkit import PromptSession
+from prompt_toolkit.history import FileHistory
+from prompt_toolkit.patch_stdout import patch_stdout
+from rich.console import Console
+from rich.panel import Panel
+from rich.syntax import Syntax
+from rich.table import Table
+
+from my_agent.application.service import AgentService
+from my_agent.domain.events import AgentEvent, EventType
+from my_agent.domain.models import ApprovalDecision, ApprovalScope, RunStatus
+from my_agent.observability.protocol import Observability
+
+
+class TerminalPort(Protocol):
+    """TUI 控制器需要的最小终端端口，便于无伪终端的确定性测试。"""
+
+    async def read(self, prompt: str) -> str: ...
+
+    def write(self, value: str = "", *, end: str = "\n", style: str | None = None) -> None: ...
+
+    def show_diff(self, diff: str) -> None: ...
+
+    def show_conversations(self, rows: list[tuple[str, str, str, str]]) -> None: ...
+
+
+class PromptToolkitTerminal:
+    """Prompt Toolkit 输入与 Rich 输出的 Windows 兼容实现。"""
+
+    def __init__(self, state_dir: Path) -> None:
+        state_dir.mkdir(parents=True, exist_ok=True)
+        self._console = Console(highlight=False, soft_wrap=True)
+        self._session: PromptSession[str] = PromptSession(
+            history=FileHistory(str(state_dir / "history")),
+            enable_open_in_editor=False,
+        )
+
+    async def read(self, prompt: str) -> str:
+        return await self._session.prompt_async(prompt)
+
+    def write(self, value: str = "", *, end: str = "\n", style: str | None = None) -> None:
+        self._console.print(value, end=end, style=style, markup=False)
+
+    def show_diff(self, diff: str) -> None:
+        self._console.print(
+            Panel(Syntax(diff or "(empty diff)", "diff", word_wrap=True), title="Proposed change")
+        )
+
+    def show_conversations(self, rows: list[tuple[str, str, str, str]]) -> None:
+        table = Table(title="Local conversations")
+        table.add_column("Conversation")
+        table.add_column("Status")
+        table.add_column("Model")
+        table.add_column("Last user message", overflow="fold")
+        for row in rows:
+            table.add_row(*row)
+        self._console.print(table)
+
+
+class TerminalAgent:
+    """把终端输入映射为应用用例，并将事实事件渲染为交互投影。"""
+
+    def __init__(
+        self,
+        service: AgentService,
+        terminal: TerminalPort,
+        observability: Observability,
+        *,
+        workspace: Path,
+        model: str,
+        instructions: str,
+    ) -> None:
+        self._service = service
+        self._terminal = terminal
+        self._observability = observability
+        self._workspace = workspace.resolve()
+        self._model = model
+        self._instructions = instructions
+        self._conversation_id: UUID | None = None
+        self._latest_run_id: UUID | None = None
+        self._active_run_id: UUID | None = None
+        self._saw_delta = False
+        self._exit_requested = False
+
+    async def run(self) -> None:
+        """运行单个本地 TUI session；关闭后全部可恢复状态仍来自事件库。"""
+
+        self._terminal.write("my-agent local TUI", style="bold cyan")
+        self._terminal.write(f"workspace: {self._workspace}")
+        self._terminal.write(f"model: {self._model}  (/help 查看命令)")
+        self._observability.increment("my_agent.tui.session.started")
+        while not self._exit_requested:
+            try:
+                value = (await self._terminal.read("you> ")).strip()
+            except EOFError:
+                break
+            except KeyboardInterrupt:
+                self._terminal.write("按 /exit 退出；运行中 Ctrl+C 会取消当前 Run。")
+                continue
+            if value:
+                await self.handle_input(value)
+        self._observability.increment("my_agent.tui.session.ended")
+
+    async def handle_input(self, value: str) -> None:
+        if value.startswith("/"):
+            await self._handle_command(value)
+            return
+        await self._start_message(value)
+
+    async def _handle_command(self, raw: str) -> None:
+        name, _, argument = raw.partition(" ")
+        argument = argument.strip()
+        if name in {"/exit", "/quit"}:
+            if self._active_run_id is not None:
+                await self._service.cancel(self._active_run_id)
+            self._exit_requested = True
+        elif name == "/help":
+            self._terminal.write(
+                "/new  /resume [conversation-id]  /model [name]  /compact  /retry  "
+                "/undo  /cancel  /steer <correction>  /exit"
+            )
+        elif name == "/new":
+            self._conversation_id = None
+            self._latest_run_id = None
+            self._terminal.write("已开始新会话。")
+        elif name == "/resume":
+            await self._resume_conversation(argument)
+        elif name == "/model":
+            if argument:
+                self._model = argument
+                self._terminal.write(f"后续 Run 使用模型: {self._model}")
+            else:
+                self._terminal.write(f"当前模型: {self._model}")
+        elif name == "/cancel":
+            if self._active_run_id is None:
+                self._terminal.write("当前没有运行中的 Run。")
+            else:
+                await self._service.cancel(self._active_run_id)
+        elif name == "/steer":
+            if self._active_run_id is None or not argument:
+                self._terminal.write("用法: /steer <correction>（仅运行中可用）")
+            else:
+                await self._service.steer(self._active_run_id, argument)
+                self._terminal.write("纠偏已持久化，将在下一个安全点生效。")
+        elif name == "/retry":
+            if self._latest_run_id is None:
+                self._terminal.write("当前没有可重试的 Run。")
+            else:
+                await self._consume_stream(self._service.stream_retry(self._latest_run_id))
+        elif name == "/undo":
+            if self._conversation_id is None:
+                self._terminal.write("当前没有会话。")
+            else:
+                await self._service.undo(self._conversation_id)
+                self._terminal.write("最新可撤销消息已从后续上下文隐藏；原始事件仍保留。")
+        elif name == "/compact":
+            self._terminal.write(
+                "上下文压缩按固定原始消息段自动触发；不会压缩已有摘要。"
+                "本命令已检查策略，当前无需创建第二份摘要状态。"
+            )
+        else:
+            self._terminal.write(f"未知命令: {name}（使用 /help）")
+
+    async def _resume_conversation(self, raw_id: str) -> None:
+        if not raw_id:
+            summaries = await self._service.list_conversations()
+            rows = [
+                (
+                    str(item.conversation_id),
+                    item.status,
+                    item.model,
+                    item.preview,
+                )
+                for item in summaries
+                if item.workspace_path in {"", "."}
+            ]
+            if rows:
+                self._terminal.show_conversations(rows)
+            else:
+                self._terminal.write("当前工作区没有历史会话。")
+            return
+        try:
+            conversation_id = UUID(raw_id)
+            view = await self._service.get_conversation(conversation_id)
+        except (KeyError, ValueError):
+            self._terminal.write("未找到该会话或 ID 无效。")
+            return
+        latest = view.conversation.latest_run
+        if latest.workspace_path not in {"", "."}:
+            self._terminal.write("拒绝恢复：会话绑定的工作区与当前 TUI 根目录不匹配。")
+            return
+        self._conversation_id = conversation_id
+        self._latest_run_id = latest.run_id
+        self._model = latest.model or self._model
+        self._terminal.write(
+            f"已恢复 {conversation_id}（{len(view.conversation.messages)} 条可见消息）。"
+        )
+
+    async def _start_message(self, value: str) -> None:
+        if self._conversation_id is None:
+            stream = self._service.stream_start(
+                value,
+                model=self._model,
+                instructions=self._instructions,
+                workspace=self._workspace,
+            )
+        else:
+            stream = self._service.stream_follow_up(
+                self._conversation_id,
+                value,
+                model=self._model,
+                instructions=self._instructions,
+            )
+        await self._consume_stream(stream)
+
+    async def _consume_stream(self, stream: AsyncIterator[AgentEvent]) -> None:
+        self._saw_delta = False
+        with self._observability.start_span("my_agent.tui.turn") as span:
+            try:
+                await self._consume_with_live_controls(stream)
+            except Exception as error:
+                span.set_error(type(error).__name__)
+                self._terminal.write(f"运行失败: {type(error).__name__}: {error}", style="red")
+                self._observability.increment(
+                    "my_agent.tui.turn.failed", attributes={"error.type": type(error).__name__}
+                )
+            finally:
+                self._active_run_id = None
+
+    async def _consume_with_live_controls(self, stream: AsyncIterator[AgentEvent]) -> None:
+        queue: asyncio.Queue[AgentEvent | None] = asyncio.Queue()
+
+        async def produce() -> None:
+            async for event in stream:
+                await queue.put(event)
+            await queue.put(None)
+
+        producer = asyncio.create_task(produce())
+        next_event = asyncio.create_task(queue.get())
+        control = asyncio.create_task(self._terminal.read("[running] > "))
+        try:
+            while True:
+                done, _ = await asyncio.wait(
+                    {next_event, control}, return_when=asyncio.FIRST_COMPLETED
+                )
+                if next_event in done:
+                    event = next_event.result()
+                    if event is None:
+                        await producer
+                        break
+                    self._render_event(event)
+                    next_event = asyncio.create_task(queue.get())
+                if control in done:
+                    try:
+                        value = control.result().strip()
+                    except KeyboardInterrupt:
+                        value = "/cancel"
+                    if value:
+                        await self._handle_live_control(value)
+                    control = asyncio.create_task(self._terminal.read("[running] > "))
+        finally:
+            for task in (producer, next_event, control):
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(producer, next_event, control, return_exceptions=True)
+        await self._after_stream()
+
+    async def _handle_live_control(self, value: str) -> None:
+        if self._active_run_id is None:
+            self._terminal.write("Run 尚未建立，请稍后重试。")
+            return
+        if value == "/cancel":
+            await self._service.cancel(self._active_run_id)
+            self._terminal.write("取消请求已持久化。")
+        elif value.startswith("/steer "):
+            await self._service.steer(self._active_run_id, value.removeprefix("/steer ").strip())
+            self._terminal.write("纠偏已持久化。")
+        elif value.startswith("/"):
+            self._terminal.write("运行中仅支持 /cancel 和 /steer <correction>。")
+        else:
+            await self._service.steer(self._active_run_id, value)
+            self._terminal.write("输入已作为纠偏持久化。")
+
+    def _render_event(self, event: AgentEvent) -> None:
+        if event.type == EventType.RUN_STARTED:
+            self._active_run_id = event.run_id
+            self._latest_run_id = event.run_id
+            self._conversation_id = event.resolved_conversation_id
+            self._terminal.write(f"run {str(event.run_id)[:8]} started", style="dim")
+        elif event.type == EventType.MESSAGE_DELTA:
+            self._terminal.write(str(event.payload.get("delta", "")), end="")
+            self._saw_delta = True
+        elif event.type == EventType.MESSAGE_COMPLETED:
+            if not self._saw_delta:
+                self._terminal.write(str(event.payload.get("content", "")), end="")
+            self._terminal.write()
+        elif event.type == EventType.TOOL_PROPOSED:
+            call = cast(dict[str, Any], event.payload.get("call", {}))
+            name = call.get("name", "tool")
+            self._terminal.write(f"tool proposed: {name}", style="yellow")
+        elif event.type == EventType.TOOL_STARTED:
+            self._terminal.write("tool started", style="dim")
+        elif event.type == EventType.TOOL_COMPLETED:
+            self._terminal.write("tool completed", style="green")
+        elif event.type == EventType.TOOL_FAILED:
+            self._terminal.write("tool failed（使用 timeline 复现）", style="red")
+        elif event.type == EventType.TOOL_APPROVAL_REQUIRED:
+            preview = cast(dict[str, Any] | None, event.payload.get("preview"))
+            if isinstance(preview, dict):
+                self._terminal.write(str(preview.get("summary", "Approval required")))
+                diff = preview.get("diff")
+                if isinstance(diff, str) and diff:
+                    self._terminal.show_diff(diff)
+        elif event.type in {EventType.CONTEXT_COMPACTED, EventType.CONVERSATION_CONTEXT_COMPACTED}:
+            self._terminal.write("context compacted from original-message sources", style="dim")
+        elif event.type in {
+            EventType.RUN_COMPLETED,
+            EventType.RUN_FAILED,
+            EventType.RUN_CANCELLED,
+            EventType.RUN_PAUSED,
+        }:
+            self._terminal.write(event.type.value, style="dim")
+
+    async def _after_stream(self) -> None:
+        if self._latest_run_id is None:
+            return
+        view = await self._service.get(self._latest_run_id)
+        if view.state.status != RunStatus.PAUSED:
+            return
+        preview = view.state.pending_action_preview
+        if preview is None:
+            self._terminal.write("Run 已暂停，但没有可验证的动作预览。", style="red")
+            return
+        answer = (
+            await self._terminal.read("approve once/session or deny? [o/s/d] ")
+        ).strip().lower()
+        decision = ApprovalDecision.APPROVE if answer in {"o", "s"} else ApprovalDecision.DENY
+        scope = ApprovalScope.CONVERSATION if answer == "s" else ApprovalScope.ONCE
+        await self._consume_stream(
+            self._service.stream_resume(
+                view.state.run_id,
+                decision,
+                action_digest=preview.action_digest,
+                scope=scope,
+            )
+        )
+
+
+async def run_terminal_agent(
+    service: AgentService,
+    observability: Observability,
+    *,
+    workspace: Path,
+    state_dir: Path,
+    model: str,
+    instructions: str,
+) -> None:
+    """生产终端入口；patch_stdout 保证流式输出不会破坏正在编辑的输入行。"""
+
+    terminal = PromptToolkitTerminal(state_dir)
+    with patch_stdout(raw=True):
+        await TerminalAgent(
+            service,
+            terminal,
+            observability,
+            workspace=workspace,
+            model=model,
+            instructions=instructions,
+        ).run()

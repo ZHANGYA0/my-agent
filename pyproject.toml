@@ -27,6 +27,8 @@ dependencies = [
   "sqlalchemy[asyncio]>=2.0,<3",
   "typer>=0.15,<1",
   "uvicorn>=0.34,<1",
+  "prompt-toolkit>=3.0.51,<4",
+  "rich>=13.9,<15",
 ]
 
 [project.optional-dependencies]

@@ -5,6 +5,7 @@ __pycache__/
 .venv/
 .env
 .specstory/
+.my-agent/
 *.db
 *.sqlite3
 dist/

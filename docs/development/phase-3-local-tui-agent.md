@@ -1,0 +1,65 @@
+# Phase 3：本地 TUI Agent 与真实工作区
+
+本文记录 Phase 3 的实现边界、逐里程碑验收证据和保留风险。统一功能范围仍以
+[`roadmap.md`](roadmap.md) 为唯一事实来源；本文不另建需求清单。
+
+## 已冻结的本地产品边界
+
+- 用户在项目目录运行 `my-agent`；Python TUI、本地 Runtime、Tool/Policy/Sandbox 和 SQLite
+  EventStore 位于同一进程，不依赖 localhost HTTP、Web UI 或自有云 Runtime。
+- TUI 只调用 `AgentService` 应用端口并消费 `AgentEvent`。Provider SDK、SQLAlchemy、工具实现和
+  Runtime 具体类型不进入 TUI 控制器。
+- 每个工作区使用 `<workspace>/.my-agent/events.db` 和本地 history；`.my-agent/` 被 Git 忽略。
+  当前目录的规范绝对路径只用于本机边界检查和终端提示，不进入普通 Trace/Metric 或模型上下文。
+- 会话、Run、审批和上下文仍由 append-only AgentEvent 重建。TUI 内存只保存当前选择和显示游标，
+  关闭后可丢弃。
+- 工作区写入在 TUI 入口强制关闭自动批准。Prompt、摘要、网页和项目指令均不能改变 Policy。
+- 采用 Prompt Toolkit 负责异步输入/history/Windows 终端兼容，Rich 负责 diff 和表格显示；不引入
+  Textual 全屏组件、Node Runtime、GUI 或新服务。
+
+## 3.1 本地产品边界与 TUI 技术切片（完成）
+
+### 用户能力
+
+- `my-agent` 或 `my-agent tui` 启动交互终端，默认绑定当前目录，也支持 `--workspace`。
+- 真实 AgentEvent 流直接显示模型增量、工具阶段、上下文压缩和 Run 终态。
+- 同一个终端可以建立 Conversation 并继续 follow-up；`/resume` 从 SQLite 重建本地会话列表。
+- 运行中的独立输入作为 steering，`/steer` 和 `/cancel` 走既有 Runtime 竞态与持久化语义。
+
+### 原理与事件
+
+本切片没有增加新的领域事件。工作区边界最终复用 `run.started.workspace_path`：TUI 的数据库本身按
+规范工作区隔离，事件只保存相对路径 `.`，避免新增包含绝对路径的 `workspace.bound` 事实。
+`message.delta`、`steering.requested`、`run.cancelled` 和现有审批事件足以表达终端交互事实。
+
+应用层新增流式 `stream_start/follow_up/resume/recover/retry` 端口，以及从全部事件现场重建的
+`list_conversations`。这些方法不缓存状态，也不复制 Runtime 判断。
+
+新增观测：`my_agent.tui.session.started/ended`、`my_agent.tui.turn` 和失败计数；属性只记录低敏错误
+类型，不记录绝对路径、用户输入、文件正文、diff 或 Secret。
+
+### 冻结真实任务
+
+1. 在已有代码库连续询问、恢复并切换模型。
+2. 定位缺陷、读取文件、提出 patch、审阅 diff、执行测试并根据失败继续修复。
+3. 对需要隔离的 Python/浏览器/Docker 工具执行审批、取消和重启恢复。
+
+### 验收证据
+
+- 模拟：`tests/unit/test_tui.py` 使用真实 SQLite、真实 Runtime 和 demo Provider 验证两轮会话及列表重建。
+- 真实本机：Windows PowerShell PTY 中执行 `uv run my-agent tui --provider demo --model demo`，中文输入、
+  流式输出和 `/exit` 成功。
+- 真实故障发现：首轮 PTY 暴露跨 Task 消费 async generator 导致 OpenTelemetry context detach 失败；
+  改为单一 producer Task + 事件队列后复测无错误。复现入口为上述 PTY 命令。
+- 跳过：3.1 不调用真实 Provider、不执行容器和文件副作用；这些属于后续里程碑而非本切片完成证据。
+
+## 后续里程碑状态
+
+| 里程碑 | 状态 | 关闭前必须获得的证据 |
+|---|---|---|
+| 3.2 连续会话 TUI | 进行中 | 命令、审批、取消、恢复、长输出和结构化错误的真实终端验收 |
+| 3.3 真实 Workspace 与代码理解 | 未开始 | ignore/AGENTS/敏感文件/路径逃逸/大文件测试与真实只读任务 |
+| 3.4 文件修改、diff 与审批 | 未开始 | 原子写、并发变更、diff digest、拒绝/恢复真实验证 |
+| 3.5 Git、命令、测试与 Sandbox | 未开始 | 进程树取消、命令策略、Git/测试、local/container 契约验证 |
+| 3.6 本地 Agent 阶段验收 | 未开始 | 安装、两轮冻结任务、全量质量门禁和真实 DeepSeek/SQLite/终端证据 |
+

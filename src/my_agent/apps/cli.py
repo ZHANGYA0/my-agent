@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from decimal import Decimal
+from pathlib import Path
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -19,7 +20,79 @@ from my_agent.domain.models import (
     RunStatus,
 )
 
-app = typer.Typer(help="Transparent self-developed Agent Runtime.", no_args_is_help=True)
+app = typer.Typer(
+    help="Transparent self-developed local Agent.",
+    invoke_without_command=True,
+    no_args_is_help=False,
+)
+
+
+def _local_database_url(workspace: Path) -> str:
+    database = (workspace.resolve() / ".my-agent" / "events.db").as_posix()
+    return f"sqlite+aiosqlite:///{database}"
+
+
+def _launch_tui(workspace: Path, provider: str | None, model: str | None) -> None:
+    from my_agent.apps.tui import run_terminal_agent
+
+    resolved_workspace = workspace.resolve()
+    state_dir = resolved_workspace / ".my-agent"
+    state_dir.mkdir(parents=True, exist_ok=True)
+
+    async def execute() -> None:
+        overrides: dict[str, object] = {
+            "workspace": resolved_workspace,
+            "database_url": _local_database_url(resolved_workspace),
+            # 本地交互入口始终要求用户审阅 workspace 写入; Prompt 不能覆盖此策略.
+            "auto_approve_workspace_writes": False,
+        }
+        if provider is not None:
+            overrides["provider"] = provider
+        if model is not None:
+            overrides["model"] = model
+        settings = Settings(**overrides)  # type: ignore[arg-type]
+        container = await build_container(settings)
+        try:
+            await run_terminal_agent(
+                container.service,
+                container.observability,
+                workspace=resolved_workspace,
+                state_dir=state_dir,
+                model=settings.resolved_model,
+                instructions=settings.instructions,
+            )
+        finally:
+            await container.close()
+
+    asyncio.run(execute())
+
+
+@app.callback(invoke_without_command=True)
+def main(
+    context: typer.Context,
+    workspace: Annotated[Path | None, typer.Option(help="Local workspace root.")] = None,
+    provider: Annotated[
+        str | None, typer.Option(help="demo, openai, deepseek, or anthropic")
+    ] = None,
+    model: Annotated[str | None, typer.Option(help="Provider model name.")] = None,
+) -> None:
+    """不带子命令时启动本地交互式 TUI。"""
+
+    if context.invoked_subcommand is None:
+        _launch_tui(workspace or Path.cwd(), provider, model)
+
+
+@app.command("tui")
+def tui_command(
+    workspace: Annotated[Path | None, typer.Option(help="Local workspace root.")] = None,
+    provider: Annotated[
+        str | None, typer.Option(help="demo, openai, deepseek, or anthropic")
+    ] = None,
+    model: Annotated[str | None, typer.Option(help="Provider model name.")] = None,
+) -> None:
+    """显式启动本地交互式 TUI。"""
+
+    _launch_tui(workspace or Path.cwd(), provider, model)
 
 
 def _budget_override(
