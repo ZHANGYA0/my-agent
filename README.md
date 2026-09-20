@@ -186,6 +186,7 @@ src/my_agent/
 - [项目路线图](docs/development/roadmap.md)
 - [Phase 1 实施记录](docs/development/phase-1-daily-agent.md)
 - [Phase 2 实施记录](docs/development/phase-2-general-agent.md)
+- [Phase 2 功能说明](docs/development/phase-2-general-agent-readable.md)
 - [Phase 2 退出报告](docs/development/phase-2-exit-report.md)
 
 ## 验证

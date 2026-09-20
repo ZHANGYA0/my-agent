@@ -34,6 +34,7 @@
 - [Phase 0B 可靠性基础能力记录](development/phase-0b-reliability.md)
 - [Phase 1 每天可用的单 Agent 实施记录](development/phase-1-daily-agent.md)
 - [Phase 2 通用智能体任务能力实施记录](development/phase-2-general-agent.md)
+- [Phase 2 通用智能体功能说明](development/phase-2-general-agent-readable.md)
 - [Phase 2 退出报告](development/phase-2-exit-report.md)
 - [贡献指南](../CONTRIBUTING.md)
 
