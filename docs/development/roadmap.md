@@ -33,7 +33,7 @@
 | Phase 0B：技术验证闭环 | 已完成（风险接受） | 30 个真实模型任务、SDK 配对、PostgreSQL、容器和最小观测已验证；仅三真实 Provider 凭据风险保留 |
 | Phase 1：每天可用的单 Agent | 已完成（风险接受） | 1.1 至 1.11 和全部退出矩阵已完成；仅 OpenAI/Anthropic 真实凭据缺失风险保留 |
 | Phase 2：通用智能体任务能力 | 已完成（风险接受） | 2.1 至 2.6 与退出矩阵已完成；四类真实 DeepSeek 任务连续两轮 8/8 通过，保留外部环境项见退出报告 |
-| Phase 3：本地 TUI Agent 与真实工作区 | 进行中 | 3.1 已完成：本地单进程 TUI、应用流式端口、工作区 SQLite 和真实 Windows PTY 证据已落地 |
+| Phase 3：本地 TUI Agent 与真实工作区 | 已完成 | 3.1 至 3.6 和退出标准已完成；真实 Windows TUI、DeepSeek、SQLite、Git、Python、浏览器与 Docker 证据齐全 |
 | Phase 4：云端化、个人化与长期任务 | 条件候选 | 只有多设备、团队协作或远程任务等真实需求出现后才迁移云端；记忆、调度和连接器仍需 Eval 证明刚需 |
 | Phase 5：自动化改进与规模化发布治理 | 条件候选 | 持续 Eval 保留；Shadow/A-B/Canary、自我改进和复杂发布平台暂不建设 |
 
@@ -441,7 +441,7 @@ Web 行动任务，在同一最终实现连续两轮均为 4/4 通过；全量�
 ChatGPT/Claude 产品对照也按外部环境明确跳过，不冒充成功。Phase 2 因这些已记录、不会阻塞当前 Web
 产品闭环的外部条件按“已完成（风险接受）”关闭。
 
-## Phase 3：本地 TUI Agent 与真实工作区（进行中）
+## Phase 3：本地 TUI Agent 与真实工作区（已完成）
 
 ### 阶段目标
 
@@ -486,8 +486,8 @@ Provider、数据库或工具实现，也不能把终端内存状态变成第二
 | 3.2 | 连续会话 TUI | 用户运行 `my-agent` 后可新建/恢复会话、流式对话、follow-up、steer、cancel 和切换模型 | TUI 消费真实 AgentEvent，不经 localhost HTTP；支持 `/new`、`/resume`、`/model`、`/compact`、退出恢复和结构化错误；窗口缩放、Unicode、长输出和键盘中断不破坏 Run | 完成 |
 | 3.3 | 真实 Workspace 与代码理解 | Agent 默认理解当前项目，能搜索、读取文件和项目指令 | 当前目录/`--workspace`、规范路径、junction/symlink 防逃逸、`.gitignore`、`AGENTS.md`、敏感文件、大文件/二进制边界和跨会话绑定；上传式 Project 不再冒充本地 Workspace | 完成 |
 | 3.4 | 文件修改、diff 与审批 | Agent 可提出并应用文件变更，用户在终端审阅 diff 后批准或拒绝 | 原子写入、并发修改检测、编码/换行保持、动作 digest 绑定实际 patch、拒绝路径逃逸、undo 和崩溃恢复；Prompt/摘要/项目指令不能自批 | 完成 |
-| 3.5 | Git、命令、测试与 Sandbox 闭环 | Agent 能在真实仓库定位问题、修改、运行测试并根据失败继续修复 | 受控 cwd/env、进程树取消/超时、输出限额、Git status/diff、R0–R3；commit/push、安装、删除等高风险动作单独审批；local/container 同契约，Docker 不可用不静默降级 | 进行中：仅待宿主重启后复验 Docker |
-| 3.6 | 本地 Agent 阶段验收 | 用户获得可安装、可恢复、可诊断的本地 TUI Agent | `uv tool install`/wheel 真实安装；文件、代码修复、Docker/浏览器中实际需要的任务连续两轮通过；Ruff、Pyright strict、全量测试、真实 DeepSeek、SQLite 重启恢复、真实终端、安全、脱敏和失败复现证据齐全 | 进行中：仅待宿主重启后复验 Docker |
+| 3.5 | Git、命令、测试与 Sandbox 闭环 | Agent 能在真实仓库定位问题、修改、运行测试并根据失败继续修复 | 受控 cwd/env、进程树取消/超时、输出限额、Git status/diff、R0–R3；commit/push、安装、删除等高风险动作单独审批；local/container 同契约，Docker 不可用不静默降级 | 完成 |
+| 3.6 | 本地 Agent 阶段验收 | 用户获得可安装、可恢复、可诊断的本地 TUI Agent | `uv tool install`/wheel 真实安装；文件、代码修复、Docker/浏览器中实际需要的任务连续两轮通过；Ruff、Pyright strict、全量测试、真实 DeepSeek、SQLite 重启恢复、真实终端、安全、脱敏和失败复现证据齐全 | 完成 |
 
 3.1 只做足以确定 TUI 边界的短实验，不重写 Runtime；3.2 和 3.3 先形成每天可用的只读闭环；3.4 和 3.5
 再开放本地副作用；3.6 关闭完整阶段。每一步都必须能独立使用和回归，不能一次性引入插件商店、云账号、

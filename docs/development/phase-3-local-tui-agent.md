@@ -82,7 +82,7 @@
 - 写入使用同目录临时文件、flush/fsync 和 `os.replace`，保留 UTF-8 BOM、CRLF/LF 和原权限；临时文件
   在成功或失败后清理。既有 undo、幂等和崩溃恢复语义不变。
 
-## 3.5 Git、命令、测试与 Sandbox 闭环（进行中）
+## 3.5 Git、命令、测试与 Sandbox 闭环（完成）
 
 - 普通 `run_command` 保持无 shell argv、受控 cwd/env、输出/超时限制和 R2 审批。commit/push、危险 Git、
   install/uninstall 和删除命令被普通入口拒绝，必须使用 `run_high_risk_command` R3 契约并完成两次确认。
@@ -90,9 +90,13 @@
   session/process group。container backend 仍是显式配置，启动失败不会降级到 local。
 - 两轮真实 DeepSeek 代码任务均完成仓库浏览、失败测试、批准 diff、通过测试、Artifact 和未提交 Git
   状态；两轮真实文件任务和两轮真实 headless browser 隔离任务也全部通过。
-- 保留阻塞：宿主 Docker Desktop 的 9 月 14 日 stale AF_UNIX socket reparse point 返回 WinError 1920，
-  3 个真实容器测试仍跳过。已停止 Docker/WSL 并验证普通改名/unlink 无法清理，需宿主重启后复验，
-  因而 3.5 尚未标记完成。
+- 真实 Docker Desktop 29.7.2（Linux/overlayfs）完成 3 个 container backend 集成测试：工作区写入与
+  Artifact 导出、无网络与超时、Task 取消后无遗留容器，全部通过且未降级到 local backend。
+- 宿主曾因 9 月 14 日遗留 AF_UNIX socket reparse point 返回 WinError 1920。重启后底层
+  `CreateFile(FILE_FLAG_OPEN_REPARSE_POINT)` 仍确认对象不可访问；停止 Docker 后原子改名隔离
+  `Docker/run` 与 `docker-secrets-engine` 两个运行时目录，保留原目录可回滚。Docker 随后重建 socket，
+  `docker desktop status` 为 running。复现入口是 Docker `backend.error.json` 和显式设置
+  `MY_AGENT_TEST_DOCKER=docker` 的 container 集成测试。
 
 ## 后续里程碑状态
 
@@ -101,17 +105,18 @@
 | 3.2 连续会话 TUI | 完成 | 真实 Windows PTY + DeepSeek 的流式、恢复、follow-up 和控制入口通过 |
 | 3.3 真实 Workspace 与代码理解 | 完成 | ignore/AGENTS/敏感文件/路径/大小边界和真实读取通过 |
 | 3.4 文件修改、diff 与审批 | 完成 | 原子写、preimage、diff digest、拒绝/恢复和真实批准写入通过 |
-| 3.5 Git、命令、测试与 Sandbox | 进行中 | local/browser/真实代码任务通过；等待宿主重启后关闭 Docker 真实测试 |
-| 3.6 本地 Agent 阶段验收 | 进行中 | wheel 隔离安装、两轮任务、全量门禁已通过；等待 Docker 复验后最终关闭 |
+| 3.5 Git、命令、测试与 Sandbox | 完成 | local/browser/真实代码任务与 3 个真实 Docker container 测试通过 |
+| 3.6 本地 Agent 阶段验收 | 完成 | wheel 隔离安装、两轮任务、全量门禁与 Docker 复验通过 |
 
-## 3.6 已完成的验收证据
+## 3.6 本地 Agent 阶段验收（完成）
 
 - 版本提升到 `0.3.0`。wheel 构建后使用独立 `UV_TOOL_DIR/UV_TOOL_BIN_DIR` 安装 61 个运行依赖，
   从安装产物真实启动 `my-agent --help` 和 demo TUI，并完成一轮消息。
 - 安装验收发现宽泛 Typer 版本会造成环境差异，依赖上界收紧到已验证的 `<0.27.2`；`--help` 和不存在
   workspace 都有确定性 CLI 回归测试，后者不会进入 Runtime。
-- Ruff 全仓通过、Pyright strict 0 错误；全量测试 280 passed、8 skipped。skip 包含 3 个 Docker、
-  当前 Windows 权限下的 symlink 创建及已有外部条件测试，未冒充真实通过。
+- Ruff 全仓通过、Pyright strict 0 错误；显式启用真实 Docker 的完整测试为 285 passed、5 skipped。
+  Docker 的 3 项测试已通过真实 Linux container 复验，不再属于跳过项；剩余 skip 是未配置真实
+  PostgreSQL 的 4 项和当前 Windows 无法创建 symlink 的 1 项，未冒充真实通过。
 - 真实 DeepSeek `deepseek-v4-pro`：代码修复两轮、文件数据两轮、headless browser 两轮全部 `passed=true`；
   真实 TUI 完成 diff 审批写入、读取、连续追问、退出和 SQLite 重启恢复。
 - Phase 3 冻结 Eval 数据集为 `phase3_local_agent_cases_v1.json`，三类任务均要求连续两轮和确定性成功条件。
