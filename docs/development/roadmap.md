@@ -9,8 +9,10 @@
 项目北极星是建设一个能力强大、可控、可验证的通用 Agent，在研究、文件与数据处理、编码和 Web
 任务上对标 ChatGPT 的用户体验与任务完成能力。这里的“对标”不是复制 ChatGPT 的全部产品形态或
 后台基础设施，而是在同类真实任务上比较完成率、正确性、证据、产物质量、可控性、延迟和成本。
-产品交互面统一采用 Web；CLI 只保留为开发、运维、自动化和故障恢复入口，不规划 Tauri、原生桌面端
-或移动端。
+自 2026-09-20 起，目标产品形态调整为本地单进程 TUI Agent：Agent Loop、会话、append-only AgentEvent、
+上下文、Policy、工具和工作区运行在用户电脑上，只把完成模型推理所需的上下文发送给外部 Provider API。
+现有 Web 保留为已验证能力和可选诊断入口，不再是当前产品建设主线；不建设 Electron/Tauri GUI，也不把
+自有云端服务作为本地验证的启动依赖。非交互 CLI 继续用于自动化、运维和故障恢复。
 
 ## 状态口径
 
@@ -31,10 +33,11 @@
 | Phase 0B：技术验证闭环 | 已完成（风险接受） | 30 个真实模型任务、SDK 配对、PostgreSQL、容器和最小观测已验证；仅三真实 Provider 凭据风险保留 |
 | Phase 1：每天可用的单 Agent | 已完成（风险接受） | 1.1 至 1.11 和全部退出矩阵已完成；仅 OpenAI/Anthropic 真实凭据缺失风险保留 |
 | Phase 2：通用智能体任务能力 | 已完成（风险接受） | 2.1 至 2.6 与退出矩阵已完成；四类真实 DeepSeek 任务连续两轮 8/8 通过，保留外部环境项见退出报告 |
-| Phase 3：个人化、连接器与长期任务 | 条件候选 | 项目级上下文优先；长期记忆、主动调度和连接器需由真实任务证明刚需 |
-| Phase 4：自动化改进与规模化发布治理 | 条件候选 | 持续 Eval 保留；Shadow/A-B/Canary、自我改进和复杂发布平台暂不建设 |
+| Phase 3：本地 TUI Agent 与真实工作区 | 未开始 | 已确认采用本地单进程 TUI + 本地 Runtime + 外部模型 API；尚无 TUI 验收证据 |
+| Phase 4：云端化、个人化与长期任务 | 条件候选 | 只有多设备、团队协作或远程任务等真实需求出现后才迁移云端；记忆、调度和连接器仍需 Eval 证明刚需 |
+| Phase 5：自动化改进与规模化发布治理 | 条件候选 | 持续 Eval 保留；Shadow/A-B/Canary、自我改进和复杂发布平台暂不建设 |
 
-## Phase 2+ 产品取舍依据
+## Phase 2+ 产品取舍与 TUI 产品决策
 
 ChatGPT/Work/Codex 的公开产品能力可以归纳成三条主线：连续对话和分析；结合文件与来源生成可编辑
 成果；理解代码库、修改、测试并迭代修复。浏览器、终端、API/MCP、Sandbox 和可观测性是完成这些
@@ -52,6 +55,25 @@ Phase 2 主线只接受能直接提升下列至少一项指标的能力：真实
 可编辑产物质量、用户纠偏效率、故障可定位性、速度或成本。仅仅“架构完整”“业界常见”或“以后可能
 需要”不能成为立项理由。
 
+Phase 2 已验证的 Web 项目与附件闭环保留为历史能力，但它不能等同于“选择现有本地目录作为工作区”。
+浏览器无法完整提供本机目录、Git、PTY、Docker 和系统权限；为快速验证真正的本地 Agent 闭环，Phase 3
+采用与 [Pi Agent Harness](https://github.com/earendil-works/pi) 相近的本地 harness 思路：
+
+- TUI、Agent Loop、会话、事件、上下文、Policy 和工具都在同一本机进程内运行；外部网络依赖只有用户
+  配置的模型 Provider、Web/MCP 等任务本身需要的服务。
+- Phase 3 优先复用已经过真实验证的 Python Runtime、Tool Contract、Policy、Sandbox、Eval 和
+  OpenTelemetry，不为改用 TUI 重写成 Rust/TypeScript；若现有抽象不适合真实工作区，可基于证据改造。
+- TUI 默认把启动目录作为 Workspace，也允许显式 `--workspace`；Project 绑定现有目录而不是复制、上传
+  或自动同步整个目录。工作区删除只删除 my-agent 元数据，绝不能删除用户目录。
+- SQLite 的 append-only AgentEvent 是默认本地事实源；RunState、Conversation、Project、搜索、TUI 状态
+  和 checkpoint 都是可重建投影。Artifact 继续使用本地内容寻址存储，并可导出 JSONL/文件。
+- Provider Key、Secret 和本地绝对路径不得进入普通事件、模型上下文或默认 Telemetry；只有任务明确读取
+  的相对路径和内容才进入模型请求。
+- 参考 Pi 的小核心和当前目录工作方式，但不照搬其默认“继承启动用户全部权限”的边界。my-agent 继续
+  强制 Tool Contract、R0–R3、可信 preview/diff、审批、Workspace、Sandbox、幂等和恢复。
+- 多设备同步、团队共享、集中 Provider Gateway、远程长任务或云端 Sandbox 出现真实需求后，再把既有
+  Ports/Adapters 替换成远程 adapter；Phase 3 不预建设备注册、长连接、云端 outbox 或分布式队列。
+
 ## 原方案能力覆盖矩阵
 
 下表逐项承接[技术调研与选型](../research/agent-technology-selection.md)中的总体架构、公共接口、
@@ -65,23 +87,23 @@ Phase 2 主线只接受能直接提升下列至少一项指标的能力：真实
 | 事件与状态 | Append-only event、投影、checkpoint、父事件、敏感级别、schema version | 0A、1 | 旧事件重放、invariant 和迁移测试 |
 | Model Gateway | 统一 Provider、stream、token count、capability、routing、fallback、健康和成本 | 0A、0B、1 | 三 Provider contract、切换/回退和配对评测 |
 | 上下文 | 最小上下文、Token 预算、透明压缩、跨模型恢复、不可用不透明摘要替代事实源 | 0B、1 | 压缩前后真实任务回归和事件重建 |
-| 项目上下文 | 项目级工作目录、指令、文件和会话；不在 Phase 2 引入独立长期记忆系统 | 2 | 跨会话任务、来源追溯、隔离、删除和导出测试 |
+| 项目上下文 | 项目级指令、会话与用户授权的现有本地目录；上传附件与真实 Workspace 明确区分 | 2、3 | 跨会话任务、来源追溯、本地目录绑定、隔离、删除和导出测试 |
 | 长期个人记忆 | 偏好、跨项目事实、Episodic/Semantic Memory 和遗忘治理 | 条件候选 | 仅在项目上下文仍不足且真实 Eval 证明收益后立项 |
-| Tool Runtime | 输入/输出 Schema、副作用、作用域、幂等、超时、并发、重试、风险 | 0A、0B、1 | Tool contract、安全和恢复测试 |
+| Tool Runtime | 输入/输出 Schema、副作用、作用域、幂等、超时、并发、重试、风险 | 0A、0B、1、3 | 本地 Tool contract、安全、取消、崩溃和恢复测试 |
 | 开放协议 | MCP Client、Agent Skills；A2A 仅在真实远程 Agent 需求出现后评估 | 1、2、条件候选 | 协议兼容、权限、超时和恶意输入测试 |
-| Policy 与审批 | R0–R3、最小权限、具体动作 preview/diff、二次确认和审计 | 0A、0B、1 | 越权、审批疲劳、拒绝和提示注入测试 |
-| Sandbox 与凭据 | 进程/容器/远程 backend、workspace、网络 allowlist、资源限制、secret reference | 0A、0B、1 | Backend contract、逃逸测试和秘密泄漏扫描 |
-| 持久化 | PostgreSQL 事件/投影/会话/工具/审批/记忆/Eval，SQLite 保持同一协议 | 0A、0B、1、3 | Migration、并发、恢复和 adapter contract |
+| Policy 与审批 | R0–R3、最小权限、具体动作 preview/diff、二次确认和审计 | 0A、0B、1、3 | 越权、审批疲劳、拒绝、工作区逃逸和提示注入测试 |
+| Sandbox 与凭据 | 本地受限进程/容器、workspace、网络 allowlist、资源限制、secret reference | 0A、0B、1、3 | backend contract、路径/进程逃逸测试和秘密泄漏扫描 |
+| 持久化 | SQLite 默认保存本地事件与投影，PostgreSQL 保持同一 Protocol 作为可选 backend 和未来云迁移路径 | 0A、0B、1、3 | Migration、并发、进程恢复、导出和 adapter contract |
 | Durable Execution | Intent/result、checkpoint、worker、lease/queue 和补偿 | 条件候选 | 出现跨小时/定时/可靠等待刚需后再做故障注入和防重验证 |
-| Artifact 与搜索 | 内容寻址 Artifact、元数据/哈希/引用、会话全文搜索 | 1 | 完整性、去重、权限、检索和导出测试 |
-| API 与 Web | FastAPI、HTTP/SSE/WebSocket、React/Vite Web；CLI 仅作开发/运维入口 | 0A、1、2 | 版本化 DTO/事件兼容、真实浏览器和端到端测试 |
-| 可观测性 | OpenTelemetry + AgentEvent、统一 ID/语义、Trace、Metrics、脱敏、SLI/SLO、诊断与质量面板 | 0A、0B、1、2，之后持续 | Span 关联、指标准确性、脱敏、SLO 告警、失败复现和 Web Dashboard 验收 |
+| Artifact 与搜索 | 本地内容寻址 Artifact、元数据/哈希/引用、会话全文搜索和可移植导出 | 1、3 | 完整性、去重、权限、检索、预览和导出测试 |
+| API、Web 与 TUI | Python TUI 直接调用应用端口并消费 AgentEvent；HTTP/WebSocket/Web 保留为可选 adapter | 0A、1、2、3 | TUI/CLI/Web 一致语义、真实终端、本地工作区和端到端测试 |
+| 可观测性 | OpenTelemetry + AgentEvent、统一 ID/语义、Trace、Metrics、脱敏、SLI/SLO、TUI 诊断入口 | 0A、0B、1、2、3，之后持续 | 本地 Span/Event 关联、指标准确性、脱敏、SLO 告警和失败复现 |
 | 评测与对照 | Eval 领域模型、版本化数据集、统计规范、真实任务、grader、SDK paired eval、Capability/Regression/Holdout | 0A、0B，之后持续 | 可复现报告、置信度、Judge 校准、环境快照和发布门禁 |
 | Scheduler/Subtask | 定时/事件触发、heartbeat、并发、权限衰减、上下文隔离和结果汇总 | 条件候选 | 真实长任务证明需求后验证 Lease、取消、预算和配对收益 |
 | 个人连接器 | 日历、消息、邮件、云盘等，统一权限和审计 | 条件候选 | 有高频真实任务和明确授权边界后再做幂等与恢复测试 |
 | 自动自我改进与发布 | 失败入 Eval、候选变更、Shadow/A-B、审批、版本、回滚和 provenance | 条件候选 | 只保留人工驱动回归门禁；规模和发布频率达到触发条件后再建设自动化平台 |
-| 工程治理 | Python/uv、Pydantic strict、Pyright/Ruff、模块化单体、Ports/Adapters | 全阶段 | 架构测试、类型检查和依赖锁定 |
-| 产品与部署基线 | Local-first、Windows 优先、跨平台协议、本地/云模型、数据主权 | 0B、1，之后持续 | Windows/Linux 契约、离线模式和数据导出 |
+| 工程治理 | Runtime/TUI 使用 Python，保留的 Web 使用 TypeScript；严格类型、依赖锁定、模块边界和可替换 adapter | 全阶段 | 架构测试、类型检查、供应链扫描和可复现安装 |
+| 产品与部署基线 | Local Runtime + TUI-first；Windows 优先、协议跨平台、本地数据最小外发和用户可撤销授权 | 3，之后持续 | Windows 真实安装、本地工作区、会话恢复、数据导出和删除 |
 | 北极星指标 | 完成率、可控性、连续性、个性化、速度/成本、扩展性、安全性 | 0B，之后持续 | 每次里程碑的统一指标报告 |
 
 ## 技术与架构约束
@@ -90,20 +112,22 @@ Phase 2 主线只接受能直接提升下列至少一项指标的能力：真实
 
 | 层 | 默认选择与边界 |
 |---|---|
-| 语言与依赖 | Python 3.12+（推荐 3.13）、`uv`、`pyproject.toml` 和锁文件 |
-| 架构 | 模块化单体 + Ports/Adapters + 唯一 composition root，不首日拆微服务 |
-| 异步 | `asyncio` + AnyIO；TaskGroup、timeout、cancel scope 和结构化并发 |
-| Schema | Pydantic v2 strict + JSON Schema；事件、状态、工具、Provider 和 API 边界统一校验 |
+| 语言与依赖 | Runtime/TUI 使用 Python 3.12+、`uv`、`pyproject.toml` 和锁文件；保留的 Web 使用 TypeScript + React；不为 TUI 重写 Rust/Node Runtime |
+| 架构 | 本地模块化单体 + Ports/Adapters + 唯一 composition root；TUI、CLI、HTTP/Web 都是应用 adapter，不直接依赖 Provider、ORM 或工具基础设施类型 |
+| 异步 | `asyncio` + AnyIO；TUI、Provider、Tool 和 Sandbox 统一使用结构化并发、timeout 和 cancel scope，退出 TUI 不得遗留子进程 |
+| Schema | Pydantic v2 strict + JSON Schema；事件、状态、工具、Provider、TUI view model 和 API 边界统一校验 |
 | Model | 自有 `ModelProvider`；官方 SDK 仅在 adapter；目标覆盖 OpenAI、Anthropic、Google、OpenRouter 和本地 compatible |
-| API/HTTP | FastAPI + Uvicorn + HTTP/SSE/WebSocket；HTTPX 用于 Provider、MCP 和普通 Web 工具 |
-| Storage | PostgreSQL + SQLAlchemy 2 + Alembic；SQLite 是保持同一 Protocol 的本地 backend |
+| API/HTTP | TUI 直接调用应用端口；FastAPI + Uvicorn 的 HTTP/SSE/WebSocket 是可选 adapter，不作为 TUI loopback 依赖；HTTPX 用于 Provider、MCP 和普通 Web 工具 |
+| Storage | SQLite 是默认本地 EventStore/Projection backend；PostgreSQL + SQLAlchemy 2 + Alembic 保持契约兼容，只有未来云端化或真实并发需求才切换 |
 | Cache/Lock | Redis 按需引入；没有真实缓存、限流或分布式锁需求时不增加 |
-| Artifact | 本地内容寻址目录，后续可替换 S3-compatible；数据库只存元数据、哈希和引用 |
-| Sandbox | 独立进程、容器和可选远程 backend；API 进程不执行不可信或重计算任务 |
-| Telemetry | OpenTelemetry + AgentEvent；Collector 可多路导出，Langfuse 是可选 LLM/Agent 后端；默认脱敏，Prompt/Tool 内容采集 opt-in |
-| Eval | pytest、pytest-asyncio、Hypothesis 属性测试和自有 runner；覆盖结果、trajectory、恢复、成本和延迟 |
-| 质量 | Ruff + Pyright strict + 架构依赖测试 + adapter contract + replay |
-| UI | TypeScript + React + Vite Web；不建设 Tauri/原生桌面/移动客户端；只依赖版本化事件和 JSON Schema |
+| Artifact | 本地内容寻址目录保存生成产物，数据库只存元数据、哈希和引用；Workspace 文件不是 Artifact，只有显式捕获的输入/输出才进入 Artifact 生命周期 |
+| Sandbox | 本地执行使用独立进程或容器 backend，按 Workspace、进程树、资源和网络边界约束；Docker 不可用时不得静默把要求强隔离的任务降级到普通进程 |
+| 身份与凭据 | Provider Key 优先放操作系统安全存储或受限 Secret Reference；`.env` 只作为开发兼容入口，凭据绝不进入终端输出、Prompt、普通事件或默认 Telemetry |
+| Telemetry | OpenTelemetry + AgentEvent；默认只保存在本地或输出脱敏低基数数据，外部 OTLP/Langfuse 明确 opt-in |
+| Eval | pytest、pytest-asyncio、Hypothesis、自有 runner 和终端 E2E；覆盖真实工作区结果、trajectory、取消、恢复、安全、成本和延迟 |
+| 质量 | Ruff、Pyright strict、pytest、架构依赖、adapter contract、replay、TUI snapshot/E2E、安全和依赖扫描 |
+| UI | Python TUI 是主产品入口，默认当前目录为 Workspace；支持流式对话、工具进度、diff、审批、取消、恢复和键盘可访问性；非交互 CLI 与 Web 保留为 adapter |
+| 发布 | Phase 3 优先通过 `uv tool install`/wheel 在 Windows 真实安装；独立二进制、签名和自动更新只有分发需求出现后立项，不阻塞本地能力验证 |
 | Durable | 当前依赖 AgentEvent + PostgreSQL/SQLite 恢复；worker/lease 为条件候选，达到真实复杂度阈值后才评估 Temporal/Restate |
 
 ## Phase 0A：核心内核（已完成）
@@ -125,7 +149,7 @@ Phase 2 主线只接受能直接提升下列至少一项指标的能力：真实
 ## Phase 0B：技术验证闭环（已完成，含风险接受）
 
 目标：完成原始 Phase 0 的技术验证，用最小实现消除 Provider、恢复、Sandbox 与架构替换风险；
-不提前建设 Phase 1 的产品能力或 Phase 4 的完整治理平台。
+不提前建设 Phase 1 的产品能力或 Phase 5 的完整治理平台。
 
 已具备的基础：
 
@@ -417,19 +441,108 @@ Web 行动任务，在同一最终实现连续两轮均为 4/4 通过；全量�
 ChatGPT/Claude 产品对照也按外部环境明确跳过，不冒充成功。Phase 2 因这些已记录、不会阻塞当前 Web
 产品闭环的外部条件按“已完成（风险接受）”关闭。
 
-## Phase 3：个人化、连接器与长期任务（条件候选）
+## Phase 3：本地 TUI Agent 与真实工作区（未开始）
 
-以下能力不再默认作为 Phase 2 后的连续建设计划。满足对应触发条件后，重新拆分范围和退出标准：
+### 阶段目标
+
+交付一个在本机直接运行的 TUI Agent。用户进入已有项目目录后运行 `my-agent`，即可连续对话，让 Agent
+理解和修改真实文件、执行 Git/命令/测试/Docker，并在终端中查看进度、diff、审批和结果。Agent Runtime
+与 append-only AgentEvent 均在本机；DeepSeek/OpenAI/Anthropic 等 Provider API 是模型推理服务，不是
+my-agent 云端 Runtime。
+
+Phase 3 的目标是快速验证“本地通用 Agent 是否真正好用”，不是提前建设云平台或重写技术栈。现有能力
+适合真实工作区时直接复用，不适合时允许重构；TUI 只通过应用端口和 AgentEvent 工作，不能直接拼接
+Provider、数据库或工具实现，也不能把终端内存状态变成第二事实源。
+
+### 目标运行机制
+
+```text
+用户终端
+  → Python TUI（输入、流式输出、进度、diff、审批、取消）
+  → 本地 Agent Runtime（Loop、上下文、Policy、AgentEvent）
+  → 本地 Tool/Sandbox（Workspace、文件、Git、命令、Docker、浏览器、MCP）
+  → 外部模型 Provider API（仅接收当前模型调用所需上下文）
+
+本地 SQLite append-only AgentEvent
+  → Run/Conversation/Project/TUI/Search 投影
+  → 本地内容寻址 Artifact
+```
+
+- `my-agent` 默认绑定当前目录，也允许 `--workspace <path>`；显式恢复历史会话时必须校验工作区是否仍
+  匹配，不能因为移动目录或符号链接变化静默扩大范围。
+- 新增 `workspace.bound`/`workspace.rebound`（最终命名由 3.1 冻结）表达用户工作区事实；绝对路径标为
+  restricted，只留在本地存储，不进入模型、普通日志、Trace 或 Metric。工具生命周期继续复用既有事件。
+- TUI 是事件流的交互投影：关闭、崩溃或重启后从 SQLite 重建；审批、取消、steering、follow-up、retry、
+  undo 和模型切换仍通过既有 Runtime 语义执行。
+- 本地 Provider Key 继续由 Secret Reference/受限配置解析；已被 Git 忽略的 `.env` 只是开发兼容入口，
+  不得读取后显示或写入事件、日志、代码和 Eval 证据。
+- PostgreSQL、HTTP/WebSocket、Web UI 和容器/远程 adapter 可以继续存在，但都不是 TUI 启动依赖。
+
+### 渐进子里程碑
+
+| 顺序 | 子里程碑 | 用户获得的功能 | 最小验收范围 | 状态 |
+|---|---|---|---|---|
+| 3.1 | 本地产品边界与 TUI 技术切片 | 可以运行一个最小交互式终端原型，并明确哪些现有能力复用或替换 | 冻结当前目录 Workspace、SQLite 事实源、直接 Provider 调用、TUI/App port 边界、威胁模型和三个真实任务；用最小 spike 验证 Windows Terminal 下的流式刷新、输入、取消和测试可行性，技术选择以 spike 证据为准 | 未开始 |
+| 3.2 | 连续会话 TUI | 用户运行 `my-agent` 后可新建/恢复会话、流式对话、follow-up、steer、cancel 和切换模型 | TUI 消费真实 AgentEvent，不经 localhost HTTP；支持 `/new`、`/resume`、`/model`、`/compact`、退出恢复和结构化错误；窗口缩放、Unicode、长输出和键盘中断不破坏 Run | 未开始 |
+| 3.3 | 真实 Workspace 与代码理解 | Agent 默认理解当前项目，能搜索、读取文件和项目指令 | 当前目录/`--workspace`、规范路径、junction/symlink 防逃逸、`.gitignore`、`AGENTS.md`、敏感文件、大文件/二进制边界和跨会话绑定；上传式 Project 不再冒充本地 Workspace | 未开始 |
+| 3.4 | 文件修改、diff 与审批 | Agent 可提出并应用文件变更，用户在终端审阅 diff 后批准或拒绝 | 原子写入、并发修改检测、编码/换行保持、动作 digest 绑定实际 patch、拒绝路径逃逸、undo 和崩溃恢复；Prompt/摘要/项目指令不能自批 | 未开始 |
+| 3.5 | Git、命令、测试与 Sandbox 闭环 | Agent 能在真实仓库定位问题、修改、运行测试并根据失败继续修复 | 受控 cwd/env、进程树取消/超时、输出限额、Git status/diff、R0–R3；commit/push、安装、删除等高风险动作单独审批；local/container 同契约，Docker 不可用不静默降级 | 未开始 |
+| 3.6 | 本地 Agent 阶段验收 | 用户获得可安装、可恢复、可诊断的本地 TUI Agent | `uv tool install`/wheel 真实安装；文件、代码修复、Docker/浏览器中实际需要的任务连续两轮通过；Ruff、Pyright strict、全量测试、真实 DeepSeek、SQLite 重启恢复、真实终端、安全、脱敏和失败复现证据齐全 | 未开始 |
+
+3.1 只做足以确定 TUI 边界的短实验，不重写 Runtime；3.2 和 3.3 先形成每天可用的只读闭环；3.4 和 3.5
+再开放本地副作用；3.6 关闭完整阶段。每一步都必须能独立使用和回归，不能一次性引入插件商店、云账号、
+远程服务或新的平台层。
+
+### 每个子里程碑的共同验收
+
+- 同时定义用户流程、AgentEvent、Trace/Metric、脱敏规则、EvalCase、确定性成功条件和失败复现入口。
+- 运行 Ruff、Pyright strict、受影响 unit/architecture/contract/replay/security 测试；涉及 TUI 时在真实
+  Windows Terminal/PowerShell 验证，不用终端 mock 代替最终验收。
+- 明确区分真实 Provider、真实本机、真实容器、模拟验证和跳过项；不得把“代码存在”当作可用证据。
+- 所有副作用继续经过 Tool Contract、Policy、可信 preview/diff、必要审批、Workspace/Sandbox、幂等和
+  恢复；Prompt、摘要、项目指令、网页、附件和模型输出均不是授权来源。
+- 更新统一路线图和 Phase 3 实施记录；验证通过后再提交并推送，未通过项保持未完成。
+
+### Phase 3 明确不做
+
+- 自有云端 Runtime、账号系统、设备注册、跨设备同步、集中 Provider Gateway、远程派发、outbox、S3、
+  分布式队列或远程 Sandbox。
+- Electron、Tauri、原生 GUI、移动客户端以及为 TUI 增加内嵌 Office/图片编辑器。
+- 自动上传、同步或备份整个本地目录；只有当前模型调用/工具明确需要的内容才能离开对应本地边界。
+- 为了模仿 Pi 而移除现有 Policy、审批、Sandbox、幂等、恢复、Eval 或可观测性。
+- 本地模型推理、完全离线模式、长期驻留 daemon、插件市场、跨项目个人记忆、Scheduler、A2A 和默认多
+  Agent；这些必须由真实任务证明必要性。
+
+### Phase 3 退出标准
+
+- 新用户可在干净 Windows 环境安装，在一个现有 Git 项目根目录运行 `my-agent`，完成连续对话、代码
+  检索、文件修改、diff 审批、测试/构建、失败迭代、取消和恢复，无需启动 Web 或 my-agent 云端服务。
+- 本地 SQLite AgentEvent 是权威事实源；删除 TUI 展示状态后仍能重建 Conversation、Run、Workspace、
+  审批和 Artifact，重启恢复不会重复已完成副作用。
+- 路径/junction/symlink 逃逸、提示注入、Secret 泄漏、并发文件修改、取消竞态、进程遗留和容器降级
+  测试通过；未经审批的高风险动作不会开始。
+- 至少覆盖真实文件处理、代码修复和需要隔离的本地工具三类冻结任务，在同一版本连续两轮达到预登记
+  完成率、正确性、安全、恢复、延迟和人工介入阈值。
+- 真实 DeepSeek、SQLite、Windows Terminal、Git、Python 和 Docker 验证结果与模拟/跳过项明确分开；
+  `.env` 和 Provider Key 不出现在事件、日志、终端回显、Trace、报告或提交内容中。
+
+## Phase 4：云端化、个人化与长期任务（条件候选）
+
+以下能力不自动在 Phase 3 后启动。满足对应触发条件后，重新拆分范围和退出标准：
 
 | 候选能力 | 触发条件 | 仍需遵守的边界 |
 |---|---|---|
+| 云端 Runtime / 多设备同步 | 出现跨设备连续工作、团队共享、统一账号或本机关闭后继续运行的高频任务，且本地 Runtime 已通过 Phase 3 | 先从 Ports/Adapters 后增加远程 adapter；迁移 append-only 事实和幂等语义，不建立云端/本地双事实源 |
+| 集中 Provider Gateway | 组织需要集中凭据、配额、路由、审计或计费，直接 Provider API 已成为真实障碍 | 本地核心仍可直连 Provider；Gateway 只实现既有 ModelProvider contract，不获得本地 Workspace 权限 |
+| 远程 Sandbox/长任务 | 本机资源、隔离或持续运行时间不能满足冻结任务，且真实 Eval 证明远程执行有净收益 | 每次执行显式选择本地或远程；文件上传最小化，权限不继承，结果、取消和副作用可恢复 |
 | 跨项目长期记忆 | 项目级文件、指令和确认事实仍导致一组高频任务反复失败，且配对 Eval 证明长期召回有显著净收益 | 来源、确认、作用域、冲突、纠错、删除、导出；敏感信息默认不写入 |
 | 个人连接器 | 出现稳定高频的日历、邮件、消息或云盘任务，并能明确授权主体、动作和撤销/补偿语义 | 复用 Policy、Secret、审批、幂等、审计和恢复，不做万能账号权限 |
-| Scheduler/主动任务 | 存在必须脱离当前 Web 会话、跨小时运行、定时或等待 Webhook 的真实任务 | 持久状态、预算、暂停、通知、intent/result 和防重复副作用 |
+| Scheduler/主动任务 | 存在必须脱离当前 TUI 进程、跨小时运行、定时或等待 Webhook 的真实任务 | 持久状态、预算、暂停、通知、intent/result 和防重复副作用 |
 | Worker/Durable Execution | 单进程恢复已经不能满足已确认长任务，或 PostgreSQL checkpoint 实现复杂度有明确证据 | 先最小 worker/lease；达到选型阈值后才评估 Temporal/Restate |
 | Subtask/多 Agent/A2A | 单 Agent 在上下文隔离、并行、权限分离或独立验证上形成可测瓶颈 | 默认仍是单 Agent；只有配对收益大于成本和故障面才进入默认路径 |
+| 桌面 GUI | 非技术用户、富媒体预览或可视化工作流成为高频刚需，且 TUI/外部查看器明显降低任务成功率 | GUI 必须复用应用端口、AgentEvent 和本地 Runtime；不能建立第二套权限或事实语义 |
 
-## Phase 4：自动化改进与规模化发布治理（条件候选）
+## Phase 5：自动化改进与规模化发布治理（条件候选）
 
 Regression Eval、失败复现、版本记录和人工发布门禁属于全阶段基础能力，继续维护。以下平台化能力暂不
 建设：生产失败自动聚类、自动生成修改、Shadow Run、A/B、Canary、复杂 Feature Flag、完整统计发布
@@ -449,8 +562,9 @@ Agent 也只能提出变更候选，不能静默改写 Prompt、Skill、Tool、�
 | Phase 0B | 最小 `observability` Protocol 和 OpenTelemetry adapter；run/model/tool Span、基础关联 ID、默认脱敏和本地测试 exporter | 三类关键操作可以关联；未授权 Prompt/Secret 不外泄 |
 | Phase 1 | 补齐 turn/context/policy/approval/sandbox/storage Span、基础 Metrics、OTLP 导出；Web 时间线和 Token/成本/延迟/重试/审批/Artifact 面板 | 用户可以定位失败位置和成本来源 |
 | Phase 2 | 研究来源、附件解析、文件/数据转换、代码修改、浏览器动作、Artifact 证据链；Web 展示计划/进度、Trace、成本、错误和恢复入口 | 用户能看懂 Agent 正在做什么、依据是什么、产物如何生成；研发能从失败结果定位到具体调用和环境 |
-| Phase 3 条件项 | 若启动记忆/连接器/调度，则增加来源、授权、召回、队列、lease、通知和补偿指标 | 新能力仍可解释、可暂停、可恢复且不产生重复副作用 |
-| Phase 4 条件项 | 若达到规模化发布门槛，则增加失败聚类、实验、发布门禁和回滚指标 | 质量退化和安全/成本异常能阻止推广 |
+| Phase 3 | 增加 TUI、workspace、文件变更、本地进程、终端交互和应用启动/恢复指标；复用 run/turn/tool/approval 关联 | 每个本地动作能定位到 Conversation、Run、Tool 和工作区；绝对路径、终端/文件正文和 Secret 不进入默认 Telemetry |
+| Phase 4 条件项 | 若启动记忆/连接器/调度，则增加来源、授权、召回、队列、lease、通知和补偿指标 | 新能力仍可解释、可暂停、可恢复且不产生重复副作用 |
+| Phase 5 条件项 | 若达到规模化发布门槛，则增加失败聚类、实验、发布门禁和回滚指标 | 质量退化和安全/成本异常能阻止推广 |
 
 统一约束：AgentEvent 是运行事实源，OpenTelemetry 是可丢弃、可重建的观测投影；Telemetry 不得反向
 控制领域状态。Prompt、工具参数/结果和模型内容默认不导出，只有明确配置后才能采集。
@@ -463,6 +577,7 @@ Agent 也只能提出变更候选，不能静默改写 Prompt、Skill、Tool、�
 task_id
 └─ eval_run_id（可选，普通用户运行不存在）
    └─ run_id
+      ├─ workspace_id（可选，非工作区任务不存在）
       └─ attempt_id
          ├─ turn_id
          │  ├─ model_call_id
@@ -479,16 +594,18 @@ task_id
 | `attempt_id` | 同一 task/config 的一次具体尝试；retry 与 changed-input 必须区分 |
 | `turn_id` | 一次模型决策轮次，不能只依赖可变数组下标 |
 | `model/tool/approval_id` | 一次外部调用或审批动作，保持幂等、错误和恢复关联 |
+| `workspace_id` | 本地工作区的稳定引用；普通事件、模型和 Telemetry 只使用相对路径，绝对路径仅存在 restricted 本地事实中 |
 | `artifact_id` | 内容寻址产物的稳定引用，关联创建事件、任务和最终证据 |
 
 OpenTelemetry `trace_id/span_id` 是观测标识，不替代领域 ID。根 Span 必须携带 `run_id`；子 Span 携带
-对应 turn/call ID；Eval Span 额外携带 task、dataset、eval run 和 attempt ID。异步任务、进程、
-HTTP、MCP、Sandbox 和 Worker 边界必须传播 Trace Context，并在无法保持父子关系时使用 Span Link。
+对应 turn/call ID；工作区任务携带 `workspace_id`；Eval Span 额外携带 task、dataset、eval run 和
+attempt ID。本地异步任务、进程、HTTP、MCP 和 Sandbox 边界必须传播 Trace Context，并在无法保持
+父子关系时使用 Span Link。
 
 关联链分阶段落地：Phase 0B 只要求 `task_id（Eval 中）→ run_id → turn_id/tool_call_id`；Phase 1
-补齐 model/approval/artifact 和 HTTP/MCP/Sandbox 传播；只有 Phase 3 条件项实际启动时才补齐 worker、
-subtask 和 Span Link；只有 Phase 4 条件项实际启动时才增加发布与实验关联。不能为了提前得到完整 ID
-链而创建尚不存在的领域对象。
+补齐 model/approval/artifact 和 HTTP/MCP/Sandbox 传播；Phase 3 增加 workspace 与 TUI/本地进程关联；
+只有 Phase 4 条件项实际启动时才补齐 device/worker/subtask 和跨端 Span Link；只有 Phase 5 条件项
+实际启动时才增加发布与实验关联。不能为了提前得到完整 ID 链而创建尚不存在的领域对象。
 
 项目自己的 Agent Telemetry Semantic Conventions 也分阶段扩展：
 
@@ -497,8 +614,10 @@ subtask 和 Span Link；只有 Phase 4 条件项实际启动时才增加发布�
   错误堆栈作为 Attribute。
 - Phase 1：增加 turn、context、policy、approval、sandbox、storage Span，统一 Metric 名称、单位、
   维度上限、资源属性、Sampling、Baggage、Log 关联和 schema version。
-- Phase 3 条件项：若实际启动 scheduler/worker/subtask，再增加异步传播和 Span Link 语义。
-- Phase 4 条件项：若达到规模化发布门槛，再增加实验、发布和回滚语义。
+- Phase 3：增加 TUI session、workspace resolve、local process 和 file mutation Span/Metric，通过低基数
+  ID 关联 Run/Tool/Approval；绝对路径、终端输出、diff 和文件正文不得作为 Attribute。
+- Phase 4 条件项：若实际启动 scheduler/worker/subtask，再增加长任务异步传播语义。
+- Phase 5 条件项：若达到规模化发布门槛，再增加实验、发布和回滚语义。
 
 ## Langfuse 定位与后端策略
 
@@ -510,8 +629,10 @@ subtask 和 Span Link；只有 Phase 4 条件项实际启动时才增加发布�
   可迁移的事实源。
 - 通用系统 Trace 可同时导出到 Tempo/Jaeger/Datadog；Metrics 导出到 Prometheus 等后端；Logs 导出到
   本地或通用日志后端。启用或移除 Langfuse 不修改 Runtime、Event、Eval 或 Tool Schema。
-- 云端 Langfuse 只能接收脱敏且获准的数据；Local-first 默认支持自托管或完全关闭外发。
-- CLI 等短生命周期进程退出前必须 flush；Exporter 失败不能让 Agent 运行失败，并记录丢弃/重试指标。
+- 外部 Langfuse 只能接收脱敏且获准的数据；TUI/本地 Runtime 的绝对路径、终端内容、diff 和文件正文
+  默认不外发，外部 Telemetry 可完全关闭。
+- TUI/CLI 等短生命周期进程退出前必须有界 flush；Exporter 失败不能让 Agent 运行失败，并记录丢弃/
+  重试指标。
 
 ## Eval 领域模型
 
@@ -525,7 +646,7 @@ Eval 从 Phase 0B 开始，但领域模型和治理能力按使用需要逐步�
 | `GraderResult` | Phase 1 | 独立保存 grader 版本、证据和置信度 |
 | 配对比较报告 | 0B 已有 SDK 原始报告；Phase 2 按需扩展 | 只在两侧身份、输入和权限等价且原始证据齐全时形成比较结论；当前不预建独立评测平台或强制新增 `PairedComparison` 领域对象 |
 | `FailureClassification` | Phase 1 | execution/delivery/correctness/evidence/platform 分类、根因和候选回归任务 |
-| `ReleaseGateResult` | Phase 4 条件项 | 达到规模化发布门槛后保存基线、候选、统计结果、阻断原因、例外审批、版本和回滚点 |
+| `ReleaseGateResult` | Phase 5 条件项 | 达到规模化发布门槛后保存基线、候选、统计结果、阻断原因、例外审批、版本和回滚点 |
 
 Phase 0B 只使用项目自有的 `EvalRecord` JSON/NDJSON 和简单 runner，不要求建立数据库平台或提前拆分
 所有领域对象；Phase 1 在真实查询和回归需求出现后再规范化并引入 Eval Repository。对象形成后必须
@@ -550,7 +671,7 @@ Phase 0B 只使用项目自有的 `EvalRecord` JSON/NDJSON 和简单 runner，�
 ## 统计可靠性与 Grader 治理
 
 Phase 0B 只报告全部尝试、通过率、P50/P95、Token、成本和人工介入，并优先使用确定性结果检查；不因
-样本量不足伪造置信度。Phase 1 为日常回归增加重复运行、Flaky Case 和异常分类；只有 Phase 4 条件项
+样本量不足伪造置信度。Phase 1 为日常回归增加重复运行、Flaky Case 和异常分类；只有 Phase 5 条件项
 因真实规模化发布需求启动时，才在 A/B、Canary 和发布门禁前完成下列完整统计与 Judge 治理：
 
 - Eval 前预注册主要指标、通过阈值、重复次数、随机种子、超时、预算、canonical attempt 和排除规则。
@@ -566,8 +687,9 @@ Phase 0B 只报告全部尝试、通过率、P50/P95、Token、成本和人工�
 ## SLI、SLO 与告警
 
 Phase 0B 只从真实任务记录可获得的基线，不制定缺少样本支撑的正式 SLO。Phase 1 根据基线定义首版
-产品 SLI/SLO 和告警；Phase 2 继续把可观测 Web 体验、任务质量、证据和产物指标作为重点。只有相应
-条件项启动后，才增加长任务运行指标或把 SLO 与规模化发布阻断连接。正式 SLO 必须定义指标公式、
+产品 SLI/SLO 和告警；Phase 2 继续把可观测 Web 体验、任务质量、证据和产物指标作为重点；Phase 3
+增加 TUI 响应、本地执行、审批、取消、Provider 网络失败和进程重启恢复。只有相应条件项启动后，才
+增加长任务运行指标或把 SLO 与规模化发布阻断连接。正式 SLO 必须定义指标公式、
 窗口、目标、最小样本量、数据来源、排除规则、告警等级、责任人、处理手册和发布影响。
 
 | 类别 | SLI 示例 | SLO 用途 |
@@ -604,9 +726,9 @@ Phase 0B 只从真实任务记录可获得的基线，不制定缺少样本支�
 
 Phase 0B 只要求失败任务能够凭 Event/Trace 被人工复现并加入 Eval；不建立自动分类、数据集治理或
 发布门禁。Phase 1 接入 CI、问题定位 UI 和 Regression Dataset；Phase 2 继续用人工审核的失败复现、
-Regression Eval 和版本回滚支持能力迭代。只有对应条件项启动后，才扩展到长任务/Scheduler 或完整的
-统计比较、Shadow/A-B/Canary、门禁和回滚。任何阶段都不能让线上异常直接修改 Prompt、Tool、Skill、
-路由或代码。
+Regression Eval 和版本回滚支持能力迭代；Phase 3 将真实 TUI/Workspace/进程恢复故障转为版本化回归。
+只有 Phase 4/5 对应条件项启动后，才扩展到长任务/Scheduler 或完整的统计比较、Shadow/A-B/Canary、
+门禁和回滚。任何阶段都不能让线上异常直接修改 Prompt、Tool、Skill、路由或代码。
 
 ## 里程碑验收证据格式
 
@@ -635,6 +757,7 @@ Regression Eval 和版本回滚支持能力迭代。只有对应条件项启动�
 - 保持模块化单体与 Ports/Adapters；没有扩缩容、故障隔离或所有权需求时不拆微服务。
 - 不建立无边界 `common`/`utils`/`services`，不让 Provider、ORM、FastAPI 或框架类型进入核心协议。
 - Redis、向量数据库、Temporal/Restate、A2A 和复杂多 Agent 都必须由真实指标证明必要性后引入。
-- Local-first 和数据主权是默认值；事件、记忆、Trace 和 Artifact 必须可导出，云同步不能改变本地语义。
+- Runtime 与事实源默认位于本机；本地工作区遵循数据最小外发和用户可撤销授权。事件、Trace 和
+  Artifact 必须可导出，任何 Provider 或未来云服务都不得扫描、同步或保留任务没有明确读取的本地文件。
 - Windows 是首批平台，但路径、进程、Sandbox、Storage 和 Tool Protocol 保持跨平台并通过契约测试。
 - 凭据只通过 Secret Reference/Capability Token 注入，永不进入普通事件、模型上下文或默认 Telemetry。
