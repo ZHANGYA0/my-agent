@@ -228,6 +228,19 @@ class AgentService:
             raise RuntimeError("Runtime emitted no authorization revocation events.")
         return await self.get_conversation(conversation_id)
 
+    async def compact(self, conversation_id: UUID) -> ConversationView:
+        """追加一次显式会话压缩控制 Run, 不改写或嵌套已有摘要。"""
+
+        emitted = False
+        async for _ in self.stream_compact(conversation_id):
+            emitted = True
+        if not emitted:
+            raise RuntimeError("Runtime emitted no compaction events.")
+        return await self.get_conversation(conversation_id)
+
+    def stream_compact(self, conversation_id: UUID) -> AsyncIterator[AgentEvent]:
+        return self._runtime.compact(conversation_id)
+
     async def follow_up(
         self,
         conversation_id: UUID,

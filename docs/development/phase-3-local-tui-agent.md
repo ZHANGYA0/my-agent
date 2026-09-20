@@ -53,13 +53,53 @@
   改为单一 producer Task + 事件队列后复测无错误。复现入口为上述 PTY 命令。
 - 跳过：3.1 不调用真实 Provider、不执行容器和文件副作用；这些属于后续里程碑而非本切片完成证据。
 
+## 3.2 连续会话 TUI（完成）
+
+- 支持 `/new`、`/resume`、`/model`、`/compact`、`/retry`、`/recover`、`/undo`、运行中
+  `/steer`/普通纠偏输入、`/cancel` 和 `/exit`。
+- `/compact` 追加 `operation=compact` 控制 Run，并只从仍可见的原始 message event 生成一个一级摘要段；
+  没有达到完整 segment 时只记录控制 Run，不伪造压缩成功。
+- Prompt Toolkit 输入与 Rich 输出在同一个 stdout patch 内初始化；Provider 事件由单一 producer Task 消费，
+  避免 OpenTelemetry context 跨 Task 关闭。异常显示类型和可复现入口，不显示 Secret。
+- 真实 Windows PTY 已验证中文/Unicode、流式输出、关闭重启、会话列表、按 ID 恢复和 follow-up；真实
+  DeepSeek 会话 `e16b7ff5-f1a7-43dd-868e-0659aaecf028` 在本地 SQLite 重启后恢复 4 条可见消息。
+
+## 3.3 真实 Workspace 与代码理解（完成）
+
+- TUI 使用规范且必须存在的目录；每个目录独立保存 `.my-agent/events.db`，会话只能在同一绑定中恢复。
+- 根 `AGENTS.md` 有 64 KiB 上限并明确不能授予权限。`.gitignore` 规则应用于列表和搜索。
+- `.git`、`.my-agent`、`.ssh`、`.gnupg`、真实 `.env`、私钥和常见凭据文件默认不可被模型工具读取或
+  改写；`.env.example/sample/template` 仍可作为项目材料。
+- raw text 限 1 MB 且拒绝 NUL 二进制；结构化 inspect 继续沿用既有 10 MiB/100 页和输出上限。
+- `Path.resolve` 后再校验根目录，Windows junction/symlink、绝对路径和 `..` 都不能逃逸。
+
+## 3.4 文件修改、diff 与审批（完成）
+
+- TUI 入口强制关闭 workspace 自动写入，真实 DeepSeek 写 `hello.txt` 时先显示 unified diff，用户输入
+  `o` 后才产生 `tool.started`；落盘字节真实核验为 `7068617365332D6F6B0A`。
+- 可信 preview 新增目标 preimage SHA-256，并进入 action digest。Runtime 执行时从 restricted
+  `tool.action_previewed` 取出前置条件；审批后文件发生变化会失败并要求新 diff。
+- 写入使用同目录临时文件、flush/fsync 和 `os.replace`，保留 UTF-8 BOM、CRLF/LF 和原权限；临时文件
+  在成功或失败后清理。既有 undo、幂等和崩溃恢复语义不变。
+
+## 3.5 Git、命令、测试与 Sandbox 闭环（进行中）
+
+- 普通 `run_command` 保持无 shell argv、受控 cwd/env、输出/超时限制和 R2 审批。commit/push、危险 Git、
+  install/uninstall 和删除命令被普通入口拒绝，必须使用 `run_high_risk_command` R3 契约并完成两次确认。
+- LocalProcessSandbox 在超时和 Task 取消时结束进程树；Windows 使用 `taskkill /T /F`，POSIX 使用独立
+  session/process group。container backend 仍是显式配置，启动失败不会降级到 local。
+- 两轮真实 DeepSeek 代码任务均完成仓库浏览、失败测试、批准 diff、通过测试、Artifact 和未提交 Git
+  状态；两轮真实文件任务和两轮真实 headless browser 隔离任务也全部通过。
+- 保留阻塞：宿主 Docker Desktop 的 9 月 14 日 stale AF_UNIX socket reparse point 返回 WinError 1920，
+  3 个真实容器测试仍跳过。已停止 Docker/WSL 并验证普通改名/unlink 无法清理，需宿主重启后复验，
+  因而 3.5 尚未标记完成。
+
 ## 后续里程碑状态
 
 | 里程碑 | 状态 | 关闭前必须获得的证据 |
 |---|---|---|
-| 3.2 连续会话 TUI | 进行中 | 命令、审批、取消、恢复、长输出和结构化错误的真实终端验收 |
-| 3.3 真实 Workspace 与代码理解 | 未开始 | ignore/AGENTS/敏感文件/路径逃逸/大文件测试与真实只读任务 |
-| 3.4 文件修改、diff 与审批 | 未开始 | 原子写、并发变更、diff digest、拒绝/恢复真实验证 |
-| 3.5 Git、命令、测试与 Sandbox | 未开始 | 进程树取消、命令策略、Git/测试、local/container 契约验证 |
+| 3.2 连续会话 TUI | 完成 | 真实 Windows PTY + DeepSeek 的流式、恢复、follow-up 和控制入口通过 |
+| 3.3 真实 Workspace 与代码理解 | 完成 | ignore/AGENTS/敏感文件/路径/大小边界和真实读取通过 |
+| 3.4 文件修改、diff 与审批 | 完成 | 原子写、preimage、diff digest、拒绝/恢复和真实批准写入通过 |
+| 3.5 Git、命令、测试与 Sandbox | 进行中 | local/browser/真实代码任务通过；等待宿主重启后关闭 Docker 真实测试 |
 | 3.6 本地 Agent 阶段验收 | 未开始 | 安装、两轮冻结任务、全量质量门禁和真实 DeepSeek/SQLite/终端证据 |
-

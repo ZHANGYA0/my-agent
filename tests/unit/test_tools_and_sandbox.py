@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import io
 import json
 from pathlib import Path
@@ -24,6 +25,7 @@ from my_agent.domain.models import (
 from my_agent.sandbox.container import DockerContainerSandbox
 from my_agent.sandbox.local import LocalProcessSandbox
 from my_agent.sandbox.protocol import CommandRequest
+from my_agent.tools.builtin.command import RunCommandTool, RunHighRiskCommandTool
 from my_agent.tools.builtin.files import InspectFileTool, ReadTextFileTool, WriteTextFileTool
 from my_agent.tools.builtin.results import ReadToolResultTool
 from my_agent.tools.executor import DefaultToolExecutor, ToolExecutionError, ToolOutputError
@@ -110,6 +112,37 @@ async def test_file_tools_stay_inside_workspace(tmp_path: Path) -> None:
     assert await reader.execute({"path": "notes/test.txt"}, context) == "hello"
     with pytest.raises(PermissionError):
         await reader.execute({"path": "../outside.txt"}, context)
+    (tmp_path / ".env").write_text("TOKEN=secret", encoding="utf-8")
+    with pytest.raises(PermissionError, match="Sensitive"):
+        await reader.execute({"path": ".env"}, context)
+
+
+@pytest.mark.asyncio
+async def test_file_write_is_atomic_preserves_newlines_and_checks_approved_preimage(
+    tmp_path: Path,
+) -> None:
+    target = tmp_path / "notes.txt"
+    target.write_bytes(b"before\r\nline\r\n")
+    before_sha256 = hashlib.sha256(target.read_bytes()).hexdigest()
+    tool = WriteTextFileTool()
+    context = ToolExecutionContext(
+        run_id=uuid4(),
+        workspace=tmp_path,
+        preconditions={"target_sha256": before_sha256},
+    )
+
+    await tool.execute({"path": "notes.txt", "content": "after\nline\n"}, context)
+
+    assert target.read_bytes() == b"after\r\nline\r\n"
+    leftovers = await asyncio.to_thread(lambda: list(tmp_path.glob(".notes.txt.*")))
+    assert not leftovers
+    stale = ToolExecutionContext(
+        run_id=uuid4(),
+        workspace=tmp_path,
+        preconditions={"target_sha256": before_sha256},
+    )
+    with pytest.raises(RuntimeError, match="changed after approval"):
+        await tool.execute({"path": "notes.txt", "content": "stale"}, stale)
 
 
 @pytest.mark.asyncio
@@ -204,6 +237,17 @@ async def test_local_sandbox_rejects_external_cwd(tmp_path: Path) -> None:
         await sandbox.execute(
             CommandRequest(executable="python", arguments=["--version"], cwd=tmp_path.parent)
         )
+
+
+@pytest.mark.asyncio
+async def test_high_impact_commands_require_dedicated_r3_contract(tmp_path: Path) -> None:
+    sandbox = LocalProcessSandbox(tmp_path)
+    context = ToolExecutionContext(run_id=uuid4(), workspace=tmp_path)
+    with pytest.raises(PermissionError, match="run_high_risk_command"):
+        await RunCommandTool(sandbox).execute(
+            {"executable": "git", "arguments": ["push"]}, context
+        )
+    assert RunHighRiskCommandTool(sandbox).spec.risk_level == RiskLevel.R3_DESTRUCTIVE
 
 
 @pytest.mark.asyncio

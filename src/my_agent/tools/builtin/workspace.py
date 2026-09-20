@@ -8,8 +8,10 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+from pathspec import GitIgnoreSpec
+
 from my_agent.domain.models import RiskLevel, ToolSpec
-from my_agent.tools.builtin.files import resolve_workspace_path
+from my_agent.tools.builtin.files import is_sensitive_workspace_path, resolve_workspace_path
 from my_agent.tools.protocol import ToolExecutionContext
 
 _IGNORED_DIRECTORIES = {
@@ -220,6 +222,7 @@ class SearchWorkspaceTextTool:
 
 
 def _workspace_files(root: Path, start: Path) -> Iterator[Path]:
+    ignore = _load_gitignore(root)
     for current, directories, names in os.walk(start, followlinks=False):
         directories[:] = sorted(
             name
@@ -228,5 +231,21 @@ def _workspace_files(root: Path, start: Path) -> Iterator[Path]:
         )
         for name in sorted(names):
             resolved = (Path(current) / name).resolve()
-            if resolved.is_relative_to(root) and resolved.is_file():
-                yield resolved
+            if not resolved.is_relative_to(root) or not resolved.is_file():
+                continue
+            relative = resolved.relative_to(root).as_posix()
+            if is_sensitive_workspace_path(root, resolved) or (
+                ignore is not None and ignore.match_file(relative)
+            ):
+                continue
+            yield resolved
+
+
+def _load_gitignore(root: Path) -> GitIgnoreSpec | None:
+    path = root / ".gitignore"
+    if not path.is_file() or path.stat().st_size > 1_000_000:
+        return None
+    try:
+        return GitIgnoreSpec.from_lines(path.read_text(encoding="utf-8-sig").splitlines())
+    except (OSError, UnicodeDecodeError):
+        return None

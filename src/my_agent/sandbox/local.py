@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import asyncio
 import os
+import signal
+import subprocess
 from pathlib import Path
 
 from my_agent.sandbox.protocol import CommandRequest, CommandResult
@@ -53,6 +55,12 @@ class LocalProcessSandbox:
             stdin=asyncio.subprocess.PIPE if request.stdin is not None else None,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            start_new_session=os.name != "nt",
+            creationflags=(
+                subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
+                if os.name == "nt"
+                else 0
+            ),
         )
         try:
             communication = (
@@ -66,10 +74,14 @@ class LocalProcessSandbox:
             )
             timed_out = False
         except TimeoutError:
-            # 超时后确保进程结束并回收 stdout/stderr 管道.
-            process.kill()
+            # 超时后结束整个进程树, 而不只杀直接子进程.
+            await self._terminate_process_tree(process)
             stdout, stderr = await process.communicate()
             timed_out = True
+        except asyncio.CancelledError:
+            await self._terminate_process_tree(process)
+            await process.communicate()
+            raise
 
         stdout, stdout_cut = self._truncate(stdout)
         stderr, stderr_cut = self._truncate(stderr)
@@ -80,6 +92,25 @@ class LocalProcessSandbox:
             timed_out=timed_out,
             truncated=stdout_cut or stderr_cut,
         )
+
+    @staticmethod
+    async def _terminate_process_tree(process: asyncio.subprocess.Process) -> None:
+        if process.returncode is not None:
+            return
+        if os.name == "nt":
+            killer = await asyncio.create_subprocess_exec(
+                "taskkill",
+                "/PID",
+                str(process.pid),
+                "/T",
+                "/F",
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.DEVNULL,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            )
+            await killer.wait()
+        else:
+            os.killpg(process.pid, signal.SIGKILL)
 
     def _truncate(self, value: bytes) -> tuple[bytes, bool]:
         """限制回填给模型和事件库的输出大小."""

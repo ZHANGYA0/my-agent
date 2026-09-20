@@ -834,6 +834,62 @@ class AgentLoop:
         yield revoked_event
         yield completed
 
+    async def compact(
+        self,
+        conversation_id: UUID,
+        *,
+        new_run_id: UUID | None = None,
+    ) -> AsyncIterator[AgentEvent]:
+        """显式压缩一个尚未覆盖的原始消息段, 摘要本身永不作为来源。"""
+
+        conversation_events = await self._event_store.load_conversation(conversation_id)
+        if not conversation_events:
+            raise KeyError(f"Conversation {conversation_id} was not found.")
+        projection = reduce_conversation(conversation_events, conversation_id=conversation_id)
+        latest = projection.latest_run
+        if latest.status not in {
+            RunStatus.COMPLETED,
+            RunStatus.FAILED,
+            RunStatus.CANCELLED,
+        }:
+            raise ValueError("Conversation cannot be compacted while its latest run is active.")
+        latest_state = reduce_run(
+            await self._event_store.load(latest.run_id), run_id=latest.run_id
+        )
+        current_run_id = new_run_id or uuid4()
+        if await self._event_store.load_latest(current_run_id):
+            raise ValueError(f"Run {current_run_id} already exists.")
+        started = await self._event_store.append(
+            current_run_id,
+            EventType.RUN_STARTED,
+            {
+                "input": "",
+                "model": latest_state.model,
+                "instructions": latest_state.instructions,
+                "workspace_path": latest_state.workspace_path,
+                "provider": self._provider.name,
+                "operation": "compact",
+            },
+            expected_sequence=0,
+            conversation_id=conversation_id,
+            parent_run_id=latest.run_id,
+        )
+        yield started
+        _, emitted = await self._prior_conversation_messages(
+            current_run_id, run_events=[started]
+        )
+        for event in emitted:
+            yield event
+        compacted_segments = sum(
+            event.type == EventType.CONVERSATION_CONTEXT_COMPACTED for event in emitted
+        )
+        completed = await self._record(
+            current_run_id,
+            EventType.RUN_COMPLETED,
+            {"output": "", "compacted_segments": compacted_segments},
+        )
+        yield completed
+
     async def follow_up(
         self,
         conversation_id: UUID,
@@ -2062,6 +2118,26 @@ class AgentLoop:
             None,
         )
         recovery = prior_started is not None
+        preconditions: dict[str, str] = {}
+        preview_event = next(
+            (
+                event
+                for event in reversed(prior_events)
+                if event.type == EventType.TOOL_ACTION_PREVIEWED
+                and event.payload.get("call", {}).get("call_id") == call.call_id
+            ),
+            None,
+        )
+        if preview_event is not None:
+            raw_preview = preview_event.payload.get("preview")
+            if isinstance(raw_preview, dict):
+                preview_data = cast(dict[str, Any], raw_preview)
+                raw_details = preview_data.get("details")
+                if isinstance(raw_details, dict):
+                    details = cast(dict[str, Any], raw_details)
+                    target_sha256 = details.get("target_sha256")
+                    if isinstance(target_sha256, str):
+                        preconditions["target_sha256"] = target_sha256
         idempotency_key = f"{run_id}:{call.call_id}"
         current_contract = self._tool_contract_snapshot(spec)
         if (
@@ -2134,6 +2210,7 @@ class AgentLoop:
             workspace=await self._workspace_for_run(run_id),
             idempotency_key=idempotency_key,
             is_recovery=recovery,
+            preconditions=preconditions,
             progress_reporter=report_progress,
         )
 

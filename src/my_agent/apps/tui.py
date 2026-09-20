@@ -133,7 +133,7 @@ class TerminalAgent:
         elif name == "/help":
             self._terminal.write(
                 "/new  /resume [conversation-id]  /model [name]  /compact  /retry  "
-                "/undo  /cancel  /steer <correction>  /exit"
+                "/recover [run-id]  /undo  /cancel  /steer <correction>  /exit"
             )
         elif name == "/new":
             self._conversation_id = None
@@ -163,6 +163,16 @@ class TerminalAgent:
                 self._terminal.write("当前没有可重试的 Run。")
             else:
                 await self._consume_stream(self._service.stream_retry(self._latest_run_id))
+        elif name == "/recover":
+            target = argument or (
+                str(self._latest_run_id) if self._latest_run_id is not None else ""
+            )
+            try:
+                run_id = UUID(target)
+            except ValueError:
+                self._terminal.write("用法: /recover <run-id>")
+            else:
+                await self._consume_stream(self._service.stream_recover(run_id))
         elif name == "/undo":
             if self._conversation_id is None:
                 self._terminal.write("当前没有会话。")
@@ -170,10 +180,13 @@ class TerminalAgent:
                 await self._service.undo(self._conversation_id)
                 self._terminal.write("最新可撤销消息已从后续上下文隐藏；原始事件仍保留。")
         elif name == "/compact":
-            self._terminal.write(
-                "上下文压缩按固定原始消息段自动触发；不会压缩已有摘要。"
-                "本命令已检查策略，当前无需创建第二份摘要状态。"
-            )
+            if self._conversation_id is None:
+                self._terminal.write("当前没有可压缩的会话。")
+            else:
+                await self._consume_stream(
+                    self._service.stream_compact(self._conversation_id)
+                )
+                self._terminal.write("压缩检查完成; 只有完整原始消息段会生成一级摘要。")
         else:
             self._terminal.write(f"未知命令: {name}（使用 /help）")
 
@@ -211,6 +224,9 @@ class TerminalAgent:
         self._terminal.write(
             f"已恢复 {conversation_id}（{len(view.conversation.messages)} 条可见消息）。"
         )
+        if latest.status == RunStatus.RUNNING:
+            self._terminal.write("检测到中断的运行, 正在从 AgentEvent 恢复。")
+            await self._consume_stream(self._service.stream_recover(latest.run_id))
 
     async def _start_message(self, value: str) -> None:
         if self._conversation_id is None:
@@ -242,6 +258,8 @@ class TerminalAgent:
                 )
             finally:
                 self._active_run_id = None
+                # StdoutProxy 在事件循环下一拍重绘 prompt; 先让终态输出完成, 避免新提示抢行.
+                await asyncio.sleep(0)
 
     async def _consume_with_live_controls(self, stream: AsyncIterator[AgentEvent]) -> None:
         queue: asyncio.Queue[AgentEvent | None] = asyncio.Queue()
@@ -373,8 +391,8 @@ async def run_terminal_agent(
 ) -> None:
     """生产终端入口；patch_stdout 保证流式输出不会破坏正在编辑的输入行。"""
 
-    terminal = PromptToolkitTerminal(state_dir)
     with patch_stdout(raw=True):
+        terminal = PromptToolkitTerminal(state_dir)
         await TerminalAgent(
             service,
             terminal,

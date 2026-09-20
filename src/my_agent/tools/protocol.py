@@ -28,6 +28,7 @@ class ToolExecutionContext(BaseModel):
     workspace: Path
     idempotency_key: str | None = None
     is_recovery: bool = False
+    preconditions: dict[str, str] = Field(default_factory=dict[str, str])
     session_authorizations: list[ConversationToolGrant] = Field(
         default_factory=list[ConversationToolGrant]
     )

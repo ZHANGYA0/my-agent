@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import csv
 import hashlib
 import io
 import json
 import mimetypes
+import os
+import tempfile
 from pathlib import Path
 from typing import Any, cast
 
@@ -30,7 +33,32 @@ def resolve_workspace_path(workspace: Path, requested: str) -> Path:
     # 必须在 resolve 后判断, 否则 `folder/../../outside` 可以绕过字符串前缀检查.
     if not target.is_relative_to(root):
         raise PermissionError(f"Path escapes workspace: {requested}")
+    _reject_sensitive_path(root, target)
     return target
+
+
+def is_sensitive_workspace_path(root: Path, target: Path) -> bool:
+    """判断路径是否属于默认禁止发送给模型或工具的本地敏感区域。"""
+
+    relative = target.relative_to(root)
+    parts = [part.casefold() for part in relative.parts]
+    if any(part in {".git", ".my-agent", ".ssh", ".gnupg"} for part in parts):
+        return True
+    name = target.name.casefold()
+    safe_env_templates = {".env.example", ".env.sample", ".env.template"}
+    if (name == ".env" or name.startswith(".env.")) and name not in safe_env_templates:
+        return True
+    return name in {"credentials.json", "id_rsa", "id_ed25519"} or (
+        target.suffix.casefold() in {".key", ".p12", ".pfx", ".pem"}
+    )
+
+
+def _reject_sensitive_path(root: Path, target: Path) -> None:
+    """阻止模型工具读取或改写常见凭据和 Agent 自身状态。"""
+
+    relative = target.relative_to(root)
+    if is_sensitive_workspace_path(root, target):
+        raise PermissionError(f"Sensitive workspace path is not available to tools: {relative}")
 
 
 class ReadTextFileTool:
@@ -57,9 +85,13 @@ class ReadTextFileTool:
         )
 
     async def execute(self, arguments: dict[str, Any], context: ToolExecutionContext) -> str:
-        return resolve_workspace_path(context.workspace, str(arguments["path"])).read_text(
-            encoding="utf-8"
-        )
+        target = resolve_workspace_path(context.workspace, str(arguments["path"]))
+        raw = target.read_bytes()
+        if len(raw) > 1_000_000:
+            raise ValueError("Raw text reads are limited to 1,000,000 bytes.")
+        if b"\x00" in raw:
+            raise ValueError("Binary files cannot be read as raw text.")
+        return raw.decode("utf-8-sig")
 
 
 class InspectFileTool:
@@ -264,6 +296,15 @@ class WriteTextFileTool:
         self, arguments: dict[str, Any], context: ToolExecutionContext
     ) -> dict[str, Any]:
         target = resolve_workspace_path(context.workspace, str(arguments["path"]))
+        expected_sha256 = context.preconditions.get("target_sha256")
+        current_bytes = target.read_bytes() if target.is_file() else None
+        current_sha256 = (
+            hashlib.sha256(current_bytes).hexdigest()
+            if current_bytes is not None
+            else "<absent>"
+        )
+        if expected_sha256 is not None and current_sha256 != expected_sha256:
+            raise RuntimeError("Target changed after approval; a new diff is required.")
         derived_from = [
             _lineage_for_path(context.workspace, str(source_path))
             for source_path in arguments.get("source_paths", [])
@@ -271,10 +312,30 @@ class WriteTextFileTool:
         # 只创建目标文件的父目录, 且目标已通过 workspace 边界校验.
         target.parent.mkdir(parents=True, exist_ok=True)
         content = str(arguments["content"])
-        target.write_text(content, encoding="utf-8")
+        newline = "\r\n" if current_bytes is not None and b"\r\n" in current_bytes else "\n"
+        if newline == "\r\n":
+            content = content.replace("\r\n", "\n").replace("\n", "\r\n")
+        prefix = b"\xef\xbb\xbf" if current_bytes is not None and current_bytes.startswith(
+            b"\xef\xbb\xbf"
+        ) else b""
+        payload = prefix + content.encode("utf-8")
+        descriptor, temporary_name = tempfile.mkstemp(prefix=f".{target.name}.", dir=target.parent)
+        try:
+            with os.fdopen(descriptor, "wb") as temporary:
+                temporary.write(payload)
+                temporary.flush()
+                os.fsync(temporary.fileno())
+            if target.exists():
+                os.chmod(temporary_name, target.stat().st_mode)
+            os.replace(temporary_name, target)
+        finally:
+            try:
+                await asyncio.to_thread(os.unlink, temporary_name)
+            except FileNotFoundError:
+                pass
         return {
             "path": str(target),
-            "characters_written": len(content),
+            "characters_written": len(str(arguments["content"])),
             "derived_from": [item.model_dump(mode="json") for item in derived_from],
         }
 

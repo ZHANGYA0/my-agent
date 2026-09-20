@@ -340,7 +340,7 @@ class SqlAlchemyProjectionStore:
                     "updated_at": event.occurred_at,
                 },
             )
-            if operation not in {"undo", "authorization_revoke", "eval_record"}:
+            if operation not in {"undo", "authorization_revoke", "eval_record", "compact"}:
                 await _upsert(
                     connection,
                     message_projections,

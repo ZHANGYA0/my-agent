@@ -64,7 +64,7 @@ from my_agent.tools.adapters.searxng_search import SearxngSearchClient
 from my_agent.tools.adapters.stdio_mcp import StdioMcpClient
 from my_agent.tools.builtin.browser import BrowserRenderTool
 from my_agent.tools.builtin.browser_interact import BrowserInteractTool
-from my_agent.tools.builtin.command import RunCommandTool
+from my_agent.tools.builtin.command import RunCommandTool, RunHighRiskCommandTool
 from my_agent.tools.builtin.download import WebDownloadTool
 from my_agent.tools.builtin.echo import EchoTool
 from my_agent.tools.builtin.files import InspectFileTool, ReadTextFileTool, WriteTextFileTool
@@ -222,6 +222,7 @@ async def build_container(settings: Settings | None = None) -> ApplicationCompon
         SearchWorkspaceTextTool(),
         WriteTextFileTool(),
         RunCommandTool(sandbox),
+        RunHighRiskCommandTool(sandbox),
         ReadToolResultTool(tool_result_store),
         WebFetchTool(web_client, secret_resolver),
         WebDownloadTool(web_client),

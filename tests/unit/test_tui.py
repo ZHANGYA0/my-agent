@@ -2,12 +2,16 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 
 from my_agent.apps.tui import TerminalAgent
 from my_agent.composition.bootstrap import build_container
 from my_agent.composition.settings import Settings
+from my_agent.context.protocol import ContextCompactionResult
+from my_agent.domain.events import EventType
+from my_agent.domain.models import ModelInputItem
 
 
 class RecordingTerminal:
@@ -30,6 +34,16 @@ class RecordingTerminal:
 
     def show_conversations(self, rows: list[tuple[str, str, str, str]]) -> None:
         self.conversations.extend(rows)
+
+
+class FixedCompactor:
+    async def compact(self, items: list[ModelInputItem]) -> ContextCompactionResult:
+        return ContextCompactionResult(
+            replacement=ModelInputItem.message("user", "summary"),
+            summary={"facts": [item.content or "" for item in items]},
+            prompt_version="test-v1",
+            compactor="test",
+        )
 
 
 @pytest.mark.asyncio
@@ -92,5 +106,50 @@ async def test_terminal_resume_lists_only_rebuildable_local_conversations(tmp_pa
         await agent.handle_input("/resume")
         assert len(terminal.conversations) == 1
         assert terminal.conversations[0][3] == "first local message"
+    finally:
+        await container.close()
+
+
+@pytest.mark.asyncio
+async def test_manual_compact_appends_control_run_and_original_source_summary(
+    tmp_path: Path,
+) -> None:
+    settings = Settings(
+        provider="demo",
+        workspace=tmp_path,
+        database_url=f"sqlite+aiosqlite:///{(tmp_path / 'events.db').as_posix()}",
+        conversation_history_max_messages=1,
+        conversation_summary_segment_messages=2,
+    )
+    container = await build_container(settings)
+    try:
+        cast(Any, container.runtime)._context_compactor = FixedCompactor()
+        first = await container.service.start(
+            "first", model="demo", instructions=settings.instructions
+        )
+        await container.service.follow_up(
+            first.state.conversation_id or first.state.run_id,
+            "second",
+            model="demo",
+            instructions=settings.instructions,
+        )
+        await container.service.compact(first.state.conversation_id or first.state.run_id)
+        events = await container.event_store.load_conversation(
+            first.state.conversation_id or first.state.run_id
+        )
+        compacted = [
+            event
+            for event in events
+            if event.type == EventType.CONVERSATION_CONTEXT_COMPACTED
+        ]
+        assert len(compacted) == 1
+        assert compacted[0].payload["source"]["contains_summary"] is False
+        compact_run = next(
+            event
+            for event in events
+            if event.type == EventType.RUN_STARTED
+            and event.payload.get("operation") == "compact"
+        )
+        assert compact_run.payload["input"] == ""
     finally:
         await container.close()

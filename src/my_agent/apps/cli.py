@@ -10,6 +10,7 @@ from uuid import UUID
 
 import typer
 
+from my_agent.application.workspace import resolve_workspace_root, workspace_instructions
 from my_agent.composition.bootstrap import build_container
 from my_agent.composition.settings import Settings
 from my_agent.domain.models import (
@@ -35,7 +36,7 @@ def _local_database_url(workspace: Path) -> str:
 def _launch_tui(workspace: Path, provider: str | None, model: str | None) -> None:
     from my_agent.apps.tui import run_terminal_agent
 
-    resolved_workspace = workspace.resolve()
+    resolved_workspace = resolve_workspace_root(workspace)
     state_dir = resolved_workspace / ".my-agent"
     state_dir.mkdir(parents=True, exist_ok=True)
 
@@ -59,7 +60,7 @@ def _launch_tui(workspace: Path, provider: str | None, model: str | None) -> Non
                 workspace=resolved_workspace,
                 state_dir=state_dir,
                 model=settings.resolved_model,
-                instructions=settings.instructions,
+                instructions=workspace_instructions(resolved_workspace, settings.instructions),
             )
         finally:
             await container.close()

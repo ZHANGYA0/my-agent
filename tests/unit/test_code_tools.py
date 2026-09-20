@@ -21,6 +21,11 @@ async def test_workspace_list_and_search_are_bounded_and_ignore_generated_trees(
     (tmp_path / "src" / "alpha.py").write_text("def Alpha():\n    return 42\n", encoding="utf-8")
     (tmp_path / "src" / "beta.py").write_text("value = 'alpha'\n", encoding="utf-8")
     (tmp_path / "notes.md").write_text("Alpha notes\n", encoding="utf-8")
+    (tmp_path / ".gitignore").write_text("ignored.txt\nignored-dir/\n", encoding="utf-8")
+    (tmp_path / "ignored.txt").write_text("Alpha ignored\n", encoding="utf-8")
+    (tmp_path / "ignored-dir").mkdir()
+    (tmp_path / "ignored-dir" / "hidden.txt").write_text("Alpha ignored\n", encoding="utf-8")
+    (tmp_path / ".env").write_text("TOKEN=do-not-read\n", encoding="utf-8")
     (tmp_path / ".git").mkdir()
     (tmp_path / ".git" / "secret.txt").write_text("Alpha hidden\n", encoding="utf-8")
     context = ToolExecutionContext(run_id=uuid4(), workspace=tmp_path)
@@ -45,6 +50,8 @@ async def test_workspace_list_and_search_are_bounded_and_ignore_generated_trees(
         "src/beta.py",
     }
     assert not any(str(item["path"]).startswith(".git/") for item in search["matches"])
+    assert not any("ignored" in str(item["path"]) for item in search["matches"])
+    assert not any(str(item["path"]) == ".env" for item in search["matches"])
 
     with pytest.raises(PermissionError):
         await ListWorkspaceFilesTool().execute({"path": "../outside"}, context)

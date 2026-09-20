@@ -29,6 +29,7 @@ class ActionPreviewBuilder:
             requested = str(call.arguments.get("path", ""))
             target = resolve_workspace_path(workspace, requested)
             before = target.read_text(encoding="utf-8") if target.is_file() else ""
+            before_bytes = target.read_bytes() if target.is_file() else None
             after = str(call.arguments.get("content", ""))
             diff = "".join(
                 difflib.unified_diff(
@@ -40,7 +41,12 @@ class ActionPreviewBuilder:
             )
             summary = f"Write workspace file {requested}."
             details["target_exists"] = target.exists()
-        elif spec.name == "run_command":
+            details["target_sha256"] = (
+                hashlib.sha256(before_bytes).hexdigest()
+                if before_bytes is not None
+                else "<absent>"
+            )
+        elif spec.name in {"run_command", "run_high_risk_command"}:
             executable = str(call.arguments.get("executable", ""))
             arguments = [str(item) for item in call.arguments.get("arguments", [])]
             details["argv"] = [executable, *arguments]

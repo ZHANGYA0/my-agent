@@ -64,6 +64,10 @@ class AgentRuntime(Protocol):
         new_run_id: UUID | None = None,
     ) -> AsyncIterator[AgentEvent]: ...
 
+    def compact(
+        self, conversation_id: UUID, *, new_run_id: UUID | None = None
+    ) -> AsyncIterator[AgentEvent]: ...
+
     def follow_up(
         self,
         conversation_id: UUID,
