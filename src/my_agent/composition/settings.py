@@ -75,7 +75,7 @@ class Settings(BaseSettings):
     conversation_summary_max_segments: int = Field(default=20, ge=0, le=100)
     telemetry_enabled: bool = False
     telemetry_service_name: str = "my-agent"
-    telemetry_service_version: str = "0.2.0"
+    telemetry_service_version: str = "0.3.0"
     telemetry_environment: str = "local"
     telemetry_sample_ratio: float = Field(default=1.0, ge=0.0, le=1.0)
     telemetry_otlp_endpoint: str | None = None

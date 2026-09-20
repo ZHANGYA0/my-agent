@@ -102,4 +102,16 @@
 | 3.3 真实 Workspace 与代码理解 | 完成 | ignore/AGENTS/敏感文件/路径/大小边界和真实读取通过 |
 | 3.4 文件修改、diff 与审批 | 完成 | 原子写、preimage、diff digest、拒绝/恢复和真实批准写入通过 |
 | 3.5 Git、命令、测试与 Sandbox | 进行中 | local/browser/真实代码任务通过；等待宿主重启后关闭 Docker 真实测试 |
-| 3.6 本地 Agent 阶段验收 | 未开始 | 安装、两轮冻结任务、全量质量门禁和真实 DeepSeek/SQLite/终端证据 |
+| 3.6 本地 Agent 阶段验收 | 进行中 | wheel 隔离安装、两轮任务、全量门禁已通过；等待 Docker 复验后最终关闭 |
+
+## 3.6 已完成的验收证据
+
+- 版本提升到 `0.3.0`。wheel 构建后使用独立 `UV_TOOL_DIR/UV_TOOL_BIN_DIR` 安装 61 个运行依赖，
+  从安装产物真实启动 `my-agent --help` 和 demo TUI，并完成一轮消息。
+- 安装验收发现宽泛 Typer 版本会造成环境差异，依赖上界收紧到已验证的 `<0.27.2`；`--help` 和不存在
+  workspace 都有确定性 CLI 回归测试，后者不会进入 Runtime。
+- Ruff 全仓通过、Pyright strict 0 错误；全量测试 280 passed、8 skipped。skip 包含 3 个 Docker、
+  当前 Windows 权限下的 symlink 创建及已有外部条件测试，未冒充真实通过。
+- 真实 DeepSeek `deepseek-v4-pro`：代码修复两轮、文件数据两轮、headless browser 两轮全部 `passed=true`；
+  真实 TUI 完成 diff 审批写入、读取、连续追问、退出和 SQLite 重启恢复。
+- Phase 3 冻结 Eval 数据集为 `phase3_local_agent_cases_v1.json`，三类任务均要求连续两轮和确定性成功条件。

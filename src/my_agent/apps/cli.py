@@ -71,7 +71,12 @@ def _launch_tui(workspace: Path, provider: str | None, model: str | None) -> Non
 @app.callback(invoke_without_command=True)
 def main(
     context: typer.Context,
-    workspace: Annotated[Path | None, typer.Option(help="Local workspace root.")] = None,
+    workspace: Annotated[
+        Path | None,
+        typer.Option(
+            help="Local workspace root.", exists=True, file_okay=False, resolve_path=True
+        ),
+    ] = None,
     provider: Annotated[
         str | None, typer.Option(help="demo, openai, deepseek, or anthropic")
     ] = None,
@@ -79,13 +84,18 @@ def main(
 ) -> None:
     """不带子命令时启动本地交互式 TUI。"""
 
-    if context.invoked_subcommand is None:
+    if context.invoked_subcommand is None and not context.resilient_parsing:
         _launch_tui(workspace or Path.cwd(), provider, model)
 
 
 @app.command("tui")
 def tui_command(
-    workspace: Annotated[Path | None, typer.Option(help="Local workspace root.")] = None,
+    workspace: Annotated[
+        Path | None,
+        typer.Option(
+            help="Local workspace root.", exists=True, file_okay=False, resolve_path=True
+        ),
+    ] = None,
     provider: Annotated[
         str | None, typer.Option(help="demo, openai, deepseek, or anthropic")
     ] = None,

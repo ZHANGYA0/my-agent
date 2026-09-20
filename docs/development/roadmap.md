@@ -487,7 +487,7 @@ Provider、数据库或工具实现，也不能把终端内存状态变成第二
 | 3.3 | 真实 Workspace 与代码理解 | Agent 默认理解当前项目，能搜索、读取文件和项目指令 | 当前目录/`--workspace`、规范路径、junction/symlink 防逃逸、`.gitignore`、`AGENTS.md`、敏感文件、大文件/二进制边界和跨会话绑定；上传式 Project 不再冒充本地 Workspace | 完成 |
 | 3.4 | 文件修改、diff 与审批 | Agent 可提出并应用文件变更，用户在终端审阅 diff 后批准或拒绝 | 原子写入、并发修改检测、编码/换行保持、动作 digest 绑定实际 patch、拒绝路径逃逸、undo 和崩溃恢复；Prompt/摘要/项目指令不能自批 | 完成 |
 | 3.5 | Git、命令、测试与 Sandbox 闭环 | Agent 能在真实仓库定位问题、修改、运行测试并根据失败继续修复 | 受控 cwd/env、进程树取消/超时、输出限额、Git status/diff、R0–R3；commit/push、安装、删除等高风险动作单独审批；local/container 同契约，Docker 不可用不静默降级 | 进行中：仅待宿主重启后复验 Docker |
-| 3.6 | 本地 Agent 阶段验收 | 用户获得可安装、可恢复、可诊断的本地 TUI Agent | `uv tool install`/wheel 真实安装；文件、代码修复、Docker/浏览器中实际需要的任务连续两轮通过；Ruff、Pyright strict、全量测试、真实 DeepSeek、SQLite 重启恢复、真实终端、安全、脱敏和失败复现证据齐全 | 未开始 |
+| 3.6 | 本地 Agent 阶段验收 | 用户获得可安装、可恢复、可诊断的本地 TUI Agent | `uv tool install`/wheel 真实安装；文件、代码修复、Docker/浏览器中实际需要的任务连续两轮通过；Ruff、Pyright strict、全量测试、真实 DeepSeek、SQLite 重启恢复、真实终端、安全、脱敏和失败复现证据齐全 | 进行中：仅待宿主重启后复验 Docker |
 
 3.1 只做足以确定 TUI 边界的短实验，不重写 Runtime；3.2 和 3.3 先形成每天可用的只读闭环；3.4 和 3.5
 再开放本地副作用；3.6 关闭完整阶段。每一步都必须能独立使用和回归，不能一次性引入插件商店、云账号、

@@ -217,7 +217,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     application = FastAPI(
         title="My Agent Runtime",
-        version="0.2.0",
+        version="0.3.0",
         description="Transparent event-driven Agent Runtime API.",
         lifespan=lifespan,
     )

@@ -259,7 +259,7 @@ class TerminalAgent:
             finally:
                 self._active_run_id = None
                 # StdoutProxy 在事件循环下一拍重绘 prompt; 先让终态输出完成, 避免新提示抢行.
-                await asyncio.sleep(0)
+                await asyncio.sleep(0.05)
 
     async def _consume_with_live_controls(self, stream: AsyncIterator[AgentEvent]) -> None:
         queue: asyncio.Queue[AgentEvent | None] = asyncio.Queue()

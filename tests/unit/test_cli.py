@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
@@ -191,3 +192,29 @@ def test_cli_rejects_non_positive_token_budget_before_building_container() -> No
 
     assert result.exit_code == 2
     assert "x>=1" in result.stderr
+
+
+def test_cli_help_never_launches_tui(monkeypatch: pytest.MonkeyPatch) -> None:
+    launched = False
+
+    def fail_launch(workspace: Path, provider: str | None, model: str | None) -> None:
+        nonlocal launched
+        del workspace, provider, model
+        launched = True
+
+    monkeypatch.setattr(cli, "_launch_tui", fail_launch)
+    result = CliRunner().invoke(cli.app, ["--help"])
+
+    assert result.exit_code == 0
+    assert "Commands" in result.stdout
+    assert launched is False
+
+
+def test_tui_workspace_option_rejects_missing_directory(tmp_path: Path) -> None:
+    result = CliRunner().invoke(
+        cli.app,
+        ["tui", "--workspace", str(tmp_path / "missing")],
+    )
+
+    assert result.exit_code == 2
+    assert "does not exist" in result.stderr
