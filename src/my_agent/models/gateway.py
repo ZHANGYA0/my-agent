@@ -152,9 +152,8 @@ class ModelGateway:
 
         if not isinstance(self._provider, StreamingModelProvider):
             response = await self.generate(request)
-            if response.final_text:
-                yield ModelStreamEvent.text_delta(response.final_text)
-            yield ModelStreamEvent.completed(response)
+            for event in ModelStreamEvent.synthesized_from(response):
+                yield event
             return
 
         for attempt in range(1, self._options.max_attempts + 1):

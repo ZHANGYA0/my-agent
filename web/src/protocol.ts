@@ -37,6 +37,12 @@ export interface ProtocolView {
   compatibility_policy: string;
 }
 
+export interface ToolContract {
+  name: string;
+  description: string;
+  input_schema: unknown;
+}
+
 export interface SearchHit {
   conversation_id: string;
   run_id: string;
@@ -44,6 +50,54 @@ export interface SearchHit {
   role: string;
   snippet: string;
   sensitivity: Sensitivity;
+}
+
+export interface RuntimeCapabilities {
+  provider: string;
+  default_model: string;
+  workspace: string;
+}
+
+export interface ConversationSummary {
+  conversation_id: string;
+  latest_run_id: string;
+  status: string;
+  model: string;
+  workspace_path: string;
+  workspace_key?: string;
+  workspace_root?: string;
+  message_count: number;
+  preview: string;
+}
+
+export interface ConversationMessage {
+  event_id: string;
+  run_id: string;
+  role: "user" | "assistant";
+  content: string;
+  occurred_at: string;
+}
+
+export interface ConversationRunProjection {
+  run_id: string;
+  parent_run_id: string | null;
+  status: string;
+  model: string;
+  workspace_path: string;
+  output: string | null;
+  error: string | null;
+}
+
+export interface ConversationProjection {
+  conversation_id: string;
+  runs: ConversationRunProjection[];
+  messages: ConversationMessage[];
+  undone_run_ids: string[];
+}
+
+export interface ConversationView {
+  conversation: ConversationProjection;
+  events: AgentEvent[];
 }
 
 export interface ArtifactMetadata {

@@ -10,14 +10,14 @@
     "success": "low-cardinality metrics are derived after append from AgentEvent and metric failures cannot repeat a side effect"
   },
   {
-    "case_id": "phase1-observability-otlp-redaction",
+    "case_id": "phase1-observability-local-redaction",
     "category": "security",
-    "success": "real OTLP HTTP exports traces, metrics and audit logs without prompt, event body, tool output or secret content"
+    "success": "the bounded local trace projection accepts only allowlisted low-cardinality attributes and never stores prompt, event body, tool output or secret content"
   },
   {
     "case_id": "phase1-observability-local-workbench",
     "category": "delivery",
-    "success": "the local workbench shows a redacted trace timeline and run P50/P95 without requiring an external telemetry backend"
+    "success": "the local workbench shows a redacted trace tree and phase P50/P95 without requiring an external telemetry backend"
   },
   {
     "case_id": "phase1-observability-slo-contract",

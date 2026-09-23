@@ -170,7 +170,7 @@ async def test_built_workbench_is_served_without_bypassing_api_auth(tmp_path: Pa
             protected = await client.get("/v1/protocol")
 
     assert page.status_code == 200
-    assert "My Agent 工作台" in page.text
+    assert "My Agent 可观测工作台" in page.text
     assert asset.status_code == 200
     assert "javascript" in asset.headers["content-type"]
     assert protected.status_code == 401

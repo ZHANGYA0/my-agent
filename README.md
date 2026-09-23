@@ -75,12 +75,17 @@ uv run my-agent follow-up <conversation-id> "继续说明刚才的结果"
 
 ## 使用 OpenAI 模型
 
-复制 `.env.example` 为 `.env`，填写 `OPENAI_API_KEY`，然后设置：
+在 `~/.my-agent/settings.json` 中写入：
 
-```dotenv
-MY_AGENT_PROVIDER=openai
-MY_AGENT_MODEL=gpt-5-mini
+```json
+{
+  "provider": "openai",
+  "model": "gpt-5-mini",
+  "openai_api_key": "你的密钥"
+}
 ```
+
+也可以只在当前进程设置 `OPENAI_API_KEY`、`MY_AGENT_PROVIDER` 和 `MY_AGENT_MODEL`。环境变量覆盖 JSON。
 
 运行：
 
@@ -114,12 +119,13 @@ uv run my-agent run "必须调用 echo 工具，把 hello 原样返回"
 uv run my-agent run "调用 echo 工具" --show-events
 ```
 
-长期本地使用可以把变量写入已被 Git 忽略的 `.env`：
+长期本地使用写入 `~/.my-agent/settings.json`，所有工作区共用：
 
-```dotenv
-MY_AGENT_PROVIDER=deepseek
-MY_AGENT_DEEPSEEK_API_KEY=你的密钥
-MY_AGENT_WORKSPACE=./workspace
+```json
+{
+  "provider": "deepseek",
+  "deepseek_api_key": "你的密钥"
+}
 ```
 
 如需覆盖内置模型，再设置 `MY_AGENT_MODEL`。

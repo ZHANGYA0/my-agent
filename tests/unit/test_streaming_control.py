@@ -74,6 +74,30 @@ async def test_runtime_persists_text_deltas_before_completed_message(tmp_path: P
     assert state.output == "first second"
 
 
+class ReasoningStreamingProvider(StreamingProvider):
+    async def stream(self, request: ModelRequest) -> AsyncIterator[ModelStreamEvent]:
+        del request
+        yield ModelStreamEvent.reasoning_delta("chain ")
+        yield ModelStreamEvent.text_delta("answer")
+        yield ModelStreamEvent.completed(ModelResponse(reasoning="chain ", final_text="answer"))
+
+
+@pytest.mark.asyncio
+async def test_reasoning_deltas_are_persisted_without_polluting_partial_output(
+    tmp_path: Path,
+) -> None:
+    runtime, store = build_runtime(tmp_path, ReasoningStreamingProvider())
+    emitted = [event async for event in runtime.start("stream", model="test", instructions="safe")]
+    deltas = [event for event in emitted if event.type == EventType.MESSAGE_DELTA]
+
+    assert [event.payload.get("kind") for event in deltas] == ["reasoning", None]
+    assert [event.payload["delta"] for event in deltas] == ["chain ", "answer"]
+    state = reduce_run(await store.load(emitted[0].run_id))
+    assert state.partial_output == "answer"
+    assert state.output == "answer"
+    assert any(item.kind == "reasoning" and item.content == "chain " for item in state.items)
+
+
 @pytest.mark.asyncio
 async def test_cancel_stops_stream_at_next_delta_safe_point(tmp_path: Path) -> None:
     runtime, store = build_runtime(tmp_path)

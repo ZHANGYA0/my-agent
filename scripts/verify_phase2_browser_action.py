@@ -110,7 +110,6 @@ async def verify(output_directory: Path, base_url: str) -> bool:
         ),
         allow_private_network_tools=True,
         network_allowed_domains=["127.0.0.1"],
-        telemetry_enabled=False,
         max_turns=6,
     )
     app = create_app(settings)

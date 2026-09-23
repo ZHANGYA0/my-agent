@@ -26,7 +26,6 @@ async def verify(output_directory: Path) -> bool:
         database_url=(
             f"sqlite+aiosqlite:///{(output_directory / 'runtime' / 'events.db').as_posix()}"
         ),
-        telemetry_enabled=False,
         max_turns=8,
     )
     app = create_app(settings)

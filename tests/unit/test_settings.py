@@ -1,11 +1,87 @@
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
 
 from my_agent.composition.bootstrap import build_provider
 from my_agent.composition.settings import Settings
+from my_agent.composition.user_config import system_database_url
 from my_agent.domain.models import ModelPricing, RunBudget
+
+
+def _use_settings_file(monkeypatch: pytest.MonkeyPatch, path: Path) -> None:
+    monkeypatch.setattr("my_agent.composition.settings.settings_file", lambda: path)
+
+
+def test_settings_load_user_json_and_ignore_project_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / ".env").write_text(
+        "MY_AGENT_PROVIDER=openai\nMY_AGENT_WORKSPACE=./workspace\n",
+        encoding="utf-8",
+    )
+    config = tmp_path / "settings.json"
+    config.write_text(
+        '{"provider":"deepseek","workspace":"D:/should-be-ignored","model":"custom-model"}',
+        encoding="utf-8",
+    )
+    _use_settings_file(monkeypatch, config)
+    monkeypatch.chdir(project)
+    monkeypatch.delenv("MY_AGENT_PROVIDER", raising=False)
+    monkeypatch.delenv("MY_AGENT_MODEL", raising=False)
+    monkeypatch.delenv("MY_AGENT_WORKSPACE", raising=False)
+
+    settings = Settings()
+
+    assert settings.provider == "deepseek"
+    assert settings.model == "custom-model"
+    assert settings.workspace == project.resolve()
+
+
+def test_environment_overrides_user_json(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    config = tmp_path / "settings.json"
+    config.write_text('{"provider":"deepseek","max_turns":4}', encoding="utf-8")
+    _use_settings_file(monkeypatch, config)
+    monkeypatch.setenv("MY_AGENT_PROVIDER", "demo")
+
+    settings = Settings()
+
+    assert settings.provider == "demo"
+    assert settings.max_turns == 4
+
+
+def test_constructor_overrides_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    config = tmp_path / "settings.json"
+    config.write_text('{"provider":"deepseek"}', encoding="utf-8")
+    _use_settings_file(monkeypatch, config)
+    monkeypatch.setenv("MY_AGENT_PROVIDER", "openai")
+
+    settings = Settings(provider="anthropic")
+
+    assert settings.provider == "anthropic"
+
+
+def test_default_database_url_is_the_system_store(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    monkeypatch.setattr("my_agent.composition.user_config.system_home", lambda: home)
+    monkeypatch.delenv("MY_AGENT_DATABASE_URL", raising=False)
+
+    assert Settings().database_url == system_database_url()
+
+
+def test_relative_workspace_from_environment_uses_cwd(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("MY_AGENT_WORKSPACE", "workspace")
+    (tmp_path / "workspace").mkdir()
+
+    assert Settings().workspace == (tmp_path / "workspace").resolve()
 
 
 def test_settings_require_complete_versioned_pricing() -> None:

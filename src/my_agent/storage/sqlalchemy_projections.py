@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from typing import Any, cast
 from uuid import UUID
 
@@ -220,9 +221,12 @@ class SqlAlchemyProjectionStore:
         *,
         limit: int = 20,
         include_restricted: bool = False,
+        conversation_ids: Collection[UUID] | None = None,
     ) -> list[ConversationSearchHit]:
         normalized = query.strip()
         if not normalized or limit < 1:
+            return []
+        if conversation_ids is not None and not conversation_ids:
             return []
         escaped = normalized.lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         conditions: list[ColumnElement[bool]] = [
@@ -230,6 +234,12 @@ class SqlAlchemyProjectionStore:
             message_projections.c.excluded.is_(False),
             func.lower(message_projections.c.content).like(f"%{escaped}%", escape="\\"),
         ]
+        if conversation_ids is not None:
+            conditions.append(
+                message_projections.c.conversation_id.in_(
+                    [str(conversation_id) for conversation_id in conversation_ids]
+                )
+            )
         if not include_restricted:
             conditions.append(
                 message_projections.c.sensitivity != SensitivityLevel.RESTRICTED.value

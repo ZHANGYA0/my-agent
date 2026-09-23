@@ -1,101 +1,116 @@
-import { ChangeEvent, FormEvent, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useState } from "react";
 
 import { AgentApi, ApiFailure } from "./api";
 import type {
   AgentEvent,
   ArtifactMetadata,
   ArtifactPreview,
+  ConversationProjection,
+  ConversationSummary,
   ObservabilitySnapshot,
-  Project,
-  ProjectAttachment,
   ProtocolView,
   SearchHit,
   SourceView,
 } from "./protocol";
-import { conversationId, numberValue, pendingApproval, stringValue } from "./protocol";
+import { numberValue, stringValue } from "./protocol";
+import {
+  buildConversationTurns,
+  buildSessionOverview,
+  formatTurnCost,
+  formatTurnDuration,
+  formatUsageLine,
+  type ConversationTurn,
+  type SessionOverview,
+  type TranscriptStep,
+} from "./conversationTurns";
+import {
+  buildExecutionPipeline,
+  countPipelineStages,
+  llmRequestItemLabel,
+  llmRequestSnapshot,
+  type LlmRequestTool,
+  type PipelineBody,
+  type PipelineStage,
+  type RunPipeline,
+} from "./executionPipeline";
+import { JsonView, ValueView } from "./JsonView";
+import {
+  buildSpanForest,
+  countTraceErrors,
+  formatAttributeValue,
+  selectKeyLatencies,
+  type SpanTreeNode,
+} from "./traceObservability";
 
 function App() {
   const [token, setToken] = useState("");
   const api = useMemo(() => new AgentApi(token), [token]);
   const [protocol, setProtocol] = useState<ProtocolView | null>(null);
-  const [projects, setProjects] = useState<Project[]>([]);
-  const [selectedProject, setSelectedProject] = useState<Project | null>(null);
-  const [newProjectName, setNewProjectName] = useState("");
-  const [projectInstructions, setProjectInstructions] = useState("");
-  const [input, setInput] = useState("");
-  const [steering, setSteering] = useState("");
   const [conversation, setConversation] = useState<string | null>(null);
   const [runId, setRunId] = useState<string | null>(null);
   const [events, setEvents] = useState<AgentEvent[]>([]);
+  const [projection, setProjection] = useState<ConversationProjection | null>(null);
   const [artifacts, setArtifacts] = useState<ArtifactMetadata[]>([]);
   const [sources, setSources] = useState<SourceView[]>([]);
   const [selectedArtifact, setSelectedArtifact] = useState<ArtifactPreview | null>(null);
   const [traceSnapshot, setTraceSnapshot] = useState<ObservabilitySnapshot | null>(null);
   const [query, setQuery] = useState("");
+  const [conversationInput, setConversationInput] = useState("");
   const [hits, setHits] = useState<SearchHit[]>([]);
+  const [recent, setRecent] = useState<ConversationSummary[]>([]);
   const [includeRestricted, setIncludeRestricted] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState("先连接 Runtime，再开始一段会话。");
+  const [notice, setNotice] = useState("正在读取系统数据库中的会话。");
+  const [toolContracts, setToolContracts] = useState<LlmRequestTool[]>([]);
 
-  const approval = pendingApproval(events);
+  const turns = buildConversationTurns(events, projection);
+  const sessionOverview = buildSessionOverview(events, projection);
+  const pipelines = buildExecutionPipeline(events, toolContracts);
+  const pipelineStageCount = pipelines.reduce((sum, run) => sum + countPipelineStages(run), 0);
   const gitChanges = latestGitChanges(events);
-  const stats = summarize(events);
-  const runLatency = traceSnapshot?.latency.find((item) => item.name === "agent.run");
+  const stats = summarize(events, pipelines.length, pipelineStageCount, sessionOverview);
+  const latencyRows = selectKeyLatencies(traceSnapshot?.latency ?? []);
+  const traceErrors = countTraceErrors(traceSnapshot?.spans ?? []);
+  const traceForest = buildSpanForest(traceSnapshot?.spans ?? []);
 
   async function connect() {
     await perform(async () => {
       const discovered = await api.protocol();
-      const availableProjects = await api.projects();
       setProtocol(discovered);
-      setProjects(availableProjects);
-      setNotice(`已连接 API v${discovered.api_version} · Event v${discovered.event_schema_version}`);
+      try {
+        const specs = await api.tools();
+        setToolContracts(specs);
+      } catch {
+        setToolContracts([]);
+      }
+      await refreshRecent();
+      setNotice(`API v${discovered.api_version} · Event v${discovered.event_schema_version}`);
     });
   }
 
-  async function send(event: FormEvent) {
-    event.preventDefault();
-    const content = input.trim();
-    if (!content || busy) return;
-    setInput("");
-    setBusy(true);
-    setNotice(conversation ? "正在继续会话…" : "正在创建会话…");
-    if (!conversation) {
-      setEvents([]);
-      setArtifacts([]);
-      setSources([]);
-      setSelectedArtifact(null);
-    }
-    try {
-      let receivedConversation = conversation;
-      const receive = (next: AgentEvent) => {
-        setEvents((current) => [...current, next]);
-        setRunId(next.run_id);
-        receivedConversation = conversationId(next);
-        setConversation(receivedConversation);
-      };
-      if (conversation) await api.streamFollowUp(conversation, content, receive);
-      else await api.streamStart(content, receive, selectedProject?.project_id);
-      setNotice("本轮已到达安全停止点。");
-      if (receivedConversation) await refreshArtifacts(receivedConversation);
-      if (receivedConversation) await refreshSources(receivedConversation);
-      if (receivedConversation) await refreshObservability(receivedConversation);
-    } catch (error) {
-      showError(error);
-    } finally {
-      setBusy(false);
+  useEffect(() => {
+    void connect();
+  }, [api]);
+
+  async function refreshRecent() {
+    const summaries = await api.recentConversations(100);
+    setRecent(summaries);
+    if (summaries.length === 0) {
+      setNotice("系统数据库里还没有会话。在任意目录运行 my-agent tui 后会出现在这里。");
     }
   }
 
   async function loadConversation(id: string) {
     await perform(async () => {
+      const view = await api.conversation(id);
       const timeline = await api.timeline(id, includeRestricted);
       setConversation(id);
-      setEvents(timeline);
-      setRunId(timeline.at(-1)?.run_id ?? null);
-      await refreshArtifacts(id);
-      await refreshSources(id);
-      await refreshObservability(id);
-      setNotice("已从 AgentEvent 重建会话时间线。");
+      setConversationInput(id);
+      setProjection(view.conversation);
+      setEvents(timeline.length > 0 ? timeline : view.events);
+      setRunId(view.conversation.runs.at(-1)?.run_id ?? timeline.at(-1)?.run_id ?? null);
+      setSelectedArtifact(null);
+      await Promise.all([refreshArtifacts(id), refreshSources(id), refreshObservability(id)]);
+      setNotice(`已加载 ${timeline.length} 条 AgentEvent，按执行链路结构化展示。`);
     });
   }
 
@@ -113,6 +128,11 @@ function App() {
     setTraceSnapshot(await api.observability(id ?? undefined));
   }
 
+  async function refreshConversation() {
+    if (!conversation) return;
+    await loadConversation(conversation);
+  }
+
   async function search(event: FormEvent) {
     event.preventDefault();
     if (!query.trim()) return;
@@ -122,103 +142,11 @@ function App() {
     });
   }
 
-  async function createProject(event: FormEvent) {
+  async function loadConversationById(event: FormEvent) {
     event.preventDefault();
-    if (!newProjectName.trim()) return;
-    await perform(async () => {
-      const project = await api.createProject(newProjectName.trim(), "");
-      setProjects((current) => [project, ...current]);
-      selectProject(project);
-      setNewProjectName("");
-      setNotice("项目已创建，可以上传材料并开始任务。");
-    });
-  }
-
-  function selectProject(project: Project) {
-    setSelectedProject(project);
-    setProjectInstructions(project.instructions);
-    setConversation(null);
-    setRunId(null);
-    setEvents([]);
-    setArtifacts([]);
-    setSources([]);
-    setSelectedArtifact(null);
-  }
-
-  async function saveProjectInstructions() {
-    if (!selectedProject) return;
-    await perform(async () => {
-      const updated = await api.updateProject(selectedProject.project_id, projectInstructions);
-      setSelectedProject(updated);
-      setProjects((current) =>
-        current.map((project) => (project.project_id === updated.project_id ? updated : project)),
-      );
-      setNotice("项目指令已保存，后续 Run 会自动带入。");
-    });
-  }
-
-  async function uploadAttachment(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0];
-    event.target.value = "";
-    if (!selectedProject || !file) return;
-    await perform(async () => {
-      await api.uploadAttachment(selectedProject.project_id, file);
-      await refreshProject(selectedProject.project_id);
-      setNotice("附件已进入项目工作区。");
-    });
-  }
-
-  async function removeAttachment(attachment: ProjectAttachment) {
-    if (!selectedProject) return;
-    await perform(async () => {
-      const updated = await api.removeAttachment(
-        selectedProject.project_id,
-        attachment.attachment_id,
-      );
-      setSelectedProject(updated);
-      setProjects((current) =>
-        current.map((project) => (project.project_id === updated.project_id ? updated : project)),
-      );
-      setNotice("附件引用已删除，历史事实仍保留用于审计。");
-    });
-  }
-
-  async function refreshProject(projectId: string) {
-    const available = await api.projects();
-    setProjects(available);
-    const updated = available.find((project) => project.project_id === projectId) ?? null;
-    setSelectedProject(updated);
-    if (updated) setProjectInstructions(updated.instructions);
-  }
-
-  async function decide(decision: "approve" | "deny") {
-    if (!approval) return;
-    await perform(async () => {
-      const updated = await api.resume(approval.runId, decision, approval.preview.action_digest);
-      setEvents(updated);
-      setRunId(updated.at(-1)?.run_id ?? approval.runId);
-      if (conversation) await refreshArtifacts(conversation);
-      if (conversation) await refreshSources(conversation);
-      setNotice(decision === "approve" ? "动作已批准并继续。" : "动作已拒绝。");
-    });
-  }
-
-  async function cancel() {
-    if (!runId) return;
-    await perform(async () => {
-      setEvents(await api.cancel(runId));
-      setNotice("取消请求已写入事件流。");
-    });
-  }
-
-  async function steer() {
-    if (!runId || !steering.trim()) return;
-    await perform(async () => {
-      const event = await api.steer(runId, steering.trim());
-      setEvents((current) => [...current, event]);
-      setSteering("");
-      setNotice("纠偏会在下一安全点应用。");
-    });
+    const id = conversationInput.trim();
+    if (!id) return;
+    await loadConversation(id);
   }
 
   async function inspectArtifact(artifact: ArtifactMetadata) {
@@ -247,11 +175,11 @@ function App() {
     <div className="shell">
       <header className="topbar">
         <div>
-          <span className="eyebrow">MY AGENT / PHASE 2</span>
-          <h1>透明运行工作台</h1>
+          <span className="eyebrow">MY AGENT / OBSERVABILITY</span>
+          <h1>可观测工作台</h1>
         </div>
         <div className={`connection ${protocol ? "online" : ""}`}>
-          <span /> {protocol ? `API ${protocol.api_version} · Event ${protocol.event_schema_version}` : "未连接"}
+          <span /> {protocol ? `API ${protocol.api_version} · Event ${protocol.event_schema_version}` : "正在读取"}
         </div>
       </header>
 
@@ -259,62 +187,61 @@ function App() {
         <aside className="sidebar panel">
           <section>
             <label htmlFor="token">访问令牌</label>
-            <div className="row">
-              <input
-                id="token"
-                type="password"
-                autoComplete="off"
-                value={token}
-                onChange={(event) => setToken(event.target.value)}
-                placeholder="本机匿名模式可留空"
-              />
-              <button onClick={connect}>连接</button>
-            </div>
-            <p className="hint">令牌只保存在当前页面内存，不写入浏览器存储。</p>
+            <input
+              id="token"
+              type="password"
+              autoComplete="off"
+              value={token}
+              onChange={(event) => setToken(event.target.value)}
+              placeholder="本机可留空"
+            />
+            <p className="hint">页面打开后直接读取本机服务。只有配置了访问令牌时才填写，令牌只留在当前页面内存。</p>
           </section>
 
           <section>
-            <label htmlFor="new-project">项目</label>
-            <form className="row" onSubmit={createProject}>
-              <input
-                id="new-project"
-                value={newProjectName}
-                onChange={(event) => setNewProjectName(event.target.value)}
-                placeholder="新项目名称"
-              />
-              <button type="submit" className="secondary">创建</button>
-            </form>
-            <div className="project-list">
-              {projects.map((project) => (
+            <div className="section-heading">
+              <label htmlFor="recent">全部会话</label>
+              <button type="button" className="ghost" onClick={() => perform(refreshRecent)} disabled={!protocol}>
+                刷新
+              </button>
+            </div>
+            <p className="hint">系统数据库中的全部会话，每条标出所属目录。</p>
+            <div className="search-results" id="recent">
+              {!protocol && <p className="hint">正在读取会话。</p>}
+              {protocol && recent.length === 0 && (
+                <p className="hint">系统数据库里还没有会话。在任意目录运行 <code>my-agent tui</code> 后会出现在这里。</p>
+              )}
+              {recent.map((item) => (
                 <button
-                  key={project.project_id}
-                  className={`project-option ${selectedProject?.project_id === project.project_id ? "selected" : ""}`}
-                  onClick={() => selectProject(project)}
+                  key={item.conversation_id}
+                  className={`search-hit ${conversation === item.conversation_id ? "selected" : ""}`}
+                  onClick={() => loadConversation(item.conversation_id)}
                 >
-                  <strong>{project.name}</strong>
-                  <span>{project.attachments.length} 个附件</span>
+                  <strong>{conversationLocation(item)}</strong>
+                  <span>{item.preview || item.conversation_id.slice(0, 8)}</span>
+                  <small>{item.status} · {item.model} · {item.message_count} 条消息</small>
                 </button>
               ))}
             </div>
-            {selectedProject && (
-              <div className="project-settings">
-                <label htmlFor="project-instructions">项目指令</label>
-                <textarea
-                  id="project-instructions"
-                  rows={4}
-                  value={projectInstructions}
-                  onChange={(event) => setProjectInstructions(event.target.value)}
-                  placeholder="只对这个项目生效"
-                />
-                <button className="ghost" onClick={saveProjectInstructions}>保存指令</button>
-              </div>
-            )}
           </section>
 
           <section>
-            <label htmlFor="search">搜索历史会话</label>
+            <label htmlFor="conversation-id">会话 ID</label>
+            <form className="row" onSubmit={loadConversationById}>
+              <input
+                id="conversation-id"
+                value={conversationInput}
+                onChange={(event) => setConversationInput(event.target.value)}
+                placeholder="conversation-uuid"
+              />
+              <button type="submit" className="secondary">加载</button>
+            </form>
+          </section>
+
+          <section>
+            <label htmlFor="search">按内容搜索</label>
             <form className="row" onSubmit={search}>
-              <input id="search" value={query} onChange={(event) => setQuery(event.target.value)} />
+              <input id="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="消息关键词" />
               <button type="submit" className="secondary">搜索</button>
             </form>
             <div className="search-results">
@@ -328,11 +255,9 @@ function App() {
           </section>
 
           <section className="identity">
-            <span>Project</span>
-            <code>{selectedProject?.name ?? "—"}</code>
             <span>Conversation</span>
             <code>{conversation ?? "—"}</code>
-            <span>Current run</span>
+            <span>Latest run</span>
             <code>{runId ?? "—"}</code>
             <label className="restricted-toggle">
               <input
@@ -348,58 +273,84 @@ function App() {
         <section className="workspace">
           <div className="metrics">
             <Metric label="状态" value={stats.status} />
-            <Metric label="事件" value={String(events.length)} />
+            <Metric label="Run" value={String(pipelines.length)} />
+            <Metric label="链路阶段" value={String(pipelineStageCount)} />
             <Metric label="Token" value={String(stats.tokens)} />
             <Metric label="估算成本" value={`$${stats.cost.toFixed(6)}`} />
-            <Metric label="本轮延迟" value={stats.duration} />
-            <Metric label="Run P50" value={formatLatency(runLatency?.p50_ms)} />
-            <Metric label="Run P95" value={formatLatency(runLatency?.p95_ms)} />
+            <Metric label="会话延迟" value={stats.duration} />
+            <Metric label="Trace 错误" value={String(traceErrors)} />
           </div>
 
-          {approval && (
-            <section className="approval panel" aria-label="待审批动作">
-              <div>
-                <span className="eyebrow">{approval.riskLevel} · {approval.stage}</span>
-                <h2>{approval.preview.summary}</h2>
-                {approval.preview.diff && <pre className="diff">{approval.preview.diff}</pre>}
-                <details><summary>动作详情</summary><pre>{JSON.stringify(approval.preview.details, null, 2)}</pre></details>
+          {latencyRows.length > 0 && (
+            <section className="latency panel" aria-label="阶段延迟">
+              <div className="section-title">
+                <div><span className="eyebrow">LOCAL OTEL</span><h2>阶段延迟</h2></div>
               </div>
-              <div className="approval-actions">
-                <button className="danger" onClick={() => decide("deny")}>拒绝</button>
-                <button onClick={() => decide("approve")}>批准</button>
+              <div className="latency-table">
+                <div className="latency-row latency-head">
+                  <span>Span</span>
+                  <span>次数</span>
+                  <span>错误</span>
+                  <span>P50</span>
+                  <span>P95</span>
+                </div>
+                {latencyRows.map((row) => (
+                  <div className="latency-row" key={row.name}>
+                    <span>{row.name}</span>
+                    <span>{row.count}</span>
+                    <span>{row.error_count}</span>
+                    <span>{formatLatency(row.p50_ms)}</span>
+                    <span>{formatLatency(row.p95_ms)}</span>
+                  </div>
+                ))}
               </div>
             </section>
           )}
 
-          <section className="timeline panel">
+          <section className="pipeline panel" aria-label="执行链路">
             <div className="section-title">
-              <div><span className="eyebrow">APPEND-ONLY</span><h2>运行时间线</h2></div>
-              {conversation && <button className="ghost" onClick={() => loadConversation(conversation)}>从事实源刷新</button>}
+              <div><span className="eyebrow">EXECUTION TRACE</span><h2>执行链路</h2></div>
+              {conversation && <button className="ghost" onClick={refreshConversation}>从事实源刷新</button>}
             </div>
-            <div className="event-list">
-              {events.length === 0 && <div className="empty">事件会按发生顺序出现在这里。</div>}
-              {events.map((event) => <EventCard key={event.id} event={event} />)}
+            <p className="hint pipeline-hint">
+              按 AgentEvent 事实重建：用户输入 → 上下文组装 → 发给 LLM 的指令/消息/工具 → LLM 响应 → 工具调用/结果。每个阶段展示完整 payload，而非 TUI 摘要。
+            </p>
+            {sessionOverview && <SessionHeader overview={sessionOverview} />}
+            <div className="pipeline-list">
+              {pipelines.length === 0 && (
+                <div className="empty">选择会话后，完整执行链路会按 Run / Turn 出现在这里。</div>
+              )}
+              {pipelines.map((run) => <RunPipelineCard key={run.runId} run={run} />)}
             </div>
+            {turns.length > 0 && (
+              <details className="raw-events">
+                <summary>对话摘要（{turns.length} 轮）</summary>
+                <div className="turn-list compact">
+                  {turns.map((turn) => <TurnCard key={turn.runId} turn={turn} />)}
+                </div>
+              </details>
+            )}
+            {events.length > 0 && (
+              <details className="raw-events">
+                <summary>原始事件流（{events.length}）</summary>
+                <div className="event-list compact">
+                  {events.map((event) => <EventCard key={event.id} event={event} />)}
+                </div>
+              </details>
+            )}
           </section>
 
           <section className="traces panel" aria-label="Trace 时间线">
             <div className="section-title">
-              <div><span className="eyebrow">REDACTED OTEL</span><h2>Trace 时间线</h2></div>
-              <button className="ghost" onClick={() => perform(refreshObservability)}>刷新 Trace</button>
+              <div><span className="eyebrow">REDACTED OTEL</span><h2>Trace 树</h2></div>
+              <button className="ghost" onClick={() => perform(refreshObservability)} disabled={!conversation}>
+                刷新 Trace
+              </button>
             </div>
-            <div className="trace-list">
-              {!traceSnapshot?.spans.length && <div className="empty">安全 Span 会在运行结束后出现在这里。</div>}
-              {traceSnapshot?.spans.map((span) => (
-                <article className={`trace trace-${span.status}`} key={span.span_id}>
-                  <div>
-                    <strong>{span.name}</strong>
-                    <span>{span.duration_ms.toFixed(1)} ms</span>
-                  </div>
-                  <small>
-                    trace {span.trace_id.slice(0, 12)} · span {span.span_id.slice(0, 8)}
-                    {span.parent_span_id ? ` · parent ${span.parent_span_id.slice(0, 8)}` : ""}
-                  </small>
-                </article>
+            <div className="trace-tree">
+              {!traceForest.length && <div className="empty">加载会话后，安全 Span 会出现在这里。</div>}
+              {traceForest.map((node) => (
+                <TraceTreeNodeView key={node.span.span_id} node={node} />
               ))}
             </div>
           </section>
@@ -415,56 +366,15 @@ function App() {
             </section>
           )}
 
-          <form className="composer panel" onSubmit={send}>
-            <textarea
-              value={input}
-              onChange={(event) => setInput(event.target.value)}
-              placeholder={conversation ? "继续这段会话…" : "交给 Agent 一个任务…"}
-              rows={3}
-            />
-            <div className="composer-footer">
-              <span>{notice}</span>
-              <div className="row">
-                {busy && runId && <button type="button" className="danger" onClick={cancel}>取消</button>}
-                <button type="submit" disabled={busy || !input.trim()}>{busy ? "运行中" : conversation ? "继续" : "开始"}</button>
-              </div>
-            </div>
-          </form>
-
-          {busy && runId && (
-            <div className="steering panel">
-              <input value={steering} onChange={(event) => setSteering(event.target.value)} placeholder="下一安全点纠偏" />
-              <button className="secondary" onClick={steer} disabled={!steering.trim()}>发送纠偏</button>
-            </div>
-          )}
+          <footer className="status panel">
+            <p>{notice}</p>
+          </footer>
         </section>
 
         <aside className="artifacts panel">
           <div className="section-title">
-            <div><span className="eyebrow">PROJECT INPUTS</span><h2>项目附件</h2></div>
+            <div><span className="eyebrow">TRACEABLE WEB</span><h2>来源</h2></div>
           </div>
-          {!selectedProject && <div className="empty">选择项目后可上传任务材料。</div>}
-          {selectedProject && (
-            <label className="upload-control">
-              上传附件
-              <input type="file" aria-label="上传附件" onChange={uploadAttachment} />
-            </label>
-          )}
-          {selectedProject?.attachments.map((attachment) => (
-            <article className="artifact" key={attachment.attachment_id}>
-              <strong>{attachment.filename}</strong>
-              <span>{attachment.media_type} · {formatBytes(attachment.total_bytes)}</span>
-              <code>{attachment.relative_path}</code>
-              <div className="row">
-                <button className="ghost" onClick={() => perform(async () => {
-                  await api.downloadAttachment(selectedProject.project_id, attachment);
-                })}>下载</button>
-                <button className="danger" onClick={() => removeAttachment(attachment)}>删除</button>
-              </div>
-            </article>
-          ))}
-          <div className="artifact-divider" />
-          <div className="section-title"><div><span className="eyebrow">TRACEABLE WEB</span><h2>来源</h2></div></div>
           {sources.length === 0 && <div className="empty">当前会话还没有外部来源。</div>}
           {sources.map((source) => (
             <article className={`source source-${source.status}`} key={source.source_id}>
@@ -502,7 +412,7 @@ function App() {
                   {selectedArtifact.preview_kind === "pdf_text" && (
                     <p className="hint">以下为 PDF 中实际解析出的文本。</p>
                   )}
-                  <pre>{selectedArtifact.content}</pre>
+                  <ValueView value={selectedArtifact.content} />
                 </>
               )}
               {selectedArtifact.metadata.derived_from.length > 0 && (
@@ -524,6 +434,353 @@ function App() {
 
 function Metric({ label, value }: { label: string; value: string }) {
   return <div className="metric"><span>{label}</span><strong>{value}</strong></div>;
+}
+
+function TraceTreeNodeView({ node }: { node: SpanTreeNode }) {
+  const attributeEntries = Object.entries(node.span.attributes);
+  return (
+    <article
+      className={`trace-node trace-${node.span.status}`}
+      style={{ marginLeft: `${node.depth * 18}px` }}
+    >
+      <div className="trace-node-head">
+        <div>
+          <strong>{node.span.name}</strong>
+          <small>+{node.offsetMs} ms</small>
+        </div>
+        <span>{node.span.duration_ms.toFixed(1)} ms</span>
+      </div>
+      <small className="trace-node-meta">
+        span {node.span.span_id.slice(0, 8)}
+        {node.span.parent_span_id ? ` · parent ${node.span.parent_span_id.slice(0, 8)}` : ""}
+      </small>
+      {attributeEntries.length > 0 && (
+        <details className="trace-attributes">
+          <summary>{attributeEntries.length} 个低敏属性</summary>
+          <dl>
+            {attributeEntries.map(([name, value]) => (
+              <div key={name}>
+                <dt>{name}</dt>
+                <dd>{formatAttributeValue(value)}</dd>
+              </div>
+            ))}
+          </dl>
+        </details>
+      )}
+      {node.children.map((child) => (
+        <TraceTreeNodeView key={child.span.span_id} node={child} />
+      ))}
+    </article>
+  );
+}
+
+function RunPipelineCard({ run }: { run: RunPipeline }) {
+  return (
+    <article className={`pipeline-run pipeline-${run.status}`}>
+      <header className="pipeline-run-head">
+        <div>
+          <strong>Run {run.index}</strong>
+          <span className={`turn-status status-${run.status}`}>{run.status}</span>
+        </div>
+        <div className="turn-meta">
+          {run.model && <span>{run.model}</span>}
+          <span>{run.workspacePath}</span>
+          {run.startedAt && <span>{new Date(run.startedAt).toLocaleTimeString()}</span>}
+        </div>
+      </header>
+      <p className="pipeline-run-input"><span className="turn-label">用户输入</span>{run.input}</p>
+      <div className="pipeline-stages">
+        {run.preTurnStages.map((stage) => <PipelineStageView key={stage.id} stage={stage} />)}
+        {run.turns.map((turn) => (
+          <section className="pipeline-turn" key={`${run.runId}-${turn.turnNumber}`}>
+            <header className="pipeline-turn-head">
+              <strong>Model Turn {turn.turnNumber}</strong>
+              {turn.turnId && <code>{turn.turnId.slice(0, 8)}</code>}
+            </header>
+            {turn.stages.map((stage) => <PipelineStageView key={stage.id} stage={stage} />)}
+          </section>
+        ))}
+        {run.orphanStages.map((stage) => <PipelineStageView key={stage.id} stage={stage} />)}
+        {run.terminalStages.map((stage) => <PipelineStageView key={stage.id} stage={stage} />)}
+      </div>
+      {run.output && (
+        <footer className="pipeline-run-output">
+          <span className="turn-label">Run 输出</span>
+          <ValueView value={run.output} />
+        </footer>
+      )}
+      <footer className="turn-foot">run {run.runId.slice(0, 8)} · {countPipelineStages(run)} 个阶段</footer>
+    </article>
+  );
+}
+
+function PipelineStageView({ stage }: { stage: PipelineStage }) {
+  return (
+    <details className={`pipeline-stage stage-${stage.category} stage-${stage.status}`} open>
+      <summary>
+        <span className="pipeline-stage-label">{stage.label}</span>
+        <span className="pipeline-stage-subtitle">{stage.subtitle}</span>
+        <span className={`sensitivity ${stage.sensitivity}`}>{stage.sensitivity}</span>
+        <time>{new Date(stage.occurredAt).toLocaleTimeString()}</time>
+      </summary>
+      {stage.highlights.length > 0 && (
+        <dl className="pipeline-highlights">
+          {stage.highlights.map((item) => (
+            <div key={`${stage.id}-${item.key}`}>
+              <dt>{item.key}</dt>
+              <dd>{item.value}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      <PipelineBodyView body={stage.body} />
+      {stage.body.kind === "llm_request" && (
+        <details className="pipeline-events" open>
+          <summary>发给模型的完整请求</summary>
+          <JsonView value={llmRequestSnapshot(stage.body)} />
+        </details>
+      )}
+      <details className="pipeline-events">
+        <summary>
+          {stage.body.kind === "llm_request"
+            ? `原始 ${stage.eventTypes.join(", ")} 元数据 · #${stage.sequence}`
+            : `${stage.eventTypes.join(", ")} · #${stage.sequence}`}
+        </summary>
+        <JsonView value={stage.events.map((event) => ({
+          id: event.id,
+          type: event.type,
+          sequence: event.sequence,
+          model_call_id: event.model_call_id,
+          approval_id: event.approval_id,
+          sensitivity: event.sensitivity,
+          payload: event.payload,
+        }))} />
+      </details>
+    </details>
+  );
+}
+
+function PipelineBodyView({ body }: { body: PipelineBody }) {
+  if (body.kind === "none") return null;
+  if (body.kind === "text") return <pre className="pipeline-body">{body.text}</pre>;
+  if (body.kind === "deltas") {
+    return (
+      <div className="pipeline-body">
+        <p className="hint">{body.count} 个 message.delta</p>
+        <pre>{body.text || "—"}</pre>
+      </div>
+    );
+  }
+  if (body.kind === "usage") {
+    return (
+      <div className="pipeline-body">
+        <p className="usage-line">{formatUsageLine(body.usage)}</p>
+        {body.extras && <JsonView value={body.extras} />}
+      </div>
+    );
+  }
+  if (body.kind === "tool") {
+    return (
+      <div className="pipeline-body">
+        {body.arguments && (
+          <details open>
+            <summary>arguments</summary>
+            <JsonView value={body.arguments} />
+          </details>
+        )}
+        {body.output && (
+          <details open>
+            <summary>{body.isError ? "error output" : "result"}</summary>
+            <ValueView value={body.output} />
+          </details>
+        )}
+        {body.extras.length > 0 && (
+          <details>
+            <summary>审批 / 策略 / 合约</summary>
+            <JsonView value={body.extras} />
+          </details>
+        )}
+      </div>
+    );
+  }
+  if (body.kind === "llm_request") {
+    return (
+      <div className="pipeline-body llm-request">
+        {!body.recorded && (
+          <p className="hint">
+            这次调用的原始 model.started 只有元数据。下面根据 run.started 的指令/消息，以及当前 Runtime 的工具契约重建发给模型的请求。
+          </p>
+        )}
+        <section className="llm-request-block">
+          <header>系统指令</header>
+          <pre>{body.instructions || "—"}</pre>
+        </section>
+        {body.items.map((item, index) => (
+          <section className="llm-request-block" key={`${item.kind}-${item.call_id ?? index}`}>
+            <header>{llmRequestItemLabel(item)}</header>
+            <ValueView value={item.kind === "tool_call" ? item.arguments : item.content} />
+          </section>
+        ))}
+        {body.items.length === 0 && (
+          <section className="llm-request-block">
+            <header>消息</header>
+            <pre>—</pre>
+          </section>
+        )}
+        {body.tools.length > 0 && (
+          <details className="llm-request-block" open={body.tools.length <= 12}>
+            <summary>工具（{body.tools.length}）</summary>
+            {body.tools.map((tool) => (
+              <div className="llm-tool" key={tool.name}>
+                <strong>{tool.name}</strong>
+                {tool.description && <p>{tool.description}</p>}
+                {tool.input_schema != null && (
+                  <details>
+                    <summary>input_schema</summary>
+                    <JsonView value={tool.input_schema} />
+                  </details>
+                )}
+              </div>
+            ))}
+          </details>
+        )}
+      </div>
+    );
+  }
+  return (
+    <div className="pipeline-body">
+      {body.title && <p className="hint">{body.title}</p>}
+      <JsonView value={body.value} />
+    </div>
+  );
+}
+
+function SessionHeader({ overview }: { overview: SessionOverview }) {
+  return (
+    <section className="session-header">
+      <div className="session-grid">
+        <div><span>会话 ID</span><code>{overview.conversationId}</code></div>
+        <div><span>工作区</span><code>{describeWorkspace(overview.workspaceRoot, overview.workspacePath)}</code></div>
+        <div><span>状态</span><strong>{overview.latestStatus}</strong></div>
+        <div><span>模型</span><strong>{overview.model ?? "—"}</strong></div>
+        <div><span>轮次</span><strong>{overview.runCount}</strong></div>
+        <div><span>消息</span><strong>{overview.messageCount}</strong></div>
+        <div><span>Token</span><strong>{overview.totalTokens || "—"}</strong></div>
+        <div><span>成本</span><strong>{formatTurnCost(overview.totalCostUsd > 0 ? overview.totalCostUsd : null)}</strong></div>
+      </div>
+      <p className="session-time">
+        {overview.startedAt ? new Date(overview.startedAt).toLocaleString() : "—"}
+        {overview.endedAt ? ` → ${new Date(overview.endedAt).toLocaleString()}` : ""}
+      </p>
+    </section>
+  );
+}
+
+function TurnCard({ turn }: { turn: ConversationTurn }) {
+  return (
+    <article className={`turn-card turn-${turn.status}`}>
+      <header className="turn-head">
+        <div>
+          <strong>第 {turn.index} 轮</strong>
+          <span className={`turn-status status-${turn.status}`}>{turn.status}</span>
+        </div>
+        <div className="turn-meta">
+          <span>{formatTurnDuration(turn.durationMs)}</span>
+          {turn.provider && <span>{turn.provider}</span>}
+          {turn.model && <span>{turn.model}</span>}
+          {turn.totalTokens !== null && <span>{turn.totalTokens} tok</span>}
+          {turn.costUsd !== null && <span>{formatTurnCost(turn.costUsd)}</span>}
+        </div>
+      </header>
+      <p className="turn-workspace">cwd {formatWorkspacePath(turn.workspacePath)}</p>
+      <div className="transcript">
+        {(turn.steps.length > 0 ? turn.steps : fallbackSteps(turn)).map((step, index) => (
+          <TranscriptStepView key={`${turn.runId}-${index}`} step={step} />
+        ))}
+      </div>
+      {(turn.error || turn.pausedReason) && (
+        <p className="turn-note">{turn.error ?? turn.pausedReason}</p>
+      )}
+      <footer className="turn-foot">
+        run {turn.runId.slice(0, 8)}
+        {turn.startedAt && <> · {new Date(turn.startedAt).toLocaleTimeString()}</>}
+      </footer>
+    </article>
+  );
+}
+
+function fallbackSteps(turn: ConversationTurn): TranscriptStep[] {
+  return [
+    { kind: "user", content: turn.input, at: turn.startedAt },
+    {
+      kind: "assistant",
+      provider: turn.provider,
+      model: turn.model,
+      text: turn.output,
+      toolCalls: [],
+      usage:
+        turn.totalTokens === null
+          ? null
+          : {
+              inputTokens: turn.inputTokens ?? 0,
+              outputTokens: turn.outputTokens ?? 0,
+              totalTokens: turn.totalTokens,
+              costUsd: turn.costUsd,
+            },
+      at: turn.endedAt ?? turn.startedAt,
+    },
+  ];
+}
+
+function TranscriptStepView({ step }: { step: TranscriptStep }) {
+  if (step.kind === "user") {
+    return (
+      <article className="transcript-step transcript-user">
+        <span className="turn-label">user</span>
+        <pre>{step.content}</pre>
+        <time>{new Date(step.at).toLocaleTimeString()}</time>
+      </article>
+    );
+  }
+  if (step.kind === "assistant") {
+    return (
+      <article className="transcript-step transcript-assistant">
+        <span className="turn-label">
+          assistant
+          {step.provider ? ` · ${step.provider}` : ""}
+          {step.model ? ` · ${step.model}` : ""}
+        </span>
+        {step.toolCalls.length > 0 && (
+          <div className="tool-call-list">
+            {step.toolCalls.map((call) => (
+              <details className="tool-call" key={call.callId} open>
+                <summary>{call.name}</summary>
+                {call.arguments && <JsonView value={call.arguments} />}
+              </details>
+            ))}
+          </div>
+        )}
+        {step.text && <pre>{step.text}</pre>}
+        {step.usage && <p className="usage-line">{formatUsageLine(step.usage)}</p>}
+        <time>{new Date(step.at).toLocaleTimeString()}</time>
+      </article>
+    );
+  }
+  return (
+    <article className={`transcript-step transcript-tool ${step.step.isError ? "tool-error" : ""}`}>
+      <span className="turn-label">
+        tool · {step.step.name} · {step.step.status}
+      </span>
+      {step.step.arguments && (
+        <details className="tool-call" open>
+          <summary>arguments</summary>
+          <JsonView value={step.step.arguments} />
+        </details>
+      )}
+      {step.step.output && <ValueView value={step.step.output} />}
+      <time>{new Date(step.step.at).toLocaleTimeString()}</time>
+    </article>
+  );
 }
 
 function EventCard({ event }: { event: AgentEvent }) {
@@ -552,6 +809,7 @@ function eventSummary(event: AgentEvent): string {
   if (event.type === "tool.started") return `开始工具 ${stringValue(payload.name)}`;
   if (event.type === "tool.progress") return stringValue(payload.message, "工具正在执行");
   if (event.type === "tool.completed") return `工具完成 ${stringValue(payload.name)}`;
+  if (event.type === "tool.approval_required") return stringValue((payload.preview as Record<string, unknown> | undefined)?.summary, "等待审批");
   if (event.type === "run.failed") return stringValue(payload.error, "运行失败");
   if (event.type === "run.cancelled") return "用户已取消运行";
   if (event.type === "artifact.created") return `产物 ${stringValue(payload.filename)}`;
@@ -594,23 +852,37 @@ function latestGitChanges(events: AgentEvent[]): GitChanges | null {
   return null;
 }
 
-function summarize(events: AgentEvent[]) {
-  let tokens = 0;
-  let cost = 0;
-  for (const event of events) {
-    if (event.type !== "model.completed") continue;
-    const usage = event.payload.usage;
-    if (usage && typeof usage === "object") {
-      tokens += numberValue((usage as Record<string, unknown>).total_tokens) ?? 0;
-    }
-    const parsedCost = Number(event.payload.estimated_cost_usd ?? 0);
-    if (Number.isFinite(parsedCost)) cost += parsedCost;
-  }
+function conversationLocation(item: ConversationSummary): string {
+  return describeWorkspace(item.workspace_root ?? "", item.workspace_path);
+}
+
+function describeWorkspace(root: string, relative: string): string {
+  const trimmed = root.trim();
+  if (!trimmed) return formatWorkspacePath(relative);
+  if (relative && relative !== "." && relative !== "") return `${trimmed} / ${relative}`;
+  return trimmed;
+}
+
+function formatWorkspacePath(path: string): string {
+  if (path === "" || path === ".") return "工作区根目录";
+  return path;
+}
+
+function summarize(
+  events: AgentEvent[],
+  runCount: number,
+  stageCount: number,
+  overview: SessionOverview | null,
+) {
+  const tokens = overview?.totalTokens ?? 0;
+  const cost = overview?.totalCostUsd ?? 0;
   const last = events.at(-1);
-  const status = last?.type.startsWith("run.") ? last.type.slice(4) : events.length ? "running" : "idle";
+  const status =
+    overview?.latestStatus ??
+    (last?.type.startsWith("run.") ? last.type.slice(4) : runCount > 0 ? "loaded" : "idle");
   const started = events.find((event) => event.type === "run.started");
   const durationMs = started && last ? Date.parse(last.occurred_at) - Date.parse(started.occurred_at) : 0;
-  return { tokens, cost, status, duration: durationMs > 0 ? `${durationMs} ms` : "—" };
+  return { tokens, cost, status, duration: durationMs > 0 ? `${durationMs} ms` : "—", runCount, stageCount };
 }
 
 function formatBytes(value: number): string {

@@ -25,22 +25,16 @@
 
 ## 验证前准备
 
-以下命令均在项目根目录执行。第一次使用时复制环境配置：
+以下命令均在项目根目录执行。第一次使用时把 Provider 写到用户目录 `~/.my-agent/settings.json`。以 DeepSeek 为例：
 
-```powershell
-Copy-Item .env.example .env
+```json
+{
+  "provider": "deepseek",
+  "deepseek_api_key": "替换为真实密钥"
+}
 ```
 
-至少配置一个真实 Provider。以 DeepSeek 为例：
-
-```dotenv
-MY_AGENT_PROVIDER=deepseek
-MY_AGENT_DEEPSEEK_API_KEY=替换为真实密钥
-MY_AGENT_DATABASE_URL=sqlite+aiosqlite:///./my-agent.db
-MY_AGENT_WORKSPACE=./workspace
-```
-
-不要把密钥写入命令、代码、事件或截图。`.env` 已被 Git 忽略，但生产环境仍应使用系统环境变量或密钥服务。
+不要把密钥写入命令、代码、事件或截图。生产环境仍应使用系统环境变量或密钥服务。会话库默认是 `~/.my-agent/events.db`。
 
 启动服务：
 
@@ -48,7 +42,7 @@ MY_AGENT_WORKSPACE=./workspace
 uv run my-agent serve
 ```
 
-打开 `http://127.0.0.1:8000`。点击“连接”后，页面顶部应显示 API 和 Event 版本。未配置 Bearer Token 的服务
+打开 `http://127.0.0.1:8000`。页面会直接读取本机服务，顶部显示 API 和 Event 版本。未配置 Bearer Token 的服务
 只适合本机开发；如果配置了 `MY_AGENT_API_BEARER_TOKEN`，在页面“访问令牌”中输入。令牌只保存在当前页面
 内存中，不写入 Web Storage。
 
@@ -88,7 +82,7 @@ Phase 1 的会话主要围绕一串消息组织。Phase 2 增加 Project，让�
 
 ### 如何验证
 
-1. 打开 Web 工作台并点击“连接”。在左侧“项目”区域输入名称，例如“季度数据分析”，点击“创建”。
+1. 打开 Web 工作台。在左侧“项目”区域输入名称，例如“季度数据分析”，点击“创建”。
 
 2. 在“项目指令”中填写：
 

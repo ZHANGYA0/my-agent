@@ -82,7 +82,7 @@ class OpenAICompatibleChatProvider:
                 if request.instructions
                 else []
             ),
-            *[self._message(item) for item in request.items],
+            *[self._message(item) for item in request.items if item.kind != "reasoning"],
         ]
         arguments: dict[str, Any] = {
             "model": request.model,

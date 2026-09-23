@@ -23,20 +23,16 @@
 
 ## 验证前准备
 
-以下命令均在项目根目录执行。第一次使用时复制环境配置：
+以下命令均在项目根目录执行。第一次使用时把 Provider 写到用户目录 `~/.my-agent/settings.json`，不要在工程里放 `.env`。以 DeepSeek 为例：
 
-```powershell
-Copy-Item .env.example .env
+```json
+{
+  "provider": "deepseek",
+  "deepseek_api_key": "替换为真实密钥"
+}
 ```
 
-要验证真实对话能力，至少在 `.env` 中配置一个真实 Provider。以 DeepSeek 为例：
-
-```dotenv
-MY_AGENT_PROVIDER=deepseek
-MY_AGENT_DEEPSEEK_API_KEY=替换为真实密钥
-MY_AGENT_DATABASE_URL=sqlite+aiosqlite:///./my-agent.db
-MY_AGENT_WORKSPACE=./workspace
-```
+会话库默认是 `~/.my-agent/events.db`。在待处理目录中启动，或用 `--workspace` 指定当次工作区。
 
 先确认命令和 Provider 可用：
 
@@ -120,8 +116,9 @@ my-agent serve
 Conversation 不是一张可随意修改的状态表，而是由同一会话下的 AgentEvent 重建出来的视图。每个 Run
 结束后保持不可变，Follow-up 只追加新的事实。
 
-构造模型上下文时，系统只选择此前已完成的用户消息和助手消息，再加入当前 Run 的内容。旧工具调用、
-审批状态和压缩过程不会跨 Run 自动继承，因此“记住对话”不会变成“继承权限”或“重复执行副作用”。
+构造模型上下文时，系统选择此前已完成的用户消息、助手消息，以及对应的工具调用和工具结果，再加入
+当前 Run 的内容。旧审批状态和 Run 内压缩过程不会跨 Run 自动继承，因此“记住对话和已执行工具”
+不会变成“继承权限”或“重复执行副作用”。
 
 ### 代码实现细节
 
@@ -699,48 +696,34 @@ Web 页面只保存当前选择和临时展示状态，刷新后重新读取事�
 系统可以观察 Run、Turn、Context、Model、Policy、Approval、Tool、Sandbox、Storage、Projection、
 Artifact、HTTP 和 WebSocket 的完整链路。
 
-启用 OpenTelemetry 后，可通过 OTLP/HTTP 导出 Trace、Metrics 和 Logs。关闭外部导出时，Web 工作台仍能
-查看最近的本机 Trace 和 Run P50/P95。首版 SLI/SLO 见
-[Phase 1 SLI/SLO v1](phase-1-observability-slo.md)。
+Phase 1 当时曾通过 OTLP/HTTP 导出 Trace、Metrics 和 Logs，并完成真实 receiver 验证。Phase 3 后产品
+收敛为 TUI-first：当前版本不再装配外部 OTLP，Web 作为只读可观测工作台查看本机 AgentEvent、RecentSpan、
+阶段 P50/P95 和执行链。当前配置与边界见[本地可观测方案](observability-local-plan.md)；下面的 OTLP 步骤
+保留为历史验收记录，不适用于当前版本。
 
 ### 如何验证
 
-1. 不启用外部 OTLP，启动服务并完成一个含工具调用的 Run：
+1. 启动本机服务：
 
    ```powershell
-   $env:MY_AGENT_TELEMETRY_ENABLED="false"
    my-agent serve
    ```
 
-   完成 Run 后查询本机观测投影：
+2. 通过 TUI 完成一个包含模型和工具阶段的会话，然后查询本机观测投影：
 
    ```powershell
    curl.exe "http://127.0.0.1:8000/v1/observability?conversation_id=<conversation_id>"
    ```
 
-   在工作台中打开同一个 Run，应能看到 Run、Turn、Model、Tool 等父子 Span 和 P50/P95。
-
-2. 外部导出需要先启动兼容 OTLP/HTTP 的 receiver，再设置：
-
-   ```powershell
-   $env:MY_AGENT_TELEMETRY_ENABLED="true"
-   $env:MY_AGENT_TELEMETRY_OTLP_ENDPOINT="http://127.0.0.1:4318"
-   my-agent serve
-   ```
-
-   分别确认 receiver 收到 `/v1/traces`、`/v1/metrics` 和 `/v1/logs`。随后停止 receiver，再运行任务；
-   Agent 仍应完成。
-
-3. 脱敏验证使用唯一标记作为 Prompt、Secret 和工具正文，然后在 receiver 保存的原始导出字节中搜索该标记。
-   只查看控制台摘要不能证明导出内容已脱敏。
+3. 打开 `http://127.0.0.1:8000`，选择同一会话。默认不勾选 restricted；需要查看动作预览或 diff 时
+   显式勾选并刷新。Span attributes 中不得出现 Prompt、Secret、工具正文或绝对路径。
 
 功能可用时，应看到：
 
 - 一个 Run 下可以看到完整父子 Span；
 - Metrics 只在事件成功提交后增加；
-- OTLP receiver 能收到 traces、metrics 和 logs；
-- 导出字节中没有 Prompt、Secret、工具正文和事件 payload；
-- Exporter 或投影失败不会影响 Run；
+- Trace 属性中没有 Prompt、Secret、工具正文和事件 payload；
+- RecentSpan 或 Web 投影失败不会影响 Run；
 - 工作台 Trace 可以通过 run ID 回到 AgentEvent。
 
 ### 原理
@@ -750,13 +733,14 @@ AgentEvent 是结论事实，遥测只是可丢弃投影。Trace 丢失、采样
 Span 属性和 Metric label 使用白名单，只允许低基数 ID、类型、状态、耗时和计数。审计日志只记录事件
 信封元数据，不记录 payload。
 
-外部 OTLP 组件只在组合根装配。更换或关闭观测后端不会修改事件、运行逻辑或工具契约。
+本机 OpenTelemetry SDK 只在组合根装配。移除或替换本机观测投影不会修改事件、运行逻辑或工具契约。
 
 ### 代码实现细节
 
 - `src/my_agent/observability/protocol.py`：定义项目自己的观测端口。
 - `src/my_agent/observability/semantics.py`：集中定义 Span 和属性语义。
-- `src/my_agent/observability/opentelemetry.py`：装配 OTLP 三类信号。
+- `src/my_agent/observability/opentelemetry.py`：执行 Span/Metric 名称与属性白名单。
+- `src/my_agent/observability/sdk.py`：装配本机 RecentSpan、Meter 和可选控制台审计。
 - `src/my_agent/observability/event_metrics.py`：从已提交事件派生指标。
 - `src/my_agent/observability/audit.py`：生成脱敏审计日志。
 - `src/my_agent/observability/recent.py`：保存工作台使用的有界本机 Trace。

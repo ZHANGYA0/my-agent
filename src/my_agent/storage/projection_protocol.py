@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from typing import Protocol
 from uuid import UUID
 
@@ -31,6 +32,7 @@ class ProjectionStore(Protocol):
         *,
         limit: int = 20,
         include_restricted: bool = False,
+        conversation_ids: Collection[UUID] | None = None,
     ) -> list[ConversationSearchHit]: ...
 
     async def list_artifacts(

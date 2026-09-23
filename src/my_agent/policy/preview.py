@@ -42,9 +42,7 @@ class ActionPreviewBuilder:
             summary = f"Write workspace file {requested}."
             details["target_exists"] = target.exists()
             details["target_sha256"] = (
-                hashlib.sha256(before_bytes).hexdigest()
-                if before_bytes is not None
-                else "<absent>"
+                hashlib.sha256(before_bytes).hexdigest() if before_bytes is not None else "<absent>"
             )
         elif spec.name in {"run_command", "run_high_risk_command"}:
             executable = str(call.arguments.get("executable", ""))

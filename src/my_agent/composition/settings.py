@@ -2,14 +2,22 @@
 
 from __future__ import annotations
 
+import json
 from decimal import Decimal
+from importlib.resources.abc import Traversable
 from pathlib import Path
-from typing import Literal, Self
+from typing import Any, Literal, Self, cast
 from urllib.parse import urlsplit
 
 from pydantic import Field, SecretStr, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import (
+    BaseSettings,
+    JsonConfigSettingsSource,
+    PydanticBaseSettingsSource,
+    SettingsConfigDict,
+)
 
+from my_agent.composition.user_config import settings_file, system_database_url
 from my_agent.domain.models import ModelRoute
 from my_agent.models.providers.anthropic import ANTHROPIC_DEFAULT_MODEL
 from my_agent.models.providers.deepseek import DEEPSEEK_DEFAULT_MODEL
@@ -17,18 +25,58 @@ from my_agent.tools.external_protocol import McpServerDefinition
 from my_agent.tools.secrets import SecretDefinition
 
 
-class Settings(BaseSettings):
-    """从环境变量和被 Git 忽略的 `.env` 读取配置.
+class UserSettingsSource(JsonConfigSettingsSource):
+    """读取 `~/.my-agent/settings.json`。文件缺失时保持默认值。
 
-    `SecretStr` 防止日志和异常输出直接展示 DeepSeek API Key. 密钥仍不应进入事件 payload.
+    `workspace` 是当次启动的目录边界, 不从系统配置固定到某一个工程。
+    """
+
+    def __init__(self, settings_cls: type[BaseSettings]) -> None:
+        super().__init__(
+            settings_cls,
+            json_file=settings_file(),
+            json_file_encoding="utf-8",
+        )
+
+    def _read_file(self, file_path: Path | Traversable) -> dict[str, Any]:
+        with file_path.open(encoding=self.json_file_encoding or "utf-8") as json_file:
+            parsed = cast(object, json.load(json_file))
+        if not isinstance(parsed, dict):
+            raise ValueError(f"{file_path} must contain a JSON object.")
+        loaded = cast(dict[str, Any], parsed)
+        loaded.pop("workspace", None)
+        return loaded
+
+
+class Settings(BaseSettings):
+    """从系统 `settings.json` 和进程环境变量读取配置.
+
+    构造参数优先级最高, 其次是 `MY_AGENT_` 环境变量, 然后是用户目录中的 JSON。
+    工程 `.env` 不参与。`SecretStr` 防止日志和异常直接展示密钥。
     """
 
     model_config = SettingsConfigDict(
         env_prefix="MY_AGENT_",
-        env_file=".env",
-        env_file_encoding="utf-8",
         extra="ignore",
+        populate_by_name=True,
     )
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        del dotenv_settings
+        return (
+            init_settings,
+            env_settings,
+            UserSettingsSource(settings_cls),
+            file_secret_settings,
+        )
 
     provider: Literal["demo", "openai", "deepseek", "anthropic", "compatible"] = "demo"
     model: str | None = None
@@ -37,7 +85,7 @@ class Settings(BaseSettings):
     anthropic_api_key: SecretStr | None = None
     compatible_base_url: str | None = None
     compatible_api_key: SecretStr | None = None
-    database_url: str = "sqlite+aiosqlite:///./my-agent.db"
+    database_url: str = Field(default_factory=system_database_url)
     workspace: Path = Field(default_factory=Path.cwd)
     sandbox_backend: Literal["local", "container"] = "local"
     sandbox_container_image: str = "python:3.13-alpine"
@@ -73,14 +121,10 @@ class Settings(BaseSettings):
     conversation_history_max_messages: int = Field(default=20, ge=0, le=1_000)
     conversation_summary_segment_messages: int = Field(default=20, ge=1, le=200)
     conversation_summary_max_segments: int = Field(default=20, ge=0, le=100)
-    telemetry_enabled: bool = False
     telemetry_service_name: str = "my-agent"
     telemetry_service_version: str = "0.3.0"
     telemetry_environment: str = "local"
     telemetry_sample_ratio: float = Field(default=1.0, ge=0.0, le=1.0)
-    telemetry_otlp_endpoint: str | None = None
-    telemetry_otlp_headers: SecretStr | None = None
-    telemetry_export_interval_seconds: int = Field(default=10, ge=1, le=300)
     telemetry_audit_console_enabled: bool = False
     # 本机单用户可不配置; 一旦配置, 所有 /v1 HTTP 与 WebSocket 都要求 Bearer token.
     # 非 loopback 服务入口另行拒绝匿名启动, 避免无意暴露 Runtime.
@@ -91,6 +135,13 @@ class Settings(BaseSettings):
         "You are a careful local Agent. Use tools when needed, respect the workspace boundary, "
         "and explain the completed outcome clearly."
     )
+
+    @model_validator(mode="after")
+    def resolve_relative_workspace(self) -> Self:
+        if self.workspace.is_absolute():
+            return self
+        object.__setattr__(self, "workspace", (Path.cwd() / self.workspace).resolve())
+        return self
 
     @model_validator(mode="after")
     def validate_cost_configuration(self) -> Self:

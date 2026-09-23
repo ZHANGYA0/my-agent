@@ -141,6 +141,34 @@ class ProjectingEventStore:
                 raise
             self._status = ProjectionStatus()
 
+    async def synchronize_projections(self) -> None:
+        """按事实顺序幂等追赶投影, 不先清空共享查询表。
+
+        默认系统库会被多个工作区进程共用。启动时若执行 destructive rebuild, 两个进程可能
+        互相删除正在使用的投影; 逐事件 apply 依赖持久化 cursor 跳过已覆盖事实, 并补齐上次
+        投影失败后尚未应用的尾部。显式维修和测试仍可调用 ``rebuild_projections``。
+        """
+
+        with self._observability.start_span(
+            STORAGE_SPAN, {STORAGE_OPERATION: "load_all_for_synchronize"}
+        ) as storage_span:
+            events = await self._source.load_all()
+            storage_span.set_attribute(STORAGE_EVENT_COUNT, len(events))
+        with self._observability.start_span(
+            PROJECTION_REBUILD_SPAN, {PROJECTION_EVENT_COUNT: len(events)}
+        ) as span:
+            try:
+                for event in sorted(events, key=lambda item: (str(item.run_id), item.sequence)):
+                    await self._projections.apply(event)
+            except Exception as error:
+                span.set_error(type(error).__name__)
+                self._status = ProjectionStatus(
+                    dirty=True,
+                    last_error_type=type(error).__name__,
+                )
+                raise
+            self._status = ProjectionStatus()
+
     async def load(self, run_id: UUID) -> list[AgentEvent]:
         """从事实库读取单 Run 完整事件; 不会从查询投影反向拼装。"""
 

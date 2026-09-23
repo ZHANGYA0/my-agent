@@ -12,6 +12,7 @@ import typer
 
 from my_agent.application.workspace import resolve_workspace_root, workspace_instructions
 from my_agent.composition.bootstrap import build_container
+from my_agent.composition.database import resolve_database_url
 from my_agent.composition.settings import Settings
 from my_agent.domain.models import (
     ApprovalDecision,
@@ -28,22 +29,18 @@ app = typer.Typer(
 )
 
 
-def _local_database_url(workspace: Path) -> str:
-    database = (workspace.resolve() / ".my-agent" / "events.db").as_posix()
-    return f"sqlite+aiosqlite:///{database}"
-
-
-def _launch_tui(workspace: Path, provider: str | None, model: str | None) -> None:
+def _launch_tui(workspace: Path | None, provider: str | None, model: str | None) -> None:
     from my_agent.apps.tui import run_terminal_agent
 
-    resolved_workspace = resolve_workspace_root(workspace)
+    base = Settings()
+    resolved_workspace = resolve_workspace_root(workspace or base.workspace)
     state_dir = resolved_workspace / ".my-agent"
     state_dir.mkdir(parents=True, exist_ok=True)
 
     async def execute() -> None:
         overrides: dict[str, object] = {
             "workspace": resolved_workspace,
-            "database_url": _local_database_url(resolved_workspace),
+            "database_url": resolve_database_url(base.database_url),
             # 本地交互入口始终要求用户审阅 workspace 写入; Prompt 不能覆盖此策略.
             "auto_approve_workspace_writes": False,
         }
@@ -73,9 +70,7 @@ def main(
     context: typer.Context,
     workspace: Annotated[
         Path | None,
-        typer.Option(
-            help="Local workspace root.", exists=True, file_okay=False, resolve_path=True
-        ),
+        typer.Option(help="Local workspace root.", exists=True, file_okay=False, resolve_path=True),
     ] = None,
     provider: Annotated[
         str | None, typer.Option(help="demo, openai, deepseek, or anthropic")
@@ -85,16 +80,14 @@ def main(
     """不带子命令时启动本地交互式 TUI。"""
 
     if context.invoked_subcommand is None and not context.resilient_parsing:
-        _launch_tui(workspace or Path.cwd(), provider, model)
+        _launch_tui(workspace, provider, model)
 
 
 @app.command("tui")
 def tui_command(
     workspace: Annotated[
         Path | None,
-        typer.Option(
-            help="Local workspace root.", exists=True, file_okay=False, resolve_path=True
-        ),
+        typer.Option(help="Local workspace root.", exists=True, file_okay=False, resolve_path=True),
     ] = None,
     provider: Annotated[
         str | None, typer.Option(help="demo, openai, deepseek, or anthropic")
@@ -103,7 +96,7 @@ def tui_command(
 ) -> None:
     """显式启动本地交互式 TUI。"""
 
-    _launch_tui(workspace or Path.cwd(), provider, model)
+    _launch_tui(workspace, provider, model)
 
 
 def _budget_override(

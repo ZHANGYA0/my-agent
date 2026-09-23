@@ -57,3 +57,29 @@ async def test_projection_failure_never_duplicates_or_rolls_back_source_event() 
     assert projection.applied == [event]
     assert store.projection_status.dirty is False
     assert len(await source.load(run_id)) == 1
+
+
+async def test_startup_synchronization_applies_facts_without_clearing_projection() -> None:
+    source = InMemoryEventStore()
+    projection = _FaultInjectingProjection()
+    projection.fail = False
+    store = ProjectingEventStore(source, projection)
+    run_id = uuid4()
+    event = await source.append(
+        run_id,
+        EventType.RUN_STARTED,
+        {"input": "hello", "instructions": "", "model": "demo"},
+        expected_sequence=0,
+    )
+    sentinel = AgentEvent(
+        run_id=uuid4(),
+        sequence=1,
+        type=EventType.RUN_STARTED,
+        payload={"input": "existing", "instructions": "", "model": "demo"},
+    )
+    projection.applied = [sentinel]
+
+    await store.synchronize_projections()
+
+    assert projection.applied == [sentinel, event]
+    assert store.projection_status.dirty is False

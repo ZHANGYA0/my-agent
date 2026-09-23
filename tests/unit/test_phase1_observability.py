@@ -161,14 +161,10 @@ async def test_sandbox_span_excludes_command_and_output(tmp_path: Path) -> None:
 def test_local_trace_projection_is_available_without_external_telemetry() -> None:
     bundle = build_telemetry(
         TelemetryOptions(
-            enabled=False,
             service_name="my-agent-test",
             service_version="test",
             environment="test",
             sample_ratio=1.0,
-            otlp_endpoint=None,
-            otlp_headers=None,
-            export_interval_seconds=10,
             audit_console_enabled=False,
         )
     )

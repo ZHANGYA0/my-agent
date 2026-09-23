@@ -8,7 +8,7 @@ from uuid import UUID
 import pytest
 
 from my_agent.context.builder import DefaultContextBuilder
-from my_agent.domain.events import EventType
+from my_agent.domain.events import EventType, SensitivityLevel
 from my_agent.domain.models import (
     ApprovalDecision,
     ModelRequest,
@@ -137,10 +137,48 @@ async def test_loop_calls_tool_and_returns_final_answer(tmp_path: Path) -> None:
         model_events[2].model_call_id,
     ]
     assert model_events[0].model_call_id != model_events[2].model_call_id
+    first_started = next(event for event in emitted if event.type == EventType.MODEL_STARTED)
+    assert first_started.sensitivity == SensitivityLevel.SENSITIVE
+    request_payload = first_started.payload["request"]
+    assert request_payload["instructions"] == "test"
+    assert request_payload["items"][0]["role"] == "user"
+    assert request_payload["items"][0]["content"] == "test"
+    assert any(tool["name"] == "echo" for tool in request_payload["tools"])
+    second_started = [event for event in emitted if event.type == EventType.MODEL_STARTED][1]
+    assert "tool_result" in [item["kind"] for item in second_started.payload["request"]["items"]]
 
 
 @pytest.mark.asyncio
-async def test_high_risk_tool_pauses_and_resumes(tmp_path: Path) -> None:
+async def test_loop_passes_reasoning_back_before_tool_calls(tmp_path: Path) -> None:
+    provider = ScriptedProvider(
+        [
+            ModelResponse(
+                reasoning="need echo",
+                reasoning_id="rs_1",
+                tool_calls=[ToolCall(call_id="call-1", name="echo", arguments={"text": "hi"})],
+            ),
+            ModelResponse(reasoning="done thinking", final_text="done"),
+        ]
+    )
+    runtime, store = build_loop(tmp_path, provider, [EchoTool()])
+
+    emitted = await collect(runtime.start("test", model="test-model", instructions="test"))
+    state = reduce_run(await store.load(emitted[0].run_id))
+    kinds = [item.kind for item in provider.requests[1].items]
+
+    assert state.status == RunStatus.COMPLETED
+    assert "reasoning" in kinds
+    reasoning_index = kinds.index("reasoning")
+    assert provider.requests[1].items[reasoning_index].content == "need echo"
+    assert provider.requests[1].items[reasoning_index].item_id == "rs_1"
+    assert kinds[reasoning_index + 1] == "tool_call"
+    reasoning_deltas = [
+        event
+        for event in emitted
+        if event.type == EventType.MESSAGE_DELTA and event.payload.get("kind") == "reasoning"
+    ]
+    assert [event.payload["delta"] for event in reasoning_deltas] == ["need echo", "done thinking"]
+
     provider = ScriptedProvider(
         [
             ModelResponse(

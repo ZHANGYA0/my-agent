@@ -94,6 +94,8 @@ def apply_run_event(state: RunState, event: AgentEvent) -> None:
         state.model = str(payload["model"])
         state.instructions = str(payload["instructions"])
         state.workspace_path = str(payload.get("workspace_path", "."))
+        state.workspace_key = str(payload.get("workspace_key", ""))
+        state.workspace_root = str(payload.get("workspace_root", ""))
         raw_capabilities = payload.get("model_capabilities")
         if isinstance(raw_capabilities, dict):
             state.model_capabilities = ModelProviderCapabilities.model_validate(raw_capabilities)
@@ -109,8 +111,18 @@ def apply_run_event(state: RunState, event: AgentEvent) -> None:
             "model_call", event.id
         )
     elif event.type == EventType.MODEL_COMPLETED:
-        # 模型响应里的工具调用先进入 items, 下一轮 Runtime 会把尚无 tool_result 的调用识别为
-        # unresolved; Token 与费用则累计到整个 Run 的预算视图。
+        # 模型响应里的推理内容和工具调用先进入 items, 下一轮 Runtime 会把尚无
+        # tool_result 的调用识别为 unresolved; Token 与费用则累计到整个 Run 的预算视图。
+        # DeepSeek 等 thinking 模式要求后续请求原样回传 reasoning, 因此必须排在 tool_call 之前.
+        reasoning = payload.get("reasoning")
+        if isinstance(reasoning, str) and reasoning:
+            raw_reasoning_id = payload.get("reasoning_id")
+            state.items.append(
+                ModelInputItem.reasoning(
+                    reasoning,
+                    item_id=(raw_reasoning_id if isinstance(raw_reasoning_id, str) else None),
+                )
+            )
         for raw_call in payload.get("tool_calls", []):
             state.items.append(ModelInputItem.tool_call(ToolCall.model_validate(raw_call)))
         usage = TokenUsage.model_validate(payload.get("usage", {}))
@@ -133,7 +145,8 @@ def apply_run_event(state: RunState, event: AgentEvent) -> None:
         state.items.append(ModelInputItem.message("assistant", content))
         state.output = content
     elif event.type == EventType.MESSAGE_DELTA:
-        state.partial_output += str(payload.get("delta", ""))
+        if payload.get("kind") != "reasoning":
+            state.partial_output += str(payload.get("delta", ""))
     elif event.type == EventType.STEERING_REQUESTED:
         state.pending_steering.append(
             SteeringRequest(request_event_id=event.id, content=str(payload["input"]))
@@ -364,6 +377,8 @@ def reduce_conversation(
                 status=state.status,
                 model=state.model,
                 workspace_path=state.workspace_path,
+                workspace_key=state.workspace_key,
+                workspace_root=state.workspace_root,
                 model_capabilities=state.model_capabilities,
                 budget=state.budget,
                 model_route_id=state.model_route_id,

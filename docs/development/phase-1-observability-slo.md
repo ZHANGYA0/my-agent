@@ -1,7 +1,11 @@
 # Phase 1 SLI/SLO v1
 
-状态：已定义，等待 1.11 的两次 30 任务回归完成后给出阶段结论。本文定义门槛，不把单元测试、
-Demo Provider 或一次运行冒充生产达标证据。
+状态：**Phase 1 历史合同，已用于阶段退出验收**。本文保留当时门槛，不把单元测试、Demo Provider
+或一次运行冒充生产达标证据。
+
+> 历史说明：本合同随 Phase 1 的 OTLP exporter 制定并已用于当时退出验收。Phase 3 后当前产品改为
+> 纯本地 AgentEvent + RecentSpan，OTLP 泄漏与 exporter 影响两项仅在未来重新启用外部 exporter 时恢复为
+> 当前发布门禁；本机脱敏和“观测失败不影响 Runtime”约束继续有效。
 
 ## 统一口径
 

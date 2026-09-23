@@ -126,24 +126,25 @@ class ToolCall(BaseModel):
 class ModelInputItem(BaseModel):
     """与 Provider 无关的模型输入项.
 
-    这是一个 tagged union: 三种形状共用一个类, 用 kind 区分.
+    这是一个 tagged union: 四种形状共用一个类, 用 kind 区分.
     message 只用 role/content; tool_call 只用 call_id/name/arguments;
-    tool_result 只用 call_id/name/content/is_error. 不拆成三个子类,
-    是因为 RunState.items 需要一份同质列表, Provider adapter 再按 kind
+    tool_result 只用 call_id/name/content/is_error; reasoning 只用 content/item_id.
+    不拆成多个子类, 是因为 RunState.items 需要一份同质列表, Provider adapter 再按 kind
     转成厂商 wire format.
 
     Pydantic 的普通构造仍然可用, 但调用方必须自己填 kind 并记住哪些字段
-    该留空, 容易拼错. 因此用下面三个 @classmethod 作为具名构造 / 静态工厂,
+    该留空, 容易拼错. 因此用下面的 @classmethod 作为具名构造 / 静态工厂,
     把合法字段组合收口到对应入口. 它们不是 C# 那种类型初始化器;
     调用方式与静态方法相同: ModelInputItem.message(...), 不需要先有实例.
     第一个参数 cls 是当前类本身 (惯例名, 不是关键字). cls(...) 等价于
     ModelInputItem(...); 写成 cls 是为了子类调用时仍能得到子类实例.
     """
 
-    kind: Literal["message", "tool_call", "tool_result"]
+    kind: Literal["message", "tool_call", "tool_result", "reasoning"]
     role: Literal["system", "user", "assistant"] | None = None
     content: str | None = None
     call_id: str | None = None
+    item_id: str | None = None
     name: str | None = None
     arguments: dict[str, Any] | None = None
     is_error: bool = False
@@ -186,6 +187,11 @@ class ModelInputItem(BaseModel):
             is_error=is_error,
             context_trust=context_trust,
         )
+
+    @classmethod
+    def reasoning(cls, content: str, *, item_id: str | None = None) -> ModelInputItem:
+        """构造一条需要原样回传给模型的 chain-of-thought."""
+        return cls(kind="reasoning", content=content, item_id=item_id)
 
 
 class TokenUsage(BaseModel):
@@ -283,6 +289,8 @@ class ModelResponse(BaseModel):
 
     response_id: str | None = None
     final_text: str | None = None
+    reasoning: str | None = None
+    reasoning_id: str | None = None
     tool_calls: list[ToolCall] = []
     usage: TokenUsage = Field(default_factory=TokenUsage)
     provider_metadata: dict[str, Any] = Field(default_factory=dict)
@@ -291,7 +299,7 @@ class ModelResponse(BaseModel):
 class ModelStreamEvent(BaseModel):
     """Provider 无关的模型流事件; SDK 对象不得越过 adapter 边界."""
 
-    type: Literal["text_delta", "completed", "route_selected", "route_fallback"]
+    type: Literal["text_delta", "reasoning_delta", "completed", "route_selected", "route_fallback"]
     delta: str | None = None
     response: ModelResponse | None = None
     route_signal: ModelRoutingDecision | None = None
@@ -301,8 +309,24 @@ class ModelStreamEvent(BaseModel):
         return cls(type="text_delta", delta=delta)
 
     @classmethod
+    def reasoning_delta(cls, delta: str) -> ModelStreamEvent:
+        return cls(type="reasoning_delta", delta=delta)
+
+    @classmethod
     def completed(cls, response: ModelResponse) -> ModelStreamEvent:
         return cls(type="completed", response=response)
+
+    @classmethod
+    def synthesized_from(cls, response: ModelResponse) -> list[ModelStreamEvent]:
+        """把非流式最终响应当成 reasoning/text delta 再加 completed."""
+
+        events: list[ModelStreamEvent] = []
+        if response.reasoning:
+            events.append(cls.reasoning_delta(response.reasoning))
+        if response.final_text:
+            events.append(cls.text_delta(response.final_text))
+        events.append(cls.completed(response))
+        return events
 
     @classmethod
     def routed(cls, signal: ModelRoutingDecision) -> ModelStreamEvent:
@@ -360,6 +384,8 @@ class RunState(BaseModel):
     model: str = ""
     instructions: str = ""
     workspace_path: str = "."
+    workspace_key: str = ""
+    workspace_root: str = ""
     model_capabilities: ModelProviderCapabilities | None = None
     budget: RunBudget | None = None
     usage: TokenUsage = Field(default_factory=TokenUsage)
@@ -418,6 +444,8 @@ class ConversationRunProjection(BaseModel):
     status: RunStatus
     model: str
     workspace_path: str = "."
+    workspace_key: str = ""
+    workspace_root: str = ""
     model_capabilities: ModelProviderCapabilities | None = None
     budget: RunBudget | None = None
     model_route_id: str | None = None

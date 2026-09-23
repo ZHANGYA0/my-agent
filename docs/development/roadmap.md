@@ -123,7 +123,7 @@ Phase 2 已验证的 Web 项目与附件闭环保留为历史能力，但它不�
 | Artifact | 本地内容寻址目录保存生成产物，数据库只存元数据、哈希和引用；Workspace 文件不是 Artifact，只有显式捕获的输入/输出才进入 Artifact 生命周期 |
 | Sandbox | 本地执行使用独立进程或容器 backend，按 Workspace、进程树、资源和网络边界约束；Docker 不可用时不得静默把要求强隔离的任务降级到普通进程 |
 | 身份与凭据 | Provider Key 优先放操作系统安全存储或受限 Secret Reference；`.env` 只作为开发兼容入口，凭据绝不进入终端输出、Prompt、普通事件或默认 Telemetry |
-| Telemetry | OpenTelemetry + AgentEvent；默认只保存在本地或输出脱敏低基数数据，外部 OTLP/Langfuse 明确 opt-in |
+| Telemetry | OpenTelemetry + AgentEvent；当前产品只保留本机 RecentSpan 和事件派生视图，不装配外部 OTLP/Langfuse；出现远端集中观测的真实需求后再通过 adapter 恢复外发 |
 | Eval | pytest、pytest-asyncio、Hypothesis、自有 runner 和终端 E2E；覆盖真实工作区结果、trajectory、取消、恢复、安全、成本和延迟 |
 | 质量 | Ruff、Pyright strict、pytest、架构依赖、adapter contract、replay、TUI snapshot/E2E、安全和依赖扫描 |
 | UI | Python TUI 是主产品入口，默认当前目录为 Workspace；支持流式对话、工具进度、diff、审批、取消、恢复和键盘可访问性；非交互 CLI 与 Web 保留为 adapter |
@@ -226,11 +226,11 @@ paired eval 通过。完整 UI、SLO、Langfuse、统计治理和发布门禁不
   权限、导出，后续可替换为 S3-compatible backend。
 - API：FastAPI + Uvicorn 提供版本化 HTTP、SSE 和 WebSocket，加入认证、错误模型和兼容策略；
   Runtime 不依赖 FastAPI 类型。
-- 交互入口：React + Vite Web 工作台是唯一产品界面；CLI 与 Web 共用自有事件协议，但只作为开发、
-  运维、自动化和恢复入口，不再预留 Tauri 或其他客户端。
-- 可观测产品化：实时展示 run/turn/model/tool/approval Span、事件时间线、错误、重试、Token、成本、
-  延迟、压缩、artifact 和审批等待；补齐基础 Metrics、正式 Semantic Conventions、SLI/SLO、脱敏
-  Trace/审计和通用 OTLP 导出。Langfuse 只作为可选后端，在不改变 Runtime 的前提下接入。
+- 交互入口（Phase 1 历史交付）：React + Vite Web 工作台曾作为产品界面完成验收；Phase 3 后主入口已
+  切换为 TUI，Web 收敛为只读可观测 adapter，HTTP/SSE/WebSocket 控制协议继续保留。
+- 可观测产品化（Phase 1 历史交付）：实时展示 run/turn/model/tool/approval Span、事件时间线、错误、
+  重试、Token、成本、延迟、压缩、artifact 和审批等待；当时完成 Metrics、Semantic Conventions、
+  SLI/SLO、脱敏审计和 OTLP。Phase 3 后当前产品移除 OTLP/Langfuse 依赖，保留本机观测能力。
 - 质量门禁：每次合并运行 Regression Eval，高风险变更运行完整 Capability Eval；所有 Prompt、Tool、
   Model 和 Runtime 版本写入轨迹；建设项目自有 Eval Repository、Capability/Regression 数据集版本、
   基础去重/冻结/迁移和失败分类，不能凭体感替换模型或 Prompt。
@@ -261,6 +261,12 @@ paired eval 通过。完整 UI、SLO、Langfuse、统计治理和发布门禁不
 | 1.9b | React/Vite Web 工作台 | Web 消费同一 v1 协议，展示运行时间线、审批、动作 preview/diff 与 Artifact；产物随 Python 应用交付 | 已完成 |
 | 1.10 | 可观测性产品化 | turn/context/policy/approval/sandbox/storage Span、基础 Metrics、OTLP、资源/采样/日志关联、SLI/SLO、脱敏审计和面板；Langfuse 仅可选后端 | 已完成 |
 | 1.11 | Eval Repository、质量门禁与阶段退出 | Capability/Regression Case/Dataset/Run/Attempt/Grader/Failure 分类、版本/去重/冻结/迁移、CI 门禁；完成两次 30 个真实任务回归及全部兼容矩阵 | 已完成 |
+
+> **Phase 3 后的产品收敛（2026-09-21）：** 1.9b 和 1.10 记录的是 Phase 1 当时真实交付并验收过的能力，
+> 不改写历史证据。TUI 成为主交互入口后，Web 收敛为只读可观测工作台，运行、审批、取消和纠偏由
+> TUI/CLI 承担；同时移除当前没有部署需求的 OTLP/Langfuse 运行依赖，只保留本机 AgentEvent、
+> RecentSpan、阶段延迟和脱敏审计。当前产品合同以
+> [本地可观测方案](observability-local-plan.md)为准；HTTP 控制 API 仍保留为 adapter，不进入 Web 页面。
 
 1.1 和已交付切片的范围、事件语义、排除项和验收证据见
 [Phase 1 实施记录](phase-1-daily-agent.md)。产品级退出证据与风险边界见
@@ -560,14 +566,16 @@ Agent 也只能提出变更候选，不能静默改写 Prompt、Skill、Tool、�
 |---|---|---|
 | Phase 0A | Append-only AgentEvent、错误事件、usage、重放和 NDJSON 事件流 | 一次 run 可以审计和重建 |
 | Phase 0B | 最小 `observability` Protocol 和 OpenTelemetry adapter；run/model/tool Span、基础关联 ID、默认脱敏和本地测试 exporter | 三类关键操作可以关联；未授权 Prompt/Secret 不外泄 |
-| Phase 1 | 补齐 turn/context/policy/approval/sandbox/storage Span、基础 Metrics、OTLP 导出；Web 时间线和 Token/成本/延迟/重试/审批/Artifact 面板 | 用户可以定位失败位置和成本来源 |
+| Phase 1 | 补齐 turn/context/policy/approval/sandbox/storage Span、基础 Metrics、当时的 OTLP 导出；Web 时间线和 Token/成本/延迟/重试/审批/Artifact 面板 | 用户可以定位失败位置和成本来源；该阶段的 OTLP 与 Web 控制能力是历史验收证据 |
 | Phase 2 | 研究来源、附件解析、文件/数据转换、代码修改、浏览器动作、Artifact 证据链；Web 展示计划/进度、Trace、成本、错误和恢复入口 | 用户能看懂 Agent 正在做什么、依据是什么、产物如何生成；研发能从失败结果定位到具体调用和环境 |
 | Phase 3 | 增加 TUI、workspace、文件变更、本地进程、终端交互和应用启动/恢复指标；复用 run/turn/tool/approval 关联 | 每个本地动作能定位到 Conversation、Run、Tool 和工作区；绝对路径、终端/文件正文和 Secret 不进入默认 Telemetry |
+| Phase 3 后当前基线 | TUI/CLI 负责交互；Web 只读展示 AgentEvent 执行链、RecentSpan Trace 树、P50/P95、Token/成本、来源和 Artifact；不装配 OTLP/Langfuse | 本机可定位单次失败且无观测后端运维依赖；restricted 内容必须显式选择，Telemetry 失败不影响 Runtime |
 | Phase 4 条件项 | 若启动记忆/连接器/调度，则增加来源、授权、召回、队列、lease、通知和补偿指标 | 新能力仍可解释、可暂停、可恢复且不产生重复副作用 |
 | Phase 5 条件项 | 若达到规模化发布门槛，则增加失败聚类、实验、发布门禁和回滚指标 | 质量退化和安全/成本异常能阻止推广 |
 
 统一约束：AgentEvent 是运行事实源，OpenTelemetry 是可丢弃、可重建的观测投影；Telemetry 不得反向
-控制领域状态。Prompt、工具参数/结果和模型内容默认不导出，只有明确配置后才能采集。
+控制领域状态。Prompt、工具参数/结果和模型内容不进入 Span/Metric。Web 可在用户显式选择 restricted
+内容后，从本机 AgentEvent 读取完整诊断数据；这不等于 Telemetry 外发授权。
 
 ## 统一关联 ID 与观测语义
 
@@ -619,20 +627,16 @@ attempt ID。本地异步任务、进程、HTTP、MCP 和 Sandbox 边界必须�
 - Phase 4 条件项：若实际启动 scheduler/worker/subtask，再增加长任务异步传播语义。
 - Phase 5 条件项：若达到规模化发布门槛，再增加实验、发布和回滚语义。
 
-## Langfuse 定位与后端策略
+## Langfuse 与外部观测后端策略
 
-- OpenTelemetry 是项目唯一观测埋点和上下文传播标准。
-- Phase 0B 不接入 Langfuse，也不以 Collector 部署作为退出条件；先通过本地 exporter 证明埋点、关联和脱敏正确。
-- Phase 1 在通用 OTLP 导出稳定后，可引入 OpenTelemetry Collector 负责接收、脱敏、采样、批处理和多路导出。
-- Langfuse 是可选的 LLM/Agent Trace、Session、Generation、Score 和 Eval 分析后端，不进入核心 Runtime。
-- Langfuse 中的 Trace/Score 是观测或评测投影；AgentEvent 和项目自己的 Eval Repository 才是可恢复、
-  可迁移的事实源。
-- 通用系统 Trace 可同时导出到 Tempo/Jaeger/Datadog；Metrics 导出到 Prometheus 等后端；Logs 导出到
-  本地或通用日志后端。启用或移除 Langfuse 不修改 Runtime、Event、Eval 或 Tool Schema。
-- 外部 Langfuse 只能接收脱敏且获准的数据；TUI/本地 Runtime 的绝对路径、终端内容、diff 和文件正文
-  默认不外发，外部 Telemetry 可完全关闭。
-- TUI/CLI 等短生命周期进程退出前必须有界 flush；Exporter 失败不能让 Agent 运行失败，并记录丢弃/
-  重试指标。
+- OpenTelemetry API/SDK 仍是项目唯一 Span/Metric 语义；当前只接本机有界 `RecentSpanStore`。
+- Phase 1 的 OTLP 三信号验证保留为历史证据，但当前本地产品不安装 OTLP exporter，也不部署 Collector、
+  Langfuse、Tempo、Prometheus 或其他观测服务。
+- Langfuse 不进入主 Runtime，也不是近期默认建设项。只有出现跨设备集中检索、长期趋势、多人协作或
+  线上告警的真实需求时，才以可替换 adapter 重新评估 OTLP/Collector/Langfuse。
+- 即使未来恢复外发，AgentEvent 和项目 Eval Repository 仍是事实源；外部 Trace/Score 只是投影。
+- 绝对路径、终端内容、diff、Prompt、工具正文和 Secret 不得进入 Span/Metric；任何远端外发都必须
+  显式启用、脱敏并有有界 flush/失败降级，不能让 Agent 失败或重复副作用。
 
 ## Eval 领域模型
 

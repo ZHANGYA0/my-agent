@@ -58,14 +58,20 @@ class OpenAIResponsesProvider:
         return self._normalize(response)
 
     async def stream(self, request: ModelRequest) -> AsyncIterator[ModelStreamEvent]:
-        """把 SDK 文本 delta 和最终 Response 转成稳定领域事件."""
+        """把 SDK 推理/文本 delta 和最终 Response 转成稳定领域事件."""
 
         async with self._client.responses.stream(**self._request_arguments(request)) as stream:
             async for event in stream:
-                if getattr(event, "type", None) != "response.output_text.delta":
-                    continue
+                event_type = getattr(event, "type", None)
                 delta = getattr(event, "delta", "")
-                if delta:
+                if not delta:
+                    continue
+                if event_type in {
+                    "response.reasoning_text.delta",
+                    "response.reasoning_summary_text.delta",
+                }:
+                    yield ModelStreamEvent.reasoning_delta(str(delta))
+                elif event_type == "response.output_text.delta":
                     yield ModelStreamEvent.text_delta(str(delta))
             response = cast(Any, await stream.get_final_response())
         yield ModelStreamEvent.completed(self._normalize(response))
@@ -109,8 +115,18 @@ class OpenAIResponsesProvider:
         # model_dump 只在 adapter 内使用. 下面提取完字段后不再向外传播厂商对象.
         raw = cast(dict[str, Any], response.model_dump())
         calls: list[ToolCall] = []
+        reasoning_parts: list[str] = []
+        reasoning_id: str | None = None
         for item in raw.get("output", []):
-            if item.get("type") != "function_call":
+            item_type = item.get("type")
+            if item_type == "reasoning":
+                if reasoning_id is None:
+                    raw_id = item.get("id")
+                    if isinstance(raw_id, str) and raw_id:
+                        reasoning_id = raw_id
+                reasoning_parts.extend(_reasoning_texts(item))
+                continue
+            if item_type != "function_call":
                 continue
             arguments = item.get("arguments", "{}")
             calls.append(
@@ -125,6 +141,8 @@ class OpenAIResponsesProvider:
         return ModelResponse(
             response_id=raw.get("id"),
             final_text=response.output_text or None,
+            reasoning="".join(reasoning_parts) or None,
+            reasoning_id=reasoning_id,
             tool_calls=calls,
             usage=TokenUsage(
                 input_tokens=usage.get("input_tokens", 0),
@@ -136,10 +154,21 @@ class OpenAIResponsesProvider:
 
     @staticmethod
     def _to_openai_item(item: ModelInputItem) -> dict[str, Any]:
-        """把三种领域历史项转换为 Responses API input item."""
+        """把领域历史项转换为 Responses API input item."""
 
         if item.kind == "message":
             return {"role": item.role, "content": item.content or ""}
+        if item.kind == "reasoning":
+            payload: dict[str, Any] = {
+                "type": "reasoning",
+                "content": [{"type": "reasoning_text", "text": item.content or ""}],
+                # OpenAI 的 reasoning input item 要求 summary 字段; DeepSeek 的无状态
+                # Responses API 接受同一兼容形状, 并使用 content 续接思考过程。
+                "summary": [],
+            }
+            if item.item_id:
+                payload["id"] = item.item_id
+            return payload
         if item.kind == "tool_call":
             # 重新发送 tool_call 语义, 使恢复后的 run 不依赖 previous_response_id.
             return {
@@ -154,3 +183,16 @@ class OpenAIResponsesProvider:
             "call_id": item.call_id,
             "output": item.content or "",
         }
+
+
+def _reasoning_texts(item: dict[str, Any]) -> list[str]:
+    parts: list[str] = []
+    raw_content: object = item.get("content")
+    content = cast(list[object], raw_content) if isinstance(raw_content, list) else []
+    for raw_part in content:
+        if not isinstance(raw_part, dict):
+            continue
+        part = cast(dict[str, Any], raw_part)
+        if part.get("type") in {"reasoning_text", "summary_text"} and part.get("text"):
+            parts.append(str(part["text"]))
+    return parts

@@ -28,7 +28,6 @@ async def verify(output_directory: Path) -> bool:
         database_url=(
             f"sqlite+aiosqlite:///{(output_directory / 'runtime' / 'events.db').as_posix()}"
         ),
-        telemetry_enabled=False,
     )
     app = create_app(settings)
     async with app.router.lifespan_context(app):

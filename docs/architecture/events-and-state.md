@@ -40,9 +40,10 @@ run.completed
 创建新的 Run，并在 `run.started` 事件信封中以 `parent_run_id` 指向前一个 Run。这样每个 Run 的终态
 仍不可逆，而连续对话可以从同一会话下的全部 AgentEvent 重建。
 
-Conversation 投影只把每个 `run.started.payload.input` 和助手 `message.completed` 作为跨 Run 的模型
-历史。旧工具调用、工具结果、审批状态和压缩摘要不会跨边界执行或继续压缩。当前默认选择最近 20 条
-先前消息；完整 Token budget 和 conversation-wide 压缩属于后续上下文里程碑。
+Conversation 投影只把每个 `run.started.payload.input` 和助手 `message.completed` 作为跨 Run 的可见
+消息。Follow-up 的模型上下文会额外附带这些消息对应的原始 `tool_call` / `tool_result` /
+`reasoning`，所以追问能回忆已经执行过的工具；这些项只进入 Prompt，不会变成当前 Run 的待执行
+调用，也不会继承审批状态。当前默认选择最近 20 条先前消息。
 
 数据库对非空 `parent_run_id` 建唯一索引，阻止两个并发 Follow-up 从同一父 Run 分叉。投影按父链接
 排序，不依赖主机时钟或数据库返回顺序。

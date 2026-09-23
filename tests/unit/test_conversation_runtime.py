@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -9,12 +10,26 @@ import pytest
 from my_agent.application.service import AgentService
 from my_agent.context.builder import DefaultContextBuilder
 from my_agent.domain.events import EventType
-from my_agent.domain.models import ModelRequest, ModelResponse, RunStatus
+from my_agent.domain.models import (
+    ConversationMessage,
+    ModelInputItem,
+    ModelRequest,
+    ModelResponse,
+    RunStatus,
+    ToolCall,
+)
 from my_agent.policy.default import DefaultPolicyEngine
-from my_agent.runtime.loop import AgentLoop, RunOptions
+from my_agent.runtime.loop import (
+    AgentLoop,
+    RunOptions,
+    _drop_oldest_prior_history_prefix,
+    _group_items_by_conversation_messages,
+)
 from my_agent.storage.in_memory_event_store import InMemoryEventStore
 from my_agent.storage.protocol import ConcurrencyError
+from my_agent.tools.builtin.echo import EchoTool
 from my_agent.tools.executor import DefaultToolExecutor
+from my_agent.tools.protocol import AgentTool
 from my_agent.tools.registry import ToolRegistry
 
 
@@ -30,14 +45,28 @@ class ScriptedProvider:
         return ModelResponse(final_text=next(self._responses))
 
 
+class ToolScriptedProvider:
+    name = "scripted"
+
+    def __init__(self, responses: list[ModelResponse]) -> None:
+        self.responses = list(responses)
+        self.requests: list[ModelRequest] = []
+
+    async def generate(self, request: ModelRequest) -> ModelResponse:
+        self.requests.append(request)
+        return self.responses.pop(0)
+
+
 def build_service(
     tmp_path: Path,
-    provider: ScriptedProvider,
+    provider: ScriptedProvider | ToolScriptedProvider,
     *,
     history_limit: int = 20,
+    tools: list[AgentTool] | None = None,
+    max_turns: int = 3,
 ) -> tuple[AgentService, AgentLoop, InMemoryEventStore]:
     store = InMemoryEventStore()
-    registry = ToolRegistry()
+    registry = ToolRegistry(tools or [])
     runtime = AgentLoop(
         provider=provider,
         context_builder=DefaultContextBuilder(),
@@ -47,7 +76,7 @@ def build_service(
         event_store=store,
         options=RunOptions(
             workspace=tmp_path,
-            max_turns=3,
+            max_turns=max_turns,
             conversation_history_max_messages=history_limit,
         ),
     )
@@ -207,6 +236,109 @@ async def test_store_rejects_two_follow_ups_from_the_same_parent() -> None:
             conversation_id=conversation_id,
             parent_run_id=parent_run_id,
         )
+
+
+@pytest.mark.asyncio
+async def test_follow_up_includes_prior_tool_calls_and_results(tmp_path: Path) -> None:
+    provider = ToolScriptedProvider(
+        [
+            ModelResponse(
+                tool_calls=[
+                    ToolCall(call_id="pwd-1", name="echo", arguments={"text": "D:/my-agent"})
+                ]
+            ),
+            ModelResponse(final_text="D:/my-agent"),
+            ModelResponse(final_text="I ran echo"),
+        ]
+    )
+    service, _, store = build_service(tmp_path, provider, tools=[EchoTool()])
+
+    first = await service.start("run pwd", model="test", instructions="safe")
+    conversation_id = first.state.conversation_id
+    assert conversation_id is not None
+    second = await service.follow_up(
+        conversation_id,
+        "which tools did you execute?",
+        model="test",
+        instructions="safe",
+    )
+
+    follow_up_items = provider.requests[-1].items
+    assert [item.kind for item in follow_up_items] == [
+        "message",
+        "tool_call",
+        "tool_result",
+        "message",
+        "message",
+    ]
+    assert follow_up_items[1].name == "echo"
+    assert follow_up_items[1].call_id == "pwd-1"
+    assert follow_up_items[1].arguments == {"text": "D:/my-agent"}
+    assert follow_up_items[2].call_id == "pwd-1"
+    assert follow_up_items[2].content == "D:/my-agent"
+    assert follow_up_items[-1].content == "which tools did you execute?"
+    conversation_events = await store.load_conversation(conversation_id)
+    assert [event.type for event in conversation_events].count(EventType.TOOL_COMPLETED) == 1
+    assert second.state.status == RunStatus.COMPLETED
+
+
+def test_group_items_keeps_tools_with_the_following_assistant_message() -> None:
+    run_id = uuid4()
+    occurred_at = datetime.now(UTC)
+    user = ConversationMessage(
+        event_id=uuid4(),
+        run_id=run_id,
+        role="user",
+        content="run pwd",
+        occurred_at=occurred_at,
+    )
+    assistant = ConversationMessage(
+        event_id=uuid4(),
+        run_id=run_id,
+        role="assistant",
+        content="done",
+        occurred_at=occurred_at,
+    )
+    items = [
+        ModelInputItem.message("user", "run pwd"),
+        ModelInputItem.reasoning("need the workspace path"),
+        ModelInputItem.tool_call(
+            ToolCall(call_id="pwd-1", name="command", arguments={"cmd": "pwd"})
+        ),
+        ModelInputItem.tool_result("pwd-1", "command", "/repo"),
+        ModelInputItem.message("assistant", "done"),
+    ]
+
+    grouped = _group_items_by_conversation_messages(items, [user, assistant])
+
+    assert [item.kind for item in grouped[0][1]] == ["message"]
+    assert [item.kind for item in grouped[1][1]] == [
+        "reasoning",
+        "tool_call",
+        "tool_result",
+        "message",
+    ]
+
+
+def test_drop_oldest_prior_history_keeps_tool_pairs_intact() -> None:
+    items = [
+        ModelInputItem.message("user", "run pwd"),
+        ModelInputItem.tool_call(ToolCall(call_id="pwd-1", name="command", arguments={})),
+        ModelInputItem.tool_result("pwd-1", "command", "/repo"),
+        ModelInputItem.message("assistant", "done"),
+        ModelInputItem.message("user", "what tools ran?"),
+    ]
+
+    after_user = _drop_oldest_prior_history_prefix(items)
+    assert [item.kind for item in after_user] == [
+        "tool_call",
+        "tool_result",
+        "message",
+        "message",
+    ]
+    after_tools = _drop_oldest_prior_history_prefix(after_user)
+    assert [item.kind for item in after_tools] == ["message"]
+    assert after_tools[0].content == "what tools ran?"
 
 
 async def collect(generator: Any) -> list[Any]:

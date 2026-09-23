@@ -28,6 +28,10 @@ API_REQUEST_SPAN = "agent.api.request"
 TURN_SPAN = "agent.turn"
 SANDBOX_SPAN = "agent.sandbox.execute"
 STORAGE_SPAN = "agent.storage.operation"
+TUI_SESSION_STARTED_METRIC = "agent.tui.session.started"
+TUI_SESSION_ENDED_METRIC = "agent.tui.session.ended"
+TUI_TURN_SPAN = "agent.tui.turn"
+TUI_TURN_FAILED_METRIC = "agent.tui.turn.failed"
 
 # 第二组: Span 属性用于关联事件与调用阶段。这里只定义名称, 真正允许导出的字段还必须通过
 # OpenTelemetry adapter 中的白名单。
@@ -119,6 +123,9 @@ ARTIFACT_COUNT_METRIC = "agent.artifact.count"
 ARTIFACT_BYTES_METRIC = "agent.artifact.size"
 TOKEN_USAGE_METRIC = "gen_ai.usage.tokens"
 COST_USAGE_METRIC = "gen_ai.usage.cost"
+TUI_SESSION_STARTED_COUNT_METRIC = TUI_SESSION_STARTED_METRIC
+TUI_SESSION_ENDED_COUNT_METRIC = TUI_SESSION_ENDED_METRIC
+TUI_TURN_FAILED_COUNT_METRIC = TUI_TURN_FAILED_METRIC
 
 METRIC_OPERATION = "agent.operation.name"
 METRIC_RESULT = "agent.operation.result"

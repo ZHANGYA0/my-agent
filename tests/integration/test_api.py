@@ -35,6 +35,7 @@ async def test_api_starts_offline_demo_run(tmp_path: Path) -> None:
             observability = await client.get(
                 "/v1/observability", params={"conversation_id": conversation_id}
             )
+            recent = await client.get("/v1/conversations/recent")
 
     assert response.status_code == 200
     body = response.json()
@@ -51,6 +52,31 @@ async def test_api_starts_offline_demo_run(tmp_path: Path) -> None:
     assert {span["trace_id"] for span in snapshot["spans"]} == {"11111111111111111111111111111111"}
     assert any(item["name"] == "agent.run" and item["p95_ms"] >= 0 for item in snapshot["latency"])
     assert "/echo hello" not in observability.text
+    assert recent.status_code == 200
+    assert recent.json()[0]["conversation_id"] == conversation_id
+    assert recent.json()[0]["preview"]
+
+
+@pytest.mark.asyncio
+async def test_api_lists_tool_contracts_sent_to_the_model(tmp_path: Path) -> None:
+    app = create_app(
+        Settings(
+            provider="demo",
+            database_url=f"sqlite+aiosqlite:///{(tmp_path / 'tools.db').as_posix()}",
+            workspace=tmp_path,
+        )
+    )
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            response = await client.get("/v1/tools")
+
+    assert response.status_code == 200
+    names = {item["name"] for item in response.json()}
+    assert "echo" in names
+    echo = next(item for item in response.json() if item["name"] == "echo")
+    assert echo["description"]
+    assert echo["input_schema"]["type"] == "object"
 
 
 @pytest.mark.asyncio
@@ -72,6 +98,7 @@ async def test_api_exposes_implemented_model_capabilities(tmp_path: Path) -> Non
     assert response.json() == {
         "provider": "demo",
         "default_model": "demo-model",
+        "workspace": str(tmp_path),
         "capabilities": {
             "streaming": True,
             "tool_calling": True,
@@ -394,3 +421,46 @@ async def test_retry_and_undo_endpoints_keep_history_append_only(tmp_path: Path)
         "演示模式收到: keep me",
     ]
     assert source_after == source_before
+
+
+@pytest.mark.asyncio
+async def test_observability_lists_conversations_from_every_workspace(tmp_path: Path) -> None:
+    database = tmp_path / "shared.db"
+    url = f"sqlite+aiosqlite:///{database.as_posix()}"
+    workspace_a = tmp_path / "alpha"
+    workspace_b = tmp_path / "beta"
+    workspace_a.mkdir()
+    workspace_b.mkdir()
+    marker = "workspace-alpha-only-marker"
+    app_a = create_app(
+        Settings(provider="demo", database_url=url, workspace=workspace_a, compaction_enabled=False)
+    )
+    async with app_a.router.lifespan_context(app_a):
+        transport = httpx.ASGITransport(app=app_a)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            started = await client.post("/v1/runs", json={"input": marker})
+            conversation_id = started.json()["state"]["conversation_id"]
+            visible = await client.get("/v1/conversations/recent")
+            found = await client.get("/v1/conversations", params={"query": marker})
+
+    assert started.status_code == 200
+    assert visible.json()[0]["conversation_id"] == conversation_id
+    assert found.json()[0]["conversation_id"] == conversation_id
+
+    app_b = create_app(
+        Settings(provider="demo", database_url=url, workspace=workspace_b, compaction_enabled=False)
+    )
+    async with app_b.router.lifespan_context(app_b):
+        transport = httpx.ASGITransport(app=app_b)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            listed = await client.get("/v1/conversations/recent")
+            found = await client.get("/v1/conversations", params={"query": marker})
+            opened = await client.get(f"/v1/conversations/{conversation_id}")
+            capabilities = await client.get("/v1/capabilities")
+
+    assert listed.status_code == 200
+    assert listed.json()[0]["conversation_id"] == conversation_id
+    assert listed.json()[0]["workspace_root"] == str(workspace_a.resolve())
+    assert found.json()[0]["conversation_id"] == conversation_id
+    assert opened.status_code == 200
+    assert capabilities.json()["workspace"] == str(workspace_b)

@@ -43,7 +43,7 @@ Provider、模型、API Key、数据库、工作区和输出行为全部复用�
 - `tools/executor.py::DefaultToolExecutor.execute()`：查看工具执行。
 - `runtime/reducer.py::reduce_events()`：查看事件如何重建状态。
 
-如果想离线调试，把 `.env` 中的 `MY_AGENT_PROVIDER` 临时改为 `demo`，并将 `PROMPT` 改为：
+如果想离线调试，把 `~/.my-agent/settings.json` 的 `provider` 或环境变量 `MY_AGENT_PROVIDER` 临时改为 `demo`，并将 `PROMPT` 改为：
 
 ```python
 PROMPT = "/echo offline-debug"

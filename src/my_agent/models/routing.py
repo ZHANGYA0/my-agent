@@ -139,7 +139,7 @@ class RoutedModelProvider:
                         cast(AsyncGenerator[ModelStreamEvent, None], provider_stream)
                     ) as stream:
                         async for event in stream:
-                            if event.type == "text_delta" and event.delta:
+                            if event.type in {"text_delta", "reasoning_delta"} and event.delta:
                                 emitted_content = True
                             if event.type == "completed" and event.response is not None:
                                 event = ModelStreamEvent.completed(
@@ -150,12 +150,12 @@ class RoutedModelProvider:
                             yield event
                 else:
                     response = await candidate.provider.generate(routed_request)
-                    if response.final_text:
-                        emitted_content = True
-                        yield ModelStreamEvent.text_delta(response.final_text)
-                    yield ModelStreamEvent.completed(
+                    for event in ModelStreamEvent.synthesized_from(
                         self._with_routing_metadata(response, candidate.route, index)
-                    )
+                    ):
+                        if event.type in {"text_delta", "reasoning_delta"} and event.delta:
+                            emitted_content = True
+                        yield event
             except Exception as error:
                 classified = classify_provider_error(error, attempts=1)
                 self._record_failure(candidate.route.route_id, classified)

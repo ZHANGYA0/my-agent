@@ -21,6 +21,7 @@ def test_deepseek_defaults_are_built_in_without_storing_credentials() -> None:
     assert DEEPSEEK_DEFAULT_MODEL == "deepseek-v4-pro"
     assert settings.resolved_model == "deepseek-v4-pro"
     assert provider.name == "deepseek"
+    assert provider.capabilities.reasoning_effort is True
 
 
 def test_explicit_model_overrides_provider_default() -> None:

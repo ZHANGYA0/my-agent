@@ -299,9 +299,7 @@ class WriteTextFileTool:
         expected_sha256 = context.preconditions.get("target_sha256")
         current_bytes = target.read_bytes() if target.is_file() else None
         current_sha256 = (
-            hashlib.sha256(current_bytes).hexdigest()
-            if current_bytes is not None
-            else "<absent>"
+            hashlib.sha256(current_bytes).hexdigest() if current_bytes is not None else "<absent>"
         )
         if expected_sha256 is not None and current_sha256 != expected_sha256:
             raise RuntimeError("Target changed after approval; a new diff is required.")
@@ -315,9 +313,11 @@ class WriteTextFileTool:
         newline = "\r\n" if current_bytes is not None and b"\r\n" in current_bytes else "\n"
         if newline == "\r\n":
             content = content.replace("\r\n", "\n").replace("\n", "\r\n")
-        prefix = b"\xef\xbb\xbf" if current_bytes is not None and current_bytes.startswith(
+        prefix = (
             b"\xef\xbb\xbf"
-        ) else b""
+            if current_bytes is not None and current_bytes.startswith(b"\xef\xbb\xbf")
+            else b""
+        )
         payload = prefix + content.encode("utf-8")
         descriptor, temporary_name = tempfile.mkstemp(prefix=f".{target.name}.", dir=target.parent)
         try:

@@ -20,7 +20,7 @@ from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, 
 from contextlib import asynccontextmanager, contextmanager, suppress
 from decimal import Decimal
 from pathlib import Path
-from typing import Annotated, Literal, cast
+from typing import Annotated, Any, Literal, cast
 from urllib.parse import quote
 from uuid import UUID, uuid4
 
@@ -43,7 +43,12 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.middleware.base import RequestResponseEndpoint
 from starlette.staticfiles import StaticFiles
 
-from my_agent.application.service import AgentService, ConversationView, RunView
+from my_agent.application.service import (
+    AgentService,
+    ConversationSummary,
+    ConversationView,
+    RunView,
+)
 from my_agent.artifacts.models import ArtifactMetadata, ArtifactPreview
 from my_agent.artifacts.service import ArtifactAccessError, ArtifactService
 from my_agent.composition.bootstrap import ApplicationComponents, build_container
@@ -135,11 +140,20 @@ class SteerRunRequest(BaseModel):
 
 
 class RuntimeCapabilitiesView(BaseModel):
-    """当前组合根可实际提供的模型能力。"""
+    """当前组合根可实际提供的模型能力, 以及这次进程绑定的工作区。"""
 
     provider: str
     default_model: str
     capabilities: ModelProviderCapabilities
+    workspace: str
+
+
+class ToolContractView(BaseModel):
+    """发给模型的公开工具契约, 不含权限或执行细节。"""
+
+    name: str
+    description: str
+    input_schema: dict[str, Any]
 
 
 class WebSocketCommand(BaseModel):
@@ -328,7 +342,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             provider="router" if container.settings.model_routes else container.settings.provider,
             default_model=container.settings.resolved_model,
             capabilities=container.runtime.model_capabilities,
+            workspace=str(container.settings.workspace),
         )
+
+    @application.get("/v1/tools", response_model=list[ToolContractView])
+    async def list_tools(
+        container: Annotated[ApplicationComponents, Depends(_container)],
+    ) -> list[ToolContractView]:
+        return [
+            ToolContractView(
+                name=spec.name,
+                description=spec.description,
+                input_schema=spec.input_schema,
+            )
+            for spec in container.runtime.tool_specs
+        ]
 
     @application.get("/v1/projects", response_model=list[ProjectProjection])
     async def list_projects(
@@ -624,6 +652,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=404, detail=str(error)) from error
         except (ConcurrencyError, ValueError) as error:
             raise HTTPException(status_code=409, detail=str(error)) from error
+
+    @application.get("/v1/conversations/recent", response_model=list[ConversationSummary])
+    async def list_recent_conversations(
+        service: Annotated[AgentService, Depends(_service)],
+        limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    ) -> list[ConversationSummary]:
+        return (await service.list_conversations())[:limit]
 
     @application.get("/v1/conversations/{conversation_id}", response_model=ConversationView)
     async def get_conversation(

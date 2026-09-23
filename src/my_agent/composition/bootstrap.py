@@ -24,6 +24,7 @@ from pathlib import Path
 
 from my_agent.application.service import AgentService
 from my_agent.artifacts.service import ArtifactService
+from my_agent.composition.database import ensure_database_parent, resolve_database_url
 from my_agent.composition.settings import Settings
 from my_agent.context.builder import DefaultContextBuilder
 from my_agent.context.compactor import LLMContextCompactor
@@ -124,27 +125,21 @@ async def build_container(settings: Settings | None = None) -> ApplicationCompon
     resolved = settings or Settings()
     workspace = resolved.workspace.resolve()
     workspace.mkdir(parents=True, exist_ok=True)
+    database_url = resolve_database_url(resolved.database_url)
+    ensure_database_parent(database_url)
     telemetry = build_telemetry(
         TelemetryOptions(
-            enabled=resolved.telemetry_enabled,
             service_name=resolved.telemetry_service_name,
             service_version=resolved.telemetry_service_version,
             environment=resolved.telemetry_environment,
             sample_ratio=resolved.telemetry_sample_ratio,
-            otlp_endpoint=resolved.telemetry_otlp_endpoint,
-            otlp_headers=(
-                resolved.telemetry_otlp_headers.get_secret_value()
-                if resolved.telemetry_otlp_headers is not None
-                else None
-            ),
-            export_interval_seconds=resolved.telemetry_export_interval_seconds,
             audit_console_enabled=resolved.telemetry_audit_console_enabled,
         )
     )
 
     # 第二阶段: 创建事实存储。先执行迁移, 保证后续 append/load 面对最新表结构。
     # 本地默认 SQLite; 将 URL 换成 postgresql+asyncpg 即可复用同一 EventStore 端口。
-    source_event_store = SqlAlchemyEventStore(resolved.database_url)
+    source_event_store = SqlAlchemyEventStore(database_url)
     await source_event_store.initialize()
     gateway_options = ModelGatewayOptions(
         max_attempts=resolved.model_max_attempts,
@@ -288,8 +283,9 @@ async def build_container(settings: Settings | None = None) -> ApplicationCompon
         observability=observability,
         audit=telemetry.audit,
     )
-    # 投影不是事实源; 每次启动从事实事件校准, 兼容升级和上次投影失败。
-    await event_store.rebuild_projections()
+    # 投影不是事实源; 共享系统库启动时只按 cursor 幂等追赶, 避免多个工作区进程并发启动时
+    # 互相清空查询表。显式全量 rebuild 仍保留给维修和验证使用。
+    await event_store.synchronize_projections()
     artifact_service = ArtifactService(event_store, tool_result_store, observability)
     project_service = ProjectService(
         event_store,

@@ -85,6 +85,7 @@ async def test_anthropic_adapter_round_trips_tool_history() -> None:
                     ToolCall(call_id="old-call", name="echo", arguments={"text": "old"})
                 ),
                 ModelInputItem.tool_result("old-call", "echo", "old"),
+                ModelInputItem.reasoning("prior chain of thought", item_id="rs_old"),
             ],
             tools=[ToolSpec(name="echo", description="echo", input_schema={"type": "object"})],
         )
@@ -97,6 +98,7 @@ async def test_anthropic_adapter_round_trips_tool_history() -> None:
     messages = client.messages.arguments["messages"]
     assert messages[1]["content"][0]["type"] == "tool_use"
     assert messages[2]["content"][0]["type"] == "tool_result"
+    assert len(messages) == 3
     assert client.messages.arguments["tools"][0]["input_schema"] == {"type": "object"}
     assert provider.capabilities.streaming is True
     assert provider.capabilities.tool_calling is True

@@ -24,6 +24,7 @@ from uuid import UUID
 
 from pydantic import BaseModel
 
+from my_agent.application.workspace import workspace_binding_key
 from my_agent.domain.events import AgentEvent, EventType
 from my_agent.domain.models import (
     ApprovalDecision,
@@ -67,6 +68,8 @@ class ConversationSummary(BaseModel):
     status: str
     model: str
     workspace_path: str
+    workspace_key: str = ""
+    workspace_root: str = ""
     message_count: int
     preview: str
 
@@ -286,8 +289,13 @@ class AgentService:
             budget=budget,
         )
 
-    async def list_conversations(self) -> list[ConversationSummary]:
-        """从 append-only 事件分组重建会话列表, 最新会话排在前面。"""
+    async def list_conversations(
+        self, *, workspace: Path | None = None
+    ) -> list[ConversationSummary]:
+        """从 append-only 事件分组重建会话列表, 最新会话排在前面。
+
+        默认返回系统库中的全部会话。传入 ``workspace`` 时只保留绑定到该根目录的会话.
+        """
 
         events = await self._event_store.load_all()
         conversation_ids = {
@@ -301,8 +309,7 @@ class AgentService:
             conversation_events = [
                 event
                 for event in events
-                if event.resolved_conversation_id == conversation_id
-                and event.run_id in run_ids
+                if event.resolved_conversation_id == conversation_id and event.run_id in run_ids
             ]
             if not conversation_events:
                 continue
@@ -325,20 +332,20 @@ class AgentService:
                 conversation_events,
                 key=lambda event: (event.occurred_at, event.sequence),
             )
-            summaries.append(
-                (
-                    latest_event.occurred_at,
-                    ConversationSummary(
-                        conversation_id=conversation_id,
-                        latest_run_id=latest.run_id,
-                        status=latest.status.value,
-                        model=latest.model,
-                        workspace_path=latest.workspace_path,
-                        message_count=len(projection.messages),
-                        preview=preview[:120],
-                    ),
-                )
+            summary = ConversationSummary(
+                conversation_id=conversation_id,
+                latest_run_id=latest.run_id,
+                status=latest.status.value,
+                model=latest.model,
+                workspace_path=latest.workspace_path,
+                workspace_key=latest.workspace_key,
+                workspace_root=latest.workspace_root,
+                message_count=len(projection.messages),
+                preview=preview[:120],
             )
+            if workspace is not None and summary.workspace_key != workspace_binding_key(workspace):
+                continue
+            summaries.append((latest_event.occurred_at, summary))
         return [item for _, item in sorted(summaries, key=lambda pair: pair[0], reverse=True)]
 
     async def get(self, run_id: UUID) -> RunView:

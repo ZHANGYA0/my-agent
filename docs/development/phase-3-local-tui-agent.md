@@ -9,7 +9,7 @@
   EventStore 位于同一进程，不依赖 localhost HTTP、Web UI 或自有云 Runtime。
 - TUI 只调用 `AgentService` 应用端口并消费 `AgentEvent`。Provider SDK、SQLAlchemy、工具实现和
   Runtime 具体类型不进入 TUI 控制器。
-- 每个工作区使用 `<workspace>/.my-agent/events.db` 和本地 history；`.my-agent/` 被 Git 忽略。
+- 会话库是用户目录 `~/.my-agent/events.db`，所有工作区共用。`/resume` 默认列出全部会话并标出所属目录；在另一个目录里恢复并继续会被拒绝。终端 history 仍在 `<workspace>/.my-agent/`，该目录被 Git 忽略。
   当前目录的规范绝对路径只用于本机边界检查和终端提示，不进入普通 Trace/Metric 或模型上下文。
 - 会话、Run、审批和上下文仍由 append-only AgentEvent 重建。TUI 内存只保存当前选择和显示游标，
   关闭后可丢弃。
@@ -66,7 +66,7 @@
 
 ## 3.3 真实 Workspace 与代码理解（完成）
 
-- TUI 使用规范且必须存在的目录；每个目录独立保存 `.my-agent/events.db`，会话只能在同一绑定中恢复。
+- TUI 使用规范且必须存在的目录。会话写入共用的 `~/.my-agent/events.db`，只能在同一个工作区绑定中恢复。
 - 根 `AGENTS.md` 有 64 KiB 上限并明确不能授予权限。`.gitignore` 规则应用于列表和搜索。
 - `.git`、`.my-agent`、`.ssh`、`.gnupg`、真实 `.env`、私钥和常见凭据文件默认不可被模型工具读取或
   改写；`.env.example/sample/template` 仍可作为项目材料。

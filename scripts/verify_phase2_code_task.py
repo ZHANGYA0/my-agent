@@ -29,7 +29,6 @@ async def verify(output_directory: Path) -> bool:
         provider="deepseek",
         workspace=repository,
         database_url=f"sqlite+aiosqlite:///{(runtime_directory / 'events.db').as_posix()}",
-        telemetry_enabled=False,
         max_turns=12,
     )
     app = create_app(settings)

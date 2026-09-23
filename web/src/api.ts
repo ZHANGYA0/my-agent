@@ -3,12 +3,14 @@ import type {
   ApiErrorEnvelope,
   ArtifactMetadata,
   ArtifactPreview,
+  ConversationSummary,
+  ConversationView,
   ObservabilitySnapshot,
-  Project,
-  ProjectAttachment,
   ProtocolView,
+  RuntimeCapabilities,
   SearchHit,
   SourceView,
+  ToolContract,
 } from "./protocol";
 
 const API_VERSION = "1";
@@ -27,6 +29,7 @@ export class ApiFailure extends Error {
   }
 }
 
+/** Read-only client for the local observability workbench. */
 export class AgentApi {
   private readonly fetcher: typeof fetch;
 
@@ -41,54 +44,24 @@ export class AgentApi {
     return this.json<ProtocolView>("/v1/protocol");
   }
 
-  projects(): Promise<Project[]> {
-    return this.json<Project[]>("/v1/projects");
+  capabilities(): Promise<RuntimeCapabilities> {
+    return this.json<RuntimeCapabilities>("/v1/capabilities");
   }
 
-  createProject(name: string, instructions: string): Promise<Project> {
-    return this.json<Project>("/v1/projects", {
-      method: "POST",
-      body: JSON.stringify({ name, instructions }),
-    });
+  tools(): Promise<ToolContract[]> {
+    return this.json<ToolContract[]>("/v1/tools");
   }
 
-  updateProject(projectId: string, instructions: string): Promise<Project> {
-    return this.json<Project>(`/v1/projects/${projectId}`, {
-      method: "PATCH",
-      body: JSON.stringify({ instructions }),
-    });
-  }
-
-  uploadAttachment(projectId: string, file: File): Promise<ProjectAttachment> {
-    const body = new FormData();
-    body.append("file", file);
-    return this.json<ProjectAttachment>(`/v1/projects/${projectId}/attachments`, {
-      method: "POST",
-      body,
-    });
-  }
-
-  removeAttachment(projectId: string, attachmentId: string): Promise<Project> {
-    return this.json<Project>(`/v1/projects/${projectId}/attachments/${attachmentId}`, {
-      method: "DELETE",
-    });
-  }
-
-  async downloadAttachment(projectId: string, attachment: ProjectAttachment): Promise<void> {
-    const response = await this.request(
-      `/v1/projects/${projectId}/attachments/${attachment.attachment_id}/content`,
-    );
-    const blob = await response.blob();
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = attachment.filename;
-    anchor.click();
-    URL.revokeObjectURL(url);
+  recentConversations(limit = 20): Promise<ConversationSummary[]> {
+    return this.json<ConversationSummary[]>(`/v1/conversations/recent?limit=${limit}`);
   }
 
   search(query: string): Promise<SearchHit[]> {
     return this.json<SearchHit[]>(`/v1/conversations?query=${encodeURIComponent(query)}`);
+  }
+
+  conversation(conversationId: string): Promise<ConversationView> {
+    return this.json<ConversationView>(`/v1/conversations/${conversationId}`);
   }
 
   timeline(conversationId: string, includeRestricted = false): Promise<AgentEvent[]> {
@@ -129,78 +102,6 @@ export class AgentApi {
     anchor.download = artifact.filename;
     anchor.click();
     URL.revokeObjectURL(url);
-  }
-
-  streamStart(
-    input: string,
-    onEvent: (event: AgentEvent) => void,
-    projectId?: string,
-  ): Promise<void> {
-    const path = projectId ? `/v1/projects/${projectId}/runs/sse` : "/v1/runs/sse";
-    return this.stream(path, { input }, onEvent);
-  }
-
-  streamFollowUp(
-    conversationId: string,
-    input: string,
-    onEvent: (event: AgentEvent) => void,
-  ): Promise<void> {
-    return this.stream(
-      `/v1/conversations/${conversationId}/messages/sse`,
-      { input },
-      onEvent,
-    );
-  }
-
-  async resume(runId: string, decision: "approve" | "deny", digest: string): Promise<AgentEvent[]> {
-    const view = await this.json<{ events: AgentEvent[] }>(`/v1/runs/${runId}/resume`, {
-      method: "POST",
-      body: JSON.stringify({ decision, action_digest: digest, scope: "once" }),
-    });
-    return view.events;
-  }
-
-  async cancel(runId: string): Promise<AgentEvent[]> {
-    const view = await this.json<{ events: AgentEvent[] }>(`/v1/runs/${runId}/cancel`, {
-      method: "POST",
-    });
-    return view.events;
-  }
-
-  async steer(runId: string, input: string): Promise<AgentEvent> {
-    return this.json<AgentEvent>(`/v1/runs/${runId}/steer`, {
-      method: "POST",
-      body: JSON.stringify({ input }),
-    });
-  }
-
-  private async stream(
-    path: string,
-    body: Record<string, unknown>,
-    onEvent: (event: AgentEvent) => void,
-  ): Promise<void> {
-    const response = await this.request(path, {
-      method: "POST",
-      body: JSON.stringify(body),
-    });
-    if (!response.body) throw new ApiFailure("浏览器没有提供流式响应。", "stream_unavailable");
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-    while (true) {
-      const { value, done } = await reader.read();
-      buffer += decoder.decode(value, { stream: !done }).replaceAll("\r\n", "\n");
-      const frames = buffer.split("\n\n");
-      buffer = frames.pop() ?? "";
-      for (const frame of frames) {
-        const data = frame
-          .split("\n")
-          .find((line) => line.startsWith("data: "))
-          ?.slice(6);
-        if (data) onEvent(JSON.parse(data) as AgentEvent);
-      }
-      if (done) break;
-    }
   }
 
   private async json<T>(path: string, init?: RequestInit): Promise<T> {

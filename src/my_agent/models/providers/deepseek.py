@@ -25,4 +25,8 @@ class DeepSeekResponsesProvider(OpenAIResponsesProvider):
 
     @property
     def capabilities(self) -> ModelProviderCapabilities:
-        return ModelProviderCapabilities(streaming=True, tool_calling=True)
+        return ModelProviderCapabilities(
+            streaming=True,
+            tool_calling=True,
+            reasoning_effort=True,
+        )

@@ -30,12 +30,14 @@ from pathlib import Path
 from typing import Any, Literal, cast
 from uuid import UUID, uuid4
 
+from my_agent.application.workspace import workspace_binding_key
 from my_agent.context.protocol import ContextBuilder, ContextCompactor, TokenEstimator
 from my_agent.context.tokens import HeuristicTokenEstimator
 from my_agent.domain.events import AgentEvent, EventType, SensitivityLevel
 from my_agent.domain.models import (
     ApprovalDecision,
     ApprovalScope,
+    ConversationMessage,
     ConversationToolGrant,
     ModelInputItem,
     ModelPricing,
@@ -346,6 +348,8 @@ class AgentLoop:
                 "model": model,
                 "instructions": instructions,
                 "workspace_path": workspace_path,
+                "workspace_key": self._current_workspace_key(),
+                "workspace_root": self._current_workspace_root(),
                 "provider": self._provider.name,
                 "model_capabilities": self._capability_snapshot(),
                 "budget": self._budget_snapshot(
@@ -652,6 +656,8 @@ class AgentLoop:
         )
         if conversation.latest_run.run_id != run_id:
             raise ValueError("Only the latest conversation run can be retried.")
+        workspace_key = self._continue_workspace_key(source.workspace_key)
+        workspace_root = self._continue_workspace_root(source.workspace_root)
         current_run_id = new_run_id or uuid4()
         if await self._event_store.load_latest(current_run_id):
             raise ValueError(f"Run {current_run_id} already exists.")
@@ -663,6 +669,8 @@ class AgentLoop:
                 "model": source.model,
                 "instructions": source.instructions,
                 "workspace_path": source.workspace_path,
+                "workspace_key": workspace_key,
+                "workspace_root": workspace_root,
                 "provider": self._provider.name,
                 "operation": "retry",
                 "retry_of_run_id": str(run_id),
@@ -721,6 +729,8 @@ class AgentLoop:
         target_events = await self._event_store.load(target.run_id)
         self._reject_control_after_tool_execution(target_events, operation="undo")
         target_state = reduce_run(target_events, run_id=target.run_id)
+        workspace_key = self._continue_workspace_key(target_state.workspace_key)
+        workspace_root = self._continue_workspace_root(target_state.workspace_root)
         current_run_id = new_run_id or uuid4()
         if await self._event_store.load_latest(current_run_id):
             raise ValueError(f"Run {current_run_id} already exists.")
@@ -741,6 +751,8 @@ class AgentLoop:
                     "model": target_state.model,
                     "instructions": target_state.instructions,
                     "workspace_path": target_state.workspace_path,
+                    "workspace_key": workspace_key,
+                    "workspace_root": workspace_root,
                     "provider": self._provider.name,
                     "operation": "undo",
                     "undo_of_run_id": str(target.run_id),
@@ -800,6 +812,8 @@ class AgentLoop:
         if grant_event_id not in grants or grant_event_id in revoked:
             raise ValueError("The conversation authorization is not active.")
         latest_state = reduce_run(await self._event_store.load(latest.run_id), run_id=latest.run_id)
+        workspace_key = self._continue_workspace_key(latest_state.workspace_key)
+        workspace_root = self._continue_workspace_root(latest_state.workspace_root)
         current_run_id = new_run_id or uuid4()
         started = await self._event_store.append(
             current_run_id,
@@ -809,6 +823,8 @@ class AgentLoop:
                 "model": latest_state.model,
                 "instructions": latest_state.instructions,
                 "workspace_path": latest_state.workspace_path,
+                "workspace_key": workspace_key,
+                "workspace_root": workspace_root,
                 "provider": self._provider.name,
                 "operation": "authorization_revoke",
             },
@@ -853,9 +869,9 @@ class AgentLoop:
             RunStatus.CANCELLED,
         }:
             raise ValueError("Conversation cannot be compacted while its latest run is active.")
-        latest_state = reduce_run(
-            await self._event_store.load(latest.run_id), run_id=latest.run_id
-        )
+        latest_state = reduce_run(await self._event_store.load(latest.run_id), run_id=latest.run_id)
+        workspace_key = self._continue_workspace_key(latest_state.workspace_key)
+        workspace_root = self._continue_workspace_root(latest_state.workspace_root)
         current_run_id = new_run_id or uuid4()
         if await self._event_store.load_latest(current_run_id):
             raise ValueError(f"Run {current_run_id} already exists.")
@@ -867,6 +883,8 @@ class AgentLoop:
                 "model": latest_state.model,
                 "instructions": latest_state.instructions,
                 "workspace_path": latest_state.workspace_path,
+                "workspace_key": workspace_key,
+                "workspace_root": workspace_root,
                 "provider": self._provider.name,
                 "operation": "compact",
             },
@@ -875,9 +893,7 @@ class AgentLoop:
             parent_run_id=latest.run_id,
         )
         yield started
-        _, emitted = await self._prior_conversation_messages(
-            current_run_id, run_events=[started]
-        )
+        _, emitted = await self._prior_conversation_messages(current_run_id, run_events=[started])
         for event in emitted:
             yield event
         compacted_segments = sum(
@@ -921,6 +937,8 @@ class AgentLoop:
                 f"Conversation {conversation_id} cannot accept a follow-up while its latest "
                 f"run is {latest.status.value}."
             )
+        workspace_key = self._continue_workspace_key(latest.workspace_key)
+        workspace_root = self._continue_workspace_root(latest.workspace_root)
 
         current_run_id = run_id or uuid4()
         if await self._event_store.load_latest(current_run_id):
@@ -933,6 +951,8 @@ class AgentLoop:
                 "model": model,
                 "instructions": instructions,
                 "workspace_path": latest.workspace_path,
+                "workspace_key": workspace_key,
+                "workspace_root": workspace_root,
                 "provider": self._provider.name,
                 "operation": "follow_up",
                 "model_capabilities": self._capability_snapshot(),
@@ -1209,8 +1229,9 @@ class AgentLoop:
                 and self._token_estimator.estimate_request(request) >= threshold
             ):
                 # 即使分段数量未超上限, Token 估算仍可能超阈值。此时只从最旧的历史段开始
-                # 丢弃, 不修改当前 Run 的输入和结果, 也不回写原始事实。
-                selected_prior_messages.pop(0)
+                # 丢弃, 不修改当前 Run 的输入和结果, 也不回写原始事实。tool_call 与
+                # tool_result、reasoning 必须整段丢掉, 否则厂商协议会收到残缺配对。
+                selected_prior_messages = _drop_oldest_prior_history_prefix(selected_prior_messages)
                 context_state = state.model_copy(
                     update={"items": [*selected_prior_messages, *state.items]}
                 )
@@ -1333,8 +1354,10 @@ class AgentLoop:
                         "message_count": len(selected_prior_messages),
                         "max_messages": self._options.conversation_history_max_messages,
                     },
+                    "request": self._model_request_snapshot(request),
                 },
                 model_call_id=model_call_id,
+                sensitivity=SensitivityLevel.SENSITIVE,
             )
 
             with (
@@ -1420,6 +1443,18 @@ class AgentLoop:
                                         },
                                         model_call_id=model_call_id,
                                     )
+                                elif stream_event.type == "reasoning_delta":
+                                    delta = stream_event.delta or ""
+                                    if delta:
+                                        yield await self._record(
+                                            run_id,
+                                            EventType.MESSAGE_DELTA,
+                                            {
+                                                "delta": delta,
+                                                "turn_id": str(turn_id),
+                                                "kind": "reasoning",
+                                            },
+                                        )
                                 elif stream_event.type == "text_delta":
                                     # 每个增量先落事件再发给调用方, 最终可通过拼接 MESSAGE_DELTA
                                     # 与 MESSAGE_COMPLETED 交叉验证流式传输是否完整。
@@ -1500,6 +1535,8 @@ class AgentLoop:
                 {
                     "response_id": response.response_id,
                     "final_text": response.final_text,
+                    "reasoning": response.reasoning,
+                    "reasoning_id": response.reasoning_id,
                     "tool_calls": [call.model_dump(mode="json") for call in response.tool_calls],
                     "usage": response.usage.model_dump(mode="json"),
                     "estimated_cost_usd": str(response_cost),
@@ -1623,6 +1660,23 @@ class AgentLoop:
     def _deadline_expired(self, budget: RunBudget) -> bool:
         return budget.deadline_at is not None and self._now() >= budget.deadline_at
 
+    def _current_workspace_key(self) -> str:
+        return workspace_binding_key(self._options.workspace)
+
+    def _current_workspace_root(self) -> str:
+        return str(self._options.workspace.resolve())
+
+    def _continue_workspace_root(self, stored: str) -> str:
+        return stored or self._current_workspace_root()
+
+    def _continue_workspace_key(self, stored: str) -> str:
+        """延续会话时核对工作区绑定。空标识来自旧事件, 按当前进程工作区补记。"""
+
+        current = self._current_workspace_key()
+        if stored and stored != current:
+            raise ValueError("Conversation is bound to a different workspace.")
+        return stored or current
+
     def _resolve_workspace(self, requested: Path | None) -> tuple[Path, str]:
         root = self._options.workspace.resolve()
         target = (requested or root).resolve()
@@ -1726,9 +1780,8 @@ class AgentLoop:
                     yield event
             return
         response = await self._provider.generate(request)
-        if response.final_text:
-            yield ModelStreamEvent.text_delta(response.final_text)
-        yield ModelStreamEvent.completed(response)
+        for event in ModelStreamEvent.synthesized_from(response):
+            yield event
 
     async def _complete_if_no_pending_steering(
         self,
@@ -2363,6 +2416,13 @@ class AgentLoop:
             # 中间切开, 则把 tool_call 留在近期原文区。
             source_end -= 1
         if (
+            source_start < source_end < len(state.items)
+            and state.items[source_end - 1].kind == "reasoning"
+            and state.items[source_end].kind in {"tool_call", "message"}
+        ):
+            # reasoning 必须与随后的 tool_call/assistant 消息一起回传, 不能单独截断.
+            source_end -= 1
+        if (
             source_start < source_end
             and source_start > 0
             and state.items[source_start - 1].kind == "tool_call"
@@ -2370,6 +2430,13 @@ class AgentLoop:
         ):
             # 同理, 若候选开始边界落在一对工具项中间, 则跳过孤立的 tool_result。
             source_start += 1
+        if (
+            source_start < source_end
+            and source_start > 0
+            and state.items[source_start - 1].kind == "reasoning"
+            and state.items[source_start].kind in {"tool_call", "message"}
+        ):
+            source_start -= 1
         if source_start >= source_end:
             return None
         source_items = list(state.items[source_start:source_end])
@@ -2456,6 +2523,23 @@ class AgentLoop:
             },
         )
 
+    @staticmethod
+    def _model_request_snapshot(request: ModelRequest) -> dict[str, Any]:
+        """保存本次实际发给 Provider 的指令、消息和工具契约, 供本地观测页还原。"""
+
+        return {
+            "instructions": request.instructions,
+            "items": [item.model_dump(mode="json", exclude_none=True) for item in request.items],
+            "tools": [
+                {
+                    "name": spec.name,
+                    "description": spec.description,
+                    "input_schema": spec.input_schema,
+                }
+                for spec in request.tools
+            ],
+        }
+
     async def _record(
         self,
         run_id: UUID,
@@ -2533,12 +2617,15 @@ class AgentLoop:
 
         1. 重建整个会话, 选出当前 Run 之前且仍可见的用户/助手消息;
         2. Retry 时排除源 Run, 避免相同输入和回答在上下文中重复出现;
-        3. 保留最近 ``conversation_history_max_messages`` 条原文;
+        3. 保留最近 ``conversation_history_max_messages`` 条原文, 并附带这些消息对应的
+           tool_call / tool_result / reasoning, 这样追问才能回忆已执行过的工具;
         4. 更早的消息优先复用已有合法摘要, 尚未覆盖的消息按固定 segment 大小压缩;
         5. 最终返回“最近若干摘要段 + 最近原文”, 以及本次新写入的压缩审计事件。
 
-        所有摘要必须引用当前仍然有效的原始 message event_id, 并保持
-        ``structure_validated_untrusted``。Undo 后来源消息不再 active, 对应旧摘要也会失效。
+        工具历史只进入模型上下文, 不会变成当前 Run 的待执行调用, 因此不会重放副作用,
+        也不会继承上一轮审批状态。所有摘要必须引用当前仍然有效的原始 message event_id,
+        并保持 ``structure_validated_untrusted``。Undo 后来源消息不再 active, 对应旧摘要
+        也会失效。
         """
 
         resolved_run_events = run_events or await self._event_store.load(run_id)
@@ -2601,6 +2688,7 @@ class AgentLoop:
             if (
                 source_ids
                 and source_ids <= active_message_ids
+                and source.get("includes_tool_history") is True
                 and item.context_origin == "compacted_summary"
                 and item.context_trust == "structure_validated_untrusted"
                 and item.role == "user"
@@ -2609,6 +2697,7 @@ class AgentLoop:
                 covered_ids.update(source_ids)
 
         # recent 永远保留原文; older 中已被合法摘要覆盖的消息无需重复压缩或再次发送。
+        items_by_message_id = _history_items_by_message(conversation_events, selected)
         recent = selected[-limit:]
         older = selected[:-limit]
         uncovered = [message for message in older if message.event_id not in covered_ids]
@@ -2622,9 +2711,7 @@ class AgentLoop:
             # 每次进入只压缩最早一个完整 segment。新摘要先写事件; 下一轮/下次 Follow-up 会
             # 复用它并继续处理后面的未覆盖 segment, 避免一次调用产生无界数量的摘要请求。
             segment = uncovered[:segment_size]
-            source_items = [
-                ModelInputItem.message(message.role, message.content) for message in segment
-            ]
+            source_items = _flatten_history_items(items_by_message_id, segment)
             fingerprint = hashlib.sha256(
                 json.dumps(
                     [
@@ -2640,11 +2727,21 @@ class AgentLoop:
                     separators=(",", ":"),
                 ).encode("utf-8")
             ).hexdigest()
+            input_fingerprint = hashlib.sha256(
+                json.dumps(
+                    [item.model_dump(mode="json", exclude_none=True) for item in source_items],
+                    ensure_ascii=False,
+                    sort_keys=True,
+                    separators=(",", ":"),
+                ).encode("utf-8")
+            ).hexdigest()
             source_payload: dict[str, Any] = {
                 "message_event_ids": [str(message.event_id) for message in segment],
                 "message_count": len(segment),
                 "contains_summary": False,
+                "includes_tool_history": True,
                 "sha256": fingerprint,
+                "compactor_input_sha256": input_fingerprint,
                 "through_event_id": str(segment[-1].event_id),
             }
             before_tokens = self._token_estimator.estimate_items(source_items)
@@ -2717,5 +2814,120 @@ class AgentLoop:
         summary_items = (
             [item for _, item in valid_summaries[-summary_limit:]] if summary_limit else []
         )
-        raw_items = [ModelInputItem.message(message.role, message.content) for message in recent]
+        raw_items = _flatten_history_items(items_by_message_id, recent)
         return [*summary_items, *raw_items], emitted
+
+
+def _history_items_by_message(
+    events: list[AgentEvent], selected: list[ConversationMessage]
+) -> dict[UUID, list[ModelInputItem]]:
+    """把先前 Run 的原始模型项按会话消息切开, 使工具调用紧挨对应助手回复."""
+
+    items_by_message_id: dict[UUID, list[ModelInputItem]] = {}
+    messages_by_run: dict[UUID, list[ConversationMessage]] = {}
+    for message in selected:
+        messages_by_run.setdefault(message.run_id, []).append(message)
+    events_by_run: dict[UUID, list[AgentEvent]] = {}
+    for event in events:
+        events_by_run.setdefault(event.run_id, []).append(event)
+    for run_id, run_messages in messages_by_run.items():
+        grouped = _group_items_by_conversation_messages(
+            _original_history_items_for_run(events_by_run.get(run_id, []), run_id),
+            run_messages,
+        )
+        for message, items in grouped:
+            items_by_message_id[message.event_id] = items
+    return items_by_message_id
+
+
+def _flatten_history_items(
+    items_by_message_id: dict[UUID, list[ModelInputItem]],
+    messages: list[ConversationMessage],
+) -> list[ModelInputItem]:
+    """按消息顺序展开分组后的历史项, 缺失分组时回退到纯文本消息."""
+
+    items: list[ModelInputItem] = []
+    for message in messages:
+        group = items_by_message_id.get(message.event_id)
+        if group:
+            items.extend(item.model_copy(deep=True) for item in group)
+        else:
+            items.append(ModelInputItem.message(message.role, message.content))
+    return items
+
+
+def _original_history_items_for_run(events: list[AgentEvent], run_id: UUID) -> list[ModelInputItem]:
+    """重放一轮 Run 的原文模型项, 跳过 Run 内压缩以免工具历史被摘要替换."""
+
+    ordered = sorted(events, key=lambda event: event.sequence)
+    if not ordered:
+        return []
+    state = RunState(run_id=run_id, conversation_id=ordered[0].resolved_conversation_id)
+    for event in ordered:
+        if event.type == EventType.CONTEXT_COMPACTED:
+            if event.run_id != state.run_id:
+                raise ValueError(f"Event {event.id} does not belong to run {state.run_id}.")
+            if event.sequence != state.last_sequence + 1:
+                raise ValueError(
+                    f"Projection expected sequence {state.last_sequence + 1}, got {event.sequence}."
+                )
+            state.last_sequence = event.sequence
+            continue
+        apply_run_event(state, event)
+    return state.items
+
+
+def _group_items_by_conversation_messages(
+    items: list[ModelInputItem],
+    messages: list[ConversationMessage],
+) -> list[tuple[ConversationMessage, list[ModelInputItem]]]:
+    """把 user 消息单独成组, 把 reasoning/tool_call/tool_result 归到随后的助手消息."""
+
+    groups: list[tuple[ConversationMessage, list[ModelInputItem]]] = []
+    cursor = 0
+    for message in messages:
+        group: list[ModelInputItem] = []
+        matched = False
+        while cursor < len(items):
+            item = items[cursor]
+            if (
+                item.kind == "message"
+                and item.role == message.role
+                and item.content == message.content
+                and not matched
+            ):
+                group.append(item)
+                cursor += 1
+                matched = True
+                if message.role == "user":
+                    break
+                continue
+            if item.kind == "message":
+                break
+            if matched and message.role == "user":
+                break
+            group.append(item)
+            cursor += 1
+        if not matched:
+            groups.append((message, [ModelInputItem.message(message.role, message.content)]))
+            continue
+        groups.append((message, group))
+    if groups and cursor < len(items):
+        groups[-1][1].extend(items[cursor:])
+    return groups
+
+
+def _drop_oldest_prior_history_prefix(items: list[ModelInputItem]) -> list[ModelInputItem]:
+    """丢掉最旧一段先前历史, 且不把 tool_call/tool_result 或 reasoning 从所属消息上切开."""
+
+    if not items:
+        return items
+    if items[0].kind == "message" and items[0].role == "user":
+        return items[1:]
+    index = 0
+    while index < len(items):
+        item = items[index]
+        index += 1
+        if item.kind == "message":
+            break
+    return items[index:]

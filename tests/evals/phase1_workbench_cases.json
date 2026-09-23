@@ -1,13 +1,13 @@
 [
   {
-    "case_id": "phase1-workbench-live-timeline",
-    "category": "controllability",
-    "success": "start and follow-up stream the same AgentEvent envelope into an ordered run timeline"
+    "case_id": "phase1-workbench-conversation-inspection",
+    "category": "diagnosability",
+    "success": "recent conversations can be loaded from the shared event database and inspected as an ordered AgentEvent timeline"
   },
   {
-    "case_id": "phase1-workbench-approval-diff",
-    "category": "security",
-    "success": "pending approval is derived from events and shows the trusted preview and diff before approve or deny"
+    "case_id": "phase1-workbench-execution-pipeline",
+    "category": "diagnosability",
+    "success": "the workbench reconstructs user, context, model and tool stages from AgentEvent without becoming a second runtime controller"
   },
   {
     "case_id": "phase1-workbench-artifact-delivery",

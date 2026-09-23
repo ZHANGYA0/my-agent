@@ -148,8 +148,8 @@ Run 使用的模型，以及恢复被进程中断但尚未完成的 Run。
 常用命令包括：
 
 - `/new`：结束当前选择，下一条消息开始新 Conversation；
-- `/resume`：列出当前 Workspace 的历史会话；
-- `/resume <conversation-id>`：恢复指定会话；
+- `/resume`：列出系统库中的全部历史会话，并标出所属目录；
+- `/resume <conversation-id>`：恢复指定会话；其他工作区的会话会拒绝继续；
 - `/retry`：按既有重试语义重试最近 Run；
 - `/recover <run-id>`：从事件恢复被中断的 Run；
 - `/undo`：把最近可撤销消息从后续上下文隐藏，原始事件仍保留；
@@ -187,15 +187,14 @@ Run 使用的模型，以及恢复被进程中断但尚未完成的 Run。
 
 ### 原理
 
-每个 Workspace 使用 `<workspace>/.my-agent/events.db` 保存 SQLite append-only AgentEvent，并使用同目录的
-history 文件保存终端输入历史。`/resume` 现场扫描事件并重建会话摘要，不依赖单独维护的会话事实表。
+所有 Workspace 共用 `~/.my-agent/events.db` 保存 SQLite append-only AgentEvent。`/resume` 默认列出全部会话并标出所属目录，现场扫描事件并重建会话摘要，不依赖单独维护的会话事实表。在另一个目录里恢复并继续会被拒绝。终端输入历史仍在 `<workspace>/.my-agent/history`。
 
 显式压缩只从仍可见的原始消息事件构造摘要，不把上一份摘要再次输入摘要器。因此不会形成不可追溯的
 “摘要的摘要”。旧消息事实不被删除；上下文投影只选择原始消息段、受控摘要和最近消息发送给模型。
 
 ### 代码实现细节
 
-- `src/my_agent/apps/cli.py`：把每个 Workspace 绑定到自己的 `.my-agent/events.db`。
+- `src/my_agent/apps/cli.py`：启动 TUI 时使用系统会话库，并把当前目录绑定为工作区。
 - `src/my_agent/apps/tui.py`：实现 `/new`、`/resume`、`/retry`、`/recover`、`/undo` 和 `/compact`。
 - `src/my_agent/application/service.py`：从事件重建 Conversation 列表并提供流式应用用例。
 - `src/my_agent/context/builder.py`：构造本轮模型上下文。

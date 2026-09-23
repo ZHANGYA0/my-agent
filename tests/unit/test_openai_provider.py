@@ -48,8 +48,27 @@ class FakeDelta:
         self.delta = delta
 
 
+class FakeReasoningDelta:
+    type = "response.reasoning_text.delta"
+
+    def __init__(self, delta: str) -> None:
+        self.delta = delta
+
+
 class FakeStreamingResponse(FakeResponse):
     output_text = "hello"
+
+    def model_dump(self) -> dict[str, Any]:
+        dumped = super().model_dump()
+        dumped["output"] = [
+            {
+                "type": "reasoning",
+                "id": "rs_stream",
+                "content": [{"type": "reasoning_text", "text": "think"}],
+            },
+            *dumped["output"],
+        ]
+        return dumped
 
 
 class FakeStream:
@@ -60,10 +79,12 @@ class FakeStream:
         del args
 
     def __aiter__(self) -> FakeStream:
-        self._events = iter([FakeDelta("hel"), FakeDelta("lo")])
+        self._events = iter(
+            [FakeReasoningDelta("th"), FakeReasoningDelta("ink"), FakeDelta("hel"), FakeDelta("lo")]
+        )
         return self
 
-    async def __anext__(self) -> FakeDelta:
+    async def __anext__(self) -> FakeDelta | FakeReasoningDelta:
         try:
             return next(self._events)
         except StopIteration as error:
@@ -156,7 +177,77 @@ async def test_openai_adapter_normalizes_stream_without_sdk_types() -> None:
         )
     ]
 
-    assert [event.delta for event in events[:-1]] == ["hel", "lo"]
+    assert [(event.type, event.delta) for event in events[:-1]] == [
+        ("reasoning_delta", "th"),
+        ("reasoning_delta", "ink"),
+        ("text_delta", "hel"),
+        ("text_delta", "lo"),
+    ]
     assert events[-1].response is not None
     assert events[-1].response.final_text == "hello"
+    assert events[-1].response.reasoning == "think"
+    assert events[-1].response.reasoning_id == "rs_stream"
     assert client.responses.arguments["store"] is False
+
+
+class _ReasoningResponse:
+    output_text = "2"
+
+    def model_dump(self) -> dict[str, Any]:
+        return {
+            "id": "resp-reason",
+            "output": [
+                {
+                    "type": "reasoning",
+                    "id": "rs_1",
+                    "content": [{"type": "reasoning_text", "text": "add the numbers"}],
+                },
+                {
+                    "type": "function_call",
+                    "call_id": "call-1",
+                    "name": "echo",
+                    "arguments": '{"text":"2"}',
+                },
+            ],
+            "usage": {"input_tokens": 8, "output_tokens": 12, "total_tokens": 20},
+        }
+
+
+class _ReasoningResponses:
+    def __init__(self) -> None:
+        self.arguments: dict[str, Any] = {}
+
+    async def create(self, **kwargs: Any) -> _ReasoningResponse:
+        self.arguments = kwargs
+        return _ReasoningResponse()
+
+
+class _ReasoningClient:
+    def __init__(self) -> None:
+        self.responses = _ReasoningResponses()
+
+
+@pytest.mark.asyncio
+async def test_openai_adapter_extracts_and_passes_back_reasoning() -> None:
+    client = _ReasoningClient()
+    provider = OpenAIResponsesProvider(cast(AsyncOpenAI, cast(object, client)))
+    response = await provider.generate(
+        ModelRequest(
+            model="test-model",
+            instructions="test",
+            items=[
+                ModelInputItem.message("user", "1+1"),
+                ModelInputItem.reasoning("add the numbers", item_id="rs_1"),
+            ],
+            tools=[],
+        )
+    )
+
+    assert response.reasoning == "add the numbers"
+    assert response.reasoning_id == "rs_1"
+    assert client.responses.arguments["input"][1] == {
+        "type": "reasoning",
+        "id": "rs_1",
+        "content": [{"type": "reasoning_text", "text": "add the numbers"}],
+        "summary": [],
+    }

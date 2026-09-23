@@ -1674,6 +1674,9 @@ Artifact 预览/下载继续经认证 API。
 
 ## 1.10 可观测性产品化（已完成）
 
+> 本节记录 2026-09-14 的历史实现与验收。Phase 3 后当前产品已收敛为 TUI-first + 本机只读 Web
+> 可观测工作台，并移除 OTLP exporter；当前合同见 `observability-local-plan.md`。
+
 ### 功能与原理
 
 - 补齐 `agent.turn`、`agent.sandbox.execute` 和 `agent.storage.operation`，与既有 Run、Context、Model、

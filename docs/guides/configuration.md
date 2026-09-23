@@ -1,17 +1,32 @@
 # 配置说明
 
-配置由环境变量或根目录 `.env` 提供，环境变量前缀统一为 `MY_AGENT_`。
+持久配置放在用户目录 `~/.my-agent/settings.json`（Windows 为 `%USERPROFILE%\.my-agent\settings.json`）。所有工作区共用这一份配置，也共用同一份会话库 `~/.my-agent/events.db`。工程目录里的 `.env` 不会被读取。
+
+进程环境变量仍使用 `MY_AGENT_` 前缀，并覆盖 JSON 中的同名字段。命令行 `--provider`、`--model` 和 `--workspace` 只影响当次启动。JSON 键是去掉前缀后的字段名，例如 `provider`、`deepseek_api_key`。
+
+```json
+{
+  "provider": "deepseek",
+  "deepseek_api_key": "你的密钥"
+}
+```
+
+工作区是启动时所在目录，也可以用 `--workspace` 或 `MY_AGENT_WORKSPACE` 指定。`settings.json` 中的 `workspace` 会被忽略，避免把每个工程钉死在同一个目录。工具读写边界仍然是当前工作区。产物、项目附件、浏览器临时文件和 TUI 输入历史继续留在 `<workspace>/.my-agent/`。
+
+会话存在系统库 `~/.my-agent/events.db`，不在工作区目录里。`/resume` 和观测工作台默认列出全部会话，并标出各自所属目录。在另一个目录里继续同一条会话会被拒绝，避免工具写到错误的目录。新事件会记下工作区绝对路径供列表展示；这条路径不进入模型上下文。
+
+下表的环境变量是可选覆盖。未设置时使用 JSON，JSON 也没有则使用默认值。
 
 | 变量 | 默认值 | 说明 |
 |---|---|---|
 | `MY_AGENT_PROVIDER` | `demo` | `demo`、`openai`、`deepseek`、`anthropic` 或 `compatible` |
 | `MY_AGENT_MODEL` | 按 Provider 决定 | 可选的模型覆盖值 |
-| `MY_AGENT_DEEPSEEK_API_KEY` | 空 | DeepSeek 密钥，仅从环境或 `.env` 读取 |
-| `MY_AGENT_ANTHROPIC_API_KEY` | 空 | Anthropic 密钥，仅从环境或 `.env` 读取 |
+| `MY_AGENT_DEEPSEEK_API_KEY` | 空 | DeepSeek 密钥。JSON 字段为 `deepseek_api_key` |
+| `MY_AGENT_ANTHROPIC_API_KEY` | 空 | Anthropic 密钥。JSON 字段为 `anthropic_api_key` |
 | `MY_AGENT_COMPATIBLE_BASE_URL` | 空 | `compatible` 的 OpenAI Chat Completions `/v1` 基地址；必须是无内嵌凭据的绝对 HTTP(S) URL |
 | `MY_AGENT_COMPATIBLE_API_KEY` | 空 | compatible endpoint 可选密钥；无鉴权的本地服务可留空 |
-| `MY_AGENT_DATABASE_URL` | `sqlite+aiosqlite:///./my-agent.db` | SQLAlchemy 异步数据库 URL |
-| `MY_AGENT_WORKSPACE` | `./workspace`（项目配置） | 文件和命令工具允许访问的独立根目录 |
+| `MY_AGENT_DATABASE_URL` | `~/.my-agent/events.db` | SQLAlchemy 异步数据库 URL。默认和历史值 `sqlite+aiosqlite:///./my-agent.db` 都指向系统会话库；PostgreSQL 等显式 URL 保持不变。TUI 与 `serve` 共用 |
+| `MY_AGENT_WORKSPACE` | 当前目录 | 当次启动的工具根目录。不写入 `settings.json` |
 | `MY_AGENT_SANDBOX_BACKEND` | `local` | `local` 或 `container`；后者要求 Docker-compatible CLI |
 | `MY_AGENT_SANDBOX_CONTAINER_IMAGE` | `python:3.13-alpine` | container backend 使用的固定镜像 |
 | `MY_AGENT_SANDBOX_CONTAINER_RUNTIME` | `docker` | Docker-compatible CLI 名称或绝对路径 |
@@ -30,17 +45,23 @@
 | `MY_AGENT_COMPACTION_THRESHOLD_TOKENS` | `8000` | 触发压缩的估算 Token 阈值 |
 | `MY_AGENT_COMPACTION_KEEP_RECENT_ITEMS` | `4` | 压缩时保留的最近对话项数 |
 | `MY_AGENT_CONVERSATION_HISTORY_MAX_MESSAGES` | `20` | Follow-up 携带的最近先前用户/助手消息上限；`0` 表示不携带 |
-| `MY_AGENT_TELEMETRY_ENABLED` | `false` | 启用最小 OpenTelemetry Span；默认不采集 Prompt、工具正文或 Secret |
+| `MY_AGENT_TELEMETRY_ENVIRONMENT` | `local` | 本机 Trace 的环境资源标签 |
+| `MY_AGENT_TELEMETRY_SAMPLE_RATIO` | `1.0` | 本机 Span 采样比例，范围 `0..1` |
+| `MY_AGENT_TELEMETRY_AUDIT_CONSOLE_ENABLED` | `false` | 是否向当前控制台输出脱敏事件信封审计 |
 | `MY_AGENT_AUTO_APPROVE_WORKSPACE_WRITES` | `true` | 是否自动允许 R1 工作区写入 |
 | `OPENAI_API_KEY` | 空 | 仅 OpenAI Provider 使用 |
 
 ## 本地开发推荐
 
-```dotenv
-MY_AGENT_PROVIDER=demo
-MY_AGENT_DATABASE_URL=sqlite+aiosqlite:///./my-agent.db
-MY_AGENT_WORKSPACE=./workspace
+`~/.my-agent/settings.json`：
+
+```json
+{
+  "provider": "demo"
+}
 ```
+
+需要把当次命令限制在某个目录时，在该目录启动，或设置 `MY_AGENT_WORKSPACE`。
 
 需要隔离命令时可切换到容器 backend：
 
@@ -129,7 +150,7 @@ MY_AGENT_PROVIDER=deepseek
 MY_AGENT_DEEPSEEK_API_KEY=你的密钥
 ```
 
-API Key 不得写入 Python、测试、README 或提交到 Git。`.env` 已在 `.gitignore` 中；生产环境应使用
+API Key 不得写入 Python、测试、README 或提交到 Git。写在用户目录的 `settings.json` 或进程环境变量中；生产环境应使用
 系统环境变量或密钥管理服务。
 
 ## 本地 OpenAI-compatible
@@ -144,7 +165,7 @@ MY_AGENT_MODEL=local-model-name
 MY_AGENT_COMPATIBLE_BASE_URL=http://127.0.0.1:11434/v1
 ```
 
-如服务要求认证，再通过环境或被忽略的 `.env` 设置 `MY_AGENT_COMPATIBLE_API_KEY`。base URL 不得使用
+如服务要求认证，再通过环境或 `settings.json` 的 `compatible_api_key` 设置密钥。base URL 不得使用
 `http://user:password@host/` 形式，避免凭据混入配置快照、错误或日志。
 
 ## 安全默认值
@@ -154,6 +175,15 @@ R0 无 Secret 的只读工具自动执行。R1 仅限工作区写入，默认自
 不能扩展成会话授权。R3 必须对同一 action digest 先批准、再二次确认。仅改变 Prompt 或外部页面内容不能
 替代这层确定性检查。
 
-Phase 1 已覆盖 Run/Turn/Model/Context/Policy/Approval/Sandbox/Storage Span、事件派生 Metrics、脱敏审计、
-本机 Trace/P50/P95 面板和 OTLP traces/metrics/logs 导出。Collector、Prometheus、Tempo、Datadog 或
-Langfuse 仍是可选部署后端，不是 Runtime 事实源，也不改变 AgentEvent 或恢复语义。
+Phase 1 已覆盖 Run/Turn/Model/Context/Policy/Approval/Sandbox/Storage Span、事件派生 Metrics、脱敏审计和
+本机 Trace/P50/P95 面板。默认可观测为 **纯本地**：AgentEvent 时间线 + RecentSpan，经 `my-agent serve`
+打开 **只读** Web Workbench 查看（不含 Agent 运行；运行请用 TUI/CLI）。详见
+[本地可观测方案](../development/observability-local-plan.md)。
+
+可选 Telemetry 环境变量：
+
+```dotenv
+MY_AGENT_TELEMETRY_ENVIRONMENT=local
+MY_AGENT_TELEMETRY_SAMPLE_RATIO=1.0
+MY_AGENT_TELEMETRY_AUDIT_CONSOLE_ENABLED=false
+```

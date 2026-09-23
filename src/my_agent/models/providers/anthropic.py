@@ -143,7 +143,7 @@ class AnthropicMessagesProvider:
                         },
                     )
                 )
-            else:
+            elif item.kind == "tool_result":
                 messages.append(
                     cast(
                         MessageParam,

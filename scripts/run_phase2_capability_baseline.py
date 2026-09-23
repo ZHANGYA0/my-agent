@@ -208,7 +208,6 @@ async def _run_case(
         network_allowed_domains=["127.0.0.1"],
         max_turns=12,
         compaction_enabled=False,
-        telemetry_enabled=False,
         auto_approve_workspace_writes=True,
     )
     container = await build_container(settings)

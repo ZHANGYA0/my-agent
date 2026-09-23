@@ -244,9 +244,7 @@ async def test_high_impact_commands_require_dedicated_r3_contract(tmp_path: Path
     sandbox = LocalProcessSandbox(tmp_path)
     context = ToolExecutionContext(run_id=uuid4(), workspace=tmp_path)
     with pytest.raises(PermissionError, match="run_high_risk_command"):
-        await RunCommandTool(sandbox).execute(
-            {"executable": "git", "arguments": ["push"]}, context
-        )
+        await RunCommandTool(sandbox).execute({"executable": "git", "arguments": ["push"]}, context)
     assert RunHighRiskCommandTool(sandbox).spec.risk_level == RiskLevel.R3_DESTRUCTIVE
 
 
