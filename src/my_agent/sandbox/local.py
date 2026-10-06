@@ -12,18 +12,28 @@ import signal
 import subprocess
 from pathlib import Path
 
+from my_agent.sandbox.capture import capture_process_output
 from my_agent.sandbox.protocol import CommandRequest, CommandResult
+from my_agent.tools.results import LocalToolResultStore
 
 
 class LocalProcessSandbox:
-    """限制 cwd、环境、超时和输出的无 shell 进程执行器.
+    """限制 cwd、环境和超时的无 shell 进程执行器.
 
     真正的不可信任务需要使用实现同一 Protocol 的容器或微虚拟机 backend.
+    max_output_bytes 暂留作兼容参数; 输出由工具结果层保存和预览, 不在此处截断.
     """
 
-    def __init__(self, workspace: Path, *, max_output_bytes: int = 1_000_000) -> None:
+    def __init__(
+        self,
+        workspace: Path,
+        *,
+        max_output_bytes: int = 1_000_000,
+        result_store: LocalToolResultStore | None = None,
+    ) -> None:
         self._workspace = workspace.resolve()
-        self._max_output_bytes = max_output_bytes
+        self._result_store = result_store
+        del max_output_bytes
 
     def workspace_path(self, path: Path) -> str:
         resolved = path.resolve()
@@ -62,35 +72,54 @@ class LocalProcessSandbox:
                 else 0
             ),
         )
+        stdout_writer = (
+            self._result_store.open_capture(request.capture_run_id, "stdout.txt")
+            if self._result_store is not None and request.capture_run_id is not None else None
+        )
+        stderr_writer = (
+            self._result_store.open_capture(request.capture_run_id, "stderr.txt")
+            if self._result_store is not None and request.capture_run_id is not None else None
+        )
         try:
-            communication = (
-                process.communicate(request.stdin.encode("utf-8"))
-                if request.stdin is not None
-                else process.communicate()
+            stdout, stderr, timed_out = await capture_process_output(
+                process,
+                stdin=request.stdin.encode("utf-8") if request.stdin is not None else None,
+                timeout_seconds=request.timeout_seconds,
+                terminate=lambda: self._terminate_process_tree(process),
+                stdout_sink=stdout_writer,
+                stderr_sink=stderr_writer,
             )
-            stdout, stderr = await asyncio.wait_for(
-                communication,
-                timeout=request.timeout_seconds,
-            )
-            timed_out = False
-        except TimeoutError:
-            # 超时后结束整个进程树, 而不只杀直接子进程.
-            await self._terminate_process_tree(process)
-            stdout, stderr = await process.communicate()
-            timed_out = True
-        except asyncio.CancelledError:
-            await self._terminate_process_tree(process)
-            await process.communicate()
+        except BaseException:
+            if stdout_writer is not None:
+                stdout_writer.abort()
+            if stderr_writer is not None:
+                stderr_writer.abort()
             raise
+        saved_stdout = stdout_writer.finish() if stdout_writer is not None else None
+        saved_stderr = stderr_writer.finish() if stderr_writer is not None else None
 
-        stdout, stdout_cut = self._truncate(stdout)
-        stderr, stderr_cut = self._truncate(stderr)
         return CommandResult(
             exit_code=process.returncode if process.returncode is not None else -1,
             stdout=stdout.decode(errors="replace"),
             stderr=stderr.decode(errors="replace"),
             timed_out=timed_out,
-            truncated=stdout_cut or stderr_cut,
+            truncated=(
+                stdout_writer is not None
+                and stderr_writer is not None
+                and (stdout_writer.total_bytes > 4_096 or stderr_writer.total_bytes > 4_096)
+            ),
+            stdout_ref=saved_stdout.ref if saved_stdout is not None else None,
+            stderr_ref=saved_stderr.ref if saved_stderr is not None else None,
+            stdout_total_bytes=(stdout_writer.total_bytes if stdout_writer is not None else None),
+            stderr_total_bytes=(stderr_writer.total_bytes if stderr_writer is not None else None),
+            capture_error=(
+                stdout_writer.error or stderr_writer.error
+                if stdout_writer is not None and stderr_writer is not None else None
+            ),
+            recoverable=(
+                stdout_writer.error is None and stderr_writer.error is None
+                if stdout_writer is not None and stderr_writer is not None else True
+            ),
         )
 
     @staticmethod
@@ -111,10 +140,3 @@ class LocalProcessSandbox:
             await killer.wait()
         else:
             os.killpg(process.pid, signal.SIGKILL)
-
-    def _truncate(self, value: bytes) -> tuple[bytes, bool]:
-        """限制回填给模型和事件库的输出大小."""
-
-        if len(value) <= self._max_output_bytes:
-            return value, False
-        return value[: self._max_output_bytes], True

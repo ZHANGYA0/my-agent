@@ -23,7 +23,7 @@ import hashlib
 import json
 from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from contextlib import aclosing, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from decimal import ROUND_FLOOR, Decimal
 from pathlib import Path
@@ -31,6 +31,9 @@ from typing import Any, Literal, cast
 from uuid import UUID, uuid4
 
 from my_agent.application.workspace import workspace_binding_key
+from my_agent.context.budget import ContextBudget
+from my_agent.context.calibration import TokenUsageCalibrator
+from my_agent.context.instructions import InstructionAssembler
 from my_agent.context.protocol import ContextBuilder, ContextCompactor, TokenEstimator
 from my_agent.context.tokens import HeuristicTokenEstimator
 from my_agent.domain.events import AgentEvent, EventType, SensitivityLevel
@@ -53,7 +56,7 @@ from my_agent.domain.models import (
     ToolCall,
     ToolSpec,
 )
-from my_agent.models.errors import ModelProviderError
+from my_agent.models.errors import ModelProviderError, ProviderErrorKind
 from my_agent.models.protocol import (
     CapabilityAwareModelProvider,
     ModelProvider,
@@ -157,6 +160,16 @@ class _PreparedToolCall:
     paused: bool = False
 
 
+@dataclass(slots=True)
+class _V2History:
+    items: list[ModelInputItem]
+    raw_messages: list[ConversationMessage]
+    message_by_id: dict[UUID, ConversationMessage]
+    items_by_message_id: dict[UUID, list[ModelInputItem]]
+    covered_message_ids: list[UUID]
+    summary_event_id: UUID | None = None
+
+
 @dataclass(frozen=True, slots=True)
 class RunOptions:
     """单次运行的确定性边界, 防止 Agent 无限制执行."""
@@ -177,6 +190,10 @@ class RunOptions:
     conversation_history_max_messages: int = 20
     conversation_summary_segment_messages: int = 20
     conversation_summary_max_segments: int = 20
+    context_management_v2: bool = True
+    model_context_window_tokens: int = 16_384
+    model_max_input_tokens: int | None = None
+    model_context_window_is_input_only: bool = False
 
     def __post_init__(self) -> None:
         if self.max_turns < 1:
@@ -191,6 +208,8 @@ class RunOptions:
             raise ValueError("conversation_summary_segment_messages must be at least 1.")
         if self.conversation_summary_max_segments < 0:
             raise ValueError("conversation_summary_max_segments cannot be negative.")
+        if self.model_context_window_tokens < 4_096:
+            raise ValueError("model_context_window_tokens must be at least 4,096.")
         RunBudget(
             max_turns=self.max_turns,
             max_total_tokens=self.max_total_tokens,
@@ -229,6 +248,7 @@ class AgentLoop:
         event_store: EventStore,
         options: RunOptions,
         context_compactor: ContextCompactor | None = None,
+        instruction_assembler: InstructionAssembler | None = None,
         token_estimator: TokenEstimator | None = None,
         observability: Observability | None = None,
         now: Callable[[], datetime] | None = None,
@@ -244,7 +264,9 @@ class AgentLoop:
         self._event_store = event_store
         self._options = options
         self._context_compactor = context_compactor
+        self._instruction_assembler = instruction_assembler
         self._token_estimator = token_estimator or HeuristicTokenEstimator()
+        self._token_calibrator = TokenUsageCalibrator()
         self._observability = observability or NoopObservability()
         self._now = now or (lambda: datetime.now(UTC))
         self._action_previewer = action_previewer or ActionPreviewBuilder()
@@ -317,6 +339,16 @@ class AgentLoop:
     def _budget_snapshot(budget: RunBudget) -> dict[str, Any]:
         return budget.model_dump(mode="json")
 
+    async def _run_instructions(
+        self, workspace: Path, supplied: str
+    ) -> tuple[str, dict[str, object] | None]:
+        if self._instruction_assembler is None:
+            return supplied, None
+        snapshot = await asyncio.to_thread(
+            self._instruction_assembler.assemble, workspace, supplied
+        )
+        return snapshot.text, snapshot.event_payload()
+
     async def start(
         self,
         user_input: str,
@@ -334,10 +366,13 @@ class AgentLoop:
         """
 
         current_run_id = run_id or uuid4()
-        _, workspace_path = self._resolve_workspace(workspace)
+        workspace_root, workspace_path = self._resolve_workspace(workspace)
         # 调用方可以指定 run_id 以便关联外部任务, 但绝不允许覆盖已有事件流.
         if await self._event_store.load_latest(current_run_id):
             raise ValueError(f"Run {current_run_id} already exists.")
+        effective_instructions, instruction_snapshot = await self._run_instructions(
+            workspace_root, instructions
+        )
 
         # run.started 保存恢复所需的最小输入. 进程退出后不依赖内存对象也能重建.
         yield await self._event_store.append(
@@ -346,7 +381,11 @@ class AgentLoop:
             {
                 "input": user_input,
                 "model": model,
-                "instructions": instructions,
+                "instructions": effective_instructions,
+                **(
+                    {"instruction_snapshot": instruction_snapshot}
+                    if instruction_snapshot is not None else {}
+                ),
                 "workspace_path": workspace_path,
                 "workspace_key": self._current_workspace_key(),
                 "workspace_root": self._current_workspace_root(),
@@ -668,6 +707,10 @@ class AgentLoop:
                 "input": str(source_events[0].payload["input"]),
                 "model": source.model,
                 "instructions": source.instructions,
+                **(
+                    {"instruction_snapshot": source_events[0].payload["instruction_snapshot"]}
+                    if "instruction_snapshot" in source_events[0].payload else {}
+                ),
                 "workspace_path": source.workspace_path,
                 "workspace_key": workspace_key,
                 "workspace_root": workspace_root,
@@ -750,6 +793,10 @@ class AgentLoop:
                     "input": "",
                     "model": target_state.model,
                     "instructions": target_state.instructions,
+                    **(
+                        {"instruction_snapshot": target_events[0].payload["instruction_snapshot"]}
+                        if "instruction_snapshot" in target_events[0].payload else {}
+                    ),
                     "workspace_path": target_state.workspace_path,
                     "workspace_key": workspace_key,
                     "workspace_root": workspace_root,
@@ -811,7 +858,8 @@ class AgentLoop:
         }
         if grant_event_id not in grants or grant_event_id in revoked:
             raise ValueError("The conversation authorization is not active.")
-        latest_state = reduce_run(await self._event_store.load(latest.run_id), run_id=latest.run_id)
+        latest_events = await self._event_store.load(latest.run_id)
+        latest_state = reduce_run(latest_events, run_id=latest.run_id)
         workspace_key = self._continue_workspace_key(latest_state.workspace_key)
         workspace_root = self._continue_workspace_root(latest_state.workspace_root)
         current_run_id = new_run_id or uuid4()
@@ -822,6 +870,10 @@ class AgentLoop:
                 "input": "",
                 "model": latest_state.model,
                 "instructions": latest_state.instructions,
+                **(
+                    {"instruction_snapshot": latest_events[0].payload["instruction_snapshot"]}
+                    if "instruction_snapshot" in latest_events[0].payload else {}
+                ),
                 "workspace_path": latest_state.workspace_path,
                 "workspace_key": workspace_key,
                 "workspace_root": workspace_root,
@@ -856,7 +908,7 @@ class AgentLoop:
         *,
         new_run_id: UUID | None = None,
     ) -> AsyncIterator[AgentEvent]:
-        """显式压缩一个尚未覆盖的原始消息段, 摘要本身永不作为来源。"""
+        """Explicitly merge one old raw segment into the rolling conversation summary."""
 
         conversation_events = await self._event_store.load_conversation(conversation_id)
         if not conversation_events:
@@ -869,7 +921,8 @@ class AgentLoop:
             RunStatus.CANCELLED,
         }:
             raise ValueError("Conversation cannot be compacted while its latest run is active.")
-        latest_state = reduce_run(await self._event_store.load(latest.run_id), run_id=latest.run_id)
+        latest_events = await self._event_store.load(latest.run_id)
+        latest_state = reduce_run(latest_events, run_id=latest.run_id)
         workspace_key = self._continue_workspace_key(latest_state.workspace_key)
         workspace_root = self._continue_workspace_root(latest_state.workspace_root)
         current_run_id = new_run_id or uuid4()
@@ -882,6 +935,10 @@ class AgentLoop:
                 "input": "",
                 "model": latest_state.model,
                 "instructions": latest_state.instructions,
+                **(
+                    {"instruction_snapshot": latest_events[0].payload["instruction_snapshot"]}
+                    if "instruction_snapshot" in latest_events[0].payload else {}
+                ),
                 "workspace_path": latest_state.workspace_path,
                 "workspace_key": workspace_key,
                 "workspace_root": workspace_root,
@@ -893,9 +950,25 @@ class AgentLoop:
             parent_run_id=latest.run_id,
         )
         yield started
-        _, emitted = await self._prior_conversation_messages(current_run_id, run_events=[started])
+        if self._options.context_management_v2:
+            history = await self._prior_conversation_messages_v2(
+                current_run_id, run_events=[started]
+            )
+            await self._v2_compact_prior(current_run_id, history)
+            emitted = await self._event_store.load_after(current_run_id, started.sequence)
+        else:
+            _, emitted = await self._prior_conversation_messages(
+                current_run_id, run_events=[started]
+            )
         for event in emitted:
             yield event
+        if any(event.type == EventType.CONTEXT_COMPACTION_FAILED for event in emitted):
+            yield await self._record(
+                current_run_id,
+                EventType.RUN_FAILED,
+                {"error": "Explicit conversation compaction failed; original events remain."},
+            )
+            return
         compacted_segments = sum(
             event.type == EventType.CONVERSATION_CONTEXT_COMPACTED for event in emitted
         )
@@ -939,17 +1012,27 @@ class AgentLoop:
             )
         workspace_key = self._continue_workspace_key(latest.workspace_key)
         workspace_root = self._continue_workspace_root(latest.workspace_root)
+        run_workspace = self._resolve_workspace(
+            self._options.workspace / latest.workspace_path
+        )[0]
 
         current_run_id = run_id or uuid4()
         if await self._event_store.load_latest(current_run_id):
             raise ValueError(f"Run {current_run_id} already exists.")
+        effective_instructions, instruction_snapshot = await self._run_instructions(
+            run_workspace, instructions
+        )
         yield await self._event_store.append(
             current_run_id,
             EventType.RUN_STARTED,
             {
                 "input": user_input,
                 "model": model,
-                "instructions": instructions,
+                "instructions": effective_instructions,
+                **(
+                    {"instruction_snapshot": instruction_snapshot}
+                    if instruction_snapshot is not None else {}
+                ),
                 "workspace_path": latest.workspace_path,
                 "workspace_key": workspace_key,
                 "workspace_root": workspace_root,
@@ -1072,9 +1155,37 @@ class AgentLoop:
 
         run_events = list(initial_events)
         state = reduce_run(run_events, run_id=run_id)
-        prior_messages, context_setup_events = await self._prior_conversation_messages(
-            run_id, run_events=run_events
+        context_retry_count = sum(
+            1
+            for event in run_events
+            if event.type == EventType.TURN_COMPLETED
+            and event.payload.get("outcome") == "context_retry"
         )
+        context_retry_limit: int | None = None
+        if context_retry_count:
+            earlier_inputs: list[int] = []
+            for event in run_events:
+                candidate_input: Any = event.payload.get("estimated_input_tokens")
+                if (
+                    event.type == EventType.CONTEXT_WINDOW_SELECTED
+                    and isinstance(candidate_input, int)
+                ):
+                    earlier_inputs.append(candidate_input)
+            if earlier_inputs:
+                prior_input: int = earlier_inputs[-1]
+                context_retry_limit = int(
+                    max(1, prior_input - max(256, prior_input // 10))
+                )
+        v2_history: _V2History | None = None
+        if self._options.context_management_v2:
+            v2_history = await self._prior_conversation_messages_v2(
+                run_id, run_events=run_events
+            )
+            prior_messages, context_setup_events = v2_history.items, []
+        else:
+            prior_messages, context_setup_events = await self._prior_conversation_messages(
+                run_id, run_events=run_events
+            )
         for event in context_setup_events:
             yield event
         if context_setup_events:
@@ -1199,43 +1310,110 @@ class AgentLoop:
 
             # turn 表示模型调用次数, 不等于工具调用次数. 预算来自 run.started 快照,
             # 恢复后不会被新的进程配置静默改变.
-            if state.turns >= budget.max_turns:
+            # An overflow retry repeats the same logical turn; it must not consume the
+            # user's turn allowance a second time, though the extra model call is audited.
+            if state.turns - context_retry_count >= budget.max_turns:
                 for event in await self._budget_exhausted(
                     run_id,
                     dimension="turns",
                     limit=budget.max_turns,
-                    observed=state.turns,
+                    observed=state.turns - context_retry_count,
                 ):
                     yield event
                 return
 
-            # 压缩发生在模型轮次开始前, 不消耗 turn; 成功事件由 reducer 替换对应历史范围.
-            compaction_event = await self._maybe_compact(run_id, state)
-            if compaction_event is not None:
-                yield compaction_event
-                await self._refresh_projection(run_id, state, run_events)
-
-            # ContextBuilder 决定模型能看到哪些历史, AgentLoop 不直接拼厂商消息格式。
-            # prior_messages 来自之前的 Run, state.items 属于当前 Run; 顺序不能颠倒。
-            selected_prior_messages = list(prior_messages)
-            context_state = state.model_copy(
-                update={"items": [*selected_prior_messages, *state.items]}
-            )
-            request = self._context_builder.build(context_state, self._registry.specs())
-            threshold = self._options.compaction_threshold_tokens
-            while (
-                selected_prior_messages
-                and threshold is not None
-                and self._token_estimator.estimate_request(request) >= threshold
-            ):
-                # 即使分段数量未超上限, Token 估算仍可能超阈值。此时只从最旧的历史段开始
-                # 丢弃, 不修改当前 Run 的输入和结果, 也不回写原始事实。tool_call 与
-                # tool_result、reasoning 必须整段丢掉, 否则厂商协议会收到残缺配对。
-                selected_prior_messages = _drop_oldest_prior_history_prefix(selected_prior_messages)
+            if v2_history is not None:
+                prepared: ModelRequest | None = None
+                threshold: int | None = None
+                full_request: ModelRequest | None = None
+                selected_prior_messages: list[ModelInputItem] = list(v2_history.items)
+                forced_threshold: int | None = context_retry_limit
+                for _ in range(64):
+                    selected_prior_messages = list(v2_history.items)
+                    context_state = state.model_copy(
+                        update={"items": [*selected_prior_messages, *state.items]}
+                    )
+                    full_request = self._context_builder.build(
+                        context_state, self._registry.specs()
+                    )
+                    output_reservation = (
+                        full_request.max_output_tokens
+                        or budget.max_output_tokens_per_call
+                        or 4_096
+                    )
+                    capacity = self._v2_context_budget(
+                        full_request, budget, output_reservation
+                    )
+                    threshold = capacity.input_budget
+                    if forced_threshold is not None:
+                        threshold = min(
+                            threshold,
+                            forced_threshold,  # pyright: ignore[reportUnknownArgumentType]
+                        )
+                    if threshold <= 0:
+                        break
+                    prepared = self._v2_mask_tool_results(full_request, run_id, threshold)
+                    if self._token_estimator.estimate_request(prepared) <= threshold:
+                        final_capacity = self._v2_context_budget(
+                            prepared, budget, output_reservation
+                        )
+                        if self._token_estimator.estimate_request(prepared) <= (
+                            final_capacity.input_budget
+                        ):
+                            break
+                        forced_threshold = final_capacity.input_budget
+                        prepared = None
+                        continue
+                    if self._context_compactor is None:
+                        prepared = None
+                        break
+                    event = await self._v2_compact_prior(run_id, v2_history)
+                    if event is None:
+                        event = await self._v2_compact_current(run_id, state)
+                    if event is None:
+                        prepared = None
+                        break
+                    yield event
+                    await self._refresh_projection(run_id, state, run_events)
+                    prepared = None
+                if prepared is None or self._token_estimator.estimate_request(prepared) > (
+                    threshold or 0
+                ):
+                    async for event in self._emit_budget_exhausted(
+                        run_id,
+                        dimension="context_window",
+                        limit=max(1, threshold or 0),
+                        observed=self._token_estimator.estimate_request(
+                            cast(ModelRequest, prepared or full_request)
+                        ),
+                    ):
+                        yield event
+                    return
+                request = prepared
+            else:
+                # 旧策略只供已有直接构造 Runtime 的兼容调用; 组合根使用 v2。
+                compaction_event = await self._maybe_compact(run_id, state)
+                if compaction_event is not None:
+                    yield compaction_event
+                    await self._refresh_projection(run_id, state, run_events)
+                selected_prior_messages = list(prior_messages)
                 context_state = state.model_copy(
                     update={"items": [*selected_prior_messages, *state.items]}
                 )
                 request = self._context_builder.build(context_state, self._registry.specs())
+                threshold = self._options.compaction_threshold_tokens
+                while (
+                    selected_prior_messages
+                    and threshold is not None
+                    and self._token_estimator.estimate_request(request) >= threshold
+                ):
+                    selected_prior_messages = _drop_oldest_prior_history_prefix(
+                        selected_prior_messages  # pyright: ignore[reportUnknownArgumentType]
+                    )
+                    context_state = state.model_copy(
+                        update={"items": [*selected_prior_messages, *state.items]}
+                    )
+                    request = self._context_builder.build(context_state, self._registry.specs())
             if budget.reasoning_effort is not None:
                 request = request.model_copy(update={"reasoning_effort": budget.reasoning_effort})
             output_cap = request.max_output_tokens
@@ -1300,7 +1478,10 @@ class AgentLoop:
             window_payload: dict[str, Any] = {
                 "turn": state.turns + 1,
                 "turn_id": str(turn_id),
-                "strategy": "segmented_summary_recent_raw_v1",
+                "strategy": (
+                    "budgeted_context_v2" if v2_history is not None
+                    else "segmented_summary_recent_raw_v1"
+                ),
                 "prior_items_available": len(prior_messages),
                 "prior_items_selected": len(selected_prior_messages),
                 "summary_segments_selected": sum(
@@ -1350,7 +1531,10 @@ class AgentLoop:
                     "reasoning_effort": request.reasoning_effort,
                     "item_count": len(request.items),
                     "conversation_history": {
-                        "strategy": "segmented_summary_recent_raw_v1",
+                        "strategy": (
+                            "budgeted_context_v2" if v2_history is not None
+                            else "segmented_summary_recent_raw_v1"
+                        ),
                         "message_count": len(selected_prior_messages),
                         "max_messages": self._options.conversation_history_max_messages,
                     },
@@ -1381,10 +1565,12 @@ class AgentLoop:
                     },
                 ) as model_span,
             ):
+                model_emitted_content = False
                 try:
                     response = None
                     fallback_count = 0
                     active_pricing = budget.pricing
+                    active_route_key = request.model
                     model_stream = self._stream_model(request)
                     async with asyncio.timeout(self._remaining_wall_time(budget)):
                         async with aclosing(model_stream) as stream:
@@ -1403,6 +1589,7 @@ class AgentLoop:
                                     if signal is None:
                                         raise ValueError("Routing stream event omitted evidence.")
                                     route = signal.route
+                                    active_route_key = route.route_id
                                     active_pricing = route.pricing
                                     if stream_event.type == "route_fallback":
                                         fallback_count += 1
@@ -1446,6 +1633,7 @@ class AgentLoop:
                                 elif stream_event.type == "reasoning_delta":
                                     delta = stream_event.delta or ""
                                     if delta:
+                                        model_emitted_content = True
                                         yield await self._record(
                                             run_id,
                                             EventType.MESSAGE_DELTA,
@@ -1460,6 +1648,7 @@ class AgentLoop:
                                     # 与 MESSAGE_COMPLETED 交叉验证流式传输是否完整。
                                     delta = stream_event.delta or ""
                                     if delta:
+                                        model_emitted_content = True
                                         yield await self._record(
                                             run_id,
                                             EventType.MESSAGE_DELTA,
@@ -1508,6 +1697,23 @@ class AgentLoop:
                         payload,
                         model_call_id=model_call_id,
                     )
+                    if (
+                        v2_history is not None
+                        and isinstance(error, ModelProviderError)
+                        and error.kind == ProviderErrorKind.CONTEXT_WINDOW
+                        and not model_emitted_content
+                        and context_retry_count == 0
+                    ):
+                        context_retry_count = 1
+                        context_retry_limit = int(
+                            max(1, estimated_input - max(256, estimated_input // 10))
+                        )
+                        yield await self._record(
+                            run_id,
+                            EventType.TURN_COMPLETED,
+                            {"turn": state.turns, "outcome": "context_retry"},
+                        )
+                        continue
                     yield await self._record(run_id, EventType.RUN_FAILED, {"error": message})
                     return
                 if response is None:
@@ -1523,6 +1729,11 @@ class AgentLoop:
                     return
                 model_span.set_attribute(INPUT_TOKENS, response.usage.input_tokens)
                 model_span.set_attribute(OUTPUT_TOKENS, response.usage.output_tokens)
+                self._token_calibrator.observe(
+                    active_route_key,
+                    estimated=estimated_input,
+                    actual=response.usage.input_tokens,
+                )
                 response_cost = self._usage_cost(active_pricing, response.usage)
                 if active_pricing is not None:
                     model_span.set_attribute(ESTIMATED_COST_USD, float(response_cost))
@@ -2375,6 +2586,16 @@ class AgentLoop:
                         "contract": self._tool_contract_snapshot(spec),
                         "artifact_ids": [artifact.artifact_id for artifact in outcome.artifacts],
                         "artifact_capture_error_types": outcome.artifact_capture_error_types,
+                        "result_capture_warning": (
+                            "Full tool output could not be saved; the omitted portion is "
+                            "not recoverable. The tool was not rerun."
+                            if result_envelope is not None
+                            and (
+                                result_envelope.get("recoverable") is False
+                                or result_envelope.get("capture_error") is not None
+                            )
+                            else None
+                        ),
                     },
                 )
             finally:
@@ -2382,6 +2603,272 @@ class AgentLoop:
                     execution.cancel()
                     with suppress(asyncio.CancelledError):
                         await execution
+
+    def _v2_mask_tool_results(
+        self, request: ModelRequest, run_id: UUID, input_budget: int
+    ) -> ModelRequest:
+        """按时间替换模型视图中的旧结果, 不改写原始事件。"""
+
+        if self._token_estimator.estimate_request(request) <= input_budget:
+            return request
+        items = [item.model_copy(deep=True) for item in request.items]
+        for item in items:
+            if item.kind != "tool_result" or not item.content:
+                continue
+            source_run = item.source_run_id or run_id
+            ref: str | None = None
+            recoverable = True
+            stream_refs: dict[str, str] = {}
+            try:
+                envelope = json.loads(item.content)
+                if isinstance(envelope, dict):
+                    typed_envelope = cast(dict[str, Any], envelope)
+                    if (
+                        typed_envelope.get("truncated") is True
+                        and typed_envelope.get("recoverable") is False
+                    ):
+                        recoverable = False
+                    candidate_ref = typed_envelope.get("result_ref")
+                    if isinstance(candidate_ref, str):
+                        ref = candidate_ref
+                    for stream_name in ("stdout", "stderr"):
+                        stream_ref = typed_envelope.get(f"{stream_name}_ref")
+                        if isinstance(stream_ref, str):
+                            stream_refs[stream_name] = stream_ref
+            except (TypeError, ValueError):
+                pass
+            if recoverable and ref is None and item.call_id is not None:
+                ref = f"tool-event://{source_run}/{item.call_id}"
+            item.content = json.dumps(
+                {
+                    "old_tool_result_cleared": True,
+                    "tool": item.name,
+                    "status": "failed" if item.is_error else "completed",
+                    "total_bytes_in_event": len(item.content.encode("utf-8")),
+                    "result_ref": ref,
+                    "stream_refs": stream_refs,
+                    "recoverable": recoverable,
+                    "guidance": (
+                        "Read the original result if its exact content is needed."
+                        if recoverable
+                        else "Original capture failed; omitted content is unavailable."
+                    ),
+                },
+                ensure_ascii=False,
+            )
+            candidate = request.model_copy(update={"items": items})
+            if self._token_estimator.estimate_request(candidate) <= input_budget:
+                return candidate
+        return request.model_copy(update={"items": items})
+
+    def _v2_compaction_request(
+        self, items: list[ModelInputItem], model: str
+    ) -> ModelRequest:
+        """Build the summary request used for preflight capacity checks."""
+
+        request_for = getattr(self._context_compactor, "request_for", None)
+        if callable(request_for):
+            return cast(Callable[[list[ModelInputItem]], ModelRequest], request_for)(items)
+        return ModelRequest(
+            model=model,
+            instructions="Update the structured history summary using the new messages.",
+            items=items,
+            tools=[],
+            max_output_tokens=self._options.max_output_tokens_per_call or 4_096,
+        )
+
+    def _v2_context_budget(
+        self, request: ModelRequest, budget: RunBudget, output_reservation: int
+    ) -> ContextBudget:
+        """Use the currently eligible route's window when the provider exposes it."""
+
+        prepared = request.model_copy(
+            update={
+                "max_output_tokens": output_reservation,
+                "estimated_input_tokens": self._token_estimator.estimate_request(request),
+                "reasoning_effort": budget.reasoning_effort,
+                "task_difficulty": budget.task_difficulty
+                or self._task_difficulty(
+                    self._token_estimator.estimate_request(
+                        request.model_copy(update={"tools": []})
+                    ),
+                    budget.reasoning_effort,
+                ),
+                "remaining_cost_usd": (
+                    budget.max_cost_usd if budget.max_cost_usd is not None else None
+                ),
+            }
+        )
+        budget_for = getattr(self._provider, "context_budget", None)
+        route_key_for = getattr(self._provider, "context_route_key", None)
+        route_key = (
+            cast(Callable[[ModelRequest], str], route_key_for)(prepared)
+            if callable(route_key_for) else prepared.model
+        )
+        if callable(budget_for):
+            capacity = cast(Callable[[ModelRequest], ContextBudget], budget_for)(prepared)
+        else:
+            capacity = ContextBudget(
+            context_window_tokens=self._options.model_context_window_tokens,
+            max_output_tokens=output_reservation,
+            max_input_tokens=self._options.model_max_input_tokens,
+            context_window_is_input_only=self._options.model_context_window_is_input_only,
+        )
+        return replace(
+            capacity,
+            observed_underestimation_tokens=self._token_calibrator.p99_underestimate(
+                route_key
+            ),
+        )
+
+    async def _v2_compact_prior(
+        self, run_id: UUID, history: _V2History
+    ) -> AgentEvent | None:
+        """将最旧的一批完整跨 Run 消息与已有摘要增量合并。"""
+
+        if not history.raw_messages or self._context_compactor is None:
+            return None
+        # 一次最多四条可见消息; 若单条太大, 先撤下其工具结果。
+        segment = history.raw_messages[:4]
+        previous = history.items[0] if history.summary_event_id is not None else None
+        source_items: list[ModelInputItem] = []
+        bounded: ModelRequest | None = None
+        while segment:
+            raw_items = _flatten_history_items(history.items_by_message_id, segment)
+            source_items = ([previous] if previous is not None else []) + raw_items
+            source_request = self._v2_compaction_request(source_items, "compaction")
+            capacity = self._v2_context_budget(
+                source_request,
+                self._default_budget(),
+                source_request.max_output_tokens or 4_096,
+            )
+            bounded = self._v2_mask_tool_results(source_request, run_id, capacity.input_budget)
+            if self._token_estimator.estimate_request(bounded) <= capacity.input_budget:
+                break
+            segment = segment[:-1]
+        if not segment or bounded is None:
+            return None
+        source_ids = [*history.covered_message_ids, *(m.event_id for m in segment)]
+        fingerprint = hashlib.sha256(
+            json.dumps(
+                [
+                    {
+                        "event_id": str(message_id),
+                        "role": history.message_by_id[message_id].role,
+                        "content": history.message_by_id[message_id].content,
+                    }
+                    for message_id in source_ids
+                ],
+                ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest()
+        source = {
+            "message_event_ids": [str(value) for value in source_ids],
+            "message_count": len(source_ids),
+            "new_message_event_ids": [str(message.event_id) for message in segment],
+            "previous_summary_event_id": (
+                str(history.summary_event_id) if history.summary_event_id else None
+            ),
+            "contains_summary": previous is not None,
+            "includes_tool_history": True,
+            "sha256": fingerprint,
+        }
+        try:
+            result = await self._context_compactor.compact(bounded.items)
+        except Exception as error:
+            await self._record(
+                run_id, EventType.CONTEXT_COMPACTION_FAILED,
+                {"scope": "conversation", "source": source,
+                 "error": f"{type(error).__name__}: {error}", "fallback": "capacity_error"},
+            )
+            return None
+        replacement = result.replacement.model_copy(
+            update={"role": "user", "context_origin": "compacted_summary",
+                    "context_trust": "structure_validated_untrusted"}
+        )
+        event = await self._record(
+            run_id, EventType.CONVERSATION_CONTEXT_COMPACTED,
+            {"scope": "conversation", "strategy": "rolling_summary_v2", "source": source,
+             "compactor": {"name": result.compactor, "model": result.model,
+                           "prompt_version": result.prompt_version},
+             "summary": result.summary, "replacement": replacement.model_dump(mode="json"),
+             "usage": result.usage.model_dump(mode="json") if result.usage else None,
+             "validation": result.validation, "trust_level": result.trust_level,
+             "nesting_depth": 1},
+        )
+        history.summary_event_id = event.id
+        history.covered_message_ids = source_ids
+        history.raw_messages = history.raw_messages[len(segment):]
+        history.items = [replacement, *_flatten_history_items(
+            history.items_by_message_id, history.raw_messages
+        )]
+        return event
+
+    async def _v2_compact_current(
+        self, run_id: UUID, state: RunState
+    ) -> AgentEvent | None:
+        if self._context_compactor is None or len(state.items) < 3:
+            return None
+        # Preserve this Run's initiating user request in original form.
+        source_start = 1
+        source_end = len(state.items) - 2
+        if state.items[source_end - 1].kind == "tool_call":
+            source_end -= 1
+        if (
+            source_end > source_start
+            and state.items[source_end - 1].kind == "reasoning"
+            and state.items[source_end].kind in {"tool_call", "message"}
+        ):
+            source_end -= 1
+        if source_end <= source_start:
+            return None
+        source_items = list(state.items[source_start:source_end])
+        source_request = self._v2_compaction_request(source_items, state.model)
+        capacity = self._v2_context_budget(
+            source_request,
+            state.budget or self._default_budget(),
+            source_request.max_output_tokens or 4_096,
+        )
+        bounded = self._v2_mask_tool_results(source_request, run_id, capacity.input_budget)
+        if self._token_estimator.estimate_request(bounded) > capacity.input_budget:
+            return None
+        fingerprint = hashlib.sha256(
+            json.dumps(
+                [item.model_dump(mode="json") for item in source_items],
+                ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest()
+        source = {
+            "item_start": source_start, "item_end_exclusive": source_end,
+            "item_count": source_end - source_start,
+            "contains_summary": any(
+                item.context_origin == "compacted_summary" for item in source_items
+            ),
+            "sha256": fingerprint, "through_event_sequence": state.last_sequence,
+        }
+        try:
+            result = await self._context_compactor.compact(bounded.items)
+        except Exception as error:
+            await self._record(
+                run_id, EventType.CONTEXT_COMPACTION_FAILED,
+                {"scope": "run", "source": source,
+                 "error": f"{type(error).__name__}: {error}", "fallback": "capacity_error"},
+            )
+            return None
+        replacement = result.replacement.model_copy(
+            update={"role": "user", "context_origin": "compacted_summary",
+                    "context_trust": "structure_validated_untrusted"}
+        )
+        return await self._record(
+            run_id, EventType.CONTEXT_COMPACTED,
+            {"scope": "run", "strategy": "rolling_summary_v2", "source": source,
+             "compactor": {"name": result.compactor, "model": result.model,
+                           "prompt_version": result.prompt_version},
+             "summary": result.summary, "replacement": replacement.model_dump(mode="json"),
+             "usage": result.usage.model_dump(mode="json") if result.usage else None,
+             "validation": result.validation, "trust_level": result.trust_level,
+             "nesting_depth": 1},
+        )
 
     async def _maybe_compact(self, run_id: UUID, state: RunState) -> AgentEvent | None:
         """达到阈值时压缩当前 Run 的历史前缀, 并记录完整审计元数据。
@@ -2516,6 +3003,7 @@ class AgentLoop:
                     "prompt_version": result.prompt_version,
                 },
                 "summary": result.summary,
+                "usage": result.usage.model_dump(mode="json") if result.usage else None,
                 "replacement": replacement.model_dump(mode="json"),
                 "validation": result.validation,
                 "trust_level": result.trust_level,
@@ -2607,6 +3095,66 @@ class AgentLoop:
         for event in new_events:
             apply_run_event(state, event)
         collected_events.extend(new_events)
+
+    async def _prior_conversation_messages_v2(
+        self, run_id: UUID, *, run_events: list[AgentEvent]
+    ) -> _V2History:
+        """从原始事件和最新仍有效的滚动摘要构造跨 Run 历史。"""
+
+        conversation_id = run_events[0].resolved_conversation_id
+        events = await self._event_store.load_conversation(conversation_id)
+        projection = reduce_conversation(events, conversation_id=conversation_id)
+        run_order = [run.run_id for run in projection.runs]
+        current_index = run_order.index(run_id)
+        prior_run_ids = set(run_order[:current_index])
+        state = reduce_run(run_events, run_id=run_id)
+        selected = [
+            message for message in projection.messages
+            if message.run_id in prior_run_ids and message.run_id != state.retry_of_run_id
+        ]
+        grouped = _history_items_by_message(events, selected)
+        active_ids = [message.event_id for message in selected]
+        summary: ModelInputItem | None = None
+        covered: list[UUID] = []
+        summary_id: UUID | None = None
+        for event in events:
+            if event.type != EventType.CONVERSATION_CONTEXT_COMPACTED:
+                continue
+            if event.payload.get("strategy") != "rolling_summary_v2":
+                continue
+            source = event.payload.get("source")
+            if not isinstance(source, dict):
+                continue
+            try:
+                source_data = cast(dict[str, Any], source)
+                raw_ids = source_data["message_event_ids"]
+                if not isinstance(raw_ids, list):
+                    continue
+                candidate_ids = [UUID(str(value)) for value in cast(list[Any], raw_ids)]
+                candidate = ModelInputItem.model_validate(event.payload["replacement"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if (
+                candidate_ids
+                and active_ids[: len(candidate_ids)] == candidate_ids
+                and candidate.context_origin == "compacted_summary"
+                and candidate.context_trust == "structure_validated_untrusted"
+                and len(candidate_ids) >= len(covered)
+            ):
+                summary, covered, summary_id = candidate, candidate_ids, event.id
+        raw = selected[len(covered) :]
+        for message in raw:
+            for item in grouped.get(message.event_id, []):
+                item.source_run_id = message.run_id
+        items = ([summary] if summary is not None else []) + _flatten_history_items(grouped, raw)
+        return _V2History(
+            items,
+            raw,
+            {message.event_id: message for message in selected},
+            grouped,
+            covered,
+            summary_id,
+        )
 
     async def _prior_conversation_messages(
         self, run_id: UUID, *, run_events: list[AgentEvent] | None = None
@@ -2798,6 +3346,7 @@ class AgentLoop:
                                 "prompt_version": result.prompt_version,
                             },
                             "summary": result.summary,
+                            "usage": result.usage.model_dump(mode="json") if result.usage else None,
                             "replacement": replacement.model_dump(mode="json"),
                             "validation": result.validation,
                             "trust_level": result.trust_level,

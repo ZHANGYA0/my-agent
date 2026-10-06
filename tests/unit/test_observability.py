@@ -645,9 +645,10 @@ async def test_context_compaction_span_exposes_counts_and_trust_not_content(
         executor=DefaultToolExecutor(registry),
         policy=DefaultPolicyEngine(),
         event_store=InMemoryEventStore(),
-        options=RunOptions(
-            workspace=tmp_path,
-            compaction_threshold_tokens=1,
+            options=RunOptions(
+                workspace=tmp_path,
+                context_management_v2=False,
+                compaction_threshold_tokens=1,
             compaction_keep_recent_items=2,
         ),
         observability=observability,

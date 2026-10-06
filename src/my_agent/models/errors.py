@@ -6,6 +6,7 @@ from enum import StrEnum
 
 
 class ProviderErrorKind(StrEnum):
+    CONTEXT_WINDOW = "context_window"
     RATE_LIMIT = "rate_limit"
     TIMEOUT = "timeout"
     TRANSIENT = "transient"

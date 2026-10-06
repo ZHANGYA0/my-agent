@@ -115,6 +115,15 @@ def test_complete_cost_configuration_is_accepted() -> None:
     assert settings.pricing_version == "catalog-2026-09"
 
 
+def test_compaction_output_limit_is_independent_of_regular_calls() -> None:
+    settings = Settings(max_output_tokens_per_call=2_048)
+
+    assert settings.compaction_max_output_tokens == 4_096
+    assert Settings(compaction_max_output_tokens=8_192).compaction_max_output_tokens == 8_192
+    with pytest.raises(ValidationError, match="compaction_max_output_tokens"):
+        Settings(compaction_max_output_tokens=0)
+
+
 def test_external_tool_settings_are_explicit_and_default_private_network_off() -> None:
     settings = Settings(
         browser_executable="browser-test",

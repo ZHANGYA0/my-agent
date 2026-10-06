@@ -89,7 +89,8 @@ async def test_versioned_tool_contract_cases(tmp_path: Path) -> None:
     )
     tool = _EvalTool()
     result_store = LocalToolResultStore(tmp_path / "results")
-    registry = ToolRegistry([tool, ReadToolResultTool(result_store)])
+    event_store = InMemoryEventStore()
+    registry = ToolRegistry([tool, ReadToolResultTool(result_store, event_store)])
     executor = DefaultToolExecutor(registry, result_store=result_store)
     runtime = AgentLoop(
         provider=_Provider(),
@@ -97,7 +98,7 @@ async def test_versioned_tool_contract_cases(tmp_path: Path) -> None:
         registry=registry,
         executor=executor,
         policy=DefaultPolicyEngine(),
-        event_store=InMemoryEventStore(),
+        event_store=event_store,
         options=RunOptions(workspace=tmp_path),
     )
 

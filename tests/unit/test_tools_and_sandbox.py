@@ -14,6 +14,7 @@ from pypdf.errors import PdfReadError
 
 from my_agent.artifacts.local import LocalArtifactStore
 from my_agent.artifacts.models import StoredArtifact
+from my_agent.domain.events import EventType
 from my_agent.domain.models import (
     RiskLevel,
     ToolCall,
@@ -25,7 +26,12 @@ from my_agent.domain.models import (
 from my_agent.sandbox.container import DockerContainerSandbox
 from my_agent.sandbox.local import LocalProcessSandbox
 from my_agent.sandbox.protocol import CommandRequest
-from my_agent.tools.builtin.command import RunCommandTool, RunHighRiskCommandTool
+from my_agent.storage.in_memory_event_store import InMemoryEventStore
+from my_agent.tools.builtin.command import (
+    RunCommandTool,
+    RunHighRiskCommandTool,
+    _requires_high_risk_tool,
+)
 from my_agent.tools.builtin.files import InspectFileTool, ReadTextFileTool, WriteTextFileTool
 from my_agent.tools.builtin.results import ReadToolResultTool
 from my_agent.tools.executor import DefaultToolExecutor, ToolExecutionError, ToolOutputError
@@ -245,6 +251,16 @@ async def test_high_impact_commands_require_dedicated_r3_contract(tmp_path: Path
     context = ToolExecutionContext(run_id=uuid4(), workspace=tmp_path)
     with pytest.raises(PermissionError, match="run_high_risk_command"):
         await RunCommandTool(sandbox).execute({"executable": "git", "arguments": ["push"]}, context)
+    with pytest.raises(PermissionError, match="run_high_risk_command"):
+        await RunCommandTool(sandbox).execute(
+            {"executable": "git", "arguments": ["-C", ".", "push"]}, context
+        )
+    assert _requires_high_risk_tool("git", ["-c", "core.fsmonitor=false", "push"])
+    assert _requires_high_risk_tool("uv", ["run", "pip", "install", "package"])
+    assert _requires_high_risk_tool("python", ["-m", "pip", "install", "package"])
+    assert _requires_high_risk_tool("pwsh", ["-Command", "Remove-Item target"])
+    assert not _requires_high_risk_tool("git", ["-C", ".", "diff"])
+    assert not _requires_high_risk_tool("python", ["-c", "print('ok')"])
     assert RunHighRiskCommandTool(sandbox).spec.risk_level == RiskLevel.R3_DESTRUCTIVE
 
 
@@ -442,7 +458,17 @@ async def test_large_result_is_immutable_and_readable_only_by_own_run(tmp_path: 
     assert [artifact.artifact_id for artifact in outcome.artifacts] == [envelope["artifact_id"]]
     assert "tool_result_read" in envelope["available_operations"]
 
-    reader = ReadToolResultTool(result_store)
+    events = InMemoryEventStore()
+    await events.append(
+        run_id, EventType.RUN_STARTED,
+        {"input": "inspect", "model": "test", "instructions": "safe"},
+    )
+    await events.append(
+        run_id, EventType.TOOL_COMPLETED,
+        {"call": {"call_id": "large", "name": "contract_tool", "arguments": {}},
+         "output": outcome.output, "artifact_ids": [envelope["artifact_id"]]},
+    )
+    reader = ReadToolResultTool(result_store, events)
     chunk = await reader.execute(
         {
             "ref": envelope["result_ref"],

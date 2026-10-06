@@ -59,6 +59,7 @@ def _runtime(tmp_path: Path, provider: _Provider, compactor: _Compactor) -> Agen
         event_store=InMemoryEventStore(),
         options=RunOptions(
             workspace=tmp_path,
+            context_management_v2=False,
             max_turns=5,
             compaction_threshold_tokens=1,
             compaction_keep_recent_items=2,

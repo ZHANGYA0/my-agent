@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from pydantic import BaseModel, Field
 
+from my_agent.domain.events import AgentEvent, EventType
+from my_agent.domain.models import TokenUsage
+
 
 class CompactionRegressionCase(BaseModel):
     name: str
@@ -39,4 +42,54 @@ def measure_compaction(cases: list[CompactionRegressionCase]) -> CompactionMetri
         instruction_retention=(
             instructions_found / instruction_total if instruction_total else 1.0
         ),
+    )
+
+
+class ContextRunMetrics(BaseModel):
+    """A replayable task-level measurement; success is supplied by the evaluator."""
+
+    task_succeeded: bool
+    model_calls: int
+    summary_model_calls: int
+    input_tokens: int
+    summary_count: int
+    tool_result_reads: int
+    elapsed_seconds: float
+
+
+def measure_context_run(
+    events: list[AgentEvent], *, task_succeeded: bool, elapsed_seconds: float
+) -> ContextRunMetrics:
+    """Collect costs and recovery behavior from durable events, not model claims."""
+
+    input_tokens = sum(
+        TokenUsage.model_validate(event.payload.get("usage") or {}).input_tokens
+        for event in events
+        if event.type in {
+            EventType.MODEL_COMPLETED,
+            EventType.CONTEXT_COMPACTED,
+            EventType.CONVERSATION_CONTEXT_COMPACTED,
+        }
+    )
+    summary_model_calls = sum(
+        event.type in {EventType.CONTEXT_COMPACTED, EventType.CONVERSATION_CONTEXT_COMPACTED}
+        and event.payload.get("usage") is not None
+        for event in events
+    )
+    result_reads = sum(
+        event.payload.get("call", {}).get("name") in {"tool_result_read", "tool_result_search"}
+        for event in events if event.type == EventType.TOOL_COMPLETED
+    )
+    return ContextRunMetrics(
+        task_succeeded=task_succeeded,
+        model_calls=sum(event.type == EventType.MODEL_STARTED for event in events)
+        + summary_model_calls,
+        summary_model_calls=summary_model_calls,
+        input_tokens=input_tokens,
+        summary_count=sum(
+            event.type in {EventType.CONTEXT_COMPACTED, EventType.CONVERSATION_CONTEXT_COMPACTED}
+            for event in events
+        ),
+        tool_result_reads=result_reads,
+        elapsed_seconds=max(0.0, elapsed_seconds),
     )

@@ -10,7 +10,7 @@ from uuid import UUID
 
 import typer
 
-from my_agent.application.workspace import resolve_workspace_root, workspace_instructions
+from my_agent.application.workspace import resolve_workspace_root
 from my_agent.composition.bootstrap import build_container
 from my_agent.composition.database import resolve_database_url
 from my_agent.composition.settings import Settings
@@ -57,7 +57,7 @@ def _launch_tui(workspace: Path | None, provider: str | None, model: str | None)
                 workspace=resolved_workspace,
                 state_dir=state_dir,
                 model=settings.resolved_model,
-                instructions=workspace_instructions(resolved_workspace, settings.instructions),
+                instructions=settings.instructions,
             )
         finally:
             await container.close()

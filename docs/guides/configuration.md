@@ -38,10 +38,13 @@
 | `MY_AGENT_MCP_SERVERS` | `[]` | JSON 数组；预先配置 MCP server 名、executable、arguments、cwd、timeout 和协议版本 |
 | `MY_AGENT_SECRET_DEFINITIONS` | `[]` | Secret reference JSON；每项含名称、SecretStr 值、允许工具和可选允许域名，明文不得进入 Prompt/事件 |
 | `MY_AGENT_MAX_TURNS` | `12` | 一次 run 最多模型轮数 |
+| `MY_AGENT_MAX_OUTPUT_TOKENS_PER_CALL` | 未设置 | 普通模型调用的输出上限；未设置时上下文预算按 4096 token 预留，不影响独立的摘要上限 |
+| `MY_AGENT_INSTRUCTIONS` | 空 | 当次 Run 的附加指令；不是基础系统指令的覆盖开关 |
 | `MY_AGENT_MODEL_MAX_ATTEMPTS` | `3` | 可恢复 Provider 错误的最大尝试次数 |
 | `MY_AGENT_MODEL_TIMEOUT_SECONDS` | `60` | 单次 Provider 调用超时 |
 | `MY_AGENT_MODEL_REQUESTS_PER_MINUTE` | `0` | 客户端每分钟限流；`0` 表示关闭 |
 | `MY_AGENT_COMPACTION_ENABLED` | `true` | 是否启用自动上下文压缩 |
+| `MY_AGENT_COMPACTION_MAX_OUTPUT_TOKENS` | `4096` | 摘要模型调用的独立输出上限，含模型推理 token；普通回答仍由 `MY_AGENT_MAX_OUTPUT_TOKENS_PER_CALL` 控制。摘要输入预算按此上限重新计算 |
 | `MY_AGENT_COMPACTION_THRESHOLD_TOKENS` | `8000` | 触发压缩的估算 Token 阈值 |
 | `MY_AGENT_COMPACTION_KEEP_RECENT_ITEMS` | `4` | 压缩时保留的最近对话项数 |
 | `MY_AGENT_CONVERSATION_HISTORY_MAX_MESSAGES` | `20` | Follow-up 携带的最近先前用户/助手消息上限；`0` 表示不携带 |
@@ -50,6 +53,21 @@
 | `MY_AGENT_TELEMETRY_AUDIT_CONSOLE_ENABLED` | `false` | 是否向当前控制台输出脱敏事件信封审计 |
 | `MY_AGENT_AUTO_APPROVE_WORKSPACE_WRITES` | `true` | 是否自动允许 R1 工作区写入 |
 | `OPENAI_API_KEY` | 空 | 仅 OpenAI Provider 使用 |
+
+## Agent 指令
+
+Agent 使用四层指令，装配顺序固定：
+
+1. 随代码发布的版本化基础指令 `src/my_agent/prompts/system.md`。
+2. 可选的用户通用规则 `~/.my-agent/AGENTS.md`。
+3. 可选的当前工作区根目录 `AGENTS.md`；不会向父目录递归查找。
+4. 本次 Run 的附加指令：API 的 `instructions`，或配置字段 `instructions`／环境变量 `MY_AGENT_INSTRUCTIONS`。项目运行时生成的项目指令也从这一入口传入。
+
+后面的文本不会替换基础指令。两份 `AGENTS.md` 分别限 64 KiB，必须是 UTF-8；工作区文件不能通过符号链接越过工作区。文件缺失则跳过，文件无效或超限则明确报错，不启动该 Run。不要把密钥写入这些指令：有效文本会进入模型请求，并随 `run.started` 事件持久化；事件同时记录每层来源、路径、哈希和基础指令版本，便于核对。
+
+新 Run 开始时读取文件并固定快照。同一 Run 暂停后恢复、Retry 都沿用该快照；会话的下一次 Follow-up 是新 Run，会重新读取文件。指令计入输入 Token 预算，不能依赖摘要压缩腾出空间。`AGENTS.md` 只提供任务指导，不能授权工具、扩大工作区或绕过审批；实际权限仍由运行时策略决定。
+
+目前不支持用系统路径中的文件完全替换基础指令，也不扫描父级目录的多层 `AGENTS.md`。
 
 ## 本地开发推荐
 
@@ -119,9 +137,16 @@ JSON、列数不一致的 CSV、加密/损坏 PDF 或不支持的扩展名都会
 ### 代码仓库任务
 
 把 `MY_AGENT_WORKSPACE` 指向待处理仓库后，非项目 Run 可直接使用该仓库；项目 Run 仍使用项目隔离子目录。
-`list_workspace_files`、`search_workspace_text` 和 `inspect_git_changes` 只读自动执行；测试、构建、格式化以及
-所有 Git 写操作使用 `run_command` 并要求 R2 审批。Container 模式下，镜像必须自行包含 Git 与项目需要的
+`list_workspace_files`、`search_workspace_text` 和 `inspect_git_changes` 只读自动执行；测试、构建、格式化等
+通用命令使用 `run_command`，要求 R2 审批。已识别的 Git 写操作、包安装和 shell 命令会被引导到要求 R3
+双重确认的 `run_high_risk_command`。这种命令词法分类不是对任意程序副作用的完整保证：例如解释器或脚本仍可
+间接产生高影响操作，审批时必须核对完整参数；不可信代码应使用容器隔离。Container 模式下，镜像必须自行包含 Git 与项目需要的
 语言/构建依赖；默认 `python:3.13-alpine` 只用于最小 Python 命令隔离，不是通用开发镜像。
+
+文件列表和工作区文本搜索都返回 `next_cursor`，可在结果或文件扫描上限处继续读取；目录内容变化后，
+基于遍历位置的游标可能失效，应重新检索。大型工具结果通过 `tool_result_read` 按字节读取，或用
+`tool_result_search` 按关键词搜索；搜索每次默认最多扫描 1 MiB，并以 `next_offset_bytes` 继续。
+若读取范围切开 UTF-8 字符，结果额外提供 `content_base64` 以保留该范围的精确原始字节。
 
 工具参数和 MCP environment 只携带 `secret://name`。组合根在最终执行边界按 `allowed_tools` 和可选
 `allowed_domains` 解析；模型、AgentEvent、普通 Trace 和工具返回都只保留 reference。示例 JSON 中的值

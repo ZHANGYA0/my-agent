@@ -97,6 +97,7 @@ def _build_runtime(
         event_store=store,
         options=RunOptions(
             workspace=tmp_path,
+            context_management_v2=False,
             compaction_threshold_tokens=threshold,
             conversation_history_max_messages=history,
             conversation_summary_segment_messages=segment,

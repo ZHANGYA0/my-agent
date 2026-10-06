@@ -156,6 +156,17 @@ async def test_web_download_stays_in_workspace_and_becomes_an_artifact(tmp_path:
     assert len(outcome.artifacts) == 1
     assert outcome.artifacts[0].filename == "report.pdf"
     assert outcome.sources[0].url == "https://source.example/report.pdf"
+    with pytest.raises(FileExistsError, match="already exists"):
+        await tool.execute(
+            {"url": "https://source.example/report.pdf", "path": "sources/report.pdf"},
+            ToolExecutionContext(run_id=uuid4(), workspace=tmp_path),
+        )
+    assert (tmp_path / "sources/report.pdf").read_bytes() == b"%PDF-controlled"
+    with pytest.raises(ValueError, match="relative"):
+        await tool.execute(
+            {"url": "https://source.example/report.pdf", "path": str(tmp_path / "absolute.pdf")},
+            ToolExecutionContext(run_id=uuid4(), workspace=tmp_path),
+        )
     with pytest.raises(PermissionError, match="escapes"):
         await tool.execute(
             {"url": "https://source.example/report.pdf", "path": "../outside.pdf"},

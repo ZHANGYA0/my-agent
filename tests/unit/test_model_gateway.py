@@ -4,13 +4,20 @@ import pytest
 
 from my_agent.domain.models import ModelRequest, ModelResponse, ModelStreamEvent
 from my_agent.models.errors import ModelProviderError, ProviderErrorKind
-from my_agent.models.gateway import ModelGateway, ModelGatewayOptions
+from my_agent.models.gateway import ModelGateway, ModelGatewayOptions, classify_provider_error
 
 
 class StatusError(RuntimeError):
     def __init__(self, status_code: int) -> None:
         super().__init__(f"HTTP {status_code}")
         self.status_code = status_code
+
+
+class ContextStatusError(StatusError):
+    def __init__(self, message: str, *, code: str | None = None) -> None:
+        super().__init__(400)
+        self.args = (message,)
+        self.code = code
 
 
 class FlakyProvider:
@@ -70,6 +77,19 @@ async def test_gateway_does_not_retry_authentication_error() -> None:
     assert captured.value.retryable is False
     assert captured.value.attempts == 1
     assert provider.calls == 1
+
+
+def test_gateway_identifies_only_explicit_context_overflow() -> None:
+    by_code = classify_provider_error(
+        ContextStatusError("invalid request", code="context_length_exceeded"), attempts=1
+    )
+    by_message = classify_provider_error(
+        ContextStatusError("maximum context length exceeded"), attempts=1
+    )
+    unrelated = classify_provider_error(ContextStatusError("invalid temperature"), attempts=1)
+    assert by_code.kind == ProviderErrorKind.CONTEXT_WINDOW
+    assert by_message.kind == ProviderErrorKind.CONTEXT_WINDOW
+    assert unrelated.kind == ProviderErrorKind.INVALID_REQUEST
 
 
 @pytest.mark.asyncio

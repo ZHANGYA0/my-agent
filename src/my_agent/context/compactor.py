@@ -42,18 +42,35 @@ class LLMContextCompactor:
     只能把它当历史数据使用。
     """
 
-    PROMPT_VERSION = "context-summary-v3"
+    PROMPT_VERSION = "context-summary-v4"
     PROMPT = """Summarize the conversation as exactly one JSON object.
 The goal value MUST be a string. Every other value MUST be an array of strings.
 Use exactly these keys and types:
 {"goal":"string","decisions":["string"],"completed_work":["string"],"pending_work":["string"],"constraints":["string"],"important_facts":["string"]}
 Use empty arrays when a category has no facts. Do not wrap the JSON in Markdown fences.
 Preserve file paths, identifiers, errors, user decisions, unfinished work, and safety constraints.
+If the input contains an existing historical summary, update it using the new raw messages.
+Keep still-active user constraints unless the new raw messages explicitly supersede them.
 Do not invent facts."""
 
-    def __init__(self, provider: ModelProvider, model: str) -> None:
+    def __init__(
+        self, provider: ModelProvider, model: str, *, max_output_tokens: int = 4_096
+    ) -> None:
         self._provider = provider
         self._model = model
+        self._max_output_tokens = max_output_tokens
+
+    def request_for(self, items: list[ModelInputItem]) -> ModelRequest:
+        """Return the exact summary request so Runtime can check its capacity first."""
+
+        return ModelRequest(
+            model=self._model,
+            instructions=self.PROMPT,
+            items=items,
+            tools=[],
+            output_format="json_object",
+            max_output_tokens=self._max_output_tokens,
+        )
 
     async def compact(self, items: list[ModelInputItem]) -> ContextCompactionResult:
         """请求模型生成 JSON 摘要, 校验后转换为一条历史项。
@@ -63,17 +80,12 @@ Do not invent facts."""
         """
 
         # 压缩也走统一 ModelProvider, 因此仍受网关的超时、重试和路由规则约束。
-        response = await self._provider.generate(
-            ModelRequest(
-                model=self._model,
-                instructions=self.PROMPT,
-                items=items,
-                tools=[],
-                output_format="json_object",
-            )
-        )
+        response = await self._provider.generate(self.request_for(items))
         if not response.final_text:
-            raise ValueError("Compaction model returned no text.")
+            raise ValueError(
+                "Compaction model returned no text; check the summary output-token "
+                "reservation and provider response. Original history was preserved."
+            )
         # 先解析 JSON, 再做字段和类型校验; 成功后重新序列化, 获得稳定、可审计的表示。
         summary = ContextSummary.model_validate(json.loads(response.final_text))
         rendered = summary.model_dump_json(indent=2)
@@ -91,6 +103,7 @@ Do not invent facts."""
             prompt_version=self.PROMPT_VERSION,
             compactor=type(self).__name__,
             model=self._model,
+            usage=response.usage,
             validation={"json_parsed": True, "schema_valid": True},
             trust_level="structure_validated_untrusted",
         )

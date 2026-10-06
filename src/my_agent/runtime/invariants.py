@@ -417,7 +417,10 @@ def _validate_correlations(events: list[AgentEvent]) -> None:
                     "context.compacted must prove its source contains no summary."
                 )
             source = cast(dict[str, Any], source)
-            if source.get("contains_summary") is not False:
+            rolling_v2 = event.payload.get("strategy") == "rolling_summary_v2"
+            if source.get("contains_summary") is not False and not (
+                rolling_v2 and source.get("contains_summary") is True
+            ):
                 raise EventStreamInvariantError(
                     "context.compacted must prove its source contains no summary."
                 )
@@ -465,7 +468,9 @@ def _validate_correlations(events: list[AgentEvent]) -> None:
                 event.payload.get("raw_messages_selected"),
                 event.payload.get("dropped_items"),
             )
-            if event.payload.get("strategy") != "segmented_summary_recent_raw_v1" or any(
+            if event.payload.get("strategy") not in {
+                "segmented_summary_recent_raw_v1", "budgeted_context_v2"
+            } or any(
                 not isinstance(value, int) or value < 0 for value in counts
             ):
                 raise EventStreamInvariantError(
@@ -488,6 +493,7 @@ def _validate_correlations(events: list[AgentEvent]) -> None:
                 "reasoning_capability",
                 "prompt_cache_capability",
                 "repeated_tool_calls",
+                "context_window",
             }:
                 raise EventStreamInvariantError(
                     "run.budget_exhausted requires a supported dimension."

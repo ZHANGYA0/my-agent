@@ -13,7 +13,10 @@ from pydantic import BaseModel, Field
 
 from my_agent.artifacts.models import ArtifactLineage, StoredArtifact
 from my_agent.artifacts.protocol import ArtifactBlobStore
+from my_agent.context.protocol import TokenEstimator
+from my_agent.context.tokens import HeuristicTokenEstimator
 from my_agent.domain.models import (
+    ModelInputItem,
     SourceReference,
     ToolCall,
     ToolIdempotency,
@@ -69,10 +72,12 @@ class DefaultToolExecutor:
         *,
         result_store: ToolResultStore | None = None,
         artifact_store: ArtifactBlobStore | None = None,
+        token_estimator: TokenEstimator | None = None,
     ) -> None:
         self._registry = registry
         self._result_store = result_store
         self._artifact_store = artifact_store
+        self._token_estimator = token_estimator or HeuristicTokenEstimator()
         self._semaphores = {
             spec.name: asyncio.Semaphore(spec.max_concurrency) for spec in registry.specs()
         }
@@ -143,49 +148,69 @@ class DefaultToolExecutor:
             else json.dumps(result, ensure_ascii=False, default=str)
         )
         raw = serialized.encode("utf-8")
-        if len(raw) <= spec.max_result_bytes:
+        # The same request estimator decides the ~2K-token inline result boundary.
+        preview_limit = min(spec.max_result_bytes, 5_000)
+        inline_tokens = self._token_estimator.estimate_items(
+            [ModelInputItem.tool_result(call.call_id, call.name, serialized)]
+        )
+        if len(raw) <= spec.max_result_bytes and inline_tokens <= 2_000:
             return ToolExecutionOutcome(
                 output=serialized,
                 artifacts=artifacts,
                 artifact_capture_error_types=capture_errors,
                 sources=sources,
             )
-        if self._result_store is None:
-            raise ToolOutputError(
-                f"Tool {call.name!r} returned {len(raw)} bytes, above its "
-                f"{spec.max_result_bytes}-byte limit, and no result store is configured."
-            )
         content_type = "text/plain" if isinstance(result, str) else "application/json"
-        stored = await self._result_store.save_text(
-            context.run_id,
-            call.call_id,
-            serialized,
-            media_type=content_type,
-            filename=f"tool-result-{call.call_id}.txt",
-        )
-        artifacts.append(StoredArtifact.model_validate(stored.model_dump()))
-        preview_raw = raw[: spec.max_result_bytes]
+        stored = None
+        if self._result_store is not None:
+            try:
+                stored = await self._result_store.save_text(
+                    context.run_id,
+                    call.call_id,
+                    serialized,
+                    media_type=content_type,
+                    filename=f"tool-result-{call.call_id}.txt",
+                )
+            except Exception as error:
+                # 工具本身已经运行成功, 不能因为捕获失败而诱导重复执行其副作用。
+                capture_errors.append(type(error).__name__)
+        else:
+            capture_errors.append("ResultStoreUnavailable")
+        if stored is not None:
+            artifacts.append(StoredArtifact.model_validate(stored.model_dump()))
+        head_limit = preview_limit // 2
+        preview_raw = raw[:head_limit]
         preview = preview_raw.decode("utf-8", errors="replace")
+        tail_raw = raw[-min(preview_limit - head_limit, len(raw) - len(preview_raw)) :]
+        tail = tail_raw.decode("utf-8", errors="replace") if tail_raw else ""
         return ToolExecutionOutcome(
             output=json.dumps(
                 {
                     "status": "completed",
                     "content_type": content_type,
                     "truncated": True,
-                    "result_ref": stored.ref,
-                    "artifact_id": stored.artifact_id,
-                    "total_bytes": stored.total_bytes,
-                    "sha256": stored.sha256,
+                    "result_ref": stored.ref if stored is not None else None,
+                    "artifact_id": stored.artifact_id if stored is not None else None,
+                    "total_bytes": len(raw),
+                    "sha256": stored.sha256 if stored is not None else None,
+                    "capture_error": capture_errors[-1] if stored is None else None,
+                    "recoverable": stored is not None,
                     "visible_range": {
                         "offset_bytes": 0,
                         "returned_bytes": len(preview_raw),
                     },
                     "preview": preview,
-                    "available_operations": ["tool_result_read"],
+                    "tail_preview": tail,
+                    "available_operations": (
+                        ["tool_result_read", "tool_result_search"] if stored is not None else []
+                    ),
                     "guidance": (
                         "The preview is incomplete. Read the stored result before concluding "
-                        "that information is absent; do not rerun the original tool only to "
+                        "that information is absent. Do not rerun the original tool only to "
                         "recover omitted output."
+                        if stored is not None
+                        else "Full result capture failed; omitted content is unavailable. "
+                        "Do not rerun the original tool only to recover output."
                     ),
                 },
                 ensure_ascii=False,

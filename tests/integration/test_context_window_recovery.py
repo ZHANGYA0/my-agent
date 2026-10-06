@@ -49,13 +49,15 @@ async def _build(
     workspace: Path,
     provider: _Provider,
     compactor: _Compactor,
+    *,
+    v2: bool = False,
 ) -> tuple[AgentService, SqlAlchemyEventStore]:
     store = SqlAlchemyEventStore(database_url)
     await store.initialize()
     registry = ToolRegistry([])
     runtime = AgentLoop(
         provider=provider,
-        context_builder=DefaultContextBuilder(),
+        context_builder=DefaultContextBuilder(max_output_tokens=512 if v2 else None),
         context_compactor=compactor,
         registry=registry,
         executor=DefaultToolExecutor(registry),
@@ -66,6 +68,9 @@ async def _build(
             conversation_history_max_messages=2,
             conversation_summary_segment_messages=2,
             conversation_summary_max_segments=2,
+            context_management_v2=v2,
+            model_context_window_tokens=4_096 if v2 else 16_384,
+            max_output_tokens_per_call=512 if v2 else None,
         ),
     )
     return AgentService(runtime, store), store
@@ -130,4 +135,56 @@ async def test_segment_summaries_rebuild_across_sqlite_reopen(tmp_path: Path) ->
     ]
     assert validate_conversation_events(conversation_events) == conversation_events
     assert fourth.events[-1].type == EventType.RUN_COMPLETED
+    await third_store.close()
+
+
+@pytest.mark.asyncio
+async def test_v2_rolling_summary_survives_sqlite_reopen(tmp_path: Path) -> None:
+    database_url = f"sqlite+aiosqlite:///{(tmp_path / 'context-v2.db').as_posix()}"
+    first_compactor = _Compactor("summary-v2-1")
+    first_service, first_store = await _build(
+        database_url,
+        tmp_path,
+        _Provider(["a" * 2_300, "b" * 2_300]),
+        first_compactor,
+        v2=True,
+    )
+    first = await first_service.start("first", model="test", instructions="safe")
+    assert first.state.conversation_id is not None
+    await first_service.follow_up(
+        first.state.conversation_id, "second", model="test", instructions="safe"
+    )
+    assert not first_compactor.inputs
+    await first_store.close()
+
+    second_compactor = _Compactor("summary-v2-2")
+    second_service, second_store = await _build(
+        database_url,
+        tmp_path,
+        _Provider(["c" * 2_300]),
+        second_compactor,
+        v2=True,
+    )
+    third = await second_service.follow_up(
+        first.state.conversation_id, "third", model="test", instructions="safe"
+    )
+    assert any(event.type == EventType.CONVERSATION_CONTEXT_COMPACTED for event in third.events)
+    await second_store.close()
+
+    third_compactor = _Compactor("summary-v2-3")
+    third_provider = _Provider(["done"])
+    third_service, third_store = await _build(
+        database_url, tmp_path, third_provider, third_compactor, v2=True
+    )
+    fourth = await third_service.follow_up(
+        first.state.conversation_id, "fourth", model="test", instructions="safe"
+    )
+    assert fourth.state.status.value == "completed"
+    assert any(
+        item.context_origin == "compacted_summary" for item in third_provider.requests[0].items
+    )
+    assert any(item.context_origin == "compacted_summary" for item in third_compactor.inputs[0])
+    assert validate_conversation_events(
+        await third_store.load_conversation(first.state.conversation_id)
+    )
     await third_store.close()

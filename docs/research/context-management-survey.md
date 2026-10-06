@@ -10,20 +10,24 @@
 
 这四个系统解决的不是同一个问题，但都把上下文拆成几层，而不是把全部历史原样塞进下一次请求。
 
-| 层 | 回答的问题 | 典型做法 |
-| --- | --- | --- |
-| 稳定前缀 | 每次请求开头哪些内容几乎不变 | 系统提示、工具定义、项目说明。放在最前，方便前缀缓存 |
-| 当轮工作记忆 | 这次任务模型必须看见的近期原文 | 保留最近若干 token 或最近若干条消息，工具调用和结果成对保留 |
-| 有损压缩 | 窗口快满时如何继续 | 用摘要替换旧对话，或由服务端生成不透明的 compaction item |
-| 外置与截断 | 大文件、大工具输出怎么进窗口 | 分页读取、预览加引用、子代理隔离、把全文留在会话库里 |
-| 跨会话记忆 | 新会话开始时还知道什么 | 短小、可编辑的记忆文件或记忆摘要，不把旧会话全文注入 |
-| 按需找回 | 摘要丢了细节之后怎么办 | 全文搜索旧会话、展开摘要节点、重新读文件 |
+
+| 层      | 回答的问题           | 典型做法                                 |
+| ------ | --------------- | ------------------------------------ |
+| 稳定前缀   | 每次请求开头哪些内容几乎不变  | 系统提示、工具定义、项目说明。放在最前，方便前缀缓存           |
+| 当轮工作记忆 | 这次任务模型必须看见的近期原文 | 保留最近若干 token 或最近若干条消息，工具调用和结果成对保留    |
+| 有损压缩   | 窗口快满时如何继续       | 用摘要替换旧对话，或由服务端生成不透明的 compaction item |
+| 外置与截断  | 大文件、大工具输出怎么进窗口  | 分页读取、预览加引用、子代理隔离、把全文留在会话库里           |
+| 跨会话记忆  | 新会话开始时还知道什么     | 短小、可编辑的记忆文件或记忆摘要，不把旧会话全文注入           |
+| 按需找回   | 摘要丢了细节之后怎么办     | 全文搜索旧会话、展开摘要节点、重新读文件                 |
+
 
 真正拉开差距的是后面三件事：
 
 1. 摘要是可读、可审计的，还是服务端加密、调用方不可解释的。
 2. 被压缩掉的原文是否还在，以及模型能不能自己把它找回来。
 3. 稳定前缀会不会在每一轮被改写。前缀一变，缓存整段失效。
+
+
 
 ## 2. Claude Code
 
@@ -37,6 +41,8 @@ Claude Code 把一次会话的上下文当成持续累积的工作集：系统�
 - [Model configuration](https://code.claude.com/docs/en/model-config)
 - [How the agent loop works](https://code.claude.com/docs/en/agent-sdk/agent-loop)
 - [Tools reference](https://code.claude.com/docs/en/tools-reference)
+
+
 
 ### 2.1 会话开始时装进窗口的东西
 
@@ -65,6 +71,8 @@ Claude Code 的主策略不是提前把旧对话摘要掉，而是减少进入�
 - **MCP schema 延迟加载。** 默认不把全部 MCP 工具 schema 放进每次请求；在部分托管环境或非官方 base URL 上会退回启动时全量加载。
 - **计划、技能、hook 输出按消息追加。** 它们追加在对话层，不改写系统提示，因此不把已缓存的前缀整段打掉。
 
+
+
 ### 2.3 压缩：自动、手动、局部
 
 窗口接近上限时自动压缩，会话不会因为写满而结束。手动 `/compact` 可以附带焦点，例如 `/compact focus on the auth bug fix`，让摘要偏向用户指定的内容。`/rewind` 还可以从某条消息起做局部摘要。`/clear` 用于切换无关任务，避免旧对话挤占下一段工作。
@@ -80,19 +88,21 @@ Claude Code 的主策略不是提前把旧对话摘要掉，而是减少进入�
 
 压缩之后，哪些内容还在，取决于它当初怎么加载：
 
-| 内容 | 压缩之后 |
-| --- | --- |
-| 系统提示、输出风格 | 仍生效，它们不属于消息历史 |
-| 项目根 `CLAUDE.md`、未限定路径的 rules | 从磁盘重新注入 |
-| Auto memory | 从磁盘重新注入 |
-| Git status | 重新读一份 |
-| Plan mode 写下的计划 | 从磁盘重新注入 |
-| 已调用的 skill 正文 | 重新注入。单个 skill 最多 5,000 token，合计最多 25,000 token，超预算时丢掉最旧的。截断保留文件开头 |
-| 路径限定 rules、子目录 `CLAUDE.md` | 随消息历史被摘要掉，直到再次读到匹配文件 |
-| 读过或改过的文件 | 最多重读 5 个，按最近修改优先。超过 5,000 token 的文件只留路径引用 |
-| 仍在跑的后台命令和后台子代理 | 继续跑，并提醒模型不要再启动一份 |
-| 早先 hook 加进对话的内容 | 和对话一起被摘要 |
-| `source` 匹配 `compact` 的 SessionStart hook | 压缩后再跑，输出进入压缩后的上下文 |
+
+| 内容                                        | 压缩之后                                                              |
+| ----------------------------------------- | ----------------------------------------------------------------- |
+| 系统提示、输出风格                                 | 仍生效，它们不属于消息历史                                                     |
+| 项目根 `CLAUDE.md`、未限定路径的 rules              | 从磁盘重新注入                                                           |
+| Auto memory                               | 从磁盘重新注入                                                           |
+| Git status                                | 重新读一份                                                             |
+| Plan mode 写下的计划                           | 从磁盘重新注入                                                           |
+| 已调用的 skill 正文                             | 重新注入。单个 skill 最多 5,000 token，合计最多 25,000 token，超预算时丢掉最旧的。截断保留文件开头 |
+| 路径限定 rules、子目录 `CLAUDE.md`                | 随消息历史被摘要掉，直到再次读到匹配文件                                              |
+| 读过或改过的文件                                  | 最多重读 5 个，按最近修改优先。超过 5,000 token 的文件只留路径引用                         |
+| 仍在跑的后台命令和后台子代理                            | 继续跑，并提醒模型不要再启动一份                                                  |
+| 早先 hook 加进对话的内容                           | 和对话一起被摘要                                                          |
+| `source` 匹配 `compact` 的 SessionStart hook | 压缩后再跑，输出进入压缩后的上下文                                                 |
+
 
 官方因此建议：必须跨压缩存活的规则，不要只放在对话里，也不要只放在带 `paths:` 的 rule 里，应放到项目根 `CLAUDE.md`。压缩器会读 `CLAUDE.md`，所以可以在里面写「摘要时必须保留目标、路径、测试结果和决策」。标题没有魔法字符串，压缩器按意图匹配。`PreCompact` hook 的 `trigger` 是 `manual` 或 `auto`，适合在摘要前把完整 transcript 归档。
 
@@ -121,6 +131,8 @@ ChatGPT 是对话产品，不是公开源码的编码运行时。能核对的是
 - [Memory FAQ](https://help.openai.com/en/articles/8590148-memory-in-chatgpt)（帮助中心，调研时显示约 13 天前更新）
 - [Compaction](https://developers.openai.com/api/docs/guides/compaction)
 - [OpenAI Agents SDK sessions](https://openai.github.io/openai-agents-python/sessions/)
+
+
 
 ### 3.1 一次聊天里的窗口
 
@@ -159,7 +171,7 @@ Responses API 的压缩和上面的可读记忆摘要是两条线。
 - 无状态数组：把输出 item 追加进下一次 input。延迟优化是只保留最近一个 compaction item 及其后的 item，更早的原文可以丢掉。
 - `previous_response_id`：每轮只传新的用户消息。不要再手工裁剪，服务端自己带着 compaction item。
 
-**独立端点 `POST /responses/compact`。** 调用方把仍然放得进窗口的完整 input 交出去，拿回一份新的压缩窗口。返回值通常不只一条 compaction item，还包含应保留的原文 item。官方要求原样作为下一次 `/responses` 的 input，不要再裁。
+**独立端点** `POST /responses/compact`**。** 调用方把仍然放得进窗口的完整 input 交出去，拿回一份新的压缩窗口。返回值通常不只一条 compaction item，还包含应保留的原文 item。官方要求原样作为下一次 `/responses` 的 input，不要再裁。
 
 Agents SDK 的 `OpenAIResponsesCompactionSession` 用这个 compact 端点包装底层 session，可在每轮结束后按 `should_trigger_compaction` 自动压缩。它不能和 `OpenAIConversationsSession` 叠用，因为两者用不同方式管理历史。
 
@@ -175,6 +187,8 @@ Pi 指 [Pi coding agent](https://pi.dev/docs/latest/compaction)。实现在 `bad
 - [Session file format](https://pi.dev/docs/latest/session-format)
 - [Using Pi](https://pi.dev/docs/latest/usage)
 - [Skills](https://pi.dev/docs/latest/skills)
+
+
 
 ### 4.1 启动时的上下文
 
@@ -266,6 +280,8 @@ Hermes Agent 是 Nous Research 的可自托管 agent。默认上下文引擎是�
 - [Persistent Memory](https://hermes-agent.nousresearch.com/docs/user-guide/features/memory)
 - [hermes-lcm](https://github.com/stephenschoettler/hermes-lcm)
 
+
+
 ### 5.1 两道压缩闸门
 
 ```text
@@ -297,12 +313,14 @@ Agent 层才是主路径。每次压缩门（轮次开始、空闲、调用 API 
 
 其他默认值：
 
-| 项 | 默认 | 含义 |
-| --- | --- | --- |
-| `threshold` | 0.50 | 主模型窗口的一半时触发。小窗口模型还有 0.75 的下限抬升 |
-| `protect_last_n` | 20 | 尾部至少这么多条消息 |
-| `in_place` | true | 在同一个 session id 上改写活跃消息。压缩前的轮次标记为 `active=0, compacted=1`，仍可搜索，不删除 |
-| 摘要模型 | 辅助模型 | 官方警告：摘要模型窗口应不小于主模型，否则中间段一次送不进去，压缩会丢掉中间段且没有摘要 |
+
+| 项                | 默认   | 含义                                                                 |
+| ---------------- | ---- | ------------------------------------------------------------------ |
+| `threshold`      | 0.50 | 主模型窗口的一半时触发。小窗口模型还有 0.75 的下限抬升                                     |
+| `protect_last_n` | 20   | 尾部至少这么多条消息                                                         |
+| `in_place`       | true | 在同一个 session id 上改写活跃消息。压缩前的轮次标记为 `active=0, compacted=1`，仍可搜索，不删除 |
+| 摘要模型             | 辅助模型 | 官方警告：摘要模型窗口应不小于主模型，否则中间段一次送不进去，压缩会丢掉中间段且没有摘要                       |
+
 
 Codex OAuth 上的部分 gpt-5.x / Astra 实际窗口被帽在 272K。默认 50% 会在大约 136K 就压缩，所以这些路由自动把阈值抬到 85%。更大的 `-900k` 别名仍用全局阈值。直接 OpenAI 或 Codex 订阅上的 gpt-5.6 还可以选择服务端原生 compaction：本地阈值之下约 8K token 先让服务端压缩，本地压缩器继续当后备。Codex app-server 线程的上下文不归 Hermes 本地摘要器所有，默认改走 app-server 自己的 `thread/compact`。
 
@@ -312,10 +330,12 @@ Anthropic prompt caching 使用最多 4 个 breakpoint：系统提示一个，�
 
 压缩解决的是这一次会话太长。跨会话靠两份有硬上限的策展记忆，外加全文搜索。
 
-| 文件 | 作用 | 上限 |
-| --- | --- | --- |
-| `MEMORY.md` | 环境、约定、教训 | 2,200 字符，约 800 token |
-| `USER.md` | 用户偏好和沟通方式 | 1,375 字符，约 500 token |
+
+| 文件          | 作用        | 上限                   |
+| ----------- | --------- | -------------------- |
+| `MEMORY.md` | 环境、约定、教训  | 2,200 字符，约 800 token |
+| `USER.md`   | 用户偏好和沟通方式 | 1,375 字符，约 500 token |
+
 
 它们存在 `~/.hermes/memories/`，会话开始时作为冻结快照注入系统提示。会话中途用 `memory` 工具增删改会立刻落盘，但要到下一个会话才出现在系统提示里。官方明确说这是为了保住前缀缓存。工具返回值里能看到最新内容。
 
@@ -335,18 +355,22 @@ Anthropic prompt caching 使用最多 4 个 breakpoint：系统提示一个，�
 
 ## 6. 对照
 
-| | Claude Code | ChatGPT | Pi | Hermes 默认 |
-| --- | --- | --- | --- | --- |
-| 主要问题 | 一个编码会话的窗口 | 跨聊天的个性化，加上 API 上的长对话 | 一个可分支编码会话 | 可自托管的长会话，含网关 |
-| 稳定前缀 | 系统提示、工具、项目 `CLAUDE.md`、auto memory | Custom instructions；记忆摘要在产品侧注入，算法不公开 | 系统提示、分层 `AGENTS.md` / `CLAUDE.md`、技能索引 | 系统提示；记忆快照只在会话开始注入 |
-| 近期原文 | 压缩后保留近期交换；最多重读 5 个最近文件 | 当轮策略未公开 | 默认保留最近 20K token | lean 尾部约为窗口的 2.5%，夹在 10K–25K；至少 20 条消息 |
-| 摘要形态 | 替换旧消息的摘要，schema 未公开；持久文件从磁盘重注 | 产品侧是可读 memory summary；API 侧是加密 compaction item | 可读 Markdown，固定章节，并累积文件列表 | 可读结构化摘要，并迭代更新上一份摘要 |
-| 触发 | 接近模型窗口；1M 模型默认约 967K；可设 100K–1M | API 由 `compact_threshold` 决定；产品当轮阈值未公开 | `窗口 - 16384` | 主循环默认 50%，网关安全网 85% |
-| 原文是否还在 | 会话可恢复；压缩后的对话细节依赖摘要和重新读取 | 聊天历史还在；记忆摘要不等于全文 | JSONL 保留全部 entry，上下文投影跳过已摘要区间 | `state.db` 软归档，`session_search` 可翻原文 |
-| 大结果 | Read 分页、WebFetch 抽取、子代理隔离 | 产品未公开等价机制 | 摘要序列化时工具结果截到 2000 字符 | 先把旧工具结果换成一行占位 |
-| 跨会话 | `MEMORY.md` 前 200 行或 25KB，仓库本地 | saved memories / chat history，或新的自动综合摘要 | 核心没有等价的短记忆库，靠上下文文件和扩展 | `MEMORY.md` 2200 字符 + `USER.md` 1375 字符 |
-| 缓存策略 | 稳定层在前；压缩和换模型会使缓存失效 | API compaction 后应只携带 compaction item 之后的内容 | 摘要调用不写缓存；系统提示稳定性留给扩展 | 冻结记忆快照；Anthropic 用系统提示加滚动三条消息 |
-| 可替换性 | hook 可以在压缩前归档或影响摘要 | API 调用方只能接受不透明 item | `session_before_compact` 可取消或替换摘要 | `ContextEngine` 可整个换掉，LCM 是现成替代 |
+
+|        | Claude Code                        | ChatGPT                                        | Pi                                     | Hermes 默认                               |
+| ------ | ---------------------------------- | ---------------------------------------------- | -------------------------------------- | --------------------------------------- |
+| 主要问题   | 一个编码会话的窗口                          | 跨聊天的个性化，加上 API 上的长对话                           | 一个可分支编码会话                              | 可自托管的长会话，含网关                            |
+| 稳定前缀   | 系统提示、工具、项目 `CLAUDE.md`、auto memory | Custom instructions；记忆摘要在产品侧注入，算法不公开           | 系统提示、分层 `AGENTS.md` / `CLAUDE.md`、技能索引 | 系统提示；记忆快照只在会话开始注入                       |
+| 近期原文   | 压缩后保留近期交换；最多重读 5 个最近文件             | 当轮策略未公开                                        | 默认保留最近 20K token                       | lean 尾部约为窗口的 2.5%，夹在 10K–25K；至少 20 条消息  |
+| 摘要形态   | 替换旧消息的摘要，schema 未公开；持久文件从磁盘重注      | 产品侧是可读 memory summary；API 侧是加密 compaction item | 可读 Markdown，固定章节，并累积文件列表               | 可读结构化摘要，并迭代更新上一份摘要                      |
+| 触发     | 接近模型窗口；1M 模型默认约 967K；可设 100K–1M    | API 由 `compact_threshold` 决定；产品当轮阈值未公开         | `窗口 - 16384`                           | 主循环默认 50%，网关安全网 85%                     |
+| 原文是否还在 | 会话可恢复；压缩后的对话细节依赖摘要和重新读取            | 聊天历史还在；记忆摘要不等于全文                               | JSONL 保留全部 entry，上下文投影跳过已摘要区间          | `state.db` 软归档，`session_search` 可翻原文    |
+| 大结果    | Read 分页、WebFetch 抽取、子代理隔离          | 产品未公开等价机制                                      | 摘要序列化时工具结果截到 2000 字符                   | 先把旧工具结果换成一行占位                           |
+| 跨会话    | `MEMORY.md` 前 200 行或 25KB，仓库本地     | saved memories / chat history，或新的自动综合摘要        | 核心没有等价的短记忆库，靠上下文文件和扩展                  | `MEMORY.md` 2200 字符 + `USER.md` 1375 字符 |
+| 缓存策略   | 稳定层在前；压缩和换模型会使缓存失效                 | API compaction 后应只携带 compaction item 之后的内容     | 摘要调用不写缓存；系统提示稳定性留给扩展                   | 冻结记忆快照；Anthropic 用系统提示加滚动三条消息           |
+| 可替换性   | hook 可以在压缩前归档或影响摘要                 | API 调用方只能接受不透明 item                            | `session_before_compact` 可取消或替换摘要      | `ContextEngine` 可整个换掉，LCM 是现成替代         |
+
+
+
 
 ## 7. 从这些设计里能抽出的原则
 
@@ -358,6 +382,8 @@ Anthropic prompt caching 使用最多 4 个 breakpoint：系统提示一个，�
 6. **跨会话记忆要短、可编辑、有上限。** Claude Code 用行数和字节截断索引。Hermes 用字符上限，写超了就报错，让模型自己合并。ChatGPT 旧记忆也会把不那么相关的条目移到后台。没有上限的「永远记住」会把系统提示本身变成第二个上下文问题。
 7. **前缀要稳定。** Hermes 故意不在会话中途刷新记忆快照。Claude Code 把项目上下文放在对话之前，计划、技能和 hook 追加在后面。Pi 的社区扩展甚至把系统提示冻结成 epoch。每一轮改写系统提示，缓存命中会掉光。
 8. **可读摘要和不可读压缩是两种产品。** Pi 和 Hermes 的摘要能检查、能规定章节、能拒绝不合格输出。OpenAI API 的 compaction item 能带走 reasoning，但调用方不能审查内容。编码 agent 如果要审计「摘要有没有编造路径和结论」，应选择可读摘要，并把原文留在事件日志里。
+
+
 
 ## 8. 和本仓库当前实现的对应关系
 

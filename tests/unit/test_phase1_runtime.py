@@ -164,6 +164,7 @@ def build_loop(
             event_store=store,
             options=RunOptions(
                 workspace=tmp_path,
+                context_management_v2=False,
                 max_turns=5,
                 compaction_threshold_tokens=threshold,
                 compaction_keep_recent_items=2,

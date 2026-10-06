@@ -14,6 +14,8 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Literal, cast
 
+from my_agent.context.budget import ContextBudget
+from my_agent.context.tokens import HeuristicTokenEstimator
 from my_agent.domain.models import (
     ModelProviderCapabilities,
     ModelRequest,
@@ -71,6 +73,9 @@ class RoutedModelProvider:
         options: RouterOptions | None = None,
         *,
         monotonic: Callable[[], float] = time.monotonic,
+        default_context_window_tokens: int = 16_384,
+        default_max_input_tokens: int | None = None,
+        default_context_window_is_input_only: bool = False,
     ) -> None:
         if not candidates:
             raise ValueError("At least one model route is required.")
@@ -81,6 +86,57 @@ class RoutedModelProvider:
         self._options = options or RouterOptions()
         self._monotonic = monotonic
         self._health = {route_id: _Health() for route_id in route_ids}
+        self._default_context_window_tokens = default_context_window_tokens
+        self._default_max_input_tokens = default_max_input_tokens
+        self._default_context_window_is_input_only = default_context_window_is_input_only
+        self._token_estimator = HeuristicTokenEstimator()
+
+    def context_budget(self, request: ModelRequest) -> ContextBudget:
+        """Budget for the route currently selected by the same eligibility order."""
+
+        route = self._eligible_candidates(request)[0].route
+        return self._route_budget(route, request)
+
+    def context_route_key(self, request: ModelRequest) -> str:
+        route = self._eligible_candidates(request)[0].route
+        return route.route_id
+
+    def _route_budget(self, route: ModelRoute, request: ModelRequest) -> ContextBudget:
+        input_limits = [
+            value for value in (route.max_input_tokens, self._default_max_input_tokens)
+            if value is not None
+        ]
+        output = request.max_output_tokens or 4_096
+        if route.max_output_tokens is not None:
+            output = min(output, route.max_output_tokens)
+        return ContextBudget(
+            context_window_tokens=(
+                route.context_window_tokens or self._default_context_window_tokens
+            ),
+            max_output_tokens=output,
+            max_input_tokens=min(input_limits) if input_limits else None,
+            context_window_is_input_only=(
+                route.context_window_is_input_only
+                if route.context_window_tokens is not None
+                else self._default_context_window_is_input_only
+            ),
+        )
+
+    def _check_capacity(self, route: ModelRoute, request: ModelRequest) -> ModelRequest:
+        routed = request.model_copy(update={"model": route.model})
+        output = self._route_budget(route, request).max_output_tokens
+        routed = routed.model_copy(update={"max_output_tokens": output})
+        estimated = request.estimated_input_tokens or self._token_estimator.estimate_request(
+            request
+        )
+        if estimated > self._route_budget(route, routed).input_budget:
+            raise ModelProviderError(
+                f"Route {route.route_id} input exceeds its context budget.",
+                kind=ProviderErrorKind.CONTEXT_WINDOW,
+                retryable=False,
+                attempts=0,
+            )
+        return routed
 
     @property
     def capabilities(self) -> ModelProviderCapabilities:
@@ -109,13 +165,20 @@ class RoutedModelProvider:
         for index, candidate in enumerate(candidates):
             try:
                 response = await candidate.provider.generate(
-                    request.model_copy(update={"model": candidate.route.model})
+                    self._check_capacity(candidate.route, request)
                 )
             except Exception as error:
                 classified = classify_provider_error(error, attempts=1)
                 self._record_failure(candidate.route.route_id, classified)
                 last_error = classified
-                if not classified.retryable or index == len(candidates) - 1:
+                local_capacity_rejection = (
+                    classified.kind == ProviderErrorKind.CONTEXT_WINDOW
+                    and classified.attempts == 0
+                )
+                if (
+                    (not classified.retryable and not local_capacity_rejection)
+                    or index == len(candidates) - 1
+                ):
                     raise classified from error
                 continue
             self._record_success(candidate.route.route_id)
@@ -131,8 +194,8 @@ class RoutedModelProvider:
         yield ModelStreamEvent.routed(self._signal(selected.route, request, reason="selected"))
         for index, candidate in enumerate(candidates):
             emitted_content = False
-            routed_request = request.model_copy(update={"model": candidate.route.model})
             try:
+                routed_request = self._check_capacity(candidate.route, request)
                 if isinstance(candidate.provider, StreamingModelProvider):
                     provider_stream = candidate.provider.stream(routed_request)
                     async with aclosing(
@@ -159,7 +222,15 @@ class RoutedModelProvider:
             except Exception as error:
                 classified = classify_provider_error(error, attempts=1)
                 self._record_failure(candidate.route.route_id, classified)
-                if emitted_content or not classified.retryable or index == len(candidates) - 1:
+                local_capacity_rejection = (
+                    classified.kind == ProviderErrorKind.CONTEXT_WINDOW
+                    and classified.attempts == 0
+                )
+                if (
+                    emitted_content
+                    or (not classified.retryable and not local_capacity_rejection)
+                    or index == len(candidates) - 1
+                ):
                     # 一旦正文已交付就禁止 fallback, 否则第二个模型的输出会接在第一个模型
                     # 的半截文本后, 无法形成可信答案。
                     raise classified from error

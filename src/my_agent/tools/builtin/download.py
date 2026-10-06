@@ -79,7 +79,12 @@ class WebDownloadTool:
     async def execute(
         self, arguments: dict[str, Any], context: ToolExecutionContext
     ) -> dict[str, Any]:
-        target = resolve_workspace_path(context.workspace, str(arguments["path"]))
+        requested_path = Path(str(arguments["path"]))
+        if requested_path.is_absolute():
+            raise ValueError("Download path must be relative to the workspace.")
+        target = resolve_workspace_path(context.workspace, str(requested_path))
+        if target.exists() or target.is_symlink():
+            raise FileExistsError("Download target already exists; choose a new path.")
         await context.report_progress(
             ToolProgress(completed=0, total=1, unit="download", message="downloading")
         )
@@ -128,6 +133,8 @@ def _atomic_write(target: Path, content: bytes) -> None:
             stream.write(content)
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(temporary, target)
+        # A hard link publishes the complete temp file only if the target is still absent.
+        # Unlike os.replace, it cannot silently overwrite an existing user file.
+        os.link(temporary, target)
     finally:
         temporary.unlink(missing_ok=True)

@@ -78,6 +78,7 @@ def _runtime(
         event_store=store,
         options=RunOptions(
             workspace=tmp_path,
+            context_management_v2=False,
             conversation_history_max_messages=2,
             conversation_summary_segment_messages=2,
             conversation_summary_max_segments=2,

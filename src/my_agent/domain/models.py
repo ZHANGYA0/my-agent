@@ -152,6 +152,8 @@ class ModelInputItem(BaseModel):
     context_trust: Literal["original", "structure_validated_untrusted", "untrusted_external"] = (
         "original"
     )
+    # 仅供本地上下文视图构造可恢复的工具结果引用; Provider adapter 不发送该字段。
+    source_run_id: UUID | None = None
 
     @classmethod
     def message(cls, role: Literal["system", "user", "assistant"], content: str) -> ModelInputItem:
@@ -226,6 +228,10 @@ class ModelRoute(BaseModel):
     catalog_version: str = Field(min_length=1, max_length=100)
     provider: str = Field(min_length=1, max_length=100)
     model: str = Field(min_length=1, max_length=200)
+    context_window_tokens: int | None = Field(default=None, ge=4_096)
+    context_window_is_input_only: bool = False
+    max_input_tokens: int | None = Field(default=None, ge=1)
+    max_output_tokens: int | None = Field(default=None, ge=1)
     capabilities: ModelProviderCapabilities = Field(default_factory=ModelProviderCapabilities)
     pricing: ModelPricing | None = None
     max_task_difficulty: Literal["simple", "standard", "complex"] = "standard"

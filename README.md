@@ -73,6 +73,11 @@ uv run my-agent follow-up <conversation-id> "继续说明刚才的结果"
 也可调用 `POST /v1/conversations/{conversation_id}/messages`，并通过
 `GET /v1/conversations/{conversation_id}` 从事件重建完整会话投影。
 
+Agent 的基础指令随代码版本打包在 `src/my_agent/prompts/system.md`。可选的用户通用规则写在
+`~/.my-agent/AGENTS.md`，当前工作区的规则写在工作区根目录 `AGENTS.md`；当次指令可通过
+`MY_AGENT_INSTRUCTIONS` 或 API 的 `instructions` 提供。新 Run 按这个顺序装配并记录快照；
+继续对话会重读文件，正在执行的 Run 和 Retry 使用原快照。详见[配置说明](docs/guides/configuration.md#agent-指令)。
+
 ## 使用 OpenAI 模型
 
 在 `~/.my-agent/settings.json` 中写入：
@@ -194,6 +199,8 @@ src/my_agent/
 - [Phase 2 实施记录](docs/development/phase-2-general-agent.md)
 - [Phase 2 功能说明](docs/development/phase-2-general-agent-readable.md)
 - [Phase 2 退出报告](docs/development/phase-2-exit-report.md)
+- [指令装配实施记录](docs/development/instruction-assembly-implementation-log.md)
+- [工具层加固记录](docs/development/tool-layer-hardening-log.md)
 
 ## 验证
 

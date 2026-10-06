@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Literal, Protocol
+from uuid import UUID
 
 from pydantic import BaseModel, Field
 
@@ -18,6 +19,7 @@ class CommandRequest(BaseModel):
     stdin: str | None = None
     workspace_access: Literal["read", "write"] = "write"
     timeout_seconds: float = Field(default=30, gt=0, le=600)
+    capture_run_id: UUID | None = None
 
 
 class CommandResult(BaseModel):
@@ -28,6 +30,12 @@ class CommandResult(BaseModel):
     stderr: str
     timed_out: bool = False
     truncated: bool = False
+    stdout_ref: str | None = None
+    stderr_ref: str | None = None
+    stdout_total_bytes: int | None = None
+    stderr_total_bytes: int | None = None
+    capture_error: str | None = None
+    recoverable: bool = True
 
 
 class SandboxBackend(Protocol):

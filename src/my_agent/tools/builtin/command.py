@@ -20,7 +20,11 @@ class RunCommandTool:
     def spec(self) -> ToolSpec:
         return ToolSpec(
             name="run_command",
-            description="Run one executable without a shell inside the workspace.",
+            description=(
+                "Run one executable without a shell after R2 approval. Arbitrary programs "
+                "can have side effects; recognized high-risk commands require "
+                "run_high_risk_command instead."
+            ),
             input_schema={
                 "type": "object",
                 "properties": {
@@ -40,6 +44,12 @@ class RunCommandTool:
                     "stderr": {"type": "string"},
                     "timed_out": {"type": "boolean"},
                     "truncated": {"type": "boolean"},
+                    "stdout_ref": {"type": ["string", "null"]},
+                    "stderr_ref": {"type": ["string", "null"]},
+                    "stdout_total_bytes": {"type": ["integer", "null"]},
+                    "stderr_total_bytes": {"type": ["integer", "null"]},
+                    "capture_error": {"type": ["string", "null"]},
+                    "recoverable": {"type": "boolean"},
                 },
                 "required": ["exit_code", "stdout", "stderr", "timed_out", "truncated"],
                 "additionalProperties": False,
@@ -121,6 +131,7 @@ async def _execute_command(
             arguments=[str(value) for value in arguments.get("arguments", [])],
             cwd=context.workspace / Path(str(arguments.get("cwd", "."))),
             timeout_seconds=float(arguments.get("timeout_seconds", 30)),
+            capture_run_id=context.run_id,
         )
     )
     await context.report_progress(
@@ -130,22 +141,51 @@ async def _execute_command(
 
 
 def _requires_high_risk_tool(executable: str, arguments: list[str]) -> bool:
-    first = arguments[0].casefold() if arguments else ""
+    lowered = [value.casefold() for value in arguments]
     if executable in {"rm", "rmdir", "del", "erase"}:
         return True
-    if executable in {"git", "git.exe"} and first in {
-        "commit",
-        "push",
-        "reset",
-        "clean",
-        "checkout",
-        "switch",
-        "branch",
-        "merge",
-        "rebase",
-        "tag",
+    if executable in {
+        "sh", "bash", "zsh", "fish", "cmd", "cmd.exe", "powershell",
+        "powershell.exe", "pwsh", "pwsh.exe",
     }:
         return True
+    if executable in {"git", "git.exe"}:
+        subcommand = _git_subcommand(lowered)
+        return subcommand not in {
+            None, "diff", "status", "log", "show", "grep", "rev-parse", "ls-files",
+            "ls-tree", "blame", "cat-file", "help", "version",
+        }
     if executable in {"pip", "pip.exe", "uv", "uv.exe", "npm", "npm.cmd", "pnpm", "yarn"}:
-        return first in {"add", "install", "uninstall", "remove", "sync", "publish"}
+        return any(
+            value in {"add", "install", "uninstall", "remove", "sync", "publish"}
+            for value in lowered
+        )
+    if executable in {"python", "python.exe", "python3", "python3.exe", "py", "py.exe"}:
+        return len(lowered) >= 3 and lowered[:2] == ["-m", "pip"] and any(
+            value in {"install", "uninstall"} for value in lowered[2:]
+        )
     return False
+
+
+def _git_subcommand(arguments: list[str]) -> str | None:
+    index = 0
+    while index < len(arguments):
+        value = arguments[index]
+        if value in {"-c", "-C", "--git-dir", "--work-tree", "--namespace", "--config-env"}:
+            index += 2
+            continue
+        if value.startswith(("-c", "-C")) and len(value) > 2:
+            index += 1
+            continue
+        if value.startswith(("--git-dir=", "--work-tree=", "--namespace=", "--config-env=")):
+            index += 1
+            continue
+        if value in {
+            "--no-pager", "--paginate", "--bare", "--literal-pathspecs",
+            "--no-optional-locks", "--no-replace-objects",
+        }:
+            index += 1
+            continue
+        # Unknown global flags or aliases are not certified as a read-only Git command.
+        return value if not value.startswith("-") else "unknown"
+    return None

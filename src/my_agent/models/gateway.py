@@ -203,11 +203,43 @@ def classify_provider_error(error: Exception, *, attempts: int) -> ModelProvider
         kind, retryable = ProviderErrorKind.TRANSIENT, True
     elif status_code in {401, 403} or "Authentication" in name or "Permission" in name:
         kind, retryable = ProviderErrorKind.AUTHENTICATION, False
+    elif _is_context_window_error(error, status_code):
+        kind, retryable = ProviderErrorKind.CONTEXT_WINDOW, False
     elif status_code in {400, 404, 405, 413, 422}:
         kind, retryable = ProviderErrorKind.INVALID_REQUEST, False
     else:
         kind, retryable = ProviderErrorKind.FATAL, False
     return ModelProviderError(f"{name}: {error}", kind=kind, retryable=retryable, attempts=attempts)
+
+
+def _is_context_window_error(error: Exception, status_code: int | None) -> bool:
+    if status_code not in {400, 413, 422}:
+        return False
+    code: Any = getattr(error, "code", None)
+    body: Any = getattr(error, "body", None)
+    if isinstance(body, dict):
+        typed_body = cast(dict[str, Any], body)
+        nested: Any = typed_body.get("error", typed_body)
+        if isinstance(nested, dict):
+            code = cast(dict[str, Any], nested).get("code", code)
+    if isinstance(code, str) and code.casefold() in {
+        "context_length_exceeded",
+        "context_window_exceeded",
+        "input_tokens_exceeded",
+        "prompt_too_long",
+    }:
+        return True
+    message = str(error).casefold()
+    return any(
+        phrase in message
+        for phrase in (
+            "maximum context length",
+            "context window exceeded",
+            "prompt is too long",
+            "input is too long",
+            "too many input tokens",
+        )
+    )
 
 
 def _status_code(error: Exception) -> int | None:

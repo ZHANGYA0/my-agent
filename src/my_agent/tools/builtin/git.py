@@ -77,6 +77,7 @@ class InspectGitChangesTool:
                 arguments=[
                     "--no-pager",
                     "--no-optional-locks",
+                    "--literal-pathspecs",
                     "-c",
                     "core.fsmonitor=false",
                     "-c",
@@ -95,36 +96,51 @@ class InspectGitChangesTool:
         )
         if status_result.exit_code != 0:
             raise RuntimeError(f"git status failed: {status_result.stderr.strip()[:500]}")
-        all_status = _parse_porcelain(status_result.stdout)
+        all_status = [
+            item for item in _parse_porcelain(status_result.stdout)
+            if _status_path_allowed(root, item)
+        ]
         status = all_status[:1_000]
         status_limited = len(all_status) > len(status)
+        tracked_paths = [
+            item["path"] for item in all_status if item["code"] != "??"
+        ]
+        diff_paths = tracked_paths[:200]
+        diff_limited = len(tracked_paths) > len(diff_paths)
         await context.report_progress(
             ToolProgress(completed=1, total=2, unit="git_command", message="diff")
         )
-        diff_result = await self._sandbox.execute(
-            CommandRequest(
-                executable="git",
-                arguments=[
-                    "--no-pager",
-                    "--no-optional-locks",
-                    "-c",
-                    "core.fsmonitor=false",
-                    "diff",
-                    "--no-ext-diff",
-                    "--no-textconv",
-                    "--binary",
-                    "--unified=3",
-                    *pathspec,
-                ],
-                cwd=root,
-                environment={"GIT_TERMINAL_PROMPT": "0"},
-                workspace_access="read",
-                timeout_seconds=30,
+        diff_output = ""
+        diff_truncated = False
+        if diff_paths:
+            diff_result = await self._sandbox.execute(
+                CommandRequest(
+                    executable="git",
+                    arguments=[
+                        "--no-pager",
+                        "--no-optional-locks",
+                        "--literal-pathspecs",
+                        "-c",
+                        "core.fsmonitor=false",
+                        "diff",
+                        "--no-ext-diff",
+                        "--no-textconv",
+                        "--binary",
+                        "--unified=3",
+                        "--",
+                        *diff_paths,
+                    ],
+                    cwd=root,
+                    environment={"GIT_TERMINAL_PROMPT": "0"},
+                    workspace_access="read",
+                    timeout_seconds=30,
+                )
             )
-        )
-        if diff_result.exit_code != 0:
-            raise RuntimeError(f"git diff failed: {diff_result.stderr.strip()[:500]}")
-        pieces = [diff_result.stdout]
+            if diff_result.exit_code != 0:
+                raise RuntimeError(f"git diff failed: {diff_result.stderr.strip()[:500]}")
+            diff_output = diff_result.stdout
+            diff_truncated = diff_result.truncated
+        pieces = [diff_output]
         if include_untracked:
             pieces.extend(_untracked_diffs(root, status, paths=paths, max_chars=max_chars))
         combined = "\n".join(piece for piece in pieces if piece)
@@ -138,8 +154,9 @@ class InspectGitChangesTool:
             "truncated": (
                 len(combined) > len(visible)
                 or status_limited
+                or diff_limited
                 or status_result.truncated
-                or diff_result.truncated
+                or diff_truncated
             ),
         }
 
@@ -171,6 +188,16 @@ def _parse_porcelain(output: str) -> list[dict[str, str]]:
     return status
 
 
+def _status_path_allowed(root: Path, item: dict[str, str]) -> bool:
+    try:
+        resolve_workspace_path(root, item["path"])
+        if "original_path" in item:
+            resolve_workspace_path(root, item["original_path"])
+    except (PermissionError, ValueError):
+        return False
+    return True
+
+
 def _untracked_diffs(
     root: Path,
     status: list[dict[str, str]],
@@ -189,7 +216,8 @@ def _untracked_diffs(
         target = resolve_workspace_path(root, relative)
         if not target.is_file():
             continue
-        raw = target.read_bytes()
+        with target.open("rb") as stream:
+            raw = stream.read(200_001)
         if len(raw) > 200_000 or b"\0" in raw:
             diffs.append(f"Binary or oversized untracked file: {relative}\n")
             continue

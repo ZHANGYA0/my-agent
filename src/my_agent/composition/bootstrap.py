@@ -26,8 +26,10 @@ from my_agent.application.service import AgentService
 from my_agent.artifacts.service import ArtifactService
 from my_agent.composition.database import ensure_database_parent, resolve_database_url
 from my_agent.composition.settings import Settings
+from my_agent.composition.user_config import system_home
 from my_agent.context.builder import DefaultContextBuilder
 from my_agent.context.compactor import LLMContextCompactor
+from my_agent.context.instructions import InstructionAssembler
 from my_agent.context.tokens import HeuristicTokenEstimator
 from my_agent.domain.models import ModelPricing
 from my_agent.models.gateway import ModelGateway, ModelGatewayOptions
@@ -71,7 +73,7 @@ from my_agent.tools.builtin.echo import EchoTool
 from my_agent.tools.builtin.files import InspectFileTool, ReadTextFileTool, WriteTextFileTool
 from my_agent.tools.builtin.git import InspectGitChangesTool
 from my_agent.tools.builtin.mcp import McpCallTool, McpListToolsTool
-from my_agent.tools.builtin.results import ReadToolResultTool
+from my_agent.tools.builtin.results import ReadToolResultTool, SearchToolResultTool
 from my_agent.tools.builtin.search import WebSearchTool
 from my_agent.tools.builtin.web import WebFetchTool
 from my_agent.tools.builtin.workspace import ListWorkspaceFilesTool, SearchWorkspaceTextTool
@@ -179,29 +181,34 @@ async def build_container(settings: Settings | None = None) -> ApplicationCompon
                 failure_threshold=resolved.route_failure_threshold,
                 cooldown_seconds=resolved.route_cooldown_seconds,
             ),
+            default_context_window_tokens=resolved.model_context_window_tokens,
+            default_max_input_tokens=resolved.model_max_input_tokens,
+            default_context_window_is_input_only=resolved.model_context_window_is_input_only,
         )
     else:
         provider = ModelGateway(build_provider(resolved), gateway_options)
 
     # 第四阶段: 创建工具执行链。Sandbox 决定命令在哪里运行, ObservedSandboxBackend 只添加
     # 观测, 不改变结果; 工具注册表描述能力, 执行器负责按名称调用具体工具。
+    tool_result_store = LocalToolResultStore(
+        workspace / ".my-agent" / "artifacts",
+        legacy_root=workspace / ".my-agent" / "tool-results",
+        max_capture_bytes=resolved.tool_result_capture_max_bytes,
+    )
     raw_sandbox: SandboxBackend
     if resolved.sandbox_backend == "container":
         raw_sandbox = DockerContainerSandbox(
             workspace,
             image=resolved.sandbox_container_image,
             docker_executable=resolved.sandbox_container_runtime,
+            result_store=tool_result_store,
         )
     else:
-        raw_sandbox = LocalProcessSandbox(workspace)
+        raw_sandbox = LocalProcessSandbox(workspace, result_store=tool_result_store)
     sandbox: SandboxBackend = ObservedSandboxBackend(
         raw_sandbox,
         backend_name=resolved.sandbox_backend,
         observability=telemetry.observability,
-    )
-    tool_result_store = LocalToolResultStore(
-        workspace / ".my-agent" / "artifacts",
-        legacy_root=workspace / ".my-agent" / "tool-results",
     )
     secret_resolver = InMemorySecretResolver(resolved.secret_definitions)
     web_client = HttpxWebClient(
@@ -218,7 +225,8 @@ async def build_container(settings: Settings | None = None) -> ApplicationCompon
         WriteTextFileTool(),
         RunCommandTool(sandbox),
         RunHighRiskCommandTool(sandbox),
-        ReadToolResultTool(tool_result_store),
+        ReadToolResultTool(tool_result_store, source_event_store),
+        SearchToolResultTool(tool_result_store, source_event_store),
         WebFetchTool(web_client, secret_resolver),
         WebDownloadTool(web_client),
     ]
@@ -267,10 +275,12 @@ async def build_container(settings: Settings | None = None) -> ApplicationCompon
             ]
         )
     registry = ToolRegistry(tools)
+    token_estimator = HeuristicTokenEstimator()
     executor = DefaultToolExecutor(
         registry,
         result_store=tool_result_store,
         artifact_store=tool_result_store,
+        token_estimator=token_estimator,
     )
 
     # 第五阶段: 把 SQL 事实库装饰成运行时使用的 EventStore。
@@ -305,9 +315,13 @@ async def build_container(settings: Settings | None = None) -> ApplicationCompon
             output_usd_per_million_tokens=resolved.output_usd_per_million_tokens,
         )
     # 第六阶段: 注入 Runtime 所需的全部端口和确定性边界。这里之后才形成可执行 Agent。
+    # 路由器提供当前选中路线的预算, 并在 fallback 发送前检查该路线自己的限制。
+    context_window = resolved.model_context_window_tokens
+    output_reservation = resolved.max_output_tokens_per_call or 4_096
+    input_limit = resolved.model_max_input_tokens
     runtime = AgentLoop(
         provider=provider,
-        context_builder=DefaultContextBuilder(),
+        context_builder=DefaultContextBuilder(max_output_tokens=output_reservation),
         registry=registry,
         executor=executor,
         policy=DefaultPolicyEngine(
@@ -331,13 +345,24 @@ async def build_container(settings: Settings | None = None) -> ApplicationCompon
             conversation_history_max_messages=resolved.conversation_history_max_messages,
             conversation_summary_segment_messages=(resolved.conversation_summary_segment_messages),
             conversation_summary_max_segments=resolved.conversation_summary_max_segments,
+            context_management_v2=True,
+            model_context_window_tokens=context_window,
+            model_max_input_tokens=input_limit,
+            model_context_window_is_input_only=resolved.model_context_window_is_input_only,
         ),
         context_compactor=(
-            LLMContextCompactor(provider, resolved.resolved_model)
+            LLMContextCompactor(
+                provider,
+                resolved.resolved_model,
+                max_output_tokens=resolved.compaction_max_output_tokens,
+            )
             if resolved.compaction_enabled
             else None
         ),
-        token_estimator=HeuristicTokenEstimator(),
+        instruction_assembler=InstructionAssembler(
+            global_file=system_home() / "AGENTS.md"
+        ),
+        token_estimator=token_estimator,
         observability=observability,
     )
 

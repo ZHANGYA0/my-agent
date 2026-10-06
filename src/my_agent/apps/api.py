@@ -53,6 +53,7 @@ from my_agent.artifacts.models import ArtifactMetadata, ArtifactPreview
 from my_agent.artifacts.service import ArtifactAccessError, ArtifactService
 from my_agent.composition.bootstrap import ApplicationComponents, build_container
 from my_agent.composition.settings import Settings
+from my_agent.context.instructions import InstructionLoadError
 from my_agent.domain.events import (
     CURRENT_EVENT_SCHEMA_VERSION,
     MINIMUM_READABLE_EVENT_SCHEMA_VERSION,
@@ -306,6 +307,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             _correlation_id(request),
         )
 
+    @application.exception_handler(InstructionLoadError)
+    async def instruction_error(request: Request, error: InstructionLoadError) -> JSONResponse:
+        return _error_response(
+            422, "instruction_load_error", str(error), _correlation_id(request)
+        )
+
     @application.exception_handler(Exception)
     async def internal_error(request: Request, error: Exception) -> JSONResponse:
         del error
@@ -508,18 +515,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except KeyError as error:
             raise HTTPException(status_code=404, detail=str(error)) from error
 
+        events = container.runtime.start(
+            body.input,
+            model=body.model or container.settings.resolved_model,
+            instructions=instructions,
+            budget=_resolve_budget(body.budget, container.settings),
+            workspace=container.settings.workspace / project.workspace_path,
+        )
+        try:
+            first_event = await anext(events)
+        except StopAsyncIteration as error:
+            raise HTTPException(status_code=500, detail="Runtime emitted no events.") from error
+        await projects.link_conversation(project_id, first_event.resolved_conversation_id)
+
         async def generate() -> AsyncIterator[str]:
-            linked = False
-            async for event in container.runtime.start(
-                body.input,
-                model=body.model or container.settings.resolved_model,
-                instructions=instructions,
-                budget=_resolve_budget(body.budget, container.settings),
-                workspace=container.settings.workspace / project.workspace_path,
-            ):
-                if not linked:
-                    await projects.link_conversation(project_id, event.resolved_conversation_id)
-                    linked = True
+            yield _format_sse(first_event)
+            async for event in events:
                 yield _format_sse(event)
 
         return StreamingResponse(
@@ -546,14 +557,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         body: StartRunRequest,
         container: Annotated[ApplicationComponents, Depends(_container)],
     ) -> StreamingResponse:
+        events = container.runtime.start(
+            body.input,
+            model=body.model or container.settings.resolved_model,
+            instructions=body.instructions or container.settings.instructions,
+            budget=_resolve_budget(body.budget, container.settings),
+        )
+        try:
+            first_event = await anext(events)
+        except StopAsyncIteration as error:
+            raise HTTPException(status_code=500, detail="Runtime emitted no events.") from error
+
         async def generate() -> AsyncIterator[str]:
             # 一行一个 JSON 事件, 浏览器或桌面前端可以边执行边渲染时间线.
-            async for event in container.runtime.start(
-                body.input,
-                model=body.model or container.settings.resolved_model,
-                instructions=body.instructions or container.settings.instructions,
-                budget=_resolve_budget(body.budget, container.settings),
-            ):
+            yield first_event.model_dump_json() + "\n"
+            async for event in events:
                 yield event.model_dump_json() + "\n"
 
         return StreamingResponse(generate(), media_type="application/x-ndjson")
@@ -563,13 +581,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         body: StartRunRequest,
         container: Annotated[ApplicationComponents, Depends(_container)],
     ) -> StreamingResponse:
+        events = container.runtime.start(
+            body.input,
+            model=body.model or container.settings.resolved_model,
+            instructions=body.instructions or container.settings.instructions,
+            budget=_resolve_budget(body.budget, container.settings),
+        )
+        try:
+            first_event = await anext(events)
+        except StopAsyncIteration as error:
+            raise HTTPException(status_code=500, detail="Runtime emitted no events.") from error
+
         async def generate() -> AsyncIterator[str]:
-            async for event in container.runtime.start(
-                body.input,
-                model=body.model or container.settings.resolved_model,
-                instructions=body.instructions or container.settings.instructions,
-                budget=_resolve_budget(body.budget, container.settings),
-            ):
+            yield _format_sse(first_event)
+            async for event in events:
                 yield _format_sse(event)
 
         return StreamingResponse(

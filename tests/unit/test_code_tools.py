@@ -43,6 +43,7 @@ async def test_workspace_list_and_search_are_bounded_and_ignore_generated_trees(
             {"path": "src/alpha.py", "bytes": (tmp_path / "src" / "alpha.py").stat().st_size}
         ],
         "truncated": True,
+        "next_cursor": 3,
     }
     assert {item["path"] for item in search["matches"]} == {
         "notes.md",
@@ -55,6 +56,41 @@ async def test_workspace_list_and_search_are_bounded_and_ignore_generated_trees(
 
     with pytest.raises(PermissionError):
         await ListWorkspaceFilesTool().execute({"path": "../outside"}, context)
+
+
+@pytest.mark.asyncio
+async def test_workspace_listing_and_search_continue_past_scan_limit(tmp_path: Path) -> None:
+    for name in ("a.txt", "b.txt", "c.txt"):
+        (tmp_path / name).write_text("needle\n" if name == "c.txt" else "other\n", encoding="utf-8")
+    context = ToolExecutionContext(run_id=uuid4(), workspace=tmp_path)
+    listing_tool = ListWorkspaceFilesTool()
+    first = await listing_tool.execute({"max_results": 1}, context)
+    second = await listing_tool.execute(
+        {"max_results": 1, "cursor": first["next_cursor"]}, context
+    )
+    assert [item["path"] for item in first["files"] + second["files"]] == [
+        "a.txt", "b.txt"
+    ]
+    first_scan = await listing_tool.execute({"max_files_scanned": 1}, context)
+    next_scan = await listing_tool.execute(
+        {"max_files_scanned": 1, "cursor": first_scan["next_cursor"]}, context
+    )
+    assert [item["path"] for item in first_scan["files"] + next_scan["files"]] == [
+        "a.txt", "b.txt"
+    ]
+
+    search_tool = SearchWorkspaceTextTool()
+    page = await search_tool.execute(
+        {"query": "needle", "max_files_scanned": 1}, context
+    )
+    assert page["matches"] == []
+    for _ in range(2):
+        assert page["next_cursor"] is not None
+        page = await search_tool.execute(
+            {"query": "needle", "max_files_scanned": 1, "cursor": page["next_cursor"]},
+            context,
+        )
+    assert page["matches"][0]["path"] == "c.txt"
 
 
 @pytest.mark.skipif(shutil.which("git") is None, reason="git executable is unavailable")
@@ -91,6 +127,33 @@ async def test_git_change_inspection_is_read_only_and_includes_untracked_diff(
         await InspectGitChangesTool(LocalProcessSandbox(tmp_path)).execute(
             {"paths": ["../outside.py"]}, context
         )
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="git executable is unavailable")
+@pytest.mark.asyncio
+async def test_git_change_inspection_excludes_sensitive_tracked_files(
+    tmp_path: Path,
+) -> None:
+    _git(tmp_path, "init")
+    _git(tmp_path, "config", "user.email", "phase2@example.invalid")
+    _git(tmp_path, "config", "user.name", "Phase 2 Test")
+    secret = tmp_path / ".env"
+    secret.write_text("TOKEN=old-value\n", encoding="utf-8")
+    safe = tmp_path / "safe.py"
+    safe.write_text("value = 1\n", encoding="utf-8")
+    _git(tmp_path, "add", "-f", ".env", "safe.py")
+    _git(tmp_path, "commit", "-m", "initial")
+    secret.write_text("TOKEN=new-private-value\n", encoding="utf-8")
+    safe.write_text("value = 2\n", encoding="utf-8")
+
+    result = await InspectGitChangesTool(LocalProcessSandbox(tmp_path)).execute(
+        {}, ToolExecutionContext(run_id=uuid4(), workspace=tmp_path)
+    )
+
+    assert "new-private-value" not in result["diff"]
+    assert ".env" not in result["diff"]
+    assert ".env" not in {item["path"] for item in result["status"]}
+    assert "value = 2" in result["diff"]
 
 
 def _git(workspace: Path, *arguments: str) -> str:

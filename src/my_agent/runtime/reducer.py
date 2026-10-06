@@ -17,7 +17,7 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Iterable
 from decimal import Decimal
-from typing import cast
+from typing import Any, cast
 from uuid import UUID
 
 from my_agent.domain.events import AgentEvent, EventType, legacy_correlation_id
@@ -57,6 +57,16 @@ def reduce_run(events: Iterable[AgentEvent], *, run_id: UUID | None = None) -> R
         apply_run_event(state, event)
 
     return state
+
+
+def _add_compaction_usage(state: RunState, payload: dict[str, Any]) -> None:
+    raw = payload.get("usage")
+    if not isinstance(raw, dict):
+        return
+    usage = TokenUsage.model_validate(raw)
+    state.usage.input_tokens += usage.input_tokens
+    state.usage.output_tokens += usage.output_tokens
+    state.usage.total_tokens += usage.total_tokens or (usage.input_tokens + usage.output_tokens)
 
 
 def apply_run_event(state: RunState, event: AgentEvent) -> None:
@@ -231,6 +241,9 @@ def apply_run_event(state: RunState, event: AgentEvent) -> None:
             )
         replacement = ModelInputItem.model_validate(payload["replacement"])
         state.items[start:end] = [replacement]
+        _add_compaction_usage(state, payload)
+    elif event.type == EventType.CONVERSATION_CONTEXT_COMPACTED:
+        _add_compaction_usage(state, payload)
     elif event.type == EventType.RUN_PAUSED:
         state.status = RunStatus.PAUSED
     elif event.type == EventType.RUN_COMPLETED:

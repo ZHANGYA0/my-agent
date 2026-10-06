@@ -45,6 +45,6 @@ async def test_context_compactor_requests_json_object_output() -> None:
 
     assert provider.requests[0].output_format == "json_object"
     assert '"goal":"string"' in provider.requests[0].instructions
-    assert LLMContextCompactor.PROMPT_VERSION == "context-summary-v3"
+    assert LLMContextCompactor.PROMPT_VERSION == "context-summary-v4"
     assert result.summary["important_facts"] == ["ORCHID-741"]
     assert result.validation == {"json_parsed": True, "schema_valid": True}

@@ -100,6 +100,10 @@ class Settings(BaseSettings):
     max_turns: int = Field(default=12, ge=1, le=100)
     max_total_tokens: int | None = Field(default=None, ge=1)
     max_output_tokens_per_call: int | None = Field(default=None, ge=1)
+    model_context_window_tokens: int = Field(default=16_384, ge=4_096)
+    model_max_input_tokens: int | None = Field(default=None, ge=1)
+    model_context_window_is_input_only: bool = False
+    tool_result_capture_max_bytes: int = Field(default=256 * 1024 * 1024, ge=1)
     max_wall_time_seconds: float | None = Field(default=None, gt=0)
     max_cost_usd: Decimal | None = Field(default=None, gt=0)
     pricing_version: str | None = None
@@ -116,6 +120,7 @@ class Settings(BaseSettings):
     model_timeout_seconds: float = Field(default=60.0, gt=0, le=600)
     model_requests_per_minute: int = Field(default=0, ge=0)
     compaction_enabled: bool = True
+    compaction_max_output_tokens: int = Field(default=4_096, ge=1)
     compaction_threshold_tokens: int = Field(default=8_000, ge=100)
     compaction_keep_recent_items: int = Field(default=4, ge=1, le=100)
     conversation_history_max_messages: int = Field(default=20, ge=0, le=1_000)
@@ -131,10 +136,8 @@ class Settings(BaseSettings):
     api_bearer_token: SecretStr | None = None
     auto_approve_workspace_writes: bool = True
     project_attachment_max_bytes: int = Field(default=25 * 1024 * 1024, ge=1, le=250 * 1024 * 1024)
-    instructions: str = (
-        "You are a careful local Agent. Use tools when needed, respect the workspace boundary, "
-        "and explain the completed outcome clearly."
-    )
+    # Optional run-level instructions; the versioned core prompt is packaged separately.
+    instructions: str = ""
 
     @model_validator(mode="after")
     def resolve_relative_workspace(self) -> Self:

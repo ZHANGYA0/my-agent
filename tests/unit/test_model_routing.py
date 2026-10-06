@@ -121,6 +121,29 @@ async def test_router_selects_cheapest_healthy_capable_route() -> None:
     assert events[-1].response and events[-1].response.final_text == "cheap"
 
 
+def test_router_preflight_uses_selected_route_window_not_smallest_candidate() -> None:
+    large = _route("large", provider="p1", model="m1", price="1")
+    small = _route("small", provider="p2", model="m2", price="2")
+    large.context_window_tokens = 8_192
+    small.context_window_tokens = 4_096
+    router = RoutedModelProvider(
+        [
+            RouteCandidate(large, _Provider("large", [])),
+            RouteCandidate(small, _Provider("small", [])),
+        ]
+    )
+    budget = router.context_budget(
+        ModelRequest(
+            model="auto",
+            instructions="safe",
+            items=[],
+            max_output_tokens=512,
+            estimated_input_tokens=2_000,
+        )
+    )
+    assert budget.input_budget == 5_632
+
+
 @pytest.mark.asyncio
 async def test_router_filters_reasoning_cache_and_difficulty() -> None:
     basic = _Provider("basic", [ModelResponse(final_text="unused")])
@@ -198,6 +221,43 @@ async def test_router_falls_back_only_before_content_and_opens_health_circuit() 
     assert first[-1].response.provider_metadata["routing"]["fallback_count"] == 1
     assert second[0].route_signal and second[0].route_signal.route.route_id == "backup"
     assert len(primary.requests) == 1
+
+
+@pytest.mark.asyncio
+async def test_fallback_skips_route_that_cannot_fit_request() -> None:
+    primary = _Provider("primary", [_transient()])
+    too_small = _Provider("too-small", [ModelResponse(final_text="must not run")])
+    roomy = _Provider("roomy", [ModelResponse(final_text="fits")])
+    router = RoutedModelProvider(
+        [
+            RouteCandidate(
+                _route("primary", provider="p1", model="m1", price="1").model_copy(
+                    update={"context_window_tokens": 8_192}
+                ), primary,
+            ),
+            RouteCandidate(
+                _route("too-small", provider="p2", model="m2", price="2").model_copy(
+                    update={"context_window_tokens": 4_096}
+                ), too_small,
+            ),
+            RouteCandidate(
+                _route("roomy", provider="p3", model="m3", price="3").model_copy(
+                    update={"context_window_tokens": 8_192}
+                ), roomy,
+            ),
+        ]
+    )
+    request = ModelRequest(
+        model="auto", instructions="safe", items=[],
+        max_output_tokens=512, estimated_input_tokens=2_500,
+    )
+    events = [event async for event in router.stream(request)]
+    assert [event.route_signal.route.route_id for event in events if event.route_signal] == [
+        "primary", "too-small", "roomy"
+    ]
+    assert not too_small.requests
+    assert len(roomy.requests) == 1
+    assert events[-1].response and events[-1].response.final_text == "fits"
 
 
 @pytest.mark.asyncio

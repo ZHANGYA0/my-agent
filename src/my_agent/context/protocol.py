@@ -6,7 +6,7 @@ from typing import Literal, Protocol
 
 from pydantic import BaseModel, Field
 
-from my_agent.domain.models import ModelInputItem, ModelRequest, RunState, ToolSpec
+from my_agent.domain.models import ModelInputItem, ModelRequest, RunState, TokenUsage, ToolSpec
 
 
 class ContextCompactionResult(BaseModel):
@@ -17,6 +17,7 @@ class ContextCompactionResult(BaseModel):
     prompt_version: str
     compactor: str
     model: str | None = None
+    usage: TokenUsage | None = None
     validation: dict[str, object] = Field(default_factory=dict)
     trust_level: Literal["structure_validated_untrusted"] = "structure_validated_untrusted"
 

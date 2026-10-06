@@ -61,6 +61,14 @@ def _reject_sensitive_path(root: Path, target: Path) -> None:
         raise PermissionError(f"Sensitive workspace path is not available to tools: {relative}")
 
 
+def _read_bytes_bounded(target: Path, limit: int, error_message: str) -> bytes:
+    with target.open("rb") as stream:
+        raw = stream.read(limit + 1)
+    if len(raw) > limit:
+        raise ValueError(error_message)
+    return raw
+
+
 class ReadTextFileTool:
     """R0 只读文件工具."""
 
@@ -74,7 +82,11 @@ class ReadTextFileTool:
             ),
             input_schema={
                 "type": "object",
-                "properties": {"path": {"type": "string"}},
+                "properties": {
+                    "path": {"type": "string"},
+                    "start_line": {"type": "integer", "minimum": 1},
+                    "line_count": {"type": "integer", "minimum": 1, "maximum": 200},
+                },
                 "required": ["path"],
                 "additionalProperties": False,
             },
@@ -85,10 +97,33 @@ class ReadTextFileTool:
         )
 
     async def execute(self, arguments: dict[str, Any], context: ToolExecutionContext) -> str:
+        return await asyncio.to_thread(self._execute_sync, arguments, context)
+
+    def _execute_sync(self, arguments: dict[str, Any], context: ToolExecutionContext) -> str:
         target = resolve_workspace_path(context.workspace, str(arguments["path"]))
-        raw = target.read_bytes()
-        if len(raw) > 1_000_000:
-            raise ValueError("Raw text reads are limited to 1,000,000 bytes.")
+        if "start_line" in arguments or "line_count" in arguments:
+            start_line = int(arguments.get("start_line", 1))
+            line_count = int(arguments.get("line_count", 100))
+            selected: list[str] = []
+            total_bytes = 0
+            with target.open("r", encoding="utf-8-sig") as handle:
+                for number, line in enumerate(handle, start=1):
+                    if number < start_line:
+                        continue
+                    if number >= start_line + line_count:
+                        break
+                    if "\x00" in line:
+                        raise ValueError("Binary files cannot be read as raw text.")
+                    rendered = f"{number}: {line}"
+                    total_bytes += len(rendered.encode("utf-8"))
+                    if total_bytes > 65_536:
+                        selected.append("[Line range preview capped at 65,536 bytes.]")
+                        break
+                    selected.append(rendered)
+            return "".join(selected)
+        raw = _read_bytes_bounded(
+            target, 1_000_000, "Raw text reads are limited to 1,000,000 bytes."
+        )
         if b"\x00" in raw:
             raise ValueError("Binary files cannot be read as raw text.")
         return raw.decode("utf-8-sig")
@@ -156,11 +191,17 @@ class InspectFileTool:
     async def execute(
         self, arguments: dict[str, Any], context: ToolExecutionContext
     ) -> dict[str, Any]:
+        return await asyncio.to_thread(self._execute_sync, arguments, context)
+
+    def _execute_sync(
+        self, arguments: dict[str, Any], context: ToolExecutionContext
+    ) -> dict[str, Any]:
         requested = str(arguments["path"])
         target = resolve_workspace_path(context.workspace, requested)
-        raw = target.read_bytes()
-        if len(raw) > self._MAX_SOURCE_BYTES:
-            raise ValueError("File inspection is limited to 10 MiB source files.")
+        raw = _read_bytes_bounded(
+            target, self._MAX_SOURCE_BYTES,
+            "File inspection is limited to 10 MiB source files.",
+        )
         max_chars = int(arguments.get("max_chars", 20_000))
         suffix = target.suffix.casefold()
         metadata: dict[str, Any]

@@ -41,6 +41,11 @@ async def test_api_starts_offline_demo_run(tmp_path: Path) -> None:
     body = response.json()
     assert body["state"]["status"] == "completed"
     assert body["state"]["output"] == "工具返回: hello"
+    assert any(
+        event["type"] == EventType.CONTEXT_WINDOW_SELECTED.value
+        and event["payload"]["strategy"] == "budgeted_context_v2"
+        for event in body["events"]
+    )
     assert observability.status_code == 200
     snapshot = observability.json()
     assert {span["name"] for span in snapshot["spans"]} >= {
