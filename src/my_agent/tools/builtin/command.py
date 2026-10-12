@@ -22,8 +22,9 @@ class RunCommandTool:
             name="run_command",
             description=(
                 "Run one executable without a shell after R2 approval. Arbitrary programs "
-                "can have side effects; recognized high-risk commands require "
-                "run_high_risk_command instead."
+                "can have side effects. Shells (bash/sh/PowerShell) and recognized "
+                "high-risk commands require run_high_risk_command instead; for bounded "
+                "calculation, use python3 with a -c argument or calculate."
             ),
             input_schema={
                 "type": "object",

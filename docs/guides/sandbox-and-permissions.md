@@ -3,7 +3,8 @@
 ## 方案里有沙箱吗
 
 有，而且 Sandbox 是独立模块，不与某个命令工具绑死。`SandboxBackend` 定义统一执行协议，当前
-实现 `LocalProcessSandbox` 和 `DockerContainerSandbox`，由 composition root 配置切换。
+实现 `LocalProcessSandbox`、`DockerContainerSandbox` 和 Windows 可选的
+`WslBubblewrapSandbox`，由 composition root 配置切换。
 
 ## 当前实现提供什么
 
@@ -26,6 +27,18 @@ Web 使用专用网络 adapter 完成 URL、解析地址、redirect 和正文大
 - 只挂载 workspace；声明 read access 的 MCP/命令使用只读 bind mount，需要产物的工具才使用可写 mount；
 - 默认 `network=none`，只有 composition root 明确加入 allowlist 的 Docker network 才可使用；
 - CPU、内存、进程数和时间限制，超时或取消时强制删除容器。
+
+WSL Bubblewrap backend 只映射指定 workspace、只读 Linux 运行库及可选的只读 Python 依赖环境；
+清空环境变量并分离网络、PID 与挂载命名空间，使用 `prlimit` 限制 CPU、地址空间和单文件大小。
+它必须在目标机器通过实际隔离预检后才可用于评测命令的自动审批，且没有 Docker 的 cgroup/镜像治理能力。
+
+`read_document` 的 Office 转换是固定参数的工作区产物操作（R1），只在断网容器/WSL 沙箱
+中执行，不经过 shell，不开放任意转换命令。WSL 对 `libreoffice` 额外只读挂载
+`/etc/libreoffice`、`/etc/fonts`、`/var/lib/libreoffice`、`/var/cache/fontconfig`，
+供发行版配置和字体使用；不挂整个 `/etc` 或宿主用户目录，网络隔离不变。转换使用独立
+profile、禁用宏、60 秒超时；渲染错误不能触发宿主进程兜底或纯文本核验兜底。
+WSL 普通命令地址空间仍为 512 MiB，LibreOffice 转换单独使用有界的 1 GiB；
+这是虚拟地址空间上限，不是驻留内存或 cgroup 内存配额。CPU、单文件大小与断网限制不变。
 
 ## 当前实现不提供什么
 

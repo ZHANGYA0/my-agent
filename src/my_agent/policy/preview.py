@@ -52,6 +52,12 @@ class ActionPreviewBuilder:
             summary = f"Run {executable} inside the workspace sandbox."
         elif spec.name in {"web_fetch", "browser_render"}:
             summary = f"Access {call.arguments.get('url', '')}."
+        elif spec.name == "web_batch_check":
+            urls = call.arguments.get("urls", [])
+            summary = (
+                f"Check {len(cast(list[Any], urls)) if isinstance(urls, list) else 0} "
+                "public Web pages for the displayed literal strings."
+            )
         elif spec.name == "browser_interact":
             steps = call.arguments.get("steps", [])
             summary = (
@@ -64,7 +70,10 @@ class ActionPreviewBuilder:
                 f"Download {call.arguments.get('url', '')} to {call.arguments.get('path', '')}."
             )
         elif spec.name == "web_search":
-            summary = f"Search the Web for {call.arguments.get('query', '')}."
+            query = call.arguments.get("query") or " ".join(
+                str(call.arguments.get(key, "")) for key in ("work_title", "work_author")
+            ).strip()
+            summary = f"Search the Web for {query}."
         elif spec.name in {"mcp_list_tools", "mcp_call"}:
             summary = f"Use configured MCP server {call.arguments.get('server', '')}."
 

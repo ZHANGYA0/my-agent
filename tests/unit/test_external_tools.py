@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 import json
 from pathlib import Path
 from typing import Any
@@ -8,6 +9,7 @@ from uuid import uuid4
 import httpx
 import pytest
 from pydantic import SecretStr
+from pypdf import PdfWriter
 
 from my_agent.domain.models import RiskLevel, ToolSideEffect
 from my_agent.sandbox.protocol import CommandRequest, CommandResult
@@ -73,6 +75,16 @@ class _Mcp:
         return {"server": server.name, "method": method, "params": params}
 
 
+def test_browser_action_enum_declares_type_without_changing_allowed_actions() -> None:
+    spec = BrowserInteractTool(_InteractiveBrowser()).spec
+    action = spec.input_schema["properties"]["steps"]["items"]["properties"]["action"]
+    assert action == {
+        "type": "string",
+        "enum": ["fill", "click", "submit", "wait", "download", "seek", "screenshot"],
+    }
+    assert spec.risk_level == RiskLevel.R2_EXTERNAL_OR_COMMAND
+
+
 class _UnusedSandbox:
     async def execute(self, request: CommandRequest) -> CommandResult:
         del request
@@ -128,6 +140,65 @@ async def test_httpx_web_client_bounds_body_and_validates_redirects() -> None:
             max_bytes=10,
             headers={"Authorization": "test-secret"},
         )
+
+
+@pytest.mark.asyncio
+async def test_httpx_web_client_extracts_bounded_pdf_without_workspace_write() -> None:
+    writer = PdfWriter()
+    writer.add_blank_page(width=100, height=100)
+    stream = io.BytesIO()
+    writer.write(stream)
+    pdf = stream.getvalue()
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/script.pdf"
+        return httpx.Response(200, content=pdf, headers={"content-type": "application/pdf"})
+
+    client = HttpxWebClient(
+        allow_private_networks=True,
+        allowed_domains=("test.local",),
+        transport=httpx.MockTransport(handler),
+    )
+    result = await client.fetch(
+        "https://test.local/script.pdf", timeout_seconds=1, max_bytes=len(pdf) + 1
+    )
+    assert result.body == "Page 1:\n"
+    assert result.content_type == "application/pdf"
+    assert result.truncated is False
+    with pytest.raises(ValueError, match="higher bound"):
+        await client.fetch("https://test.local/script.pdf", timeout_seconds=1, max_bytes=32)
+
+
+@pytest.mark.asyncio
+async def test_long_web_pdf_suggests_existing_paginated_local_workflow() -> None:
+    writer = PdfWriter()
+    for _ in range(101):
+        writer.add_blank_page(width=100, height=100)
+    stream = io.BytesIO()
+    writer.write(stream)
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=stream.getvalue(),
+                              headers={"content-type": "application/pdf"})
+
+    client = HttpxWebClient(allow_private_networks=True, allowed_domains=("test.local",),
+                            transport=httpx.MockTransport(handler))
+    with pytest.raises(ValueError, match=r"web_download.*inspect_file.*search_workspace_text"):
+        await client.fetch("https://test.local/catalogue.pdf", timeout_seconds=1,
+                           max_bytes=1_000_000)
+
+
+@pytest.mark.asyncio
+async def test_web_fetch_suggests_safe_independent_read_after_dns_block(tmp_path: Path) -> None:
+    class BlockedWeb:
+        async def fetch(self, *args: object, **kwargs: object) -> WebFetchResult:
+            del args, kwargs
+            raise PermissionError("Web target resolves to a non-public network address.")
+
+    tool = WebFetchTool(BlockedWeb())
+    context = ToolExecutionContext(run_id=uuid4(), workspace=tmp_path)
+    with pytest.raises(PermissionError, match="exa_contents"):
+        await tool.execute({"url": "https://example.org/document.pdf"}, context)
 
 
 @pytest.mark.asyncio
@@ -234,6 +305,22 @@ async def test_browser_interaction_contract_rejects_unsafe_or_ambiguous_steps(
                     {"action": "download", "selector": "#one", "destination": "one.txt"},
                     {"action": "download", "selector": "#two", "destination": "two.txt"},
                 ],
+            },
+            context,
+        )
+    with pytest.raises(ValueError, match="time_seconds"):
+        await tool.execute(
+            {
+                "url": "https://example.test/video",
+                "steps": [{"action": "seek", "selector": "video"}],
+            },
+            context,
+        )
+    with pytest.raises(ValueError, match=r"\.png"):
+        await tool.execute(
+            {
+                "url": "https://example.test/video",
+                "steps": [{"action": "screenshot", "destination": "frame.jpg"}],
             },
             context,
         )

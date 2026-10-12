@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime
 from importlib.resources import files
 from pathlib import Path
 from typing import Literal
 
-CORE_PROMPT_VERSION = "system-v1"
+CORE_PROMPT_VERSION = "system-v8"
 _MAX_CONTEXT_FILE_BYTES = 64 * 1024
 
 
@@ -18,7 +20,7 @@ class InstructionLoadError(RuntimeError):
 
 @dataclass(frozen=True, slots=True)
 class InstructionSource:
-    kind: Literal["core", "global", "workspace", "run"]
+    kind: Literal["core", "global", "workspace", "run", "runtime"]
     path: str | None
     sha256: str
     bytes: int
@@ -50,8 +52,11 @@ class InstructionSnapshot:
 class InstructionAssembler:
     """Keep the core prompt stable; reread optional context files once per new Run."""
 
-    def __init__(self, *, global_file: Path | None = None) -> None:
+    def __init__(
+        self, *, global_file: Path | None = None, now: Callable[[], datetime] | None = None
+    ) -> None:
         self._global_file = global_file
+        self._now = now or (lambda: datetime.now().astimezone())
         resource = files("my_agent.prompts").joinpath("system.md")
         core_bytes = resource.read_bytes()
         self._core_text = self._decode(core_bytes, "packaged system.md").strip()
@@ -92,6 +97,14 @@ class InstructionAssembler:
             sources.append(
                 self._source("run", content.encode("utf-8"), path=None)
             )
+        runtime_context = self._runtime_context(self._now())
+        sections.append(runtime_context)
+        sources.append(
+            self._source(
+                "runtime", runtime_context.encode("utf-8"), path=None,
+                version="runtime-date-v1",
+            )
+        )
         text = "\n\n".join(sections)
         return InstructionSnapshot(
             text=text,
@@ -100,8 +113,21 @@ class InstructionAssembler:
         )
 
     @staticmethod
+    def _runtime_context(moment: datetime) -> str:
+        if moment.tzinfo is None or moment.utcoffset() is None:
+            raise InstructionLoadError("Runtime context requires a timezone-aware clock.")
+        offset = moment.strftime("%z")
+        offset = f"{offset[:3]}:{offset[3:]}"
+        zone = moment.tzname() or "local"
+        return (
+            "Runtime context (captured at the start of this run):\n"
+            f"Current date: {moment.date().isoformat()}\n"
+            f"Timezone: {zone} (UTC{offset})"
+        )
+
+    @staticmethod
     def _source(
-        kind: Literal["core", "global", "workspace", "run"],
+        kind: Literal["core", "global", "workspace", "run", "runtime"],
         raw: bytes,
         *,
         path: str | None,

@@ -35,6 +35,7 @@ class ToolExecutionContext(BaseModel):
     progress_reporter: Callable[[ToolProgress], Awaitable[None]] | None = Field(
         default=None, exclude=True
     )
+    result_output_fits: Callable[[Any], bool] | None = Field(default=None, exclude=True)
 
     async def report_progress(self, progress: ToolProgress) -> None:
         if self.progress_reporter is not None:
@@ -51,7 +52,22 @@ class AgentTool(Protocol):
 
 
 @runtime_checkable
+class ArgumentValidatingTool(Protocol):
+    """Optional pure semantic checks before policy, approval, or external I/O."""
+
+    def validate_arguments(self, arguments: dict[str, Any]) -> None: ...
+
+
+@runtime_checkable
 class SourceProducingTool(Protocol):
     """工具可把已验证输出映射成来源事实; Runtime 无需认识具体工具名。"""
 
     def source_references(self, result: Any) -> list[SourceReference]: ...
+
+
+@runtime_checkable
+class BoundedResultTool(Protocol):
+    """Trusted tool code produces a final budgeted result; never spool it again."""
+
+    @property
+    def bounded_output(self) -> bool: ...

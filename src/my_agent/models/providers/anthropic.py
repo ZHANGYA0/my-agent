@@ -65,13 +65,18 @@ class AnthropicMessagesProvider:
                 for tool in request.tools
             ],
         )
-        return {
+        arguments: dict[str, Any] = {
             "model": request.model,
             "max_tokens": request.max_output_tokens or 4_096,
             "system": system,
             "messages": messages,
             "tools": tools,
         }
+        if request.tool_choice == "none" and tools:
+            arguments["tool_choice"] = {"type": "none"}
+        elif request.tool_choice == "required" and tools:
+            arguments["tool_choice"] = {"type": "any"}
+        return arguments
 
     def _normalize(self, response: Any) -> ModelResponse:
         raw = cast(dict[str, Any], response.model_dump())

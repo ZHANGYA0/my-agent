@@ -15,6 +15,7 @@ from my_agent.domain.models import (
     TokenUsage,
     ToolCall,
 )
+from my_agent.models.tool_arguments import decode_tool_arguments
 
 
 class OpenAICompatibleChatProvider:
@@ -59,7 +60,7 @@ class OpenAICompatibleChatProvider:
                 ToolCall(
                     call_id=str(raw_call.get("id") or "unknown-call"),
                     name=str(function["name"]),
-                    arguments=(json.loads(arguments) if isinstance(arguments, str) else arguments),
+                    arguments=decode_tool_arguments(arguments),
                 )
             )
         usage = cast(dict[str, int], raw.get("usage") or {})
@@ -103,6 +104,10 @@ class OpenAICompatibleChatProvider:
                     for tool in request.tools
                 ],
             )
+            if request.tool_choice == "none":
+                arguments["tool_choice"] = "none"
+            elif request.tool_choice == "required":
+                arguments["tool_choice"] = "required"
         if request.max_output_tokens is not None:
             arguments["max_tokens"] = request.max_output_tokens
         if request.output_format == "json_object":

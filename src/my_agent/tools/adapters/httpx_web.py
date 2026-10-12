@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import io
 from urllib.parse import urljoin
 
 import httpx
+from pypdf import PdfReader
 
 from my_agent.tools.external_protocol import WebDownloadResult, WebFetchResult
 from my_agent.tools.network import validate_network_target
@@ -38,6 +40,46 @@ class HttpxWebClient:
             max_bytes=max_bytes,
             headers=headers,
         )
+        if result.status_code in range(200, 300) and (
+            "pdf" in result.content_type.lower() or result.content.startswith(b"%PDF-")
+        ):
+            if result.truncated:
+                raise ValueError(
+                    "PDF exceeds max_bytes; retry with a higher bound if allowed, or use "
+                    "web_download followed by inspect_file/search_workspace_text for bounded "
+                    "local page reads. Do not keep increasing beyond the tool's byte limit."
+                )
+            reader = PdfReader(io.BytesIO(result.content))
+            if reader.is_encrypted:
+                raise ValueError("Encrypted Web PDFs are not supported.")
+            if len(reader.pages) > 100:
+                raise ValueError(
+                    "Web PDF reading is limited to 100 pages. Use web_download to save the "
+                    "approved public PDF in the workspace, then inspect_file or "
+                    "search_workspace_text for bounded, paginated local reads. "
+                    "This is a reading limit, not evidence that the source is unavailable."
+                )
+            pages: list[str] = []
+            remaining = 500_000
+            text_truncated = False
+            for number, page in enumerate(reader.pages, start=1):
+                extracted = f"Page {number}:\n{page.extract_text() or ''}"
+                if len(extracted) > remaining:
+                    pages.append(extracted[:remaining])
+                    text_truncated = True
+                    break
+                pages.append(extracted)
+                remaining -= len(extracted)
+            return WebFetchResult(
+                url=result.url,
+                status_code=result.status_code,
+                content_type="application/pdf",
+                body="\n\n".join(pages),
+                truncated=text_truncated,
+                response_date=result.response_date,
+                last_modified=result.last_modified,
+                etag=result.etag,
+            )
         encoding = (
             httpx.Response(
                 result.status_code,
@@ -52,6 +94,9 @@ class HttpxWebClient:
             content_type=result.content_type,
             body=result.content.decode(encoding, errors="replace"),
             truncated=result.truncated,
+            response_date=result.response_date,
+            last_modified=result.last_modified,
+            etag=result.etag,
         )
 
     async def download(
@@ -118,5 +163,8 @@ class HttpxWebClient:
                         content_type=response.headers.get("content-type", ""),
                         content=bytes(raw),
                         truncated=truncated,
+                        response_date=response.headers.get("date"),
+                        last_modified=response.headers.get("last-modified"),
+                        etag=response.headers.get("etag"),
                     )
         raise RuntimeError("Web request did not produce a response.")

@@ -20,6 +20,7 @@ import asyncio
 import shutil
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from importlib.util import find_spec
 from pathlib import Path
 
 from my_agent.application.service import AgentService
@@ -36,9 +37,17 @@ from my_agent.models.gateway import ModelGateway, ModelGatewayOptions
 from my_agent.models.protocol import ModelProvider
 from my_agent.models.providers.anthropic import AnthropicMessagesProvider
 from my_agent.models.providers.compatible import OpenAICompatibleChatProvider
-from my_agent.models.providers.deepseek import DeepSeekResponsesProvider
-from my_agent.models.providers.demo import DemoProvider
+from my_agent.models.providers.deepseek import (
+    DeepSeekResponsesProvider,
+    deepseek_model_profile,
+)
+from my_agent.models.providers.demo import DemoProvider, demo_model_profile
 from my_agent.models.providers.openai import OpenAIResponsesProvider
+from my_agent.models.providers.volcengine import (
+    VolcengineModelProfile,
+    VolcengineResponsesProvider,
+    volcengine_model_profile,
+)
 from my_agent.models.routing import (
     RouteCandidate,
     RoutedModelProvider,
@@ -54,30 +63,46 @@ from my_agent.runtime.loop import AgentLoop, RunOptions
 from my_agent.sandbox.container import DockerContainerSandbox
 from my_agent.sandbox.local import LocalProcessSandbox
 from my_agent.sandbox.protocol import SandboxBackend
+from my_agent.sandbox.wsl_bubblewrap import WslBubblewrapSandbox
 from my_agent.sources.service import SourceService
 from my_agent.storage.projecting_store import ProjectingEventStore
 from my_agent.storage.projection_protocol import ProjectionStore
 from my_agent.storage.protocol import EventStore
 from my_agent.storage.sqlalchemy_projections import SqlAlchemyProjectionStore
 from my_agent.storage.sqlalchemy_store import SqlAlchemyEventStore
+from my_agent.tools.adapters.arquivo_search import ArquivoSearchClient
+from my_agent.tools.adapters.cdp_browser import CdpChromiumBrowser
 from my_agent.tools.adapters.chromium_interaction import SandboxedChromiumInteraction
+from my_agent.tools.adapters.ddgs_bing_search import DdgsBingSearchClient
+from my_agent.tools.adapters.exa_contents import ExaContentsClient
+from my_agent.tools.adapters.exa_search import ExaSearchClient
 from my_agent.tools.adapters.httpx_web import HttpxWebClient
-from my_agent.tools.adapters.sandbox_browser import SandboxedChromiumBrowser
 from my_agent.tools.adapters.searxng_search import SearxngSearchClient
 from my_agent.tools.adapters.stdio_mcp import StdioMcpClient
+from my_agent.tools.builtin.archive import WebArchiveSearchTool
+from my_agent.tools.builtin.audio import TranscribeAudioTool
 from my_agent.tools.builtin.browser import BrowserRenderTool
 from my_agent.tools.builtin.browser_interact import BrowserInteractTool
+from my_agent.tools.builtin.calculate import CalculateTool
 from my_agent.tools.builtin.command import RunCommandTool, RunHighRiskCommandTool
+from my_agent.tools.builtin.documents import ReadDocumentTool
 from my_agent.tools.builtin.download import WebDownloadTool
 from my_agent.tools.builtin.echo import EchoTool
+from my_agent.tools.builtin.exa_contents import ExaContentsTool
 from my_agent.tools.builtin.files import InspectFileTool, ReadTextFileTool, WriteTextFileTool
 from my_agent.tools.builtin.git import InspectGitChangesTool
+from my_agent.tools.builtin.image_text import ReadImageTextTool
+from my_agent.tools.builtin.images import ViewImageTool
 from my_agent.tools.builtin.mcp import McpCallTool, McpListToolsTool
+from my_agent.tools.builtin.pdf_pages import ViewPdfPageTool
 from my_agent.tools.builtin.results import ReadToolResultTool, SearchToolResultTool
 from my_agent.tools.builtin.search import WebSearchTool
+from my_agent.tools.builtin.vision import AnalyzeImageTool
 from my_agent.tools.builtin.web import WebFetchTool
+from my_agent.tools.builtin.web_batch import WebBatchCheckTool
 from my_agent.tools.builtin.workspace import ListWorkspaceFilesTool, SearchWorkspaceTextTool
 from my_agent.tools.executor import DefaultToolExecutor
+from my_agent.tools.external_protocol import WebSearchResult
 from my_agent.tools.protocol import AgentTool
 from my_agent.tools.registry import ToolRegistry
 from my_agent.tools.results import LocalToolResultStore
@@ -116,7 +141,10 @@ RuntimeContainer = ApplicationComponents
 """Deprecated compatibility alias for :class:`ApplicationComponents`."""
 
 
-async def build_container(settings: Settings | None = None) -> ApplicationComponents:
+async def build_container(
+    settings: Settings | None = None,
+    *, web_search_result_filter: Callable[[WebSearchResult], WebSearchResult] | None = None,
+) -> ApplicationComponents:
     """根据配置创建完整可运行对象图。
 
     该函数只做装配, 不执行 Agent Run。返回后, 调用方可以选择 ``container.service`` 的
@@ -125,6 +153,38 @@ async def build_container(settings: Settings | None = None) -> ApplicationCompon
 
     # 第一阶段: 解析配置并准备运行目录。后续 adapter 都只读取这个不可变配置快照。
     resolved = settings or Settings()
+    model_profile = None
+    if not resolved.model_routes:
+        if resolved.provider == "demo":
+            model_profile = demo_model_profile(resolved.resolved_model)
+        elif resolved.provider == "deepseek":
+            model_profile = deepseek_model_profile(resolved.resolved_model)
+        elif resolved.provider == "volcengine":
+            model_profile = volcengine_model_profile(resolved.resolved_model)
+    context_window = (
+        model_profile.context_window_tokens
+        if model_profile is not None
+        and "model_context_window_tokens" not in resolved.model_fields_set
+        else resolved.model_context_window_tokens
+    )
+    output_reservation = (
+        resolved.max_output_tokens_per_call
+        if resolved.max_output_tokens_per_call is not None
+        else model_profile.default_output_tokens
+        if model_profile is not None
+        else 4_096
+    )
+    summary_output_reservation = (
+        model_profile.summary_output_tokens
+        if model_profile is not None
+        and "compaction_max_output_tokens" not in resolved.model_fields_set
+        else resolved.compaction_max_output_tokens
+    )
+    model_timeout_seconds = (
+        model_profile.default_timeout_seconds
+        if model_profile is not None and "model_timeout_seconds" not in resolved.model_fields_set
+        else resolved.model_timeout_seconds
+    )
     workspace = resolved.workspace.resolve()
     workspace.mkdir(parents=True, exist_ok=True)
     database_url = resolve_database_url(resolved.database_url)
@@ -145,7 +205,7 @@ async def build_container(settings: Settings | None = None) -> ApplicationCompon
     await source_event_store.initialize()
     gateway_options = ModelGatewayOptions(
         max_attempts=resolved.model_max_attempts,
-        timeout_seconds=resolved.model_timeout_seconds,
+        timeout_seconds=model_timeout_seconds,
         requests_per_minute=resolved.model_requests_per_minute,
     )
 
@@ -154,10 +214,33 @@ async def build_container(settings: Settings | None = None) -> ApplicationCompon
     # 无路由目录时只保留单 Provider 网关。AgentLoop 永远只看到统一 ModelProvider 协议。
     if resolved.model_routes:
         candidates: list[RouteCandidate] = []
-        supported_providers = {"demo", "openai", "deepseek", "anthropic", "compatible"}
+        supported_providers = {
+            "demo",
+            "openai",
+            "deepseek",
+            "volcengine",
+            "anthropic",
+            "compatible",
+        }
         for route in resolved.model_routes:
             if route.provider not in supported_providers:
                 raise ValueError(f"Unsupported route provider: {route.provider}.")
+            route_profile = None
+            if route.provider == "deepseek":
+                route_profile = deepseek_model_profile(route.model)
+            elif route.provider == "volcengine":
+                route_profile = volcengine_model_profile(route.model)
+            if route_profile is not None:
+                route = route.model_copy(
+                    update={
+                        "context_window_tokens": (
+                            route.context_window_tokens or route_profile.context_window_tokens
+                        ),
+                        "max_output_tokens": (
+                            route.max_output_tokens or route_profile.max_output_tokens
+                        ),
+                    }
+                )
             route_settings = resolved.model_copy(
                 update={"provider": route.provider, "model": route.model}
             )
@@ -203,6 +286,13 @@ async def build_container(settings: Settings | None = None) -> ApplicationCompon
             docker_executable=resolved.sandbox_container_runtime,
             result_store=tool_result_store,
         )
+    elif resolved.sandbox_backend == "wsl_bubblewrap":
+        raw_sandbox = WslBubblewrapSandbox(
+            workspace,
+            distribution=resolved.sandbox_wsl_distribution,
+            python_environment=resolved.sandbox_wsl_python_environment,
+            result_store=tool_result_store,
+        )
     else:
         raw_sandbox = LocalProcessSandbox(workspace, result_store=tool_result_store)
     sandbox: SandboxBackend = ObservedSandboxBackend(
@@ -217,6 +307,7 @@ async def build_container(settings: Settings | None = None) -> ApplicationCompon
     )
     tools: list[AgentTool] = [
         EchoTool(),
+        CalculateTool(),
         InspectFileTool(),
         InspectGitChangesTool(sandbox),
         ListWorkspaceFilesTool(),
@@ -228,14 +319,65 @@ async def build_container(settings: Settings | None = None) -> ApplicationCompon
         ReadToolResultTool(tool_result_store, source_event_store),
         SearchToolResultTool(tool_result_store, source_event_store),
         WebFetchTool(web_client, secret_resolver),
+        WebBatchCheckTool(web_client),
         WebDownloadTool(web_client),
+        WebArchiveSearchTool(
+            ArquivoSearchClient(allowed_domains=tuple(resolved.network_allowed_domains))
+        ),
     ]
-    if resolved.web_search_endpoint is not None:
+    image_profile = None
+    if resolved.provider == "deepseek":
+        image_profile = deepseek_model_profile(resolved.resolved_model)
+    elif resolved.provider == "volcengine":
+        image_profile = volcengine_model_profile(resolved.resolved_model)
+    if image_profile is not None and image_profile.supports_image_input:
+        tools.append(ViewImageTool())
+        if find_spec("pypdfium2") is not None:
+            tools.append(ViewPdfPageTool())
+            tools.append(ReadDocumentTool(
+                sandbox if resolved.sandbox_backend in {"container", "wsl_bubblewrap"} else None
+            ))
+    if find_spec("rapidocr") is not None and find_spec("onnxruntime") is not None:
+        tools.append(ReadImageTextTool())
+    if resolved.volcengine_api_key is not None:
+        tools.append(TranscribeAudioTool(resolved.volcengine_api_key.get_secret_value()))
+        tools.append(AnalyzeImageTool(resolved.volcengine_api_key.get_secret_value()))
+    search_backend = resolved.resolved_web_search_backend
+    if search_backend == "searxng":
+        assert resolved.web_search_endpoint is not None
         tools.append(
             WebSearchTool(
                 SearxngSearchClient(
                     resolved.web_search_endpoint,
                     allow_private_networks=resolved.allow_private_network_tools,
+                    allowed_domains=tuple(resolved.network_allowed_domains),
+                ),
+                result_filter=web_search_result_filter,
+            )
+        )
+    elif search_backend == "ddgs_bing":
+        tools.append(
+            WebSearchTool(
+                DdgsBingSearchClient(allowed_domains=tuple(resolved.network_allowed_domains)),
+                result_filter=web_search_result_filter,
+            )
+        )
+    elif search_backend == "exa":
+        assert resolved.exa_api_key is not None
+        exa_key = resolved.exa_api_key.get_secret_value()
+        tools.append(
+            WebSearchTool(
+                ExaSearchClient(
+                    exa_key,
+                    allowed_domains=tuple(resolved.network_allowed_domains),
+                ),
+                result_filter=web_search_result_filter,
+            )
+        )
+        tools.append(
+            ExaContentsTool(
+                ExaContentsClient(
+                    exa_key,
                     allowed_domains=tuple(resolved.network_allowed_domains),
                 )
             )
@@ -244,8 +386,7 @@ async def build_container(settings: Settings | None = None) -> ApplicationCompon
     if browser_executable is not None:
         tools.append(
             BrowserRenderTool(
-                SandboxedChromiumBrowser(
-                    sandbox,
+                CdpChromiumBrowser(
                     browser_executable,
                     allow_private_networks=resolved.allow_private_network_tools,
                     allowed_domains=tuple(resolved.network_allowed_domains),
@@ -254,10 +395,15 @@ async def build_container(settings: Settings | None = None) -> ApplicationCompon
         )
         automation_runtime = _resolve_browser_automation_runtime(resolved)
         if automation_runtime is not None:
+            browser_sandbox: SandboxBackend = ObservedSandboxBackend(
+                LocalProcessSandbox(workspace, result_store=tool_result_store),
+                backend_name="browser_local",
+                observability=telemetry.observability,
+            )
             tools.append(
                 BrowserInteractTool(
                     SandboxedChromiumInteraction(
-                        sandbox,
+                        browser_sandbox,
                         browser_executable,
                         automation_runtime,
                         allow_private_networks=resolved.allow_private_network_tools,
@@ -316,8 +462,6 @@ async def build_container(settings: Settings | None = None) -> ApplicationCompon
         )
     # 第六阶段: 注入 Runtime 所需的全部端口和确定性边界。这里之后才形成可执行 Agent。
     # 路由器提供当前选中路线的预算, 并在 fallback 发送前检查该路线自己的限制。
-    context_window = resolved.model_context_window_tokens
-    output_reservation = resolved.max_output_tokens_per_call or 4_096
     input_limit = resolved.model_max_input_tokens
     runtime = AgentLoop(
         provider=provider,
@@ -332,8 +476,18 @@ async def build_container(settings: Settings | None = None) -> ApplicationCompon
             workspace=workspace,
             max_turns=resolved.max_turns,
             max_total_tokens=resolved.max_total_tokens,
-            max_output_tokens_per_call=resolved.max_output_tokens_per_call,
+            max_output_tokens_per_call=(
+                output_reservation
+                if model_profile is not None
+                else resolved.max_output_tokens_per_call
+            ),
             max_wall_time_seconds=resolved.max_wall_time_seconds,
+            model_call_timeout_seconds=model_timeout_seconds,
+            terminal_synthesis_enabled=resolved.terminal_synthesis_enabled,
+            terminal_json_output=(
+                model_profile.terminal_json_output
+                if isinstance(model_profile, VolcengineModelProfile) else False
+            ),
             max_cost_usd=resolved.max_cost_usd,
             pricing=pricing,
             reasoning_effort=resolved.reasoning_effort,
@@ -354,14 +508,19 @@ async def build_container(settings: Settings | None = None) -> ApplicationCompon
             LLMContextCompactor(
                 provider,
                 resolved.resolved_model,
-                max_output_tokens=resolved.compaction_max_output_tokens,
+                max_output_tokens=summary_output_reservation,
+                max_retry_output_tokens=(
+                    max(summary_output_reservation, output_reservation)
+                    if model_profile is not None
+                    and "compaction_max_output_tokens" not in resolved.model_fields_set
+                    else summary_output_reservation
+                ),
+                reasoning_effort="minimal" if model_profile is not None else None,
             )
             if resolved.compaction_enabled
             else None
         ),
-        instruction_assembler=InstructionAssembler(
-            global_file=system_home() / "AGENTS.md"
-        ),
+        instruction_assembler=InstructionAssembler(global_file=system_home() / "AGENTS.md"),
         token_estimator=token_estimator,
         observability=observability,
     )
@@ -398,6 +557,13 @@ def build_provider(settings: Settings) -> ModelProvider:
                 "Keep the key in the environment or an ignored .env file."
             )
         return DeepSeekResponsesProvider(settings.deepseek_api_key.get_secret_value())
+    if settings.provider == "volcengine":
+        if settings.volcengine_api_key is None:
+            raise ValueError(
+                "Volcengine Agent Plan requires MY_AGENT_VOLCENGINE_API_KEY. "
+                "Keep the key in the environment or a secret manager."
+            )
+        return VolcengineResponsesProvider(settings.volcengine_api_key.get_secret_value())
     if settings.provider == "anthropic":
         if settings.anthropic_api_key is None:
             raise ValueError(
@@ -429,8 +595,6 @@ def build_provider(settings: Settings) -> ModelProvider:
 def _resolve_browser_executable(settings: Settings) -> str | None:
     if settings.browser_executable:
         return settings.browser_executable
-    if settings.sandbox_backend != "local":
-        return None
     for name in ("chrome", "chromium", "msedge"):
         if executable := shutil.which(name):
             return executable
@@ -446,6 +610,4 @@ def _resolve_browser_executable(settings: Settings) -> str | None:
 def _resolve_browser_automation_runtime(settings: Settings) -> str | None:
     if settings.browser_automation_runtime:
         return settings.browser_automation_runtime
-    if settings.sandbox_backend != "local":
-        return None
     return shutil.which("node")

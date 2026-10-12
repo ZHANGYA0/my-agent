@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any, Literal, Self, cast
 from urllib.parse import urlsplit
 
-from pydantic import Field, SecretStr, model_validator
+from pydantic import AliasChoices, Field, SecretStr, model_validator
 from pydantic_settings import (
     BaseSettings,
     JsonConfigSettingsSource,
@@ -21,6 +21,7 @@ from my_agent.composition.user_config import settings_file, system_database_url
 from my_agent.domain.models import ModelRoute
 from my_agent.models.providers.anthropic import ANTHROPIC_DEFAULT_MODEL
 from my_agent.models.providers.deepseek import DEEPSEEK_DEFAULT_MODEL
+from my_agent.models.providers.volcengine import VOLCENGINE_DEFAULT_MODEL
 from my_agent.tools.external_protocol import McpServerDefinition
 from my_agent.tools.secrets import SecretDefinition
 
@@ -78,33 +79,44 @@ class Settings(BaseSettings):
             file_secret_settings,
         )
 
-    provider: Literal["demo", "openai", "deepseek", "anthropic", "compatible"] = "demo"
+    provider: Literal[
+        "demo", "openai", "deepseek", "volcengine", "anthropic", "compatible"
+    ] = "demo"
     model: str | None = None
     openai_api_key: SecretStr | None = Field(default=None, validation_alias="OPENAI_API_KEY")
     deepseek_api_key: SecretStr | None = None
+    volcengine_api_key: SecretStr | None = None
     anthropic_api_key: SecretStr | None = None
     compatible_base_url: str | None = None
     compatible_api_key: SecretStr | None = None
     database_url: str = Field(default_factory=system_database_url)
     workspace: Path = Field(default_factory=Path.cwd)
-    sandbox_backend: Literal["local", "container"] = "local"
+    sandbox_backend: Literal["local", "container", "wsl_bubblewrap"] = "local"
     sandbox_container_image: str = "python:3.13-alpine"
     sandbox_container_runtime: str = "docker"
+    sandbox_wsl_distribution: str = "Ubuntu"
+    sandbox_wsl_python_environment: str | None = None
     allow_private_network_tools: bool = False
     network_allowed_domains: list[str] = Field(default_factory=list[str])
+    web_search_backend: Literal["exa", "searxng", "ddgs_bing"] | None = None
+    exa_api_key: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices("MY_AGENT_EXA_API_KEY", "EXA_API_KEY", "exa_api_key"),
+    )
     web_search_endpoint: str | None = None
     browser_executable: str | None = None
     browser_automation_runtime: str | None = None
     mcp_servers: list[McpServerDefinition] = Field(default_factory=list[McpServerDefinition])
     secret_definitions: list[SecretDefinition] = Field(default_factory=list[SecretDefinition])
-    max_turns: int = Field(default=12, ge=1, le=100)
+    max_turns: int = Field(default=200, ge=1, le=200)
     max_total_tokens: int | None = Field(default=None, ge=1)
     max_output_tokens_per_call: int | None = Field(default=None, ge=1)
     model_context_window_tokens: int = Field(default=16_384, ge=4_096)
     model_max_input_tokens: int | None = Field(default=None, ge=1)
     model_context_window_is_input_only: bool = False
     tool_result_capture_max_bytes: int = Field(default=256 * 1024 * 1024, ge=1)
-    max_wall_time_seconds: float | None = Field(default=None, gt=0)
+    max_wall_time_seconds: float | None = Field(default=18000, gt=0)
+    terminal_synthesis_enabled: bool = False
     max_cost_usd: Decimal | None = Field(default=None, gt=0)
     pricing_version: str | None = None
     input_usd_per_million_tokens: Decimal | None = Field(default=None, ge=0)
@@ -176,7 +188,23 @@ class Settings(BaseSettings):
                 raise ValueError("web_search_endpoint must be an absolute HTTP(S) URL.")
             if search.username is not None or search.password is not None:
                 raise ValueError("web_search_endpoint must not contain credentials.")
+        if self.web_search_backend == "searxng" and self.web_search_endpoint is None:
+            raise ValueError("searxng web_search_backend requires web_search_endpoint.")
+        if self.exa_api_key is not None and not self.exa_api_key.get_secret_value().strip():
+            raise ValueError("exa_api_key must not be empty.")
+        if self.web_search_backend == "exa" and self.exa_api_key is None:
+            raise ValueError("exa web_search_backend requires exa_api_key.")
         return self
+
+    @property
+    def resolved_web_search_backend(self) -> Literal["exa", "searxng", "ddgs_bing"] | None:
+        if self.web_search_backend is not None:
+            return self.web_search_backend
+        if self.web_search_endpoint is not None:
+            return "searxng"
+        if self.exa_api_key is not None:
+            return "exa"
+        return None
 
     @property
     def resolved_model(self) -> str:
@@ -188,6 +216,8 @@ class Settings(BaseSettings):
             return self.model
         if self.provider == "deepseek":
             return DEEPSEEK_DEFAULT_MODEL
+        if self.provider == "volcengine":
+            return VOLCENGINE_DEFAULT_MODEL
         if self.provider == "anthropic":
             return ANTHROPIC_DEFAULT_MODEL
         return "gpt-5-mini"

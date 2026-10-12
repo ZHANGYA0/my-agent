@@ -34,3 +34,56 @@ async def test_composition_registers_configured_external_tools(tmp_path: Path) -
         assert specs["mcp_call"].input_schema["properties"]["server"]["enum"] == ["fixture"]
     finally:
         await container.close()
+
+
+@pytest.mark.asyncio
+async def test_composition_keeps_browser_render_with_wsl_command_sandbox(tmp_path: Path) -> None:
+    container = await build_container(
+        Settings(
+            workspace=tmp_path,
+            database_url=f"sqlite+aiosqlite:///{tmp_path / 'events.db'}",
+            sandbox_backend="wsl_bubblewrap",
+            browser_executable="browser-test",
+        )
+    )
+    try:
+        specs = {spec.name: spec for spec in container.runtime.tool_specs}
+        assert "browser_render" in specs
+    finally:
+        await container.close()
+
+
+@pytest.mark.asyncio
+async def test_composition_registers_ddgs_bing_search(tmp_path: Path) -> None:
+    container = await build_container(
+        Settings(
+            workspace=tmp_path,
+            database_url=f"sqlite+aiosqlite:///{tmp_path / 'events.db'}",
+            web_search_backend="ddgs_bing",
+            network_allowed_domains=["www.bing.com"],
+        )
+    )
+    try:
+        specs = {spec.name: spec for spec in container.runtime.tool_specs}
+        assert "web_search" in specs
+        assert specs["web_search"].resource_scopes == ["network:http:read"]
+    finally:
+        await container.close()
+
+
+@pytest.mark.asyncio
+async def test_composition_registers_exa_search_from_key(tmp_path: Path) -> None:
+    container = await build_container(
+        Settings(
+            workspace=tmp_path,
+            database_url=f"sqlite+aiosqlite:///{tmp_path / 'events.db'}",
+            exa_api_key="test-secret",
+            network_allowed_domains=["api.exa.ai"],
+        )
+    )
+    try:
+        specs = {spec.name: spec for spec in container.runtime.tool_specs}
+        assert "web_search" in specs
+        assert specs["web_search"].resource_scopes == ["network:http:read"]
+    finally:
+        await container.close()

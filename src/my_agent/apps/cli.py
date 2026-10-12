@@ -73,7 +73,8 @@ def main(
         typer.Option(help="Local workspace root.", exists=True, file_okay=False, resolve_path=True),
     ] = None,
     provider: Annotated[
-        str | None, typer.Option(help="demo, openai, deepseek, or anthropic")
+        str | None,
+        typer.Option(help="demo, openai, deepseek, volcengine, anthropic, or compatible"),
     ] = None,
     model: Annotated[str | None, typer.Option(help="Provider model name.")] = None,
 ) -> None:
@@ -90,7 +91,8 @@ def tui_command(
         typer.Option(help="Local workspace root.", exists=True, file_okay=False, resolve_path=True),
     ] = None,
     provider: Annotated[
-        str | None, typer.Option(help="demo, openai, deepseek, or anthropic")
+        str | None,
+        typer.Option(help="demo, openai, deepseek, volcengine, anthropic, or compatible"),
     ] = None,
     model: Annotated[str | None, typer.Option(help="Provider model name.")] = None,
 ) -> None:
@@ -141,6 +143,7 @@ def _budget_override(
         "max_total_tokens": max_total_tokens or settings.max_total_tokens,
         "max_output_tokens_per_call": max_output_tokens or settings.max_output_tokens_per_call,
         "max_wall_time_seconds": max_wall_time_seconds or settings.max_wall_time_seconds,
+        "terminal_synthesis_enabled": settings.terminal_synthesis_enabled,
         "max_cost_usd": (
             Decimal(str(max_cost_usd)) if max_cost_usd is not None else settings.max_cost_usd
         ),
@@ -179,7 +182,9 @@ def capabilities() -> None:
 @app.command()
 def run(
     prompt: str = typer.Argument(..., help="Task or message for the Agent."),
-    provider: str | None = typer.Option(None, help="demo, openai, or deepseek"),
+    provider: str | None = typer.Option(
+        None, help="demo, openai, deepseek, volcengine, anthropic, or compatible"
+    ),
     model: str | None = typer.Option(None, help="Provider model name."),
     max_total_tokens: int | None = typer.Option(None, min=1),
     max_output_tokens: int | None = typer.Option(None, min=1),

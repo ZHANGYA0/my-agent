@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -8,6 +9,7 @@ from uuid import UUID
 import pytest
 
 from my_agent.context.builder import DefaultContextBuilder
+from my_agent.context.instructions import InstructionAssembler
 from my_agent.domain.events import EventType, SensitivityLevel
 from my_agent.domain.models import (
     ApprovalDecision,
@@ -81,7 +83,8 @@ class BlockingReadTool:
 
 
 def build_loop(
-    tmp_path: Path, provider: ScriptedProvider, tools: list[Any]
+    tmp_path: Path, provider: ScriptedProvider, tools: list[Any],
+    *, instruction_assembler: InstructionAssembler | None = None,
 ) -> tuple[AgentLoop, InMemoryEventStore]:
     store = InMemoryEventStore()
     registry = ToolRegistry(tools)
@@ -93,12 +96,36 @@ def build_loop(
         policy=DefaultPolicyEngine(),
         event_store=store,
         options=RunOptions(workspace=tmp_path, max_turns=5),
+        instruction_assembler=instruction_assembler,
     )
     return runtime, store
 
 
 async def collect(generator: Any) -> list[Any]:
     return [event async for event in generator]
+
+
+@pytest.mark.asyncio
+async def test_approval_resume_after_midnight_keeps_original_date_snapshot(tmp_path: Path) -> None:
+    zone = timezone(timedelta(hours=8), "Asia/Shanghai")
+    clock = [datetime(2034, 6, 1, 23, 59, tzinfo=zone)]
+    provider = ScriptedProvider([
+        ModelResponse(tool_calls=[ToolCall(
+            call_id="date-risk", name="high_risk_echo", arguments={"text": "test"},
+        )]), ModelResponse(final_text="finished"),
+    ])
+    runtime, store = build_loop(
+        tmp_path, provider, [HighRiskEcho()],
+        instruction_assembler=InstructionAssembler(now=lambda: clock[0]),
+    )
+    emitted = await collect(runtime.start("lookup", model="test", instructions="safe"))
+    paused = reduce_run(await store.load(emitted[0].run_id))
+    assert paused.status == RunStatus.PAUSED
+    clock[0] += timedelta(minutes=2)
+    await collect(runtime.resume(paused.run_id, ApprovalDecision.DENY))
+    assert len(provider.requests) == 2
+    assert all("Current date: 2034-06-01" in r.instructions for r in provider.requests)
+    assert provider.requests[0].instructions == provider.requests[1].instructions
 
 
 @pytest.mark.asyncio
@@ -146,6 +173,55 @@ async def test_loop_calls_tool_and_returns_final_answer(tmp_path: Path) -> None:
     assert any(tool["name"] == "echo" for tool in request_payload["tools"])
     second_started = [event for event in emitted if event.type == EventType.MODEL_STARTED][1]
     assert "tool_result" in [item["kind"] for item in second_started.payload["request"]["items"]]
+
+
+@pytest.mark.asyncio
+async def test_tool_turn_public_text_survives_next_request_and_replay(tmp_path: Path) -> None:
+    checkpoint = "Selected candidate B from the verified source; next check its timestamp."
+    provider = ScriptedProvider([
+        ModelResponse(
+            final_text=checkpoint,
+            reasoning="compare the recorded candidates",
+            tool_calls=[ToolCall(call_id="next-1", name="echo", arguments={"text": "record"})],
+        ),
+        ModelResponse(final_text="finished"),
+    ])
+    runtime, store = build_loop(tmp_path, provider, [EchoTool()])
+    emitted = await collect(runtime.start("multi-step lookup", model="test", instructions="safe"))
+    next_items = provider.requests[1].items
+    assert [item.kind for item in next_items] == [
+        "message", "reasoning", "message", "tool_call", "tool_result",
+    ]
+    assert next_items[2].content == checkpoint
+    assert next_items[2].phase == "commentary"
+    replay = reduce_run(await store.load(emitted[0].run_id))
+    assert replay.output == "finished"
+    assert [item.content for item in replay.items if item.kind == "message"] == [
+        "multi-step lookup", checkpoint, "finished",
+    ]
+    assert len([event for event in emitted if event.type == EventType.MESSAGE_COMPLETED]) == 1
+
+
+@pytest.mark.asyncio
+async def test_tool_turn_public_text_survives_pause_resume_without_becoming_output(
+    tmp_path: Path,
+) -> None:
+    checkpoint = "The source selection is complete; this action requires approval."
+    provider = ScriptedProvider([
+        ModelResponse(final_text=checkpoint, tool_calls=[ToolCall(
+            call_id="risk-1", name="high_risk_echo", arguments={"text": "allowed"},
+        )]),
+        ModelResponse(final_text="finished"),
+    ])
+    runtime, store = build_loop(tmp_path, provider, [HighRiskEcho()])
+    emitted = await collect(runtime.start("lookup", model="test", instructions="safe"))
+    paused = reduce_run(await store.load(emitted[0].run_id))
+    assert paused.output is None
+    assert [item.content for item in paused.items if item.role == "assistant"] == [checkpoint]
+    await collect(runtime.resume(paused.run_id, ApprovalDecision.DENY))
+    assert [item.content for item in provider.requests[1].items if item.role == "assistant"] == [
+        checkpoint,
+    ]
 
 
 @pytest.mark.asyncio

@@ -6,12 +6,17 @@ ModelResponse, 因此更换 Provider 不会改变核心状态机.
 
 from __future__ import annotations
 
+import base64
+import hashlib
+import io
 import json
 from collections.abc import AsyncIterator
+from pathlib import Path
 from typing import Any, cast
 
 from openai import AsyncOpenAI
 from openai.types.responses import ResponseInputParam
+from PIL import Image, UnidentifiedImageError
 
 from my_agent.domain.models import (
     ModelInputItem,
@@ -22,6 +27,8 @@ from my_agent.domain.models import (
     TokenUsage,
     ToolCall,
 )
+from my_agent.models.errors import ModelResponseIncompleteError
+from my_agent.models.tool_arguments import decode_tool_arguments
 
 
 class OpenAIResponsesProvider:
@@ -63,6 +70,16 @@ class OpenAIResponsesProvider:
         async with self._client.responses.stream(**self._request_arguments(request)) as stream:
             async for event in stream:
                 event_type = getattr(event, "type", None)
+                if event_type == "response.incomplete":
+                    terminal = getattr(event, "response", None)
+                    details = getattr(terminal, "incomplete_details", None)
+                    reason = getattr(details, "reason", None) or "unknown reason"
+                    raise ModelResponseIncompleteError(str(reason))
+                if event_type == "response.failed":
+                    terminal = getattr(event, "response", None)
+                    error = getattr(terminal, "error", None)
+                    message = getattr(error, "message", None) or "unknown provider error"
+                    raise RuntimeError(f"Model response failed: {message}")
                 delta = getattr(event, "delta", "")
                 if not delta:
                     continue
@@ -104,6 +121,10 @@ class OpenAIResponsesProvider:
         }
         if request.reasoning_effort is not None:
             arguments["reasoning"] = {"effort": request.reasoning_effort}
+        if request.tool_choice == "none":
+            arguments["tool_choice"] = "none"
+        elif request.tool_choice == "required":
+            arguments["tool_choice"] = "required"
         if request.output_format == "json_object":
             # Responses API 通过 text.format 启用 JSON mode; 核心请求不暴露 SDK 类型。
             arguments["text"] = {"format": {"type": "json_object"}}
@@ -111,6 +132,15 @@ class OpenAIResponsesProvider:
 
     def _normalize(self, response: Any) -> ModelResponse:
         """从最终 SDK Response 提取领域结果."""
+
+        if getattr(response, "status", None) == "incomplete":
+            details = getattr(response, "incomplete_details", None)
+            reason = getattr(details, "reason", None) or "unknown reason"
+            raise ModelResponseIncompleteError(str(reason))
+        if getattr(response, "status", None) == "failed":
+            error = getattr(response, "error", None)
+            message = getattr(error, "message", None) or "unknown provider error"
+            raise RuntimeError(f"Model response failed: {message}")
 
         # model_dump 只在 adapter 内使用. 下面提取完字段后不再向外传播厂商对象.
         raw = cast(dict[str, Any], response.model_dump())
@@ -133,14 +163,14 @@ class OpenAIResponsesProvider:
                 ToolCall(
                     call_id=item.get("call_id") or item.get("id") or "unknown-call",
                     name=item["name"],
-                    arguments=json.loads(arguments) if isinstance(arguments, str) else arguments,
+                    arguments=decode_tool_arguments(arguments),
                 )
             )
 
         usage = cast(dict[str, int], raw.get("usage") or {})
         return ModelResponse(
             response_id=raw.get("id"),
-            final_text=response.output_text or None,
+            final_text=getattr(response, "output_text", None) or _output_texts(raw) or None,
             reasoning="".join(reasoning_parts) or None,
             reasoning_id=reasoning_id,
             tool_calls=calls,
@@ -177,12 +207,161 @@ class OpenAIResponsesProvider:
                 "name": item.name,
                 "arguments": json.dumps(item.arguments or {}, ensure_ascii=False),
             }
+        if (
+            item.kind == "tool_result"
+            and item.name == "read_document"
+            and not item.is_error
+        ):
+            return {
+                "type": "function_call_output", "call_id": item.call_id,
+                "output": _document_output(item.content or ""),
+            }
+        if (
+            item.kind == "tool_result"
+            and item.name in {"view_image", "view_pdf_page"}
+            and not item.is_error
+        ):
+            image_output = _view_image_output(item.content or "", tool_name=item.name)
+            if image_output is not None:
+                return {
+                    "type": "function_call_output",
+                    "call_id": item.call_id,
+                    "output": image_output,
+                }
         # tool_result 必须携带同一个 call_id, 模型才能关联原始调用.
         return {
             "type": "function_call_output",
             "call_id": item.call_id,
             "output": item.content or "",
         }
+
+
+def _document_output(content: str) -> list[dict[str, Any]]:
+    """Keep textual evidence and materialize bounded, hash-checked source pages."""
+    try:
+        parsed: object = json.loads(content)
+    except json.JSONDecodeError:
+        parsed = None
+    if not isinstance(parsed, dict):
+        return [{"type": "input_text", "text": (
+            "Visual verification incomplete: invalid document result. Read the document again."
+        )}]
+    result = cast(dict[str, Any], parsed)
+    pages = result.get("document_images")
+    output: list[dict[str, Any]] = [{"type": "input_text", "text": content}]
+    if not isinstance(pages, list) or not 1 <= len(cast(list[object], pages)) <= 3:
+        output.append({"type": "input_text", "text": (
+            "Visual verification incomplete: page images missing or omitted. "
+            "Use read_document again for the relevant pages; do not rely on text alone."
+        )})
+        return output
+    page_items = cast(list[object], pages)
+    attached = 0
+    for page in page_items:
+        if not isinstance(page, dict):
+            continue
+        payload = {**cast(dict[str, Any], page), "path": result.get("path")}
+        rendered = _view_image_output(json.dumps(payload), tool_name="view_pdf_page") or []
+        attached += sum(part.get("type") == "input_image" for part in rendered)
+        output.extend(rendered)
+    output.append({"type": "input_text", "text": (
+        f"Document pixel inputs attached: {attached}/{len(page_items)}. "
+        + ("Inspect these images before relying on extracted content; rendering alone "
+           "does not verify a transcription."
+           if attached == len(page_items) else
+           "Visual verification incomplete: a page image is unavailable or changed. "
+           "Read the document again; do not present text-only findings as verified.")
+    )})
+    return output
+
+
+def _view_image_output(
+    content: str, *, tool_name: str = "view_image"
+) -> list[dict[str, Any]] | None:
+    """Materialize a validated image only at the provider boundary, never in events."""
+
+    region: dict[str, object] | None = None
+    try:
+        parsed: object = json.loads(content)
+        if not isinstance(parsed, dict):
+            return None
+        result = cast(dict[str, object], parsed)
+        image_value = result.get("image_input")
+        if not isinstance(image_value, dict):
+            return None
+        image = cast(dict[str, Any], image_value)
+        path = Path(str(image["source_path"]))
+        media_type = str(image["media_type"])
+        expected_hash = str(image["sha256"])
+        expected_size = int(image["total_bytes"])
+        if not path.is_absolute() or media_type not in {"image/png", "image/jpeg", "image/webp"}:
+            raise ValueError("Invalid image reference.")
+        with path.open("rb") as stream:
+            raw = stream.read(10 * 1024 * 1024 + 1)
+        if (
+            not raw
+            or len(raw) > 10 * 1024 * 1024
+            or len(raw) != expected_size
+            or hashlib.sha256(raw).hexdigest() != expected_hash
+        ):
+            raise ValueError("Image changed since view_image; call the tool again.")
+        raw_region: object = image.get("region")
+        if raw_region is not None:
+            if not isinstance(raw_region, dict):
+                raise ValueError("Invalid image region.")
+            region = cast(dict[str, object], raw_region)
+            coordinates = [region.get(key) for key in ("x", "y", "width", "height")]
+            if any(not isinstance(value, int) or isinstance(value, bool) for value in coordinates):
+                raise ValueError("Invalid image region.")
+            x, y, width, height = cast(list[int], coordinates)
+            if x < 0 or y < 0 or width < 1 or height < 1:
+                raise ValueError("Invalid image region.")
+            with Image.open(io.BytesIO(raw)) as original:
+                if original.size != (int(image["width"]), int(image["height"])):
+                    raise ValueError("Image dimensions changed.")
+                if x + width > original.width or y + height > original.height:
+                    raise ValueError("Image region exceeds image bounds.")
+                cropped = original.crop((x, y, x + width, y + height))
+                output = io.BytesIO()
+                cropped.save(output, format="PNG")
+                raw = output.getvalue()
+                media_type = "image/png"
+    except (KeyError, OSError, TypeError, ValueError, json.JSONDecodeError, UnidentifiedImageError):
+        return [{
+            "type": "input_text",
+            "text": f"Image unavailable or changed; call {tool_name} again.",
+        }]
+    dimensions = f"{int(image['width'])} x {int(image['height'])} pixels"
+    region_description = (
+        f" Crop: x={region['x']}, y={region['y']}, "
+        f"width={region['width']}, height={region['height']}."
+        if region is not None else ""
+    )
+    if tool_name == "view_pdf_page":
+        source_description = (
+            f"PDF page {result.get('page')} from {result.get('path')} is attached below. "
+            f"For small details, call view_image on {result.get('rendered_path')} with a "
+            "bounded pixel region."
+        )
+    else:
+        source_description = (
+            "The image opened by view_image is attached below. "
+            "For small details, call view_image again with a bounded pixel region."
+        )
+    return [
+        {
+            "type": "input_text",
+            "text": (
+                f"{source_description} Original dimensions: {dimensions}."
+                f"{region_description}"
+            ),
+        },
+        {
+            "type": "input_image",
+            "image_url": f"data:{media_type};base64,{base64.b64encode(raw).decode('ascii')}",
+            "detail": "high",
+        },
+    ]
 
 
 def _reasoning_texts(item: dict[str, Any]) -> list[str]:
@@ -196,3 +375,28 @@ def _reasoning_texts(item: dict[str, Any]) -> list[str]:
         if part.get("type") in {"reasoning_text", "summary_text"} and part.get("text"):
             parts.append(str(part["text"]))
     return parts
+
+
+def _output_texts(response: dict[str, Any]) -> str:
+    """Read message text when a compatible SDK has no output_text convenience property."""
+
+    parts: list[str] = []
+    raw_output: object = response.get("output")
+    output = cast(list[object], raw_output) if isinstance(raw_output, list) else []
+    for raw_item in output:
+        if not isinstance(raw_item, dict):
+            continue
+        item = cast(dict[str, Any], raw_item)
+        if item.get("type") != "message":
+            continue
+        raw_content: object = item.get("content")
+        content_items = cast(list[object], raw_content) if isinstance(raw_content, list) else []
+        for raw_content_item in content_items:
+            if isinstance(raw_content_item, dict):
+                content = cast(dict[str, Any], raw_content_item)
+                if content.get("type") != "output_text":
+                    continue
+                text: object = content.get("text")
+                if isinstance(text, str):
+                    parts.append(text)
+    return "".join(parts)

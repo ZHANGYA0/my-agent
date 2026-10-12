@@ -10,9 +10,14 @@ import json
 import mimetypes
 import os
 import tempfile
+import zipfile
 from pathlib import Path
 from typing import Any, cast
 
+from docx import Document
+from docx.table import Table
+from openpyxl import load_workbook
+from pptx import Presentation
 from pypdf import PdfReader
 
 from my_agent.artifacts.models import ArtifactLineage
@@ -23,6 +28,16 @@ from my_agent.domain.models import (
     ToolSpec,
 )
 from my_agent.tools.protocol import ToolExecutionContext
+
+STRUCTURE_LOSS_WARNING = (
+    "Text extraction may distort tables, columns, merged cells, reading order, and "
+    "label/value relationships. Use this text for search and initial screening. "
+    "If a conclusion depends on structure, actively inspect the relevant original "
+    "page images and verify headers, rows/columns, dates, units, and footnotes. "
+    "If text conflicts with the source-page image, use the image; an Office-converted "
+    "page may itself differ from the author's layout. Choose the needed pages or "
+    "regions yourself. No images are attached by this text tool."
+)
 
 
 def resolve_workspace_path(workspace: Path, requested: str) -> Path:
@@ -61,7 +76,7 @@ def _reject_sensitive_path(root: Path, target: Path) -> None:
         raise PermissionError(f"Sensitive workspace path is not available to tools: {relative}")
 
 
-def _read_bytes_bounded(target: Path, limit: int, error_message: str) -> bytes:
+def read_bytes_bounded(target: Path, limit: int, error_message: str) -> bytes:
     with target.open("rb") as stream:
         raw = stream.read(limit + 1)
     if len(raw) > limit:
@@ -77,8 +92,8 @@ class ReadTextFileTool:
         return ToolSpec(
             name="read_text_file",
             description=(
-                "Read raw UTF-8 text inside the workspace. Use inspect_file when JSON, CSV, "
-                "Markdown, or PDF structure must be validated."
+                "Read raw UTF-8 text inside the workspace. PDF and Office files are binary: "
+                "use inspect_file instead. Also use inspect_file for JSON/CSV validation."
             ),
             input_schema={
                 "type": "object",
@@ -97,7 +112,14 @@ class ReadTextFileTool:
         )
 
     async def execute(self, arguments: dict[str, Any], context: ToolExecutionContext) -> str:
-        return await asyncio.to_thread(self._execute_sync, arguments, context)
+        try:
+            return await asyncio.to_thread(self._execute_sync, arguments, context)
+        except UnicodeDecodeError:
+            raise ValueError(
+                "File is not UTF-8 text. For PDF or Office documents use inspect_file; "
+                "for other formats use an appropriate reader or convert text to UTF-8. "
+                "No bytes were replaced or ignored."
+            ) from None
 
     def _execute_sync(self, arguments: dict[str, Any], context: ToolExecutionContext) -> str:
         target = resolve_workspace_path(context.workspace, str(arguments["path"]))
@@ -113,7 +135,10 @@ class ReadTextFileTool:
                     if number >= start_line + line_count:
                         break
                     if "\x00" in line:
-                        raise ValueError("Binary files cannot be read as raw text.")
+                        raise ValueError(
+                            "Binary files cannot be read as raw text. For supported PDF/Office "
+                            "documents use inspect_file; use an appropriate tool for other formats."
+                        )
                     rendered = f"{number}: {line}"
                     total_bytes += len(rendered.encode("utf-8"))
                     if total_bytes > 65_536:
@@ -121,11 +146,14 @@ class ReadTextFileTool:
                         break
                     selected.append(rendered)
             return "".join(selected)
-        raw = _read_bytes_bounded(
+        raw = read_bytes_bounded(
             target, 1_000_000, "Raw text reads are limited to 1,000,000 bytes."
         )
         if b"\x00" in raw:
-            raise ValueError("Binary files cannot be read as raw text.")
+            raise ValueError(
+                "Binary files cannot be read as raw text. For supported PDF/Office "
+                "documents use inspect_file; use an appropriate tool for other formats."
+            )
         return raw.decode("utf-8-sig")
 
 
@@ -133,15 +161,35 @@ class InspectFileTool:
     """对常见任务文件做受限、真实的内容解析。"""
 
     _MAX_SOURCE_BYTES = 10 * 1024 * 1024
-    _MAX_PDF_PAGES = 100
+    MAX_PDF_SOURCE_BYTES = 64 * 1024 * 1024
+    _MAX_PDF_PAGES_PER_CALL = 20
+    _OFFICE_SUFFIXES = frozenset({".docx", ".xlsx", ".pptx"})
+    _TEXT_SUFFIXES = frozenset({".txt", ".log", ".md", ".markdown", ".json", ".csv"})
 
     @property
     def spec(self) -> ToolSpec:
         return ToolSpec(
             name="inspect_file",
             description=(
-                "Parse and validate a UTF-8 text, Markdown, JSON, CSV, or PDF file inside "
-                "the workspace. Returns bounded extracted content and structural metadata."
+                "Parse UTF-8 text, Markdown, JSON, CSV, PDF, DOCX, XLSX, or PPTX inside "
+                "the workspace. PDF start/limit select pages (at most 20 per call); "
+                "PDF page_count and start use physical pages including covers, not printed "
+                "body pagination. For a requested edition/page length, inspect its first "
+                "body page and last page before rejecting a near-matching physical count. "
+                "Office start/limit select paragraphs, spreadsheet rows, or slides; "
+                "section selects an XLSX sheet; include_styles=true shows XLSX cell "
+                "coordinates and fill colors, including colored blank cells; "
+                "char_offset resumes long PDF/Office pages. PPTX extracts "
+                "slide text frames and "
+                "tables, not embedded pictures. For PDF tables or columns, set "
+                "preserve_layout=true so extracted text keeps approximate horizontal layout. "
+                "Text-only extraction for initial screening; tables/columns may lose structure. "
+                "For structure-dependent conclusions, actively choose relevant page images "
+                "with read_document or view_pdf_page to verify labels and values. "
+                "This tool never attaches images or forces another tool call. "
+                "Office needs a renderer or source-page images. "
+                "If unavailable, report incomplete verification rather than silently using "
+                "text alone. validation=parsed means parsing succeeded, not verified content."
             ),
             input_schema={
                 "type": "object",
@@ -153,6 +201,12 @@ class InspectFileTool:
                         "maximum": 40_000,
                         "default": 20_000,
                     },
+                    "section": {"type": "string"},
+                    "start": {"type": "integer", "minimum": 1},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 200},
+                    "char_offset": {"type": "integer", "minimum": 0},
+                    "include_styles": {"type": "boolean"},
+                    "preserve_layout": {"type": "boolean"},
                 },
                 "required": ["path"],
                 "additionalProperties": False,
@@ -161,7 +215,21 @@ class InspectFileTool:
                 "type": "object",
                 "properties": {
                     "path": {"type": "string"},
-                    "file_type": {"enum": ["text", "markdown", "json", "csv", "pdf"]},
+                    "file_type": {
+                        "enum": ["text", "markdown", "json", "csv", "pdf", "docx", "xlsx", "pptx"]
+                    },
+                    "visual_verification": {
+                        "type": "object",
+                        "properties": {
+                            "required": {"const": True},
+                            "scope": {"const": "structure_dependent_conclusions"},
+                            "performed_by_this_tool": {"const": False},
+                            "next_action": {"type": "string"},
+                        },
+                        "required": ["required", "scope", "performed_by_this_tool", "next_action"],
+                        "additionalProperties": False,
+                    },
+                    "structure_warning": {"type": "string"},
                     "media_type": {"type": "string"},
                     "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
                     "total_bytes": {"type": "integer", "minimum": 0},
@@ -198,17 +266,75 @@ class InspectFileTool:
     ) -> dict[str, Any]:
         requested = str(arguments["path"])
         target = resolve_workspace_path(context.workspace, requested)
-        raw = _read_bytes_bounded(
-            target, self._MAX_SOURCE_BYTES,
-            "File inspection is limited to 10 MiB source files.",
-        )
-        max_chars = int(arguments.get("max_chars", 20_000))
         suffix = target.suffix.casefold()
-        metadata: dict[str, Any]
+        if suffix not in self._TEXT_SUFFIXES | self._OFFICE_SUFFIXES | {".pdf"}:
+            raise ValueError(
+                "Unsupported file type; expected text, Markdown, JSON, CSV, PDF, DOCX, "
+                "XLSX, or PPTX. Use a dedicated image or audio tool for media files."
+            )
+        source_limit = (
+            self.MAX_PDF_SOURCE_BYTES if suffix == ".pdf" else self._MAX_SOURCE_BYTES
+        )
+        limit_message = (
+            "PDF inspection is limited to 64 MiB source files."
+            if suffix == ".pdf"
+            else "File inspection is limited to 10 MiB source files."
+        )
+        raw = read_bytes_bounded(target, source_limit, limit_message)
+        max_chars = int(arguments.get("max_chars", 20_000))
+        start = int(arguments.get("start", 1))
+        limit = int(arguments.get("limit", 100))
+        char_offset = int(arguments.get("char_offset", 0))
+        section = arguments.get("section")
+        include_styles = bool(arguments.get("include_styles", False))
+        preserve_layout = bool(arguments.get("preserve_layout", False))
+        if include_styles and suffix != ".xlsx":
+            raise ValueError("include_styles is available only for XLSX files.")
+        if preserve_layout and suffix != ".pdf":
+            raise ValueError("preserve_layout is available only for PDF files.")
+        if suffix not in self._OFFICE_SUFFIXES | {".pdf"} and (
+            section is not None
+            or "start" in arguments
+            or "limit" in arguments
+            or "char_offset" in arguments
+        ):
+            raise ValueError(
+                "section/start/limit/char_offset are available only for PDF/Office files."
+            )
+        if section is not None and suffix != ".xlsx":
+            raise ValueError("section selects an XLSX worksheet only.")
+        metadata: dict[str, Any] = {}
+        file_type = "text"
+        media_type = "text/plain"
+        page_truncated = False
         if suffix == ".pdf":
             file_type = "pdf"
             media_type = "application/pdf"
-            content, metadata = self._read_pdf(raw)
+            pdf_limit = int(arguments.get("limit", 10))
+            if pdf_limit > self._MAX_PDF_PAGES_PER_CALL:
+                raise ValueError("PDF inspection is limited to 20 pages per call.")
+            content, metadata, page_truncated = self._read_pdf(
+                raw, start, pdf_limit, preserve_layout=preserve_layout
+            )
+        elif suffix in self._OFFICE_SUFFIXES:
+            self.validate_office_archive(raw)
+            file_type = suffix[1:]
+            media_type = {
+                ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                ".pptx": (
+                    "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+                ),
+            }[suffix]
+            if suffix == ".docx":
+                content, metadata, page_truncated = self._read_docx(raw, start, limit)
+            elif suffix == ".xlsx":
+                content, metadata, page_truncated = self._read_xlsx(
+                    raw, str(section) if section is not None else None, start, limit,
+                    include_styles=include_styles,
+                )
+            else:
+                content, metadata, page_truncated = self._read_pptx(raw, start, limit)
         else:
             text = raw.decode("utf-8-sig")
             content = text
@@ -236,33 +362,234 @@ class InspectFileTool:
                 file_type = "text"
                 media_type = mimetypes.guess_type(target.name)[0] or "text/plain"
                 metadata = {"line_count": len(text.splitlines())}
+        if suffix in self._OFFICE_SUFFIXES | {".pdf"}:
+            visible = content[char_offset : char_offset + max_chars]
+            next_char_offset = char_offset + len(visible)
+            if next_char_offset < len(content):
+                metadata["next_start"] = start
+                metadata["next_char_offset"] = next_char_offset
             else:
-                raise ValueError(
-                    "Unsupported file type; expected text, Markdown, JSON, CSV, or PDF."
-                )
-        visible = content[:max_chars]
+                metadata["next_char_offset"] = None
+        else:
+            visible = content[:max_chars]
         return {
             "path": requested,
             "file_type": file_type,
+            **({"structure_warning": STRUCTURE_LOSS_WARNING}
+               if suffix in self._OFFICE_SUFFIXES | {".pdf"} else {}),
+            **({"visual_verification": {
+                "required": True,
+                "scope": "structure_dependent_conclusions",
+                "performed_by_this_tool": False,
+                "next_action": (
+                    "After text screening, actively choose read_document or view_pdf_page "
+                    "to inspect relevant source pages for structure-dependent conclusions, "
+                    "including "
+                    "applicable headers and footnotes, before relying on extracted content."
+                    if suffix == ".pdf" else
+                    "After text screening, actively choose read_document to render and inspect "
+                    "relevant source pages/sheets/slides for structure-dependent conclusions. "
+                    "This tool extracts content only; it does not render Office documents. "
+                    "If no renderer or source images are available, report incomplete "
+                    "visual verification; do not present text-only findings as verified."
+                ),
+            }} if suffix in self._OFFICE_SUFFIXES | {".pdf"} else {}),
             "media_type": media_type,
             "sha256": hashlib.sha256(raw).hexdigest(),
             "total_bytes": len(raw),
             "content": visible,
-            "truncated": len(content) > len(visible),
+            "truncated": page_truncated or char_offset + len(visible) < len(content),
             "validation": "parsed",
             "metadata": metadata,
         }
 
-    @classmethod
-    def _read_pdf(cls, raw: bytes) -> tuple[str, dict[str, Any]]:
+    @staticmethod
+    def validate_office_archive(raw: bytes) -> None:
+        try:
+            with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+                members = archive.infolist()
+                if len(members) > 2_000 or sum(item.file_size for item in members) > 60_000_000:
+                    raise ValueError("Office archive exceeds safe expansion limits.")
+        except zipfile.BadZipFile as error:
+            raise ValueError("Invalid Office archive.") from error
+
+    @staticmethod
+    def _read_docx(raw: bytes, start: int, limit: int) -> tuple[str, dict[str, Any], bool]:
+        document = Document(io.BytesIO(raw))
+        lines: list[str] = []
+        count = 0
+        has_more = False
+        for block in document.iter_inner_content():
+            if isinstance(block, Table):
+                values = [" | ".join(cell.text for cell in row.cells) for row in block.rows]
+            else:
+                values = [block.text]
+            for value in values:
+                if not value.strip():
+                    continue
+                count += 1
+                if start <= count < start + limit:
+                    lines.append(f"{count}: {value}")
+                elif count >= start + limit:
+                    has_more = True
+                    break
+            if has_more:
+                break
+        return (
+            "\n".join(lines),
+            {
+                "start": start,
+                "returned_items": len(lines),
+                "next_start": start + len(lines) if has_more else None,
+            },
+            has_more,
+        )
+
+    @staticmethod
+    def _read_xlsx(
+        raw: bytes, section: str | None, start: int, limit: int, *, include_styles: bool = False
+    ) -> tuple[str, dict[str, Any], bool]:
+        workbook = load_workbook(io.BytesIO(raw), read_only=True, data_only=False)
+        try:
+            names = workbook.sheetnames
+            if section is not None and section not in names:
+                raise ValueError(f"Worksheet not found: {section}. Available: {', '.join(names)}")
+            sheet = workbook[section or names[0]]
+            lines: list[str] = []
+            has_more = False
+            for row_number, row in enumerate(
+                sheet.iter_rows(values_only=not include_styles), start=1
+            ):
+                if row_number < start:
+                    continue
+                if row_number >= start + limit:
+                    has_more = True
+                    break
+                if include_styles:
+                    cells: list[str] = []
+                    for raw_cell in row:
+                        cell = cast(Any, raw_cell)
+                        value = "" if cell.value is None else str(cell.value)
+                        fill = InspectFileTool._xlsx_fill_label(cell)
+                        if value or fill:
+                            cells.append(
+                                f"{cell.coordinate}={value or '<empty>'}"
+                                + (f" [fill={fill}]" if fill else "")
+                            )
+                else:
+                    cells = ["" if value is None else str(value) for value in row]
+                    while cells and not cells[-1]:
+                        cells.pop()
+                lines.append(f"{row_number}: " + " | ".join(cells))
+            return (
+                "\n".join(lines),
+                {
+                    "worksheets": names,
+                    "section": sheet.title,
+                    "include_styles": include_styles,
+                    "start": start,
+                    "returned_items": len(lines),
+                    "next_start": start + len(lines) if has_more else None,
+                },
+                has_more,
+            )
+        finally:
+            workbook.close()
+
+    @staticmethod
+    def _xlsx_fill_label(cell: Any) -> str | None:
+        fill = cell.fill
+        if fill is None or fill.patternType != "solid":
+            return None
+        color = fill.fgColor
+        if color.type == "rgb" and isinstance(color.rgb, str):
+            return f"#{color.rgb[-6:].upper()}"
+        if color.type == "indexed":
+            return f"indexed:{color.indexed}"
+        if color.type == "theme":
+            return f"theme:{color.theme},tint:{color.tint}"
+        return None
+
+    @staticmethod
+    def _read_pptx(raw: bytes, start: int, limit: int) -> tuple[str, dict[str, Any], bool]:
+        presentation = Presentation(io.BytesIO(raw))
+        total = len(presentation.slides)
+        lines: list[str] = []
+        for number in range(start, min(total, start + limit - 1) + 1):
+            slide = presentation.slides[number - 1]
+            pieces: list[str] = []
+            for shape in slide.shapes:
+                typed_shape = cast(Any, shape)
+                if typed_shape.has_text_frame and typed_shape.text.strip():
+                    pieces.append(str(typed_shape.text.strip()))
+                if typed_shape.has_table:
+                    pieces.extend(
+                        " | ".join(str(cell.text) for cell in row.cells)
+                        for row in typed_shape.table.rows
+                    )
+            lines.append(f"Slide {number}: " + "\n".join(pieces))
+        has_more = start + limit <= total
+        return (
+            "\n".join(lines),
+            {
+                "slide_count": total,
+                "start": start,
+                "returned_items": len(lines),
+                "next_start": start + len(lines) if has_more else None,
+            },
+            has_more,
+        )
+
+    @staticmethod
+    def _read_pdf(
+        raw: bytes, start: int, limit: int, *, preserve_layout: bool = False
+    ) -> tuple[str, dict[str, Any], bool]:
         reader = PdfReader(io.BytesIO(raw))
         if reader.is_encrypted:
             raise ValueError("Encrypted PDFs are not supported.")
         page_count = len(reader.pages)
-        if page_count > cls._MAX_PDF_PAGES:
-            raise ValueError("PDF inspection is limited to 100 pages.")
-        pages = [page.extract_text() or "" for page in reader.pages]
-        return "\n\n".join(pages), {"page_count": page_count}
+        pages: list[str] = []
+        for number in range(start, min(page_count, start + limit - 1) + 1):
+            page = reader.pages[number - 1]
+            extracted = (
+                page.extract_text(extraction_mode="layout")
+                if preserve_layout
+                else page.extract_text()
+            )
+            pages.append(f"Page {number}:\n{extracted or ''}")
+        has_more = start + limit <= page_count
+        pdf_metadata = reader.metadata
+        known_metadata: dict[str, object | None] = (
+            {
+                "title": cast(object, pdf_metadata.title),
+                "author": cast(object, pdf_metadata.author),
+                "subject": cast(object, pdf_metadata.subject),
+                "creator": cast(object, pdf_metadata.creator),
+                "producer": cast(object, pdf_metadata.producer),
+                "creation_date": cast(object, pdf_metadata.creation_date),
+                "modification_date": cast(object, pdf_metadata.modification_date),
+            }
+            if pdf_metadata is not None
+            else {}
+        )
+        document_metadata = {
+            key: str(value)[:500] for key, value in known_metadata.items() if value is not None
+        }
+        metadata: dict[str, Any] = {
+            "page_count": page_count,
+            "page_count_basis": "physical_pdf_pages_including_front_matter",
+            "start": start,
+            "returned_items": len(pages),
+            "next_start": start + len(pages) if has_more else None,
+            "extraction_mode": "layout" if preserve_layout else "plain",
+        }
+        if document_metadata:
+            metadata["document_metadata"] = document_metadata
+        return (
+            "\n\n".join(pages),
+            metadata,
+            has_more,
+        )
 
     @staticmethod
     def _csv_metadata(text: str) -> dict[str, Any]:

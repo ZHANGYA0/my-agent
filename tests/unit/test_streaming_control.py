@@ -10,6 +10,7 @@ import pytest
 from my_agent.context.builder import DefaultContextBuilder
 from my_agent.domain.events import EventType, SensitivityLevel
 from my_agent.domain.models import ModelRequest, ModelResponse, ModelStreamEvent, RunStatus
+from my_agent.models.errors import ModelProviderError, ProviderErrorKind
 from my_agent.policy.default import DefaultPolicyEngine
 from my_agent.runtime.loop import AgentLoop, RunOptions
 from my_agent.runtime.reducer import reduce_run
@@ -37,6 +38,64 @@ class StalledStreamingProvider(StreamingProvider):
         del request
         yield ModelStreamEvent.text_delta("visible")
         await asyncio.Event().wait()
+
+
+class ManyTinyDeltasProvider(StreamingProvider):
+    async def stream(self, request: ModelRequest) -> AsyncIterator[ModelStreamEvent]:
+        del request
+        for _ in range(5_000):
+            yield ModelStreamEvent.reasoning_delta("x")
+        yield ModelStreamEvent.text_delta("answer")
+        yield ModelStreamEvent.completed(
+            ModelResponse(reasoning="x" * 5_000, final_text="answer")
+        )
+
+
+class TransientAfterReasoningProvider(StreamingProvider):
+    error_kind = ProviderErrorKind.TRANSIENT
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    async def stream(self, request: ModelRequest) -> AsyncIterator[ModelStreamEvent]:
+        del request
+        self.calls += 1
+        if self.calls == 1:
+            yield ModelStreamEvent.reasoning_delta("unfinished reasoning")
+            raise ModelProviderError(
+                "ReadError: stream interrupted",
+                kind=self.error_kind,
+                retryable=True,
+                attempts=1,
+            )
+        yield ModelStreamEvent.text_delta("recovered")
+        yield ModelStreamEvent.completed(ModelResponse(final_text="recovered"))
+
+
+class TransientAfterTextProvider(TransientAfterReasoningProvider):
+    async def stream(self, request: ModelRequest) -> AsyncIterator[ModelStreamEvent]:
+        del request
+        self.calls += 1
+        yield ModelStreamEvent.text_delta("visible prefix")
+        raise ModelProviderError(
+            "ReadError: stream interrupted",
+            kind=self.error_kind,
+            retryable=True,
+            attempts=1,
+        )
+
+
+class RepeatedTransientProvider(TransientAfterReasoningProvider):
+    async def stream(self, request: ModelRequest) -> AsyncIterator[ModelStreamEvent]:
+        del request
+        self.calls += 1
+        yield ModelStreamEvent.reasoning_delta("unfinished reasoning")
+        raise ModelProviderError(
+            "ReadError: stream interrupted",
+            kind=self.error_kind,
+            retryable=True,
+            attempts=1,
+        )
 
 
 def build_runtime(
@@ -96,6 +155,87 @@ async def test_reasoning_deltas_are_persisted_without_polluting_partial_output(
     assert state.partial_output == "answer"
     assert state.output == "answer"
     assert any(item.kind == "reasoning" and item.content == "chain " for item in state.items)
+
+
+@pytest.mark.asyncio
+async def test_tiny_stream_deltas_are_batched_without_losing_text(tmp_path: Path) -> None:
+    runtime, store = build_runtime(tmp_path, ManyTinyDeltasProvider())
+    emitted = [event async for event in runtime.start("stream", model="test", instructions="safe")]
+    deltas = [event for event in emitted if event.type == EventType.MESSAGE_DELTA]
+
+    assert len(deltas) < 100
+    assert "".join(
+        str(event.payload["delta"])
+        for event in deltas
+        if event.payload.get("kind") == "reasoning"
+    ) == "x" * 5_000
+    assert "".join(
+        str(event.payload["delta"])
+        for event in deltas
+        if event.payload.get("kind") != "reasoning"
+    ) == "answer"
+    state = reduce_run(await store.load(emitted[0].run_id))
+    assert state.status == RunStatus.COMPLETED
+    assert state.output == "answer"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error_kind", [ProviderErrorKind.TRANSIENT, ProviderErrorKind.TIMEOUT])
+async def test_transient_error_after_reasoning_retries_one_logical_turn(
+    tmp_path: Path, error_kind: ProviderErrorKind,
+) -> None:
+    provider = TransientAfterReasoningProvider()
+    provider.error_kind = error_kind
+    runtime, store = build_runtime(tmp_path, provider)
+    emitted = [event async for event in runtime.start("retry", model="test", instructions="safe")]
+    state = reduce_run(await store.load(emitted[0].run_id))
+
+    assert state.status == RunStatus.COMPLETED
+    assert state.output == "recovered"
+    assert state.partial_output == "recovered"
+    assert provider.calls == 2
+    assert sum(event.type == EventType.MODEL_FAILED for event in emitted) == 1
+    assert any(
+        event.type == EventType.TURN_COMPLETED
+        and event.payload.get("outcome") == "transient_retry"
+        for event in emitted
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error_kind", [ProviderErrorKind.TRANSIENT, ProviderErrorKind.TIMEOUT])
+async def test_transient_error_after_text_does_not_replay_visible_output(
+    tmp_path: Path, error_kind: ProviderErrorKind,
+) -> None:
+    provider = TransientAfterTextProvider()
+    provider.error_kind = error_kind
+    runtime, store = build_runtime(tmp_path, provider)
+    emitted = [
+        event async for event in runtime.start("no retry", model="test", instructions="safe")
+    ]
+    state = reduce_run(await store.load(emitted[0].run_id))
+
+    assert state.status == RunStatus.FAILED
+    assert state.partial_output == "visible prefix"
+    assert provider.calls == 1
+    assert not any(event.payload.get("outcome") == "transient_retry" for event in emitted)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error_kind", [ProviderErrorKind.TRANSIENT, ProviderErrorKind.TIMEOUT])
+async def test_transient_reasoning_retry_is_bounded_to_one_extra_attempt(
+    tmp_path: Path, error_kind: ProviderErrorKind,
+) -> None:
+    provider = RepeatedTransientProvider()
+    provider.error_kind = error_kind
+    runtime, store = build_runtime(tmp_path, provider)
+    emitted = [event async for event in runtime.start("bounded", model="test", instructions="safe")]
+    state = reduce_run(await store.load(emitted[0].run_id))
+
+    assert state.status == RunStatus.FAILED
+    assert provider.calls == 2
+    assert sum(event.type == EventType.MODEL_FAILED for event in emitted) == 2
+    assert sum(event.payload.get("outcome") == "transient_retry" for event in emitted) == 1
 
 
 @pytest.mark.asyncio

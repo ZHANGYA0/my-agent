@@ -1,0 +1,8 @@
+# Vetted, read-only computational libraries for the optional WSL Bubblewrap backend.
+# Install into a dedicated WSL virtual environment before enabling command approval.
+chess==1.11.2
+Pillow==12.3.0
+networkx==3.7
+openpyxl==3.1.5
+et-xmlfile==2.0.0
+pypdf==6.19.0

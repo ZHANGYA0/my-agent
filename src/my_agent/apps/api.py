@@ -96,10 +96,10 @@ API_VERSION_HEADER = "X-My-Agent-API-Version"
 class RunBudgetInput(BaseModel):
     """允许请求只覆盖单个维度, 完整约束在与 Settings 合并后验证。"""
 
-    max_turns: int = Field(default=12, ge=1, le=100)
+    max_turns: int = Field(default=200, ge=1, le=200)
     max_total_tokens: int | None = Field(default=None, ge=1)
     max_output_tokens_per_call: int | None = Field(default=None, ge=1)
-    max_wall_time_seconds: float | None = Field(default=None, gt=0)
+    max_wall_time_seconds: float | None = Field(default=18000, gt=0)
     max_cost_usd: Decimal | None = Field(default=None, gt=0)
     pricing: ModelPricing | None = None
     reasoning_effort: Literal["minimal", "low", "medium", "high"] | None = None
@@ -1196,6 +1196,7 @@ def _resolve_budget(budget: RunBudgetInput | None, settings: Settings) -> RunBud
         "max_total_tokens": settings.max_total_tokens,
         "max_output_tokens_per_call": settings.max_output_tokens_per_call,
         "max_wall_time_seconds": settings.max_wall_time_seconds,
+        "terminal_synthesis_enabled": settings.terminal_synthesis_enabled,
         "max_cost_usd": settings.max_cost_usd,
         "pricing": pricing,
         "reasoning_effort": settings.reasoning_effort,

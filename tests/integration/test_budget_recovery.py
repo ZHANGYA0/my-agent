@@ -13,6 +13,7 @@ from my_agent.domain.models import ModelRequest, ModelResponse, RunBudget
 from my_agent.policy.default import DefaultPolicyEngine
 from my_agent.runtime.loop import AgentLoop, RunOptions
 from my_agent.storage.sqlalchemy_store import SqlAlchemyEventStore
+from my_agent.tools.builtin.echo import EchoTool
 from my_agent.tools.executor import DefaultToolExecutor
 from my_agent.tools.registry import ToolRegistry
 
@@ -81,7 +82,12 @@ async def test_budget_terminal_rebuilds_and_allows_follow_up_after_reopen(
 
     assert first_provider.requests == []
     assert rebuilt.state.status.value == "failed"
-    assert rebuilt.state.budget == RunBudget(max_turns=2, max_total_tokens=1)
+    assert rebuilt.state.budget == first.state.budget
+    assert rebuilt.state.budget is not None
+    assert rebuilt.state.budget.deadline_at is not None
+    assert rebuilt.state.budget.model_dump(exclude={"deadline_at"}) == RunBudget(
+        max_turns=2, max_total_tokens=1,
+    ).model_dump(exclude={"deadline_at"})
     assert followed.state.output == "continued"
     assert unchanged == first_events
     assert [(item.role, item.content) for item in second_provider.requests[0].items] == [
@@ -130,3 +136,45 @@ async def test_expired_deadline_survives_sqlite_reopen_and_stops_before_provider
     assert provider.requests == []
     assert recovered.events[-1].type == EventType.RUN_BUDGET_EXHAUSTED
     assert recovered.events[-1].payload["dimension"] == "wall_time_seconds"
+
+
+@pytest.mark.asyncio
+async def test_saved_autonomous_policy_survives_reopen_inside_former_reserve_window(
+    tmp_path: Path,
+) -> None:
+    database_url = f"sqlite+aiosqlite:///{(tmp_path / 'autonomous.db').as_posix()}"
+    run_id = uuid4()
+    budget = RunBudget(
+        max_turns=4, max_wall_time_seconds=300, terminal_synthesis_enabled=False,
+        deadline_at=datetime.now(UTC) + timedelta(seconds=30),
+    )
+    first_store = SqlAlchemyEventStore(database_url)
+    await first_store.initialize()
+    try:
+        await first_store.append(
+            run_id, EventType.RUN_STARTED,
+            {"input": "resume research", "model": "test", "instructions": "safe",
+             "provider": "budget-recovery", "budget": budget.model_dump(mode="json")},
+            expected_sequence=0, conversation_id=run_id,
+        )
+    finally:
+        await first_store.close()
+
+    provider = _Provider("Autonomous answer")
+    store = SqlAlchemyEventStore(database_url)
+    await store.initialize()
+    try:
+        registry = ToolRegistry([EchoTool()])
+        runtime = AgentLoop(
+            provider=provider, context_builder=DefaultContextBuilder(), registry=registry,
+            executor=DefaultToolExecutor(registry), policy=DefaultPolicyEngine(), event_store=store,
+            options=RunOptions(workspace=tmp_path, terminal_synthesis_enabled=True),
+        )
+        recovered = await AgentService(runtime, store).recover(run_id)
+        assert recovered.state.output == "Autonomous answer"
+        assert recovered.state.budget == budget
+        assert provider.requests[0].tools and provider.requests[0].tool_choice == "auto"
+        assert not any(event.payload.get("outcome") == "terminal_reserve"
+                       for event in recovered.events)
+    finally:
+        await store.close()

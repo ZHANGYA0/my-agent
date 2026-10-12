@@ -19,6 +19,8 @@ from my_agent.tools.builtin.files import resolve_workspace_path
 from my_agent.tools.external_protocol import WebDownloader
 from my_agent.tools.protocol import ToolExecutionContext, ToolProgress
 
+MAX_DOWNLOAD_BYTES = 50_000_000
+
 
 class WebDownloadTool:
     def __init__(self, client: WebDownloader) -> None:
@@ -30,7 +32,10 @@ class WebDownloadTool:
             name="web_download",
             description=(
                 "Download one approved HTTP(S) resource into a relative workspace path. "
-                "Use the returned path and SHA-256 as the local evidence reference."
+                "Use the returned final URL, version headers, path, and SHA-256 as the local "
+                "evidence identity; a live file is not automatically a historical version. "
+                "The default byte budget is 10 MB; explicitly request up to 50 MB for a larger "
+                "document. Downloaded bytes stay on disk, not in the model context."
             ),
             input_schema={
                 "type": "object",
@@ -41,7 +46,7 @@ class WebDownloadTool:
                     "max_bytes": {
                         "type": "integer",
                         "minimum": 1_024,
-                        "maximum": 25_000_000,
+                        "maximum": MAX_DOWNLOAD_BYTES,
                     },
                 },
                 "required": ["url", "path"],
@@ -56,6 +61,9 @@ class WebDownloadTool:
                     "content_type": {"type": "string"},
                     "total_bytes": {"type": "integer", "minimum": 0},
                     "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+                    "response_date": {"type": ["string", "null"]},
+                    "last_modified": {"type": ["string", "null"]},
+                    "etag": {"type": ["string", "null"]},
                 },
                 "required": [
                     "url",
@@ -71,7 +79,7 @@ class WebDownloadTool:
             has_side_effects=True,
             side_effect_type=ToolSideEffect.NETWORK_READ,
             resource_scopes=["network:http:read", "workspace:write"],
-            timeout_seconds=65,
+            timeout_seconds=125,
             max_concurrency=2,
             max_result_bytes=32_768,
         )
@@ -106,11 +114,14 @@ class WebDownloadTool:
         )
         return {
             "url": result.url,
-            "path": str(target),
+            "path": target.relative_to(context.workspace.resolve()).as_posix(),
             "status_code": result.status_code,
             "content_type": result.content_type,
             "total_bytes": len(result.content),
             "sha256": hashlib.sha256(result.content).hexdigest(),
+            "response_date": result.response_date,
+            "last_modified": result.last_modified,
+            "etag": result.etag,
         }
 
     def source_references(self, result: Any) -> list[SourceReference]:

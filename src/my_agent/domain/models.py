@@ -123,6 +123,11 @@ class ToolCall(BaseModel):
     arguments: dict[str, Any] = Field(default_factory=dict)
 
 
+# Provider adapters use this reserved marker to preserve malformed function-call
+# arguments as a failed proposal. Runtime must never execute such a call.
+INVALID_TOOL_ARGUMENTS_KEY = "__my_agent_invalid_json__"
+
+
 class ModelInputItem(BaseModel):
     """与 Provider 无关的模型输入项.
 
@@ -143,6 +148,9 @@ class ModelInputItem(BaseModel):
     kind: Literal["message", "tool_call", "tool_result", "reasoning"]
     role: Literal["system", "user", "assistant"] | None = None
     content: str | None = None
+    # Local context metadata, not a provider wire parameter. Public text emitted
+    # alongside tools belongs to that research turn, not a final answer boundary.
+    phase: Literal["commentary"] | None = None
     call_id: str | None = None
     item_id: str | None = None
     name: str | None = None
@@ -154,11 +162,18 @@ class ModelInputItem(BaseModel):
     )
     # 仅供本地上下文视图构造可恢复的工具结果引用; Provider adapter 不发送该字段。
     source_run_id: UUID | None = None
+    # Deterministic recovery locations carried across rolling summaries, not pixels.
+    context_image_refs: list[dict[str, Any]] = Field(
+        default_factory=lambda: list[dict[str, Any]]()
+    )
 
     @classmethod
-    def message(cls, role: Literal["system", "user", "assistant"], content: str) -> ModelInputItem:
+    def message(
+        cls, role: Literal["system", "user", "assistant"], content: str,
+        *, phase: Literal["commentary"] | None = None,
+    ) -> ModelInputItem:
         """构造一条普通对话消息."""
-        return cls(kind="message", role=role, content=content)
+        return cls(kind="message", role=role, content=content, phase=phase)
 
     @classmethod
     def tool_call(cls, call: ToolCall) -> ModelInputItem:
@@ -251,10 +266,11 @@ class ModelRoutingDecision(BaseModel):
 class RunBudget(BaseModel):
     """新 Run 持久化的模型循环预算; None 表示该维度尚未配置。"""
 
-    max_turns: int = Field(default=12, ge=1, le=100)
+    max_turns: int = Field(default=200, ge=1, le=200)
     max_total_tokens: int | None = Field(default=None, ge=1)
     max_output_tokens_per_call: int | None = Field(default=None, ge=1)
-    max_wall_time_seconds: float | None = Field(default=None, gt=0)
+    max_wall_time_seconds: float | None = Field(default=18000, gt=0)
+    terminal_synthesis_enabled: bool = False
     deadline_at: datetime | None = None
     max_cost_usd: Decimal | None = Field(default=None, gt=0)
     pricing: ModelPricing | None = None
@@ -281,9 +297,10 @@ class ModelRequest(BaseModel):
     instructions: str
     items: list[ModelInputItem]
     tools: list[ToolSpec] = []
+    tool_choice: Literal["auto", "none", "required"] = "auto"
     max_output_tokens: int | None = None
     output_format: Literal["text", "json_object"] = "text"
-    reasoning_effort: Literal["minimal", "low", "medium", "high"] | None = None
+    reasoning_effort: Literal["none", "minimal", "low", "medium", "high"] | None = None
     task_difficulty: Literal["simple", "standard", "complex"] = "standard"
     require_prompt_caching: bool = False
     estimated_input_tokens: int | None = Field(default=None, ge=0)

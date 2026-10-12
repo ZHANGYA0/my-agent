@@ -15,6 +15,9 @@ class WebFetchResult(BaseModel):
     content_type: str
     body: str
     truncated: bool = False
+    response_date: str | None = None
+    last_modified: str | None = None
+    etag: str | None = None
 
 
 class WebClient(Protocol):
@@ -34,6 +37,9 @@ class WebDownloadResult(BaseModel):
     content_type: str
     content: bytes
     truncated: bool = False
+    response_date: str | None = None
+    last_modified: str | None = None
+    etag: str | None = None
 
 
 class WebDownloader(Protocol):
@@ -55,6 +61,22 @@ class WebSearchHit(BaseModel):
 class WebSearchResult(BaseModel):
     query: str
     results: list[WebSearchHit]
+
+
+class WebArchiveHit(BaseModel):
+    title: str = Field(min_length=1, max_length=500)
+    original_url: str = Field(min_length=1, max_length=4_096)
+    archive_url: str = Field(min_length=1, max_length=4_096)
+    text_url: str | None = Field(default=None, max_length=4_096)
+    captured_at: str = Field(pattern=r"^\d{14}$")
+    snippet: str = Field(default="", max_length=4_000)
+
+
+class WebArchiveSearchResult(BaseModel):
+    query: str
+    results: list[WebArchiveHit]
+    next_offset: int | None = None
+    estimated_total: int | None = None
 
 
 class WebSearchClient(Protocol):
@@ -86,12 +108,22 @@ class BrowserBackend(Protocol):
 
 
 class BrowserInteractionStep(BaseModel):
-    action: Literal["fill", "click", "submit", "wait", "download"]
+    action: Literal["fill", "click", "submit", "wait", "download", "seek", "screenshot"]
     selector: str | None = Field(default=None, min_length=1, max_length=500)
     value: str | None = Field(default=None, max_length=4_000)
     wait_ms: int = Field(default=500, ge=0, le=10_000)
     destination: str | None = Field(default=None, min_length=1, max_length=500)
+    time_seconds: float | None = Field(default=None, ge=0, le=86_400)
     sensitive_value: bool = False
+
+
+class MediaSeekObservation(BaseModel):
+    selector: str
+    requested_seconds: float
+    actual_seconds: float
+    duration_seconds: float | None = None
+    ready_state: int
+    frame_time_seconds: float | None = None
 
 
 class BrowserInteractionResult(BaseModel):
@@ -100,6 +132,9 @@ class BrowserInteractionResult(BaseModel):
     html: str
     truncated: bool = False
     path: str | None = None
+    media_observations: list[MediaSeekObservation] = Field(
+        default_factory=list[MediaSeekObservation]
+    )
 
 
 class BrowserInteractionBackend(Protocol):

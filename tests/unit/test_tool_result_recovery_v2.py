@@ -67,12 +67,16 @@ async def test_event_result_can_be_read_and_searched_in_follow_up(tmp_path: Path
     assert found["matches"][0]["offset_bytes"] == 7
 
     first_hit = await searcher.execute({"ref": ref, "query": "R", "max_matches": 1}, context)
-    assert first_hit["next_offset_bytes"] is not None
+    assert first_hit["next_cursor"] is not None
     next_hit = await searcher.execute(
-        {"ref": ref, "query": "R", "offset_bytes": first_hit["next_offset_bytes"]},
+        {"ref": ref, "query": "R", "cursor": first_hit["next_cursor"]},
         context,
     )
     assert next_hit["matches"][0]["offset_bytes"] > first_hit["matches"][0]["offset_bytes"]
+
+    alias_hit = await searcher.execute({"ref": ref, "query": "R", "max_results": 1}, context)
+    assert len(alias_hit["matches"]) == 1
+    assert "max_results" in searcher.spec.input_schema["properties"]
 
     outside = await reader.execute({"ref": stored.ref, "offset_bytes": 0}, context)
     assert outside["content"] == "external-original"
@@ -98,6 +102,62 @@ async def test_result_reference_rejects_other_conversation(tmp_path: Path) -> No
         await reader.execute(
             {"ref": forged}, ToolExecutionContext(run_id=current_run, workspace=tmp_path)
         )
+
+
+@pytest.mark.asyncio
+async def test_result_search_can_include_surrounding_heading(tmp_path: Path) -> None:
+    events = InMemoryEventStore()
+    results = LocalToolResultStore(tmp_path / "results")
+    run_id = uuid4()
+    await events.append(
+        run_id, EventType.RUN_STARTED,
+        {"input": "question", "model": "test", "instructions": "safe"},
+    )
+    stored = await results.save_text(
+        run_id, "call", "ARTICLE VII" + " " * 150 + "Rule 701. Lay Witnesses"
+    )
+    await events.append(
+        run_id, EventType.TOOL_COMPLETED,
+        {"call": {"call_id": "call", "name": "run_command", "arguments": {}},
+         "output": '{"stdout_ref":"' + stored.ref + '"}'},
+    )
+    searcher = SearchToolResultTool(results, events)
+    context = ToolExecutionContext(run_id=run_id, workspace=tmp_path)
+
+    narrow = await searcher.execute(
+        {"ref": stored.ref, "query": "Witnesses", "context_bytes": 40}, context
+    )
+    wide = await searcher.execute(
+        {"ref": stored.ref, "query": "Witnesses", "context_bytes": 200}, context
+    )
+    assert "ARTICLE VII" not in narrow["matches"][0]["context"]
+    assert "ARTICLE VII" in wide["matches"][0]["context"]
+
+
+@pytest.mark.asyncio
+async def test_result_search_ignores_ascii_case_unless_requested(tmp_path: Path) -> None:
+    events = InMemoryEventStore()
+    results = LocalToolResultStore(tmp_path / "results")
+    run_id = uuid4()
+    await events.append(
+        run_id, EventType.RUN_STARTED,
+        {"input": "question", "model": "test", "instructions": "safe"},
+    )
+    stored = await results.save_text(run_id, "call", "ARTICLE VII: Lay Witnesses")
+    await events.append(
+        run_id, EventType.TOOL_COMPLETED,
+        {"call": {"call_id": "call", "name": "run_command", "arguments": {}},
+         "output": '{"stdout_ref":"' + stored.ref + '"}'},
+    )
+    searcher = SearchToolResultTool(results, events)
+    context = ToolExecutionContext(run_id=run_id, workspace=tmp_path)
+
+    found = await searcher.execute({"ref": stored.ref, "query": "WITNESSES"}, context)
+    exact = await searcher.execute(
+        {"ref": stored.ref, "query": "WITNESSES", "case_sensitive": True}, context
+    )
+    assert found["matches"][0]["context"] == "ARTICLE VII: Lay Witnesses"
+    assert exact["matches"] == []
 
 
 @pytest.mark.asyncio

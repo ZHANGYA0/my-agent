@@ -69,10 +69,12 @@ def measure_context_run(
             EventType.MODEL_COMPLETED,
             EventType.CONTEXT_COMPACTED,
             EventType.CONVERSATION_CONTEXT_COMPACTED,
+            EventType.CONTEXT_COMPACTION_FAILED,
         }
     )
     summary_model_calls = sum(
-        event.type in {EventType.CONTEXT_COMPACTED, EventType.CONVERSATION_CONTEXT_COMPACTED}
+        event.type in {EventType.CONTEXT_COMPACTED, EventType.CONVERSATION_CONTEXT_COMPACTED,
+                       EventType.CONTEXT_COMPACTION_FAILED}
         and event.payload.get("usage") is not None
         for event in events
     )

@@ -16,14 +16,20 @@ from my_agent.artifacts.protocol import ArtifactBlobStore
 from my_agent.context.protocol import TokenEstimator
 from my_agent.context.tokens import HeuristicTokenEstimator
 from my_agent.domain.models import (
-    ModelInputItem,
     SourceReference,
+    SourceReferenceKind,
     ToolCall,
     ToolIdempotency,
     ToolSpec,
 )
-from my_agent.tools.protocol import SourceProducingTool, ToolExecutionContext
+from my_agent.tools.protocol import (
+    ArgumentValidatingTool,
+    BoundedResultTool,
+    SourceProducingTool,
+    ToolExecutionContext,
+)
 from my_agent.tools.registry import ToolRegistry
+from my_agent.tools.result_paging import ResultView, read_page, result_fits, serialize_result
 from my_agent.tools.results import ToolResultStore
 
 
@@ -43,7 +49,7 @@ class ToolExecutionError(RuntimeError):
 
 
 class ToolArgumentsError(ToolExecutionError):
-    """模型工具参数不符合公开 JSON Schema."""
+    """Model arguments violate the public schema or pure semantic contract."""
 
     pass
 
@@ -60,6 +66,7 @@ class ToolExecutionOutcome(BaseModel):
     output: str
     artifacts: list[StoredArtifact] = Field(default_factory=lambda: list[StoredArtifact]())
     artifact_capture_error_types: list[str] = Field(default_factory=lambda: list[str]())
+    source_capture_error_types: list[str] = Field(default_factory=lambda: list[str]())
     sources: list[SourceReference] = Field(default_factory=lambda: list[SourceReference]())
 
 
@@ -95,6 +102,9 @@ class DefaultToolExecutor:
         self.validate(call)
         tool = self._registry.get(call.name)
         spec = tool.spec
+        fits = result_fits(spec.name, call.call_id, max_bytes=spec.max_result_bytes,
+                           estimator=self._token_estimator)
+        context = context.model_copy(update={"result_output_fits": fits})
         semaphore = self._semaphores.setdefault(spec.name, asyncio.Semaphore(spec.max_concurrency))
         result: Any = None
         async with semaphore:
@@ -116,7 +126,17 @@ class DefaultToolExecutor:
                     if spec.retry.backoff_seconds:
                         await asyncio.sleep(spec.retry.backoff_seconds * attempt)
         self._validate_output(spec, result)
-        sources = tool.source_references(result) if isinstance(tool, SourceProducingTool) else []
+        source_capture_errors: list[str] = []
+        try:
+            sources = (
+                tool.source_references(result) if isinstance(tool, SourceProducingTool) else []
+            )
+        except Exception as error:
+            # Source projection is auxiliary metadata. A malformed final URL or another
+            # projection error must not turn an already completed tool call into a run-level
+            # failure or cause the underlying action to be repeated.
+            sources = []
+            source_capture_errors.append(type(error).__name__)
         artifacts: list[StoredArtifact] = []
         capture_errors: list[str] = []
         typed_result = cast(dict[str, Any], result) if isinstance(result, dict) else {}
@@ -126,10 +146,13 @@ class DefaultToolExecutor:
             and isinstance(typed_result.get("path"), str)
         ):
             try:
+                artifact_path = Path(str(typed_result["path"]))
+                if not artifact_path.is_absolute():
+                    artifact_path = context.workspace / artifact_path
                 stored = await self._artifact_store.save_file(
                     context.run_id,
                     call.call_id,
-                    Path(str(typed_result["path"])),
+                    artifact_path,
                     workspace=context.workspace,
                 )
                 raw_lineage = typed_result.get("derived_from", [])
@@ -142,22 +165,17 @@ class DefaultToolExecutor:
             except Exception as error:
                 # 工具副作用已经成功; Artifact 捕获失败不能诱导 Runtime 重试该副作用.
                 capture_errors.append(type(error).__name__)
-        serialized = (
-            result
-            if isinstance(result, str)
-            else json.dumps(result, ensure_ascii=False, default=str)
-        )
+        serialized = serialize_result(result)
         raw = serialized.encode("utf-8")
-        # The same request estimator decides the ~2K-token inline result boundary.
-        preview_limit = min(spec.max_result_bytes, 5_000)
-        inline_tokens = self._token_estimator.estimate_items(
-            [ModelInputItem.tool_result(call.call_id, call.name, serialized)]
-        )
-        if len(raw) <= spec.max_result_bytes and inline_tokens <= 2_000:
+        if isinstance(tool, BoundedResultTool) and tool.bounded_output and not fits(result):
+            raise ToolOutputError("Bounded result tool exceeded its output budget; "
+                                  "output was not recursively stored.")
+        if fits(result):
             return ToolExecutionOutcome(
                 output=serialized,
                 artifacts=artifacts,
                 artifact_capture_error_types=capture_errors,
+                source_capture_error_types=source_capture_errors,
                 sources=sources,
             )
         content_type = "text/plain" if isinstance(result, str) else "application/json"
@@ -178,60 +196,67 @@ class DefaultToolExecutor:
             capture_errors.append("ResultStoreUnavailable")
         if stored is not None:
             artifacts.append(StoredArtifact.model_validate(stored.model_dump()))
-        head_limit = preview_limit // 2
-        preview_raw = raw[:head_limit]
-        preview = preview_raw.decode("utf-8", errors="replace")
-        tail_raw = raw[-min(preview_limit - head_limit, len(raw) - len(preview_raw)) :]
-        tail = tail_raw.decode("utf-8", errors="replace") if tail_raw else ""
+        search_index = _search_result_index(sources, budget=min(spec.max_result_bytes // 4, 1000))
+        envelope: dict[str, Any] = {
+            "status": "completed", "content_type": content_type, "truncated": True,
+            "result_ref": stored.ref if stored is not None else None,
+            "artifact_id": stored.artifact_id if stored is not None else None,
+            "total_bytes": len(raw), "sha256": stored.sha256 if stored is not None else None,
+            "capture_error": capture_errors[-1] if stored is None else None,
+            "recoverable": stored is not None,
+            "available_operations": ["tool_result_read", "tool_result_search"] if stored else [],
+            **({"search_result_index": search_index} if search_index is not None else {}),
+            # Explicit viewing calls keep bounded image references, never auto-add pixels to text.
+            **({key: typed_result[key] for key in (
+                "path", "source_sha256", "start", "next_start", "page_count",
+                "document_images", "visual_evidence",
+            )} if spec.name == "read_document" else {}),
+        }
+        view = await asyncio.to_thread(ResultView.from_text, serialized)
+        try:
+            page = read_page(view, stored.ref if stored else "", fits, extra=envelope,
+                             recoverable=stored is not None)
+        except ValueError as error:
+            # Very small per-tool budgets may hold a recovery pointer but not a full page header.
+            # The original action already succeeded: do not retry it or capture a nested result.
+            page = {**envelope, "content": "", "has_more": bool(view.text),
+                    "next_cursor": view.cursor(stored.ref, 0) if stored and view.text else None,
+                    "guidance": "Page metadata exceeds this tool's budget. Read/search result_ref; "
+                                "do not rerun the original action." if stored else
+                                "Full result capture failed; omitted content is unavailable. "
+                                "Do not rerun the original action."}
+            if not fits(page):
+                raise ToolOutputError(
+                    "Result saved when possible, but budget cannot hold its recovery metadata. "
+                    "Do not rerun the original action."
+                ) from error
         return ToolExecutionOutcome(
-            output=json.dumps(
-                {
-                    "status": "completed",
-                    "content_type": content_type,
-                    "truncated": True,
-                    "result_ref": stored.ref if stored is not None else None,
-                    "artifact_id": stored.artifact_id if stored is not None else None,
-                    "total_bytes": len(raw),
-                    "sha256": stored.sha256 if stored is not None else None,
-                    "capture_error": capture_errors[-1] if stored is None else None,
-                    "recoverable": stored is not None,
-                    "visible_range": {
-                        "offset_bytes": 0,
-                        "returned_bytes": len(preview_raw),
-                    },
-                    "preview": preview,
-                    "tail_preview": tail,
-                    "available_operations": (
-                        ["tool_result_read", "tool_result_search"] if stored is not None else []
-                    ),
-                    "guidance": (
-                        "The preview is incomplete. Read the stored result before concluding "
-                        "that information is absent. Do not rerun the original tool only to "
-                        "recover omitted output."
-                        if stored is not None
-                        else "Full result capture failed; omitted content is unavailable. "
-                        "Do not rerun the original tool only to recover output."
-                    ),
-                },
-                ensure_ascii=False,
-            ),
+            output=serialize_result(page),
             artifacts=_unique_artifacts(artifacts),
             artifact_capture_error_types=capture_errors,
+            source_capture_error_types=source_capture_errors,
             sources=sources,
         )
 
     def validate(self, call: ToolCall) -> None:
         """在任何策略判断或工具代码运行前校验模型参数."""
 
-        schema = self._registry.get(call.name).spec.input_schema
+        tool = self._registry.get(call.name)
+        schema = tool.spec.input_schema
         validator = validator_for(schema)(schema)
         errors: list[ValidationError] = sorted(
             validator.iter_errors(call.arguments), key=lambda item: list(item.absolute_path)
         )
-        if not errors:
-            return
-        details = "; ".join(f"{_json_path(error)}: {error.message}" for error in errors)
-        raise ToolArgumentsError(f"Invalid arguments for tool {call.name!r}: {details}")
+        if errors:
+            details = "; ".join(f"{_json_path(error)}: {error.message}" for error in errors)
+            raise ToolArgumentsError(f"Invalid arguments for tool {call.name!r}: {details}")
+        if isinstance(tool, ArgumentValidatingTool):
+            try:
+                tool.validate_arguments(call.arguments)
+            except ValueError as error:
+                raise ToolArgumentsError(
+                    f"Invalid arguments for tool {call.name!r}: {error}"
+                ) from error
 
     @staticmethod
     def _validate_output(spec: ToolSpec, result: Any) -> None:
@@ -243,6 +268,29 @@ class DefaultToolExecutor:
             return
         details = "; ".join(f"{_json_path(error)}: {error.message}" for error in errors)
         raise ToolOutputError(f"Invalid output from tool {spec.name!r}: {details}")
+
+
+def _search_result_index(sources: list[SourceReference], *, budget: int) -> dict[str, Any] | None:
+    """Preserve discoverability across long excerpts without growing the preview budget.
+
+    Search identities are untrusted discovery data, not proof of a page read.
+    URLs remain exact; entries that cannot fit are explicitly counted as omitted.
+    """
+    search_sources = [
+        source for source in sources if source.kind == SourceReferenceKind.SEARCH_RESULT
+    ]
+    if not search_sources or budget < 100:
+        return None
+    entries: list[dict[str, Any]] = []
+    index: dict[str, Any] = {"items": entries, "omitted_count": len(search_sources)}
+    for source in search_sources:
+        candidate = {"rank": source.rank, "title": (source.title or "")[:120], "url": source.url}
+        proposed = {"items": [*entries, candidate],
+                    "omitted_count": len(search_sources) - len(entries) - 1}
+        if len(json.dumps(proposed, ensure_ascii=False).encode("utf-8")) <= budget:
+            entries.append(candidate)
+            index["omitted_count"] = len(search_sources) - len(entries)
+    return index
 
 
 def _json_path(error: ValidationError) -> str:

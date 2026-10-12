@@ -4,15 +4,23 @@ from __future__ import annotations
 
 import asyncio
 import fnmatch
+import io
 import os
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 from pathspec import GitIgnoreSpec
+from pypdf import PdfReader
 
 from my_agent.domain.models import RiskLevel, ToolSpec
-from my_agent.tools.builtin.files import is_sensitive_workspace_path, resolve_workspace_path
+from my_agent.tools.builtin.files import (
+    STRUCTURE_LOSS_WARNING,
+    InspectFileTool,
+    is_sensitive_workspace_path,
+    read_bytes_bounded,
+    resolve_workspace_path,
+)
 from my_agent.tools.protocol import ToolExecutionContext
 
 _IGNORED_DIRECTORIES = {
@@ -139,9 +147,11 @@ class SearchWorkspaceTextTool:
         return ToolSpec(
             name="search_workspace_text",
             description=(
-                "Search a literal string in bounded UTF-8 workspace files. Returns file, line, "
-                "column, and a short matching line preview. Pass next_cursor to continue "
-                "after a result or file scan limit."
+                "Search a literal string in bounded UTF-8 workspace files or one PDF file. "
+                "A PDF match includes page, line, column, and a short preview. PDF scans "
+                "at most 100 pages per call; pass next_cursor to continue. Directory searches "
+                "cover UTF-8 files only. PDF search covers extracted text only, not OCR of "
+                "images or diagrams; zero hits do not prove visual absence."
             ),
             input_schema={
                 "type": "object",
@@ -164,6 +174,12 @@ class SearchWorkspaceTextTool:
                         "maximum": 20_000,
                         "default": 1_000,
                     },
+                    "max_pdf_pages_scanned": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 100,
+                        "default": 50,
+                    },
                 },
                 "required": ["query"],
                 "additionalProperties": False,
@@ -177,6 +193,25 @@ class SearchWorkspaceTextTool:
                     "truncated": {"type": "boolean"},
                     "next_offset_results": {"type": ["integer", "null"]},
                     "next_cursor": {"type": ["string", "null"]},
+                    "scanned_pages": {"type": "integer", "minimum": 0},
+                    "structure_warning": {"type": "string"},
+                    "pdf_coverage": {
+                        "type": "object",
+                        "properties": {
+                            "path": {"type": "string"},
+                            "scope": {"const": "extracted_text_only_no_ocr"},
+                            "page_count": {"type": "integer", "minimum": 0},
+                            "first_scanned_page": {"type": ["integer", "null"]},
+                            "last_scanned_page": {"type": ["integer", "null"]},
+                            "empty_text_pages": {"type": "array", "items": {"type": "integer"}},
+                            "text_capped_pages": {"type": "array", "items": {"type": "integer"}},
+                            "warning": {"type": "string"},
+                        },
+                        "required": ["path", "scope", "page_count", "first_scanned_page",
+                                     "last_scanned_page", "empty_text_pages", "text_capped_pages",
+                                     "warning"],
+                        "additionalProperties": False,
+                    },
                 },
                 "required": ["matches", "scanned_files", "skipped_files", "truncated"],
                 "additionalProperties": False,
@@ -208,7 +243,19 @@ class SearchWorkspaceTextTool:
         scan_limit = int(arguments.get("max_files_scanned", 1_000))
         root = context.workspace.resolve()
         start = resolve_workspace_path(root, requested)
-        if not start.is_dir():
+        if start.is_file() and start.suffix.casefold() == ".pdf":
+            return self._search_pdf(
+                start,
+                root,
+                needle=query if case_sensitive else query.casefold(),
+                case_sensitive=case_sensitive,
+                limit=limit,
+                offset_results=offset_results,
+                cursor_page=cursor_file,
+                cursor_line=cursor_line,
+                max_pages=int(arguments.get("max_pdf_pages_scanned", 50)),
+            )
+        if not start.is_dir() and not start.is_file():
             raise NotADirectoryError(f"Workspace path is not a directory: {requested}")
         needle = query if case_sensitive else query.casefold()
         matches: list[dict[str, Any]] = []
@@ -217,7 +264,8 @@ class SearchWorkspaceTextTool:
         truncated = False
         matching_lines = 0
         next_cursor: str | None = None
-        for visited, path in enumerate(_workspace_files(root, start), start=1):
+        paths = [start] if start.is_file() else _workspace_files(root, start)
+        for visited, path in enumerate(paths, start=1):
             if cursor_file and visited < cursor_file:
                 continue
             if visited - (cursor_file - 1 if cursor_file else 0) > scan_limit:
@@ -265,6 +313,95 @@ class SearchWorkspaceTextTool:
             "scanned_files": scanned,
             "skipped_files": skipped,
             "truncated": truncated,
+            "next_cursor": next_cursor,
+            "next_offset_results": (
+                offset_results + len(matches) if len(matches) >= limit else None
+            ),
+        }
+
+    @staticmethod
+    def _search_pdf(
+        path: Path,
+        root: Path,
+        *,
+        needle: str,
+        case_sensitive: bool,
+        limit: int,
+        offset_results: int,
+        cursor_page: int,
+        cursor_line: int,
+        max_pages: int,
+    ) -> dict[str, Any]:
+        raw = read_bytes_bounded(
+            path,
+            InspectFileTool.MAX_PDF_SOURCE_BYTES,
+            "PDF search is limited to 64 MiB files.",
+        )
+        reader = PdfReader(io.BytesIO(raw))
+        if reader.is_encrypted:
+            raise ValueError("Encrypted PDFs are not supported.")
+        page_count = len(reader.pages)
+        first_page = cursor_page or 1
+        matches: list[dict[str, Any]] = []
+        matching_lines = 0
+        scanned_pages = 0
+        empty_text_pages: list[int] = []
+        text_capped_pages: list[int] = []
+        next_cursor: str | None = None
+        relative = path.relative_to(root).as_posix()
+        for page_number in range(first_page, page_count + 1):
+            if scanned_pages >= max_pages:
+                next_cursor = f"{page_number}:0"
+                break
+            scanned_pages += 1
+            extracted = reader.pages[page_number - 1].extract_text() or ""
+            if not extracted.strip():
+                empty_text_pages.append(page_number)
+            if len(extracted) > 1_000_000:
+                text_capped_pages.append(page_number)
+            content = extracted[:1_000_000]
+            for line_number, line in enumerate(content.splitlines(), start=1):
+                if page_number == cursor_page and line_number <= cursor_line:
+                    continue
+                haystack = line if case_sensitive else line.casefold()
+                column = haystack.find(needle)
+                if column < 0:
+                    continue
+                matching_lines += 1
+                if matching_lines <= offset_results:
+                    continue
+                matches.append({
+                    "path": relative,
+                    "page": page_number,
+                    "line": line_number,
+                    "column": column + 1,
+                    "preview": line[:300],
+                })
+                if len(matches) >= limit:
+                    next_cursor = f"{page_number}:{line_number}"
+                    break
+            if next_cursor is not None:
+                break
+        return {
+            "matches": matches,
+            "scanned_files": 1,
+            "scanned_pages": scanned_pages,
+            "structure_warning": STRUCTURE_LOSS_WARNING,
+            "pdf_coverage": {
+                "path": relative, "scope": "extracted_text_only_no_ocr",
+                "page_count": page_count,
+                "first_scanned_page": first_page if scanned_pages else None,
+                "last_scanned_page": first_page + scanned_pages - 1 if scanned_pages else None,
+                "empty_text_pages": empty_text_pages, "text_capped_pages": text_capped_pages,
+                "warning": (
+                    "Only extracted text was searched, not image/diagram text or visual meaning. "
+                    "Zero hits do not establish absence from rendered pages. Use view_pdf_page "
+                    "and, if needed, image observation/OCR for relevant visual content. "
+                    "text_capped_pages lists pages whose extracted text exceeded the search cap."
+                ),
+            },
+            "skipped_files": 0,
+            "truncated": next_cursor is not None,
             "next_cursor": next_cursor,
             "next_offset_results": (
                 offset_results + len(matches) if len(matches) >= limit else None

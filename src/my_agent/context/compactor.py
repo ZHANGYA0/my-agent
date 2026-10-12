@@ -8,11 +8,13 @@ ModelInputItem 压缩为结构化摘要。跨 Run 的分段摘要选择由 Runti
 from __future__ import annotations
 
 import json
+from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from my_agent.context.protocol import ContextCompactionResult
 from my_agent.domain.models import ModelInputItem, ModelRequest
+from my_agent.models.errors import ModelResponseIncompleteError
 from my_agent.models.protocol import ModelProvider
 
 
@@ -42,7 +44,7 @@ class LLMContextCompactor:
     只能把它当历史数据使用。
     """
 
-    PROMPT_VERSION = "context-summary-v4"
+    PROMPT_VERSION = "context-summary-v5"
     PROMPT = """Summarize the conversation as exactly one JSON object.
 The goal value MUST be a string. Every other value MUST be an array of strings.
 Use exactly these keys and types:
@@ -54,14 +56,24 @@ Keep still-active user constraints unless the new raw messages explicitly supers
 Do not invent facts."""
 
     def __init__(
-        self, provider: ModelProvider, model: str, *, max_output_tokens: int = 4_096
+        self, provider: ModelProvider, model: str, *, max_output_tokens: int = 4_096,
+        max_retry_output_tokens: int | None = None,
+        reasoning_effort: Literal["minimal", "low", "medium", "high"] | None = None,
     ) -> None:
+        if max_output_tokens < 1:
+            raise ValueError("Summary output cap must be positive.")
+        if max_retry_output_tokens is not None and max_retry_output_tokens < max_output_tokens:
+            raise ValueError("Summary retry cap cannot be below its initial cap.")
         self._provider = provider
         self._model = model
         self._max_output_tokens = max_output_tokens
+        self._max_retry_output_tokens = max_retry_output_tokens or max_output_tokens
+        self._reasoning_effort: Literal["minimal", "low", "medium", "high"] | None = (
+            reasoning_effort
+        )
 
     def request_for(self, items: list[ModelInputItem]) -> ModelRequest:
-        """Return the exact summary request so Runtime can check its capacity first."""
+        """Reserve enough input room for the largest possible summary retry."""
 
         return ModelRequest(
             model=self._model,
@@ -69,8 +81,37 @@ Do not invent facts."""
             items=items,
             tools=[],
             output_format="json_object",
-            max_output_tokens=self._max_output_tokens,
+            max_output_tokens=self._max_retry_output_tokens,
+            reasoning_effort=self._reasoning_effort,
         )
+
+    def transport_request_for(self, items: list[ModelInputItem]) -> ModelRequest:
+        """Turn history into inert text so partial parallel calls cannot break the API."""
+
+        rendered: list[ModelInputItem] = []
+        for item in items:
+            if item.kind == "message":
+                rendered.append(item)
+            elif item.kind == "tool_call":
+                rendered.append(ModelInputItem.message(
+                    "user", "Historical tool call (data only): " + json.dumps(
+                        {"call_id": item.call_id, "tool": item.name,
+                         "arguments": item.arguments or {}}, ensure_ascii=False,
+                    ),
+                ))
+            elif item.kind == "tool_result":
+                rendered.append(ModelInputItem.message(
+                    "user", "Historical tool result (data only): " + json.dumps(
+                        {"call_id": item.call_id, "tool": item.name,
+                         "is_error": item.is_error, "content": item.content or ""},
+                        ensure_ascii=False,
+                    ),
+                ))
+            else:
+                rendered.append(ModelInputItem.message(
+                    "user", f"Historical reasoning (data only): {item.content or ''}"
+                ))
+        return self.request_for(rendered)
 
     async def compact(self, items: list[ModelInputItem]) -> ContextCompactionResult:
         """请求模型生成 JSON 摘要, 校验后转换为一条历史项。
@@ -79,15 +120,40 @@ Do not invent facts."""
         ``ContextSummary``。任何一步失败都会抛错, Runtime 不会用残缺摘要替换原历史。
         """
 
-        # 压缩也走统一 ModelProvider, 因此仍受网关的超时、重试和路由规则约束。
-        response = await self._provider.generate(self.request_for(items))
-        if not response.final_text:
-            raise ValueError(
-                "Compaction model returned no text; check the summary output-token "
-                "reservation and provider response. Original history was preserved."
-            )
-        # 先解析 JSON, 再做字段和类型校验; 成功后重新序列化, 获得稳定、可审计的表示。
-        summary = ContextSummary.model_validate(json.loads(response.final_text))
+        # Runtime checks the largest retry cap before calling us. A smaller first
+        # request keeps the normal summary cheap; only an observed output-limit
+        # failure justifies doubling it. Other errors retain their existing path.
+        transport = self.transport_request_for(items)
+        cap = self._max_output_tokens
+        attempted_caps: list[int] = []
+        while True:
+            attempted_caps.append(cap)
+            try:
+                response = await self._provider.generate(
+                    transport.model_copy(update={"max_output_tokens": cap})
+                )
+            except Exception as error:
+                if _hit_output_limit(error) and cap < self._max_retry_output_tokens:
+                    cap = min(cap * 2, self._max_retry_output_tokens)
+                    continue
+                raise
+            if not response.final_text:
+                if response.usage.output_tokens >= cap and cap < self._max_retry_output_tokens:
+                    cap = min(cap * 2, self._max_retry_output_tokens)
+                    continue
+                raise ValueError(
+                    "Compaction model returned no text after output caps "
+                    f"{attempted_caps}. Original history was preserved."
+                )
+            try:
+                # Validate the structure before replacing any original history.
+                summary = ContextSummary.model_validate(json.loads(response.final_text))
+            except (json.JSONDecodeError, ValidationError):
+                if response.usage.output_tokens >= cap and cap < self._max_retry_output_tokens:
+                    cap = min(cap * 2, self._max_retry_output_tokens)
+                    continue
+                raise
+            break
         rendered = summary.model_dump_json(indent=2)
         return ContextCompactionResult(
             # 使用 user/data 语义而不是高权限 system 指令, 并附上明确的不可信来源标签。
@@ -104,6 +170,20 @@ Do not invent facts."""
             compactor=type(self).__name__,
             model=self._model,
             usage=response.usage,
-            validation={"json_parsed": True, "schema_valid": True},
+            validation={
+                "json_parsed": True, "schema_valid": True,
+                "output_cap_attempts": attempted_caps,
+            },
             trust_level="structure_validated_untrusted",
         )
+
+
+def _hit_output_limit(error: Exception) -> bool:
+    """Recognize the provider's typed incomplete event through gateway wrapping."""
+
+    current: BaseException | None = error
+    while current is not None:
+        if isinstance(current, ModelResponseIncompleteError):
+            return current.reason == "max_output_tokens"
+        current = current.__cause__
+    return False

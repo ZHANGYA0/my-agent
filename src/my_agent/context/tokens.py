@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 
+from my_agent.context.media import image_references
 from my_agent.domain.models import ModelInputItem, ModelRequest
 
 
@@ -17,8 +18,8 @@ class HeuristicTokenEstimator:
         self._characters_per_token = characters_per_token
         self._item_overhead = item_overhead
 
-    def estimate_items(self, items: list[ModelInputItem]) -> int:
-        return sum(self._estimate_item(item) for item in items)
+    def estimate_items(self, items: list[ModelInputItem], *, include_media: bool = True) -> int:
+        return sum(self._estimate_item(item, include_media=include_media) for item in items)
 
     def estimate_request(self, request: ModelRequest) -> int:
         instructions = math.ceil(len(request.instructions) / self._characters_per_token)
@@ -28,6 +29,16 @@ class HeuristicTokenEstimator:
         )
         return instructions + tools + self.estimate_items(request.items)
 
-    def _estimate_item(self, item: ModelInputItem) -> int:
+    def _estimate_item(self, item: ModelInputItem, *, include_media: bool = True) -> int:
         rendered = item.model_dump_json(exclude_none=True, exclude_defaults=True)
-        return self._item_overhead + math.ceil(len(rendered) / self._characters_per_token)
+        estimate = self._item_overhead + math.ceil(len(rendered) / self._characters_per_token)
+        if (
+            include_media
+            and item.kind == "tool_result"
+            and item.name in {"view_image", "view_pdf_page", "read_document"}
+            and not item.is_error
+        ):
+            # Binary pixels are materialized only at the provider boundary, so the
+            # JSON reference alone substantially undercounts the next request.
+            estimate += 8_192 * len(image_references(item))
+        return estimate

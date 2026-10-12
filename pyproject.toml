@@ -12,20 +12,28 @@ dependencies = [
   "alembic>=1.14,<2",
   "aiosqlite>=0.20,<1",
   "anthropic>=0.70,<1",
+  "arkruntime>=0.8,<1",
   "asyncpg>=0.30,<1",
+  "ddgs>=9.16,<10",
   "fastapi>=0.115,<1",
+  "fonttools>=4.59,<5",
   "httpx>=0.28,<1",
   "jsonschema>=4.23,<5",
+  "openpyxl>=3.1,<4",
   "openai>=1.66,<3",
   "opentelemetry-api>=1.44,<2",
   "opentelemetry-sdk>=1.44,<2",
+  "Pillow>=11,<13",
   "pypdf>=6.1,<7",
+  "python-docx>=1.2,<2",
+  "python-pptx>=1.0,<2",
   "pydantic>=2.10,<3",
   "pydantic-settings>=2.7,<3",
   "python-multipart>=0.0.20,<1",
   "sqlalchemy[asyncio]>=2.0,<3",
   "typer>=0.15,<0.27.2",
   "uvicorn>=0.34,<1",
+  "websockets>=15,<17",
   "prompt-toolkit>=3.0.51,<4",
   "rich>=13.9,<15",
   "pathspec>=0.12,<1",
@@ -33,6 +41,9 @@ dependencies = [
 
 [project.optional-dependencies]
 baseline = ["openai-agents>=0.0.16,<1"]
+public-eval = ["pyarrow>=20,<30"]
+vision-ocr = ["rapidocr>=3.9,<4", "onnxruntime>=1.22,<2"]
+vision-pdf = ["pypdfium2>=5.14,<6"]
 dev = [
   "pyright>=1.1.390",
   "pytest>=8.3,<9",
@@ -49,6 +60,7 @@ packages = ["src/my_agent"]
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
+pythonpath = ["."]
 
 [tool.ruff]
 line-length = 100

@@ -15,6 +15,7 @@ from contextlib import aclosing
 from dataclasses import dataclass
 from typing import Any, cast
 
+from my_agent.context.media import ContextMediaLimits
 from my_agent.domain.models import (
     ModelProviderCapabilities,
     ModelRequest,
@@ -114,6 +115,12 @@ class ModelGateway:
             streaming=isinstance(self._provider, StreamingModelProvider)
         )
 
+    def context_media_limits(self, request: ModelRequest) -> ContextMediaLimits:
+        limits_for = getattr(self._provider, "context_media_limits", None)
+        if callable(limits_for):
+            return cast(Callable[[ModelRequest], ContextMediaLimits], limits_for)(request)
+        return ContextMediaLimits()
+
     async def generate(self, request: ModelRequest) -> ModelResponse:
         """执行非流式请求, 仅重试可恢复错误, 并在最终失败时给出稳定分类。
 
@@ -199,7 +206,9 @@ def classify_provider_error(error: Exception, *, attempts: int) -> ModelProvider
         kind, retryable = ProviderErrorKind.RATE_LIMIT, True
     elif status_code in {408, 409, 425} or (status_code is not None and status_code >= 500):
         kind, retryable = ProviderErrorKind.TRANSIENT, True
-    elif "Connection" in name:
+    elif name in {"ReadError", "WriteError", "RemoteProtocolError", "ConnectError"} or (
+        "Connection" in name
+    ):
         kind, retryable = ProviderErrorKind.TRANSIENT, True
     elif status_code in {401, 403} or "Authentication" in name or "Permission" in name:
         kind, retryable = ProviderErrorKind.AUTHENTICATION, False

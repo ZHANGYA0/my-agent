@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any, cast
 
 from my_agent.domain.models import (
@@ -46,11 +47,28 @@ class BrowserInteractTool:
         step_schema: dict[str, Any] = {
             "type": "object",
             "properties": {
-                "action": {"enum": ["fill", "click", "submit", "wait", "download"]},
+                "action": {
+                    "type": "string",
+                    "enum": [
+                        "fill", "click", "submit", "wait", "download", "seek", "screenshot"
+                    ]
+                },
                 "selector": {"type": "string", "minLength": 1, "maxLength": 500},
                 "value": {"type": "string", "maxLength": 4_000},
-                "wait_ms": {"type": "integer", "minimum": 0, "maximum": 10_000},
-                "destination": {"type": "string", "minLength": 1, "maxLength": 500},
+                "wait_ms": {
+                    "type": "integer", "minimum": 0, "maximum": 10_000,
+                    "description": (
+                        "Wait duration or post-action delay in milliseconds, not seconds."
+                    ),
+                },
+                "destination": {
+                    "type": "string", "minLength": 1, "maxLength": 500,
+                    "description": "Workspace output path; only for download or screenshot.",
+                },
+                "time_seconds": {
+                    "type": "number", "minimum": 0, "maximum": 86_400,
+                    "description": "Media timestamp in seconds; only for seek, never for wait.",
+                },
             },
             "required": ["action"],
             "additionalProperties": False,
@@ -58,9 +76,16 @@ class BrowserInteractTool:
         return ToolSpec(
             name="browser_interact",
             description=(
-                "Execute one explicitly approved sequence of fill, click, submit, wait, or "
-                "download steps in a temporary headless browser. Payment and CAPTCHA actions "
-                "are unsupported."
+                "Execute one explicitly approved sequence of fill, click, submit, wait, "
+                "download, media seek, or viewport screenshot steps in a temporary headless "
+                "browser. A seek step targets an HTML media element such as video and a "
+                "screenshot writes a PNG that can be inspected with image tools. Seek "
+                "returns requested/actual media time and frame readiness; a failed seek "
+                "does not produce a timestamp-verified screenshot. Payment and "
+                "CAPTCHA actions are unsupported. Each call may contain at most one output "
+                "step (download or screenshot); combine seek and one screenshot in a call."
+                " A wait step uses wait_ms in milliseconds (for example, 3000 for three "
+                "seconds); time_seconds is only the target media timestamp for seek."
             ),
             input_schema={
                 "type": "object",
@@ -90,8 +115,25 @@ class BrowserInteractTool:
                     "html": {"type": "string"},
                     "truncated": {"type": "boolean"},
                     "path": {"type": ["string", "null"]},
+                    "media_observations": {
+                        "type": "array", "maxItems": 20,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "selector": {"type": "string"},
+                                "requested_seconds": {"type": "number"},
+                                "actual_seconds": {"type": "number"},
+                                "duration_seconds": {"type": ["number", "null"]},
+                                "ready_state": {"type": "integer"},
+                                "frame_time_seconds": {"type": ["number", "null"]},
+                            },
+                            "required": ["selector", "requested_seconds", "actual_seconds",
+                                         "duration_seconds", "ready_state", "frame_time_seconds"],
+                            "additionalProperties": False,
+                        },
+                    },
                 },
-                "required": ["url", "title", "html", "truncated", "path"],
+                "required": ["url", "title", "html", "truncated", "path", "media_observations"],
                 "additionalProperties": False,
             },
             risk_level=RiskLevel.R2_EXTERNAL_OR_COMMAND,
@@ -109,11 +151,48 @@ class BrowserInteractTool:
             max_result_bytes=300_000,
         )
 
+    def validate_arguments(self, arguments: dict[str, Any]) -> None:
+        """Check action-specific requirements without running a browser or policy."""
+        self._validate_action_fields(cast(list[dict[str, Any]], arguments["steps"]))
+
+    @staticmethod
+    def _validate_action_fields(steps: list[dict[str, Any]]) -> None:
+        for index, step in enumerate(steps):
+            action = str(step["action"])
+            allowed = {"action", "wait_ms"}
+            if action in {"fill", "click", "submit", "download", "seek"}:
+                allowed.add("selector")
+                if not step.get("selector"):
+                    raise ValueError(f"steps[{index}] {action} requires selector.")
+            if action == "fill":
+                allowed.add("value")
+                if step.get("value") is None:
+                    raise ValueError(f"steps[{index}] fill requires value.")
+            if action in {"download", "screenshot"}:
+                allowed.add("destination")
+                if not step.get("destination"):
+                    raise ValueError(f"steps[{index}] {action} requires destination.")
+            if action == "seek":
+                allowed.add("time_seconds")
+                if step.get("time_seconds") is None:
+                    raise ValueError(f"steps[{index}] seek requires time_seconds.")
+            unexpected = set(step) - allowed
+            if unexpected:
+                hint = (
+                    "Wait uses wait_ms in milliseconds; time_seconds is only for seek."
+                    if action == "wait" and "time_seconds" in unexpected else
+                    "Remove fields that do not apply to this action."
+                )
+                raise ValueError(
+                    f"steps[{index}] {action} does not accept {sorted(unexpected)}. {hint}"
+                )
+
     async def execute(
         self, arguments: dict[str, Any], context: ToolExecutionContext
     ) -> dict[str, Any]:
         url = str(arguments["url"])
         raw_steps = cast(list[dict[str, Any]], arguments["steps"])
+        self.validate_arguments(arguments)
         self._validate_steps(url, raw_steps)
         resolved_steps: list[BrowserInteractionStep] = []
         for raw in raw_steps:
@@ -165,15 +244,23 @@ class BrowserInteractTool:
         ).casefold()
         if any(marker in searchable for marker in _FORBIDDEN_MARKERS):
             raise PermissionError("Payment and CAPTCHA browser interactions are not supported.")
-        downloads = [step for step in steps if step.get("action") == "download"]
-        if len(downloads) > 1:
-            raise ValueError("Only one browser download is allowed per approved action.")
+        outputs = [step for step in steps if step.get("action") in {"download", "screenshot"}]
+        if len(outputs) > 1:
+            raise ValueError("Only one browser download or screenshot is allowed per action.")
         for step in steps:
             action = step.get("action")
             selector = step.get("selector")
-            if action in {"fill", "click", "submit", "download"} and not selector:
+            if action in {"fill", "click", "submit", "download", "seek"} and not selector:
                 raise ValueError(f"Browser step {action!r} requires a selector.")
             if action == "fill" and step.get("value") is None:
                 raise ValueError("Browser fill steps require a value or secret reference.")
             if action == "download" and not step.get("destination"):
                 raise ValueError("Browser download steps require a destination.")
+            if action == "seek" and step.get("time_seconds") is None:
+                raise ValueError("Browser seek steps require time_seconds.")
+            if action == "screenshot":
+                destination = step.get("destination")
+                if not destination:
+                    raise ValueError("Browser screenshot steps require a destination.")
+                if Path(str(destination)).suffix.casefold() != ".png":
+                    raise ValueError("Browser screenshots must use a .png destination.")

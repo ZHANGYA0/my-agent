@@ -1,12 +1,25 @@
 from __future__ import annotations
 
+import base64
+import hashlib
+import io
+import json
+from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
 from openai import AsyncOpenAI
+from PIL import Image
 
 from my_agent.composition.settings import Settings
-from my_agent.domain.models import ModelInputItem, ModelRequest, ToolSpec
+from my_agent.domain.models import (
+    INVALID_TOOL_ARGUMENTS_KEY,
+    ModelInputItem,
+    ModelRequest,
+    ToolSpec,
+)
+from my_agent.models.errors import ModelResponseIncompleteError
 from my_agent.models.providers.openai import OpenAIResponsesProvider
 
 
@@ -26,6 +39,13 @@ class FakeResponse:
             ],
             "usage": {"input_tokens": 10, "output_tokens": 5, "total_tokens": 15},
         }
+
+
+class FakeMalformedCallResponse(FakeResponse):
+    def model_dump(self) -> dict[str, Any]:
+        result = super().model_dump()
+        result["output"][0]["arguments"] = '{"x":'
+        return result
 
 
 class FakeResponses:
@@ -97,6 +117,28 @@ class FakeStream:
 class FakeClient:
     def __init__(self) -> None:
         self.responses = FakeResponses()
+
+
+class FakeIncompleteEvent:
+    type = "response.incomplete"
+    response = SimpleNamespace(incomplete_details=SimpleNamespace(reason="max_output_tokens"))
+
+
+class FakeIncompleteStream(FakeStream):
+    def __aiter__(self) -> FakeIncompleteStream:
+        self._events = iter([FakeReasoningDelta("thinking"), FakeIncompleteEvent()])
+        return self
+
+
+class FakeIncompleteResponses(FakeResponses):
+    def stream(self, **kwargs: Any) -> FakeIncompleteStream:
+        self.arguments = kwargs
+        return FakeIncompleteStream()
+
+
+class FakeIncompleteClient:
+    def __init__(self) -> None:
+        self.responses = FakeIncompleteResponses()
 
 
 @pytest.mark.asyncio
@@ -190,6 +232,14 @@ async def test_openai_adapter_normalizes_stream_without_sdk_types() -> None:
     assert client.responses.arguments["store"] is False
 
 
+@pytest.mark.asyncio
+async def test_incomplete_stream_reports_provider_reason() -> None:
+    provider = OpenAIResponsesProvider(cast(AsyncOpenAI, cast(object, FakeIncompleteClient())))
+    with pytest.raises(ModelResponseIncompleteError, match="max_output_tokens"):
+        async for _ in provider.stream(ModelRequest(model="test", instructions="safe", items=[])):
+            pass
+
+
 class _ReasoningResponse:
     output_text = "2"
 
@@ -250,4 +300,78 @@ async def test_openai_adapter_extracts_and_passes_back_reasoning() -> None:
         "id": "rs_1",
         "content": [{"type": "reasoning_text", "text": "add the numbers"}],
         "summary": [],
+    }
+
+
+def test_openai_adapter_materializes_view_image_only_at_request_boundary(tmp_path: Path) -> None:
+    target = tmp_path / "sample.png"
+    Image.new("RGB", (3, 3), "blue").save(target)
+    raw = target.read_bytes()
+    result = json.dumps(
+        {
+            "path": "sample.png",
+            "image_input": {
+                "source_path": str(target.resolve()),
+                "sha256": hashlib.sha256(raw).hexdigest(),
+                "media_type": "image/png",
+                "total_bytes": len(raw),
+                "width": 3,
+                "height": 3,
+            },
+        }
+    )
+    item = ModelInputItem.tool_result("call-image", "view_image", result)
+
+    mapped = OpenAIResponsesProvider._to_openai_item(item)
+    assert mapped["type"] == "function_call_output"
+    assert mapped["output"][1]["type"] == "input_image"
+    assert mapped["output"][1]["image_url"].startswith("data:image/png;base64,")
+    assert "3 x 3 pixels" in mapped["output"][0]["text"]
+    assert "base64" not in item.content
+
+    target.write_bytes(b"changed")
+    unavailable = OpenAIResponsesProvider._to_openai_item(item)
+    assert unavailable["output"] == [
+        {"type": "input_text", "text": "Image unavailable or changed; call view_image again."}
+    ]
+
+
+def test_openai_adapter_materializes_bounded_image_region(tmp_path: Path) -> None:
+    target = tmp_path / "four.png"
+    Image.new("RGB", (8, 6), "red").save(target)
+    raw = target.read_bytes()
+    result = json.dumps({
+        "image_input": {
+            "source_path": str(target.resolve()),
+            "sha256": hashlib.sha256(raw).hexdigest(),
+            "media_type": "image/png",
+            "total_bytes": len(raw),
+            "width": 8,
+            "height": 6,
+            "region": {"x": 2, "y": 1, "width": 3, "height": 4},
+        }
+    })
+    item = ModelInputItem.tool_result("crop", "view_image", result)
+
+    mapped = OpenAIResponsesProvider._to_openai_item(item)
+    assert "x=2, y=1, width=3, height=4" in mapped["output"][0]["text"]
+    encoded = mapped["output"][1]["image_url"].split(",", 1)[1]
+    with Image.open(io.BytesIO(base64.b64decode(encoded))) as cropped:
+        assert cropped.size == (3, 4)
+
+    invalid = json.loads(result)
+    invalid["image_input"]["region"]["width"] = 100
+    mapped_invalid = OpenAIResponsesProvider._to_openai_item(
+        ModelInputItem.tool_result("crop", "view_image", json.dumps(invalid))
+    )
+    assert "unavailable" in mapped_invalid["output"][0]["text"]
+
+
+def test_openai_adapter_preserves_malformed_tool_arguments_as_non_executable() -> None:
+    provider = OpenAIResponsesProvider(cast(AsyncOpenAI, object()))
+    response = provider._normalize(FakeMalformedCallResponse())
+
+    assert response.tool_calls[0].name == "echo"
+    assert response.tool_calls[0].arguments == {
+        INVALID_TOOL_ARGUMENTS_KEY: '{"x":',
     }

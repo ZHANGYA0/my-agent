@@ -20,6 +20,7 @@ from my_agent.runtime.loop import AgentLoop, RunOptions
 from my_agent.runtime.reducer import reduce_run
 from my_agent.sandbox.local import LocalProcessSandbox
 from my_agent.storage.in_memory_event_store import InMemoryEventStore
+from my_agent.tools.adapters.cdp_browser import CdpChromiumBrowser
 from my_agent.tools.adapters.httpx_web import HttpxWebClient
 from my_agent.tools.adapters.sandbox_browser import SandboxedChromiumBrowser
 from my_agent.tools.adapters.stdio_mcp import StdioMcpClient
@@ -35,10 +36,22 @@ from my_agent.tools.secrets import InMemorySecretResolver, SecretDefinition
 
 class _Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
-        body = b"<html><body><div id='app'>REAL-BROWSER-CONTENT</div></body></html>"
+        if self.path == "/challenge":
+            body = (
+                b"<html><head><title>Challenge</title></head><body>"
+                b"<script id='anubis_challenge' type='application/json'>{}</script>"
+                b"<main>WAITING</main><script>setTimeout(() => {"
+                b"document.getElementById('anubis_challenge').remove();"
+                b"document.querySelector('main').textContent='CHALLENGE-COMPLETED';"
+                b"document.title='Ready';}, 750);</script></body></html>"
+            )
+        else:
+            body = b"<html><body><div id='app'>REAL-BROWSER-CONTENT</div></body></html>"
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
+        self.send_header("Last-Modified", "Wed, 08 Oct 2025 10:00:00 GMT")
+        self.send_header('ETag', '"fixture-v1"')
         self.end_headers()
         self.wfile.write(body)
 
@@ -108,6 +121,8 @@ async def test_real_web_fetch_reads_local_http_server(local_page: str) -> None:
     assert result.status_code == 200
     assert "REAL-BROWSER-CONTENT" in result.body
     assert result.truncated is False
+    assert result.last_modified == "Wed, 08 Oct 2025 10:00:00 GMT"
+    assert result.etag == '"fixture-v1"'
 
 
 @pytest.mark.asyncio
@@ -189,6 +204,53 @@ async def test_real_headless_browser_renders_local_page(tmp_path: Path, local_pa
 
     assert "REAL-BROWSER-CONTENT" in page.html
     assert page.truncated is False
+
+
+@pytest.mark.skipif(_browser_executable() is None, reason="requires Chrome, Chromium, or Edge")
+@pytest.mark.asyncio
+async def test_real_cdp_browser_renders_local_page(tmp_path: Path, local_page: str) -> None:
+    executable = _browser_executable()
+    assert executable is not None
+    context = ToolExecutionContext(run_id=uuid4(), workspace=tmp_path)
+    browser = CdpChromiumBrowser(
+        executable,
+        allow_private_networks=True,
+        allowed_domains=("127.0.0.1",),
+        minimum_settle_seconds=0.25,
+    )
+
+    page = await browser.render(local_page, timeout_seconds=15, context=context)
+    second_page = await browser.render(local_page, timeout_seconds=15, context=context)
+
+    assert "REAL-BROWSER-CONTENT" in page.html
+    assert page.url == local_page
+    assert page.truncated is False
+    assert "REAL-BROWSER-CONTENT" in second_page.html
+    assert second_page.url == local_page
+
+
+@pytest.mark.skipif(_browser_executable() is None, reason="requires Chrome, Chromium, or Edge")
+@pytest.mark.asyncio
+async def test_real_cdp_browser_waits_for_security_interstitial(
+    tmp_path: Path, local_page: str
+) -> None:
+    executable = _browser_executable()
+    assert executable is not None
+    context = ToolExecutionContext(run_id=uuid4(), workspace=tmp_path)
+    browser = CdpChromiumBrowser(
+        executable,
+        allow_private_networks=True,
+        allowed_domains=("127.0.0.1",),
+        minimum_settle_seconds=0.1,
+    )
+
+    page = await browser.render(
+        f"{local_page}challenge", timeout_seconds=15, context=context
+    )
+
+    assert "CHALLENGE-COMPLETED" in page.html
+    assert "id=\"anubis_challenge\"" not in page.html
+    assert "id='anubis_challenge'" not in page.html
 
 
 @pytest.mark.skipif(_browser_executable() is None, reason="requires Chrome, Chromium, or Edge")

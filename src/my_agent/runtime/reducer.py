@@ -133,7 +133,14 @@ def apply_run_event(state: RunState, event: AgentEvent) -> None:
                     item_id=(raw_reasoning_id if isinstance(raw_reasoning_id, str) else None),
                 )
             )
-        for raw_call in payload.get("tool_calls", []):
+        raw_calls = payload.get("tool_calls", [])
+        public_text = payload.get("final_text")
+        if raw_calls and isinstance(public_text, str) and public_text.strip():
+            # A tool-using response may also contain a public observation or plan.
+            # Keep it for subsequent turns/recovery, without marking the run done
+            # or duplicating the final MESSAGE_COMPLETED message.
+            state.items.append(ModelInputItem.message("assistant", public_text, phase="commentary"))
+        for raw_call in raw_calls:
             state.items.append(ModelInputItem.tool_call(ToolCall.model_validate(raw_call)))
         usage = TokenUsage.model_validate(payload.get("usage", {}))
         state.usage.input_tokens += usage.input_tokens
@@ -242,7 +249,9 @@ def apply_run_event(state: RunState, event: AgentEvent) -> None:
         replacement = ModelInputItem.model_validate(payload["replacement"])
         state.items[start:end] = [replacement]
         _add_compaction_usage(state, payload)
-    elif event.type == EventType.CONVERSATION_CONTEXT_COMPACTED:
+    elif event.type in {
+        EventType.CONVERSATION_CONTEXT_COMPACTED, EventType.CONTEXT_COMPACTION_FAILED,
+    }:
         _add_compaction_usage(state, payload)
     elif event.type == EventType.RUN_PAUSED:
         state.status = RunStatus.PAUSED

@@ -30,3 +30,11 @@ class ModelProviderError(RuntimeError):
         self.kind = kind
         self.retryable = retryable
         self.attempts = attempts
+
+
+class ModelResponseIncompleteError(RuntimeError):
+    """A provider returned a terminal response that is explicitly incomplete."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(f"Model response incomplete: {reason}")
+        self.reason = reason

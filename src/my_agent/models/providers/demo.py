@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from dataclasses import dataclass
 from uuid import uuid4
 
 from my_agent.domain.models import (
@@ -12,6 +13,25 @@ from my_agent.domain.models import (
     ModelStreamEvent,
     ToolCall,
 )
+
+
+@dataclass(frozen=True, slots=True)
+class DemoModelProfile:
+    context_window_tokens: int = 65_536
+    max_output_tokens: int = 4_096
+    default_output_tokens: int = 2_048
+    default_timeout_seconds: float = 30.0
+    supports_image_input: bool = False
+
+    @property
+    def summary_output_tokens(self) -> int:
+        return 4_096
+
+
+def demo_model_profile(_: str) -> DemoModelProfile:
+    """Return the deterministic demo provider's fixed local limits."""
+
+    return DemoModelProfile()
 
 
 class DemoProvider:

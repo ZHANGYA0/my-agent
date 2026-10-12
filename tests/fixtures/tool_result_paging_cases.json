@@ -1,0 +1,11 @@
+{
+  "description": "Synthetic, answer-independent tool-result recovery fixtures. No GAIA data or model calls.",
+  "cases": [
+    {"id": "long_table", "kind": "table", "rows": 1200, "maximum_row": 287},
+    {"id": "long_single_line", "kind": "single_line", "repeats": 6000},
+    {"id": "unicode_and_escaping", "kind": "unicode", "rows": 900},
+    {"id": "single_line_json", "kind": "json", "rows": 900},
+    {"id": "dense_search", "kind": "dense", "rows": 225},
+    {"id": "search_scan_boundary", "kind": "boundary", "prefix_chars": 32767}
+  ]
+}

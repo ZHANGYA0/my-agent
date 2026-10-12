@@ -13,6 +13,7 @@ from my_agent.domain.models import (
 )
 from my_agent.tools.external_protocol import BrowserBackend
 from my_agent.tools.protocol import ToolExecutionContext, ToolProgress
+from my_agent.tools.readable import html_filter_summary, html_preview
 
 
 class BrowserRenderTool:
@@ -23,7 +24,11 @@ class BrowserRenderTool:
     def spec(self) -> ToolSpec:
         return ToolSpec(
             name="browser_render",
-            description="Render one approved HTTP(S) page in a real headless browser.",
+            description=(
+                "Render one approved HTTP(S) page. The result starts with a compact summary "
+                "of available search filters followed by readable_text. The original HTML is "
+                "retained; search it for an exact filter label to recover its URL."
+            ),
             input_schema={
                 "type": "object",
                 "properties": {
@@ -37,11 +42,17 @@ class BrowserRenderTool:
                 "type": "object",
                 "properties": {
                     "url": {"type": "string"},
+                    "filter_summary": {"type": "string"},
+                    "readable_text": {"type": "string"},
+                    "readable_truncated": {"type": "boolean"},
                     "html": {"type": "string"},
                     "stderr": {"type": "string"},
                     "truncated": {"type": "boolean"},
                 },
-                "required": ["url", "html", "stderr", "truncated"],
+                "required": [
+                    "url", "filter_summary", "readable_text", "readable_truncated", "html",
+                    "stderr", "truncated",
+                ],
                 "additionalProperties": False,
             },
             risk_level=RiskLevel.R2_EXTERNAL_OR_COMMAND,
@@ -67,7 +78,16 @@ class BrowserRenderTool:
         await context.report_progress(
             ToolProgress(completed=1, total=1, unit="page", message="rendered")
         )
-        return page.model_dump(mode="json")
+        readable, omitted = html_preview(page.html, page.url)
+        return {
+            "url": page.url,
+            "filter_summary": html_filter_summary(page.html),
+            "readable_text": readable,
+            "readable_truncated": omitted,
+            "html": page.html,
+            "stderr": page.stderr,
+            "truncated": page.truncated,
+        }
 
     def source_references(self, result: Any) -> list[SourceReference]:
         payload = cast(dict[str, Any], result) if isinstance(result, dict) else {}

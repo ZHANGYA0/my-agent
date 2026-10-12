@@ -53,6 +53,10 @@ async def test_workspace_list_and_search_are_bounded_and_ignore_generated_trees(
     assert not any(str(item["path"]).startswith(".git/") for item in search["matches"])
     assert not any("ignored" in str(item["path"]) for item in search["matches"])
     assert not any(str(item["path"]) == ".env" for item in search["matches"])
+    one_file = await SearchWorkspaceTextTool().execute(
+        {"path": "notes.md", "query": "Alpha"}, context
+    )
+    assert [item["path"] for item in one_file["matches"]] == ["notes.md"]
 
     with pytest.raises(PermissionError):
         await ListWorkspaceFilesTool().execute({"path": "../outside"}, context)

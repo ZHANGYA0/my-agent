@@ -15,6 +15,7 @@ from decimal import Decimal
 from typing import Literal, cast
 
 from my_agent.context.budget import ContextBudget
+from my_agent.context.media import ContextMediaLimits
 from my_agent.context.tokens import HeuristicTokenEstimator
 from my_agent.domain.models import (
     ModelProviderCapabilities,
@@ -101,6 +102,15 @@ class RoutedModelProvider:
         route = self._eligible_candidates(request)[0].route
         return route.route_id
 
+    def context_media_limits(self, request: ModelRequest) -> ContextMediaLimits:
+        candidate = self._eligible_candidates(request)[0]
+        limits_for = getattr(candidate.provider, "context_media_limits", None)
+        if callable(limits_for):
+            return cast(Callable[[ModelRequest], ContextMediaLimits], limits_for)(
+                request.model_copy(update={"model": candidate.route.model})
+            )
+        return ContextMediaLimits()
+
     def _route_budget(self, route: ModelRoute, request: ModelRequest) -> ContextBudget:
         input_limits = [
             value for value in (route.max_input_tokens, self._default_max_input_tokens)
@@ -126,6 +136,15 @@ class RoutedModelProvider:
         routed = request.model_copy(update={"model": route.model})
         output = self._route_budget(route, request).max_output_tokens
         routed = routed.model_copy(update={"max_output_tokens": output})
+        candidate = next(value for value in self._candidates if value.route == route)
+        limits_for = getattr(candidate.provider, "context_media_limits", None)
+        if callable(limits_for):
+            limits = cast(Callable[[ModelRequest], ContextMediaLimits], limits_for)(routed)
+            if not limits.fits(routed):
+                raise ModelProviderError(
+                    f"Route {route.route_id} image/request-size limit exceeded.",
+                    kind=ProviderErrorKind.CONTEXT_WINDOW, retryable=False, attempts=0,
+                )
         estimated = request.estimated_input_tokens or self._token_estimator.estimate_request(
             request
         )

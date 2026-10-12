@@ -20,8 +20,8 @@ Agents SDK 只作为对照组，不进入主 Runtime。
 - OpenAI、DeepSeek Responses API 与 Anthropic Messages API Provider，厂商对象只存在于 adapter 内。
 - SQLite 本地持久化；同一适配器已通过 PostgreSQL 真实进程与跨进程恢复验证。
 - CLI、普通 HTTP API 和 NDJSON 流式事件 API。
-- 工作区文件工具（含文本/Markdown/JSON/CSV/PDF 真实解析和产物 lineage），以及可切换的受限本地进程和
-  Docker 容器 Sandbox adapter。
+- 工作区文件工具（含文本/Markdown/JSON/CSV/PDF 真实解析和产物 lineage），以及可切换的受限本地进程、
+  Docker 容器和 Windows WSL Bubblewrap Sandbox adapter；图片文字可选本地 OCR。
 - 有界仓库文件浏览、文本搜索、Sandbox 内测试/构建和只读 Git diff；commit/push 等写操作保持明确审批。
 - Web 搜索、普通/JavaScript 页面读取、来源引用，以及经逐次审批的表单填写、点击、提交和下载。
 - OpenAI Agents SDK 独立对照 runner，可输出归一化 JSON 评测记录。
@@ -78,6 +78,10 @@ Agent 的基础指令随代码版本打包在 `src/my_agent/prompts/system.md`�
 `MY_AGENT_INSTRUCTIONS` 或 API 的 `instructions` 提供。新 Run 按这个顺序装配并记录快照；
 继续对话会重读文件，正在执行的 Run 和 Retry 使用原快照。详见[配置说明](docs/guides/configuration.md#agent-指令)。
 
+`web_search` 推荐使用 Exa：在用户级 `~/.my-agent/settings.json` 中设置 `exa_api_key`，并将
+`api.exa.ai` 加入 `network_allowed_domains`。已有 SearXNG 与 DDGS/Bing 配置继续兼容；
+具体设置和审批边界见[配置说明](docs/guides/configuration.md)。
+
 ## 使用 OpenAI 模型
 
 在 `~/.my-agent/settings.json` 中写入：
@@ -107,8 +111,11 @@ DeepSeek 的 API 地址和默认模型已经内置：
 
 ```text
 Base URL: https://api.deepseek.com
-Model: deepseek-v4-pro
+Model: deepseek-flash (DeepSeek-V4.1-Flash)
 ```
+
+配置中也接受便于辨认版本的 `deepseek-v4.1-flash`；Provider 会在请求边界将它映射为
+DeepSeek 官方 API 模型名 `deepseek-flash`。
 
 密钥不进入源码。临时运行：
 
@@ -134,6 +141,8 @@ uv run my-agent run "调用 echo 工具" --show-events
 ```
 
 如需覆盖内置模型，再设置 `MY_AGENT_MODEL`。
+
+火山方舟 Agent Plan 也可作为独立 Provider 使用：设置 `MY_AGENT_PROVIDER=volcengine` 和系统环境变量 `MY_AGENT_VOLCENGINE_API_KEY`，默认选用 `deepseek-v4.1-flash`；通过 `MY_AGENT_MODEL` 可切换同一订阅支持的模型。它使用 Agent Plan 专属地址和密钥，不能与普通方舟按量付费 API 混用。详见[配置说明](docs/guides/configuration.md#火山方舟-agent-plan)。
 
 Agent 的文件读写和命令执行默认限制在根目录的 `workspace/` 中。该目录的运行产物被 Git 忽略，
 只保留 `.gitkeep` 以确保目录结构存在。
@@ -201,6 +210,7 @@ src/my_agent/
 - [Phase 2 退出报告](docs/development/phase-2-exit-report.md)
 - [指令装配实施记录](docs/development/instruction-assembly-implementation-log.md)
 - [工具层加固记录](docs/development/tool-layer-hardening-log.md)
+- [公开 Agent 基准接入与验证边界](docs/development/public-agent-benchmark-integration.md)
 
 ## 验证
 
@@ -212,8 +222,9 @@ uv run pytest
 
 ## 当前最重要的边界
 
-- `LocalProcessSandbox` 不是强安全边界；不可信代码应切换 `DockerContainerSandbox`。当前容器后端已有
-  基础隔离和资源限制；交互式浏览器在 container 模式还要求镜像内显式提供 Node.js 22+ 与 Chrome。
+- `LocalProcessSandbox` 不是强安全边界；不可信代码应切换 `DockerContainerSandbox`，或在 Windows
+  本机评测中选择经过隔离预检的 `WslBubblewrapSandbox`。后者不具备 Docker 的 cgroup 与镜像治理；
+  交互式浏览器在 container 模式还要求镜像内显式提供 Node.js 22+ 与 Chrome。
 - 上下文压缩是估算触发器，不是 Provider 精确计费 tokenizer；真实模型升级时仍应运行压缩回归集。
 - PostgreSQL 已串行化同一 run 的事件追加；跨 worker 的 run lease、取消和心跳属于 Phase 3。
 - 跨项目长期记忆、个人连接器和主动调度是有真实需求门槛的条件候选，不默认写入“推断出的用户偏好”。

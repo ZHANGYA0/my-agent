@@ -141,7 +141,9 @@ async def test_versioned_tool_contract_cases(tmp_path: Path) -> None:
         and all(event.payload["call_id"] == "large-1" for _, event in progress)
         and "PRIVATE" not in repr([event.payload for _, event in progress]),
         "large_result_recovery": envelope["truncated"] is True
-        and envelope["preview"].startswith("preview-")
+        and envelope["recoverable"] is True
+        and envelope["next_cursor"] is not None
+        and (not envelope["content"] or envelope["content"].startswith("preview-"))
         and "outside-preview" in outside["content"],
         "safe_retry_concurrency": calls_before_parallel == 2 and tool.max_active == 1,
     }

@@ -5,18 +5,26 @@ import hashlib
 import io
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
 import pytest
-from pypdf import PdfWriter
+from docx import Document
+from openpyxl import Workbook
+from PIL import Image
+from pptx import Presentation
+from pypdf import PdfReader, PdfWriter
 from pypdf.errors import PdfReadError
 
 from my_agent.artifacts.local import LocalArtifactStore
 from my_agent.artifacts.models import StoredArtifact
+from my_agent.context.tokens import HeuristicTokenEstimator
 from my_agent.domain.events import EventType
 from my_agent.domain.models import (
+    ModelInputItem,
     RiskLevel,
+    SourceReference,
     ToolCall,
     ToolIdempotency,
     ToolRetryPolicy,
@@ -27,13 +35,17 @@ from my_agent.sandbox.container import DockerContainerSandbox
 from my_agent.sandbox.local import LocalProcessSandbox
 from my_agent.sandbox.protocol import CommandRequest
 from my_agent.storage.in_memory_event_store import InMemoryEventStore
+from my_agent.tools.builtin.audio import TranscribeAudioTool
 from my_agent.tools.builtin.command import (
     RunCommandTool,
     RunHighRiskCommandTool,
     _requires_high_risk_tool,
 )
 from my_agent.tools.builtin.files import InspectFileTool, ReadTextFileTool, WriteTextFileTool
+from my_agent.tools.builtin.images import ViewImageTool
 from my_agent.tools.builtin.results import ReadToolResultTool
+from my_agent.tools.builtin.vision import AnalyzeImageTool
+from my_agent.tools.builtin.workspace import SearchWorkspaceTextTool
 from my_agent.tools.executor import DefaultToolExecutor, ToolExecutionError, ToolOutputError
 from my_agent.tools.protocol import ToolExecutionContext
 from my_agent.tools.registry import ToolRegistry
@@ -124,6 +136,22 @@ async def test_file_tools_stay_inside_workspace(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("range_arguments", [{}, {"start_line": 1, "line_count": 5}])
+@pytest.mark.parametrize("raw", [b"%PDF-1.4\n\xe2\xe3\xcf\xd3\n", b"binary\x00data"])
+async def test_raw_text_rejection_gives_document_recovery_without_lossy_decode(
+    tmp_path: Path, range_arguments: dict[str, int], raw: bytes,
+) -> None:
+    source = tmp_path / "source.dat"
+    source.write_bytes(raw)
+    with pytest.raises(ValueError, match="inspect_file"):
+        await ReadTextFileTool().execute(
+            {"path": source.name, **range_arguments},
+            ToolExecutionContext(run_id=uuid4(), workspace=tmp_path),
+        )
+    assert source.read_bytes() == raw
+
+
+@pytest.mark.asyncio
 async def test_file_write_is_atomic_preserves_newlines_and_checks_approved_preimage(
     tmp_path: Path,
 ) -> None:
@@ -173,12 +201,158 @@ async def test_inspect_file_parses_json_csv_markdown_and_pdf(tmp_path: Path) -> 
     }
     assert markdown_result["content"] == "# Notes"
     assert markdown_result["truncated"] is True
-    assert pdf_result["metadata"] == {"page_count": 1}
+    assert pdf_result["metadata"] == {
+        "page_count": 1,
+        "page_count_basis": "physical_pdf_pages_including_front_matter",
+        "start": 1,
+        "returned_items": 1,
+        "next_start": None,
+        "extraction_mode": "plain",
+        "next_char_offset": None,
+    }
     assert "Phase 2 PDF evidence" in str(pdf_result["content"])
+    assert pdf_result["visual_verification"]["required"] is True
+    assert pdf_result["visual_verification"]["performed_by_this_tool"] is False
+    assert "view_pdf_page" in pdf_result["visual_verification"]["next_action"]
+    assert all("visual_verification" not in result for result in (
+        json_result, csv_result, markdown_result,
+    ))
+    # Keep the warning ahead of potentially long content in serialized previews.
+    assert list(pdf_result).index("visual_verification") < list(pdf_result).index("content")
     assert all(
         result["validation"] == "parsed"
         for result in (json_result, csv_result, markdown_result, pdf_result)
     )
+
+    layout_result = await tool.execute(
+        {"path": "brief.pdf", "preserve_layout": True}, context
+    )
+    assert "Phase 2 PDF evidence" in str(layout_result["content"])
+    assert layout_result["metadata"]["extraction_mode"] == "layout"
+    assert layout_result["visual_verification"]["performed_by_this_tool"] is False
+    with pytest.raises(ValueError, match="only for PDF"):
+        await tool.execute({"path": "notes.md", "preserve_layout": True}, context)
+
+    metadata_writer = PdfWriter()
+    metadata_writer.add_page(PdfReader(io.BytesIO(_minimal_pdf("Versioned"))).pages[0])
+    metadata_writer.add_metadata({"/Title": "Adopted report", "/Author": "Example body"})
+    with (tmp_path / "versioned.pdf").open("wb") as output:
+        metadata_writer.write(output)
+    versioned = await tool.execute({"path": "versioned.pdf"}, context)
+    assert versioned["metadata"]["document_metadata"]["title"] == "Adopted report"
+    assert versioned["metadata"]["document_metadata"]["author"] == "Example body"
+
+
+@pytest.mark.asyncio
+async def test_pdf_page_read_and_literal_search_continue_past_100_pages(tmp_path: Path) -> None:
+    writer = PdfWriter()
+    for _ in range(101):
+        writer.add_blank_page(width=100, height=100)
+    writer.add_page(PdfReader(io.BytesIO(_minimal_pdf("Late-page evidence"))).pages[0])
+    writer.add_blank_page(width=100, height=100)
+    with (tmp_path / "long.pdf").open("wb") as output:
+        writer.write(output)
+    context = ToolExecutionContext(run_id=uuid4(), workspace=tmp_path)
+
+    page = await InspectFileTool().execute(
+        {"path": "long.pdf", "start": 102, "limit": 1}, context
+    )
+    assert "Page 102:" in page["content"]
+    assert "Late-page evidence" in page["content"]
+    assert page["metadata"]["page_count"] == 103
+    assert page["metadata"]["next_start"] == 103
+    with pytest.raises(ValueError, match="20 pages"):
+        await InspectFileTool().execute({"path": "long.pdf", "limit": 21}, context)
+
+    first = await SearchWorkspaceTextTool().execute(
+        {"path": "long.pdf", "query": "Late-page", "max_pdf_pages_scanned": 50}, context
+    )
+    assert first["matches"] == []
+    assert first["next_cursor"] == "51:0"
+    assert first["pdf_coverage"]["scope"] == "extracted_text_only_no_ocr"
+    assert first["pdf_coverage"]["path"] == "long.pdf"
+    assert first["pdf_coverage"]["page_count"] == 103
+    assert first["pdf_coverage"]["first_scanned_page"] == 1
+    assert first["pdf_coverage"]["last_scanned_page"] == 50
+    assert first["pdf_coverage"]["empty_text_pages"] == list(range(1, 51))
+    assert "Zero hits do not establish absence" in first["pdf_coverage"]["warning"]
+    second = await SearchWorkspaceTextTool().execute(
+        {
+            "path": "long.pdf",
+            "query": "Late-page",
+            "max_pdf_pages_scanned": 100,
+            "cursor": first["next_cursor"],
+        },
+        context,
+    )
+    assert second["matches"][0]["page"] == 102
+    assert "Late-page evidence" in second["matches"][0]["preview"]
+    assert second["pdf_coverage"]["first_scanned_page"] == 51
+    assert second["pdf_coverage"]["last_scanned_page"] == 103
+    assert 102 not in second["pdf_coverage"]["empty_text_pages"]
+    assert second["pdf_coverage"]["text_capped_pages"] == []
+
+
+@pytest.mark.asyncio
+async def test_pdf_search_reports_text_cap_without_claiming_visual_absence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import jsonschema
+
+    from my_agent.tools.builtin import workspace
+
+    (tmp_path / "poster.pdf").write_bytes(b"mocked PDF reader input")
+    reader = SimpleNamespace(is_encrypted=False, pages=[
+        SimpleNamespace(extract_text=lambda: "x" * 1_000_001 + "beyond-cap"),
+    ])
+    monkeypatch.setattr(workspace, "PdfReader", lambda _: reader)
+    tool = SearchWorkspaceTextTool()
+    result = await tool.execute({"path": "poster.pdf", "query": "beyond-cap"},
+                                ToolExecutionContext(run_id=uuid4(), workspace=tmp_path))
+    assert result["matches"] == []
+    assert result["truncated"] is False  # No further pages; text cap is a separate limit.
+    assert result["pdf_coverage"]["text_capped_pages"] == [1]
+    assert result["pdf_coverage"]["scope"] == "extracted_text_only_no_ocr"
+    jsonschema.validate(result, tool.spec.output_schema)
+
+
+@pytest.mark.asyncio
+async def test_pdf_physical_count_does_not_guess_printed_body_pagination(tmp_path: Path) -> None:
+    writer = PdfWriter()
+    for text in ("Exhibition catalogue cover", "Gallery inventory - p.1"):
+        writer.add_page(PdfReader(io.BytesIO(_minimal_pdf(text))).pages[0])
+    with (tmp_path / "catalogue.pdf").open("wb") as output:
+        writer.write(output)
+    tool = InspectFileTool()
+    context = ToolExecutionContext(run_id=uuid4(), workspace=tmp_path)
+    cover = await tool.execute({"path": "catalogue.pdf", "start": 1, "limit": 1}, context)
+    body = await tool.execute({"path": "catalogue.pdf", "start": 2, "limit": 1}, context)
+    assert cover["metadata"]["page_count"] == 2
+    assert cover["metadata"]["page_count_basis"] == "physical_pdf_pages_including_front_matter"
+    assert "Gallery inventory - p.1" in body["content"]
+    assert "body_page_count" not in cover["metadata"]
+
+
+@pytest.mark.asyncio
+async def test_pdf_tools_page_large_sources_without_expanding_output(tmp_path: Path) -> None:
+    writer = PdfWriter()
+    writer.add_page(PdfReader(io.BytesIO(_minimal_pdf("Large PDF evidence"))).pages[0])
+    writer.add_attachment("padding.bin", b"x" * (10 * 1024 * 1024))
+    with (tmp_path / "large.pdf").open("wb") as output:
+        writer.write(output)
+    assert (tmp_path / "large.pdf").stat().st_size > 10 * 1024 * 1024
+    context = ToolExecutionContext(run_id=uuid4(), workspace=tmp_path)
+
+    inspected = await InspectFileTool().execute(
+        {"path": "large.pdf", "start": 1, "limit": 1, "max_chars": 1_000}, context
+    )
+    searched = await SearchWorkspaceTextTool().execute(
+        {"path": "large.pdf", "query": "Large PDF evidence"}, context
+    )
+
+    assert "Large PDF evidence" in inspected["content"]
+    assert inspected["total_bytes"] > 10 * 1024 * 1024
+    assert searched["matches"][0]["page"] == 1
 
 
 @pytest.mark.asyncio
@@ -186,6 +360,7 @@ async def test_inspect_file_rejects_invalid_or_unsupported_content(tmp_path: Pat
     (tmp_path / "bad.json").write_text("{", encoding="utf-8")
     (tmp_path / "bad.csv").write_text("a,b\n1\n", encoding="utf-8")
     (tmp_path / "image.png").write_bytes(b"not-an-image")
+    (tmp_path / "real-binary.png").write_bytes(b"\x89PNG\r\n\x1a\n\xff")
     (tmp_path / "bad.pdf").write_bytes(b"%PDF-1.4\nnot-a-valid-pdf")
     encrypted = PdfWriter()
     encrypted.add_blank_page(width=100, height=100)
@@ -203,12 +378,224 @@ async def test_inspect_file_rejects_invalid_or_unsupported_content(tmp_path: Pat
         await tool.execute({"path": "bad.csv"}, context)
     with pytest.raises(ValueError, match="Unsupported"):
         await tool.execute({"path": "image.png"}, context)
+    with pytest.raises(ValueError, match="Unsupported"):
+        await tool.execute({"path": "real-binary.png"}, context)
     with pytest.raises(PdfReadError, match=r"EOF marker|Stream has ended"):
         await tool.execute({"path": "bad.pdf"}, context)
     with pytest.raises(ValueError, match="Encrypted"):
         await tool.execute({"path": "encrypted.pdf"}, context)
     with pytest.raises(ValueError, match="10 MiB"):
         await tool.execute({"path": "too-large.txt"}, context)
+
+
+@pytest.mark.asyncio
+async def test_inspect_file_pages_office_documents(tmp_path: Path) -> None:
+    document = Document()
+    document.add_paragraph("First paragraph")
+    document.add_paragraph("Second paragraph")
+    document.save(tmp_path / "notes.docx")
+
+    workbook = Workbook()
+    sheet = workbook.active
+    assert sheet is not None
+    sheet.title = "Sales"
+    sheet.append(["item", "amount"])
+    sheet.append(["alpha", 12])
+    sheet.append(["beta", 30])
+    workbook.save(tmp_path / "sales.xlsx")
+
+    presentation = Presentation()
+    first = presentation.slides.add_slide(presentation.slide_layouts[5])
+    first.shapes.title.text = "Introduction"
+    second = presentation.slides.add_slide(presentation.slide_layouts[5])
+    second.shapes.title.text = "Conclusion"
+    presentation.save(tmp_path / "brief.pptx")
+
+    context = ToolExecutionContext(run_id=uuid4(), workspace=tmp_path)
+    tool = InspectFileTool()
+    docx_result = await tool.execute({"path": "notes.docx", "start": 2, "limit": 1}, context)
+    xlsx_result = await tool.execute(
+        {"path": "sales.xlsx", "section": "Sales", "start": 2, "limit": 1}, context
+    )
+    pptx_result = await tool.execute({"path": "brief.pptx", "start": 2, "limit": 1}, context)
+
+    assert docx_result["file_type"] == "docx"
+    assert docx_result["content"] == "2: Second paragraph"
+    assert xlsx_result["file_type"] == "xlsx"
+    assert xlsx_result["content"] == "2: alpha | 12"
+    assert xlsx_result["metadata"]["worksheets"] == ["Sales"]
+    assert xlsx_result["metadata"]["next_start"] == 3
+    assert pptx_result["file_type"] == "pptx"
+    assert "Conclusion" in pptx_result["content"]
+    assert pptx_result["metadata"]["slide_count"] == 2
+    for result in (docx_result, xlsx_result, pptx_result):
+        assert result["visual_verification"]["required"] is True
+        assert result["visual_verification"]["performed_by_this_tool"] is False
+        assert "does not render Office documents" in result["visual_verification"]["next_action"]
+        assert result["validation"] == "parsed"
+
+    first_chunk = await tool.execute(
+        {"path": "sales.xlsx", "start": 2, "limit": 1, "max_chars": 5}, context
+    )
+    second_chunk = await tool.execute(
+        {
+            "path": "sales.xlsx",
+            "start": 2,
+            "limit": 1,
+            "max_chars": 40,
+            "char_offset": first_chunk["metadata"]["next_char_offset"],
+        },
+        context,
+    )
+    assert first_chunk["content"] + second_chunk["content"] == "2: alpha | 12"
+    assert first_chunk["metadata"]["next_start"] == 2
+
+
+@pytest.mark.asyncio
+async def test_inspect_file_reads_colored_blank_xlsx_cells_with_coordinates(tmp_path: Path) -> None:
+    from openpyxl.styles import PatternFill
+
+    workbook = Workbook()
+    sheet = workbook.active
+    assert sheet is not None
+    sheet.title = "Map"
+    sheet["A1"] = "START"
+    sheet["B1"].fill = PatternFill(fill_type="solid", fgColor="FF00FF00")
+    sheet["C2"] = "END"
+    sheet["C2"].fill = PatternFill(fill_type="solid", fgColor="FF4A86E8")
+    workbook.save(tmp_path / "map.xlsx")
+
+    tool = InspectFileTool()
+    context = ToolExecutionContext(run_id=uuid4(), workspace=tmp_path)
+    first = await tool.execute(
+        {"path": "map.xlsx", "include_styles": True, "start": 1, "limit": 1}, context
+    )
+    second = await tool.execute(
+        {"path": "map.xlsx", "include_styles": True, "start": 2, "limit": 1}, context
+    )
+
+    assert first["content"] == "1: A1=START | B1=<empty> [fill=#00FF00]"
+    assert first["metadata"]["next_start"] == 2
+    assert second["content"] == "2: C2=END [fill=#4A86E8]"
+    assert second["metadata"]["next_start"] is None
+    (tmp_path / "plain.txt").write_text("plain", encoding="utf-8")
+    with pytest.raises(ValueError, match="only for XLSX"):
+        await tool.execute({"path": "plain.txt", "include_styles": True}, context)
+
+
+@pytest.mark.asyncio
+async def test_view_image_returns_verified_reference_without_inline_pixels(tmp_path: Path) -> None:
+    target = tmp_path / "board.png"
+    Image.new("RGB", (8, 8), "white").save(target)
+    context = ToolExecutionContext(run_id=uuid4(), workspace=tmp_path)
+    result = await ViewImageTool().execute({"path": "board.png"}, context)
+
+    assert result["image_input"]["media_type"] == "image/png"
+    assert result["image_input"]["width"] == 8
+    assert result["image_input"]["sha256"] == hashlib.sha256(target.read_bytes()).hexdigest()
+    assert "base64" not in json.dumps(result)
+
+    with pytest.raises(PermissionError, match="escapes workspace"):
+        await ViewImageTool().execute({"path": "../board.png"}, context)
+
+    outcome = await DefaultToolExecutor(ToolRegistry([ViewImageTool()])).execute_with_artifacts(
+        ToolCall(call_id="image-call", name="view_image", arguments={"path": "board.png"}),
+        context,
+    )
+    assert "image_input" in json.loads(outcome.output)
+    image_item = ModelInputItem.tool_result("image-call", "view_image", outcome.output)
+    estimator = HeuristicTokenEstimator()
+    assert estimator.estimate_items([image_item]) == (
+        estimator.estimate_items([image_item], include_media=False) + 8_192
+    )
+
+    crop = await ViewImageTool().execute(
+        {"path": "board.png", "region": {"x": 2, "y": 3, "width": 4, "height": 5}},
+        context,
+    )
+    assert crop["image_input"]["region"] == {"x": 2, "y": 3, "width": 4, "height": 5}
+    with pytest.raises(ValueError, match="bounds"):
+        await ViewImageTool().execute(
+            {"path": "board.png", "region": {"x": 7, "y": 0, "width": 2, "height": 1}},
+            context,
+        )
+
+
+@pytest.mark.asyncio
+async def test_transcribe_audio_uses_separate_model_and_returns_only_final_text(
+    tmp_path: Path,
+) -> None:
+    audio = tmp_path / "speech.mp3"
+    audio.write_bytes(b"ID3" + b"\x00" * 20)
+    calls: list[dict[str, Any]] = []
+
+    def create(**kwargs: Any) -> Any:
+        calls.append(kwargs)
+        return SimpleNamespace(
+            status="completed",
+            output=[
+                SimpleNamespace(type="reasoning", summary=["hidden"]),
+                SimpleNamespace(
+                    type="message",
+                    content=[SimpleNamespace(type="output_text", text="spoken words")],
+                ),
+            ],
+        )
+
+    client = SimpleNamespace(responses=SimpleNamespace(create=create))
+    context = ToolExecutionContext(run_id=uuid4(), workspace=tmp_path)
+    tool = TranscribeAudioTool("test-key", client=client)
+    result = await tool.execute({"path": "speech.mp3"}, context)
+
+    assert result["model"] == "doubao-seed-2.0-mini"
+    assert result["transcript"] == "spoken words"
+    assert calls[0]["input"][0]["content"][1]["type"] == "input_audio"
+    assert "hidden" not in json.dumps(result)
+    with pytest.raises(ValueError, match="Unsupported audio format"):
+        await tool.execute({"path": "speech.txt"}, context)
+
+
+@pytest.mark.asyncio
+async def test_analyze_image_sends_validated_image_and_only_returns_observations(
+    tmp_path: Path,
+) -> None:
+    image_path = tmp_path / "diagram.png"
+    Image.new("RGB", (12, 8), "white").save(image_path)
+    calls: list[dict[str, Any]] = []
+
+    def create(**kwargs: Any) -> Any:
+        calls.append(kwargs)
+        return SimpleNamespace(
+            status="completed",
+            output=[
+                SimpleNamespace(type="reasoning", summary=["hidden"]),
+                SimpleNamespace(
+                    type="message",
+                    content=[SimpleNamespace(type="output_text", text="A square on the left.")],
+                ),
+            ],
+        )
+
+    client = SimpleNamespace(responses=SimpleNamespace(create=create))
+    context = ToolExecutionContext(run_id=uuid4(), workspace=tmp_path)
+    tool = AnalyzeImageTool("test-key", client=client)
+    result = await tool.execute(
+        {"path": "diagram.png", "question": "Describe the visible shapes."}, context
+    )
+
+    assert tool.spec.risk_level == RiskLevel.R2_EXTERNAL_OR_COMMAND
+    assert tool.spec.side_effect_type == ToolSideEffect.NETWORK_READ
+    assert result["model"] == "doubao-seed-2.1-pro"
+    assert result["observations"] == "A square on the left."
+    assert result["sha256"] == hashlib.sha256(image_path.read_bytes()).hexdigest()
+    assert calls[0]["input"][0]["content"][1]["type"] == "input_image"
+    assert calls[0]["input"][0]["content"][1]["image_url"].startswith("data:image/png;base64,")
+    assert "hidden" not in json.dumps(result)
+    with pytest.raises(ValueError, match="1000 characters"):
+        await tool.execute({"path": "diagram.png", "question": "x" * 1_001}, context)
+    with pytest.raises(ValueError, match="Unsupported image format"):
+        Image.new("RGB", (12, 8), "white").save(tmp_path / "wrong.gif")
+        await tool.execute({"path": "wrong.gif", "question": "What?"}, context)
 
 
 @pytest.mark.asyncio
@@ -234,6 +621,46 @@ async def test_artifact_capture_failure_does_not_retry_successful_file_write(
     assert (tmp_path / "once.txt").read_text(encoding="utf-8") == "written once"
     assert outcome.artifacts == []
     assert outcome.artifact_capture_error_types == ["OSError"]
+
+
+@pytest.mark.asyncio
+async def test_source_projection_failure_does_not_fail_completed_tool_call(
+    tmp_path: Path,
+) -> None:
+    class SourceProjectionFailureTool:
+        @property
+        def spec(self) -> ToolSpec:
+            return ToolSpec(
+                name="source_projection_failure",
+                description="Return valid data but fail while projecting optional sources.",
+                input_schema={"type": "object", "additionalProperties": False},
+                output_schema={
+                    "type": "object",
+                    "properties": {"value": {"type": "string"}},
+                    "required": ["value"],
+                    "additionalProperties": False,
+                },
+            )
+
+        async def execute(
+            self, arguments: dict[str, Any], context: ToolExecutionContext
+        ) -> dict[str, str]:
+            del arguments, context
+            return {"value": "completed"}
+
+        def source_references(self, result: Any) -> list[SourceReference]:
+            del result
+            raise ValueError("invalid source metadata")
+
+    registry = ToolRegistry([SourceProjectionFailureTool()])
+    outcome = await DefaultToolExecutor(registry).execute_with_artifacts(
+        ToolCall(call_id="source-1", name="source_projection_failure", arguments={}),
+        ToolExecutionContext(run_id=uuid4(), workspace=tmp_path),
+    )
+
+    assert json.loads(outcome.output) == {"value": "completed"}
+    assert outcome.sources == []
+    assert outcome.source_capture_error_types == ["ValueError"]
 
 
 @pytest.mark.asyncio
@@ -453,20 +880,26 @@ async def test_large_result_is_immutable_and_readable_only_by_own_run(tmp_path: 
     envelope = json.loads(outcome.output)
     assert envelope["truncated"] is True
     assert envelope["total_bytes"] == len(content.encode())
-    assert envelope["preview"].startswith("start-")
+    assert envelope["next_cursor"] is not None
+    assert "tail_preview" not in envelope
     assert envelope["result_ref"].startswith(f"tool-result://{run_id}/")
     assert [artifact.artifact_id for artifact in outcome.artifacts] == [envelope["artifact_id"]]
     assert "tool_result_read" in envelope["available_operations"]
 
     events = InMemoryEventStore()
     await events.append(
-        run_id, EventType.RUN_STARTED,
+        run_id,
+        EventType.RUN_STARTED,
         {"input": "inspect", "model": "test", "instructions": "safe"},
     )
     await events.append(
-        run_id, EventType.TOOL_COMPLETED,
-        {"call": {"call_id": "large", "name": "contract_tool", "arguments": {}},
-         "output": outcome.output, "artifact_ids": [envelope["artifact_id"]]},
+        run_id,
+        EventType.TOOL_COMPLETED,
+        {
+            "call": {"call_id": "large", "name": "contract_tool", "arguments": {}},
+            "output": outcome.output,
+            "artifact_ids": [envelope["artifact_id"]],
+        },
     )
     reader = ReadToolResultTool(result_store, events)
     chunk = await reader.execute(
