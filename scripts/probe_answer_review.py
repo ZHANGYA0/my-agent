@@ -87,12 +87,17 @@ def source_candidate(path: Path) -> tuple[int, str]:
     raise ValueError("No saved final candidate.")
 
 
-def compact_evidence(items: list[ModelInputItem]) -> list[ModelInputItem]:
+def compact_evidence(
+    items: list[ModelInputItem], *, include_web_evidence: bool = False,
+) -> list[ModelInputItem]:
     """Keep file evidence with explicit invocation identity; no semantic answer extraction."""
     calls = {item.call_id: item for item in items if item.kind == "tool_call"}
+    allowed = FILE_EVIDENCE_TOOLS | {"read_text_file"}
+    if include_web_evidence:
+        allowed |= {"web_fetch", "exa_contents", "tool_result_read", "tool_result_search"}
     result: list[ModelInputItem] = []
     for item in items:
-        if item.kind != "tool_result" or item.name not in FILE_EVIDENCE_TOOLS | {"read_text_file"}:
+        if item.kind != "tool_result" or item.name not in allowed:
             continue
         call = calls.get(item.call_id)
         if call is None:
@@ -134,7 +139,7 @@ async def run(args: argparse.Namespace) -> None:
     candidate_sequence: int | None = None
     candidate = ""
     if not (args.source_document or args.source_image or args.contract_solve
-            or args.direct_image_solve):
+            or args.direct_image_solve or args.solve_from_evidence):
         candidate_sequence, candidate = source_candidate(path)
     snapshot = cast(dict[str, Any], payload["request"])
     selected_model = getattr(args, "model", None) or str(payload["model"])
@@ -159,7 +164,7 @@ async def run(args: argparse.Namespace) -> None:
         original = original.model_copy(update={
             "content": text.replace(phrase, "a number of times equal to " + phrase)
         })
-    evidence = compact_evidence(source_items)
+    evidence = compact_evidence(source_items, include_web_evidence=args.include_web_evidence)
     if args.source_document:
         evidence = await source_document_evidence(args.source_document, args.document_query)
     if args.source_image:
@@ -209,6 +214,10 @@ async def run(args: argparse.Namespace) -> None:
         request = request.model_copy(update={
             "instructions": SOLVE_INSTRUCTIONS, "items": [original, *evidence],
         })
+    elif args.solve_from_evidence:
+        request = request.model_copy(update={
+            "instructions": SOLVE_INSTRUCTIONS, "items": [original, *evidence],
+        })
     elif args.contract_solve:
         request = request.model_copy(update={
             "instructions": CONTRACT_INSTRUCTIONS, "items": [original],
@@ -242,6 +251,8 @@ async def run(args: argparse.Namespace) -> None:
         "clarification_diagnostic_only": args.clarify_adjacent_equality,
         "repetition_clarification_diagnostic_only": args.clarify_repetition,
         "contract_solve": args.contract_solve,
+        "include_web_evidence": args.include_web_evidence,
+        "solve_from_evidence": args.solve_from_evidence,
         "direct_image_solve": args.direct_image_solve,
         "plain_output": args.plain_output, "no_thinking": args.no_thinking,
         "diagnostic_image_path": args.image_path,
@@ -354,6 +365,10 @@ def main() -> None:
     parser.add_argument("--pdf-boundaries", action="store_true")
     parser.add_argument("--contract-solve", action="store_true",
                         help="Diagnostic: parse requirements before evidence, omit candidate.")
+    parser.add_argument("--include-web-evidence", action="store_true",
+                        help="Diagnostic: retain saved bounded web reads and result pages.")
+    parser.add_argument("--solve-from-evidence", action="store_true",
+                        help="Diagnostic: solve from existing evidence without the old candidate.")
     parser.add_argument("--direct-image-solve", action="store_true",
                         help="Diagnostic: original task and first image, no old observations.")
     parser.add_argument("--image-path", help="Diagnostic: existing derived workspace image.")
@@ -379,6 +394,10 @@ def main() -> None:
     args = parser.parse_args()
     if args.no_thinking and args.reasoning_effort:
         parser.error("Choose either no-thinking or a reasoning effort.")
+    if args.solve_from_evidence and (
+        args.source_document or args.source_image or args.contract_solve or args.direct_image_solve
+    ):
+        parser.error("Solve-from-evidence cannot be combined with other solve/source modes.")
     if bool(args.source_document) != bool(args.document_query):
         parser.error("Provide source-document and document-query together.")
     if args.source_document and (args.contract_solve or args.direct_image_solve):

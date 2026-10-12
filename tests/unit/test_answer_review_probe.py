@@ -52,3 +52,26 @@ def test_review_keeps_plain_file_metadata_with_exact_invocation() -> None:
         "id": "example", "name": "Rate (% of denominator A)",
     }))
     assert compact_evidence([call, result]) == [call, result]
+
+
+def test_review_web_opt_in_preserves_exact_read_and_paging_evidence() -> None:
+    call = ModelInputItem.tool_call(ToolCall(
+        call_id="read", name="web_fetch", arguments={"url": "https://example.org/table"},
+    ))
+    result = ModelInputItem.tool_result("read", "web_fetch", json.dumps({
+        "content": "Name | metric A | metric B", "has_more": True, "next_cursor": "opaque",
+    }))
+    assert compact_evidence([call, result]) == []
+    assert compact_evidence([call, result], include_web_evidence=True) == [call, result]
+
+
+def test_review_web_opt_in_does_not_invent_missing_call_or_hide_large_omission() -> None:
+    call = ModelInputItem.tool_call(ToolCall(
+        call_id="page", name="tool_result_read", arguments={"ref": "tool-result://fixture"},
+    ))
+    result = ModelInputItem.tool_result("page", "tool_result_read", "x" * 20_000)
+    assert compact_evidence([result], include_web_evidence=True) == []
+    evidence = compact_evidence([call, result], include_web_evidence=True)
+    marker = json.loads(evidence[-1].content or "")
+    assert marker["diagnostic_omitted"] is True
+    assert marker["original_chars"] == 20_000
