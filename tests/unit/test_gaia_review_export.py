@@ -69,3 +69,34 @@ def test_export_rejects_output_in_dataset_and_unknown_cases(tmp_path: Path) -> N
     args.handoff.write_text("22222222-2222-2222-2222-222222222222", encoding="utf-8")
     with pytest.raises(ValueError, match="original validation"):
         export(args)
+
+
+@pytest.mark.parametrize("status", ["failed", "paused", "completed"])
+def test_export_marks_runs_without_final_delivery_as_unscored(
+    tmp_path: Path, status: str,
+) -> None:
+    args = _fixture(tmp_path)
+    batch = args.run_directory[0]
+    path = batch / "results.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["cases"][0]["status"] = status
+    path.write_text(json.dumps(data), encoding="utf-8")
+    db_path = batch / "cases" / data["cases"][0]["task_id"] / "events.db"
+    with sqlite3.connect(db_path) as db:
+        db.execute("DELETE FROM agent_events WHERE type='run.completed'")
+    export(args)
+    document = (args.output_directory / f"{data['cases'][0]['task_id']}.md").read_text(
+        encoding="utf-8",
+    )
+    assert "未形成可评分的最终交付" in document
+    assert "- 原始严格评分: 未通过" not in document
+
+
+def test_export_explicitly_marks_case_missing_from_run_results(tmp_path: Path) -> None:
+    args = _fixture(tmp_path)
+    (args.run_directory[0] / "results.json").write_text('{"cases": []}', encoding="utf-8")
+    export(args)
+    document = (args.output_directory / "11111111-1111-1111-1111-111111111111.md").read_text(
+        encoding="utf-8",
+    )
+    assert "所选批次没有本题执行记录" in document

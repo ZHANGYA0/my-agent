@@ -73,10 +73,12 @@ def export(args: argparse.Namespace) -> dict[str, object]:
                  _literal(case.answer), "", "## 原始附件", "",
                  f"[{case.attachment.name}]({case.attachment.as_posix()})"
                  if case.attachment else "无附件。", "", "## 保存的执行现场", ""]
+        matched_run = False
         for batch, rows in batches:
             row = next((item for item in rows if item["task_id"] == task_id), None)
             if row is None:
                 continue
+            matched_run = True
             db = batch / "cases" / task_id / "events.db"
             snapshots[str(db)] = _sha(db)
             with sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True) as connection:
@@ -89,10 +91,15 @@ def export(args: argparse.Namespace) -> dict[str, object]:
             final_output = next((json.loads(payload).get("output")
                                  for _, kind, payload in reversed(events)
                                  if kind == "run.completed"), None)
+            score = (
+                ("通过" if row.get("correct") else "未通过")
+                if row.get("status") == "completed" and final_output is not None
+                else "未形成可评分的最终交付；原始统计见下方，不计作普通答错"
+            )
             lines += [f"### {batch.name}", "",
                       f"- 模型: {row.get('model', '未记录')}",
                       f"- 执行状态: {row.get('status', '未记录')}",
-                      f"- 原始严格评分: {'通过' if row.get('correct') else '未通过'}", "",
+                      f"- 原始严格评分: {score}", "",
                       "实际最终答复:", "", _literal(final_output)
                       if final_output is not None else "没有成功交付的最终答复。", "",
                       f"[原事件库]({db.as_posix()}) · "
@@ -113,6 +120,8 @@ def export(args: argparse.Namespace) -> dict[str, object]:
                     content = data
                 lines += [f"事件 {sequence} · {kind}", "", _literal(content), ""]
             lines += ["</details>", ""]
+        if not matched_run:
+            lines += ["所选批次没有本题执行记录；此处仅展示题面，不代表已经运行。", ""]
         target = output / f"{task_id}.md"
         target.write_text("\n".join(lines), encoding="utf-8")
         label = case.question.replace("\n", " ")[:80].replace("[", "\\[").replace("]", "\\]")
