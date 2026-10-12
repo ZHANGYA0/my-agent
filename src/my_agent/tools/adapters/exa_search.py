@@ -10,6 +10,7 @@ from typing import Any, cast
 import httpx
 
 from my_agent.tools.external_protocol import WebSearchHit, WebSearchResult
+from my_agent.tools.failures import PublicToolError, ToolFailureCode, http_failure
 from my_agent.tools.network import validate_http_url, validate_network_target
 
 EXA_SEARCH_URL = "https://api.exa.ai/search"
@@ -68,25 +69,25 @@ class ExaSearchClient:
                     },
                 ) as response:
                     if response.status_code != 200:
-                        raise RuntimeError(f"Exa search returned HTTP {response.status_code}.")
+                        raise http_failure(response.status_code)
                     raw = bytearray()
                     async for chunk in response.aiter_bytes():
                         if len(raw) + len(chunk) > _MAX_RESPONSE_BYTES:
-                            raise RuntimeError("Exa search response exceeded the size limit.")
+                            raise PublicToolError(ToolFailureCode.RESPONSE_TOO_LARGE)
                         raw.extend(chunk)
         except httpx.TimeoutException as error:
             raise TimeoutError("Exa search exceeded its time limit.") from error
         except httpx.RequestError:
-            raise RuntimeError("Exa search request failed.") from None
+            raise PublicToolError(ToolFailureCode.CONNECTION_FAILED) from None
 
         try:
             payload: Any = json.loads(raw)
         except (UnicodeDecodeError, json.JSONDecodeError) as error:
-            raise RuntimeError("Exa search did not return valid JSON.") from error
+            raise PublicToolError(ToolFailureCode.INVALID_RESPONSE) from error
         document = cast(dict[str, Any], payload) if isinstance(payload, dict) else {}
         raw_results = document.get("results")
         if not isinstance(raw_results, list):
-            raise RuntimeError("Exa search response has no results list.")
+            raise PublicToolError(ToolFailureCode.INVALID_RESPONSE)
         hits: list[WebSearchHit] = []
         for raw_item in cast(list[Any], raw_results):
             if not isinstance(raw_item, dict):

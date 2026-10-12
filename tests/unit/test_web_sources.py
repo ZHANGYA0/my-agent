@@ -336,8 +336,8 @@ async def test_exa_adapter_rejects_error_and_never_displays_key(
 @pytest.mark.parametrize(
     ("body", "expected"),
     [
-        (b"not-json", "valid JSON"),
-        (b'{}', "results list"),
+        (b"not-json", "invalid_response"),
+        (b'{}', "invalid_response"),
         (b"x" * 1_000_001, "size limit"),
     ],
     ids=("invalid-json", "missing-results", "oversized"),

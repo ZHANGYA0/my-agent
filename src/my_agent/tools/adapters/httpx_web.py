@@ -9,6 +9,7 @@ import httpx
 from pypdf import PdfReader
 
 from my_agent.tools.external_protocol import WebDownloadResult, WebFetchResult
+from my_agent.tools.failures import PublicToolValueError, ToolFailureCode
 from my_agent.tools.network import validate_network_target
 
 
@@ -44,21 +45,12 @@ class HttpxWebClient:
             "pdf" in result.content_type.lower() or result.content.startswith(b"%PDF-")
         ):
             if result.truncated:
-                raise ValueError(
-                    "PDF exceeds max_bytes; retry with a higher bound if allowed, or use "
-                    "web_download followed by inspect_file/search_workspace_text for bounded "
-                    "local page reads. Do not keep increasing beyond the tool's byte limit."
-                )
+                raise PublicToolValueError(ToolFailureCode.PDF_BYTE_LIMIT)
             reader = PdfReader(io.BytesIO(result.content))
             if reader.is_encrypted:
-                raise ValueError("Encrypted Web PDFs are not supported.")
+                raise PublicToolValueError(ToolFailureCode.PDF_ENCRYPTED)
             if len(reader.pages) > 100:
-                raise ValueError(
-                    "Web PDF reading is limited to 100 pages. Use web_download to save the "
-                    "approved public PDF in the workspace, then inspect_file or "
-                    "search_workspace_text for bounded, paginated local reads. "
-                    "This is a reading limit, not evidence that the source is unavailable."
-                )
+                raise PublicToolValueError(ToolFailureCode.PDF_PAGE_LIMIT)
             pages: list[str] = []
             remaining = 500_000
             text_truncated = False
