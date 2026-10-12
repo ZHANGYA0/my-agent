@@ -66,6 +66,12 @@ async def test_long_exa_document_can_be_paginated_before_model_ingestion(
     ), context)
     envelope = json.loads(outcome.output)
     assert envelope["truncated"] is True
+    assert envelope["next_offset_chars"] == first["next_offset_chars"]
+    assert envelope["total_characters"] == len(content)
+    assert envelope["extraction_page_truncated"] is True
+    assert envelope["extraction_may_be_truncated"] is True
+    assert envelope["source"] == "cached"
+    assert "not verified full source coverage" in envelope["coverage_guidance"]
     from my_agent.tools.result_paging import result_fits
 
     assert result_fits("exa_contents")(envelope)

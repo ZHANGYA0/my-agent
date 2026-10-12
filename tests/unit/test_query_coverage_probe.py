@@ -78,5 +78,6 @@ def test_production_query_coverage_contract_is_present(tmp_path: Path) -> None:
     assert "Empty pages or window EOF are not global absence" in text
     assert "Read truncated captures" in text
     assert "Avoid unchanged failing retries" in text
-    section = next(p for p in text.split("\n\n") if p.startswith("For range/paged queries,"))
+    paragraphs = text.replace("\r\n", "\n").split("\n\n")
+    section = next(p for p in paragraphs if p.startswith("For range/paged queries,"))
     assert len(section) <= 590  # Do not recreate the long draft's small-window regression.

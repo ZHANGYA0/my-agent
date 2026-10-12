@@ -3089,7 +3089,9 @@ class AgentLoop:
                     EventType.TOOL_FAILED,
                     {
                         "call": call.model_dump(mode="json"),
-                        "output": str(error),
+                        # Tool exception text may contain credentials or remote payloads.
+                        # Persist/replay only bounded diagnostics selected by the executor.
+                        "output": f"{error.error_type}: {error.public_summary}",
                         "error_type": error.error_type,
                         "error_summary": error.public_summary,
                         "idempotency_key": idempotency_key,

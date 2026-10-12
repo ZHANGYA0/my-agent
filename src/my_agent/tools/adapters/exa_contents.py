@@ -8,6 +8,7 @@ from typing import Any, cast
 
 import httpx
 
+from my_agent.tools.failures import PublicToolError, ToolFailureCode, http_failure
 from my_agent.tools.network import domain_is_allowed, validate_http_url, validate_network_target
 
 EXA_CONTENTS_URL = "https://api.exa.ai/contents"
@@ -80,20 +81,20 @@ class ExaContentsClient:
                     json=request,
                 ) as response:
                     if response.status_code != 200:
-                        raise RuntimeError(f"Exa contents returned HTTP {response.status_code}.")
+                        raise http_failure(response.status_code)
                     raw = bytearray()
                     async for chunk in response.aiter_bytes():
                         if len(raw) + len(chunk) > _MAX_RESPONSE_BYTES:
-                            raise RuntimeError("Exa contents response exceeded the size limit.")
+                            raise PublicToolError(ToolFailureCode.RESPONSE_TOO_LARGE)
                         raw.extend(chunk)
         except httpx.TimeoutException as error:
             raise TimeoutError("Exa contents exceeded its time limit.") from error
         except httpx.RequestError:
-            raise RuntimeError("Exa contents request failed.") from None
+            raise PublicToolError(ToolFailureCode.CONNECTION_FAILED) from None
         try:
             parsed: Any = json.loads(raw)
         except (UnicodeDecodeError, json.JSONDecodeError) as error:
-            raise RuntimeError("Exa contents did not return valid JSON.") from error
+            raise PublicToolError(ToolFailureCode.INVALID_RESPONSE) from error
         document = cast(dict[str, Any], parsed) if isinstance(parsed, dict) else {}
         raw_statuses: object = document.get("statuses")
         status_items = cast(list[object], raw_statuses) if isinstance(raw_statuses, list) else []
@@ -105,11 +106,13 @@ class ExaContentsClient:
             if status.get("id") == url:
                 matching_status = status
                 break
-        if matching_status is None or matching_status.get("status") != "success":
-            raise RuntimeError("Exa contents could not extract the requested URL.")
+        if matching_status is None:
+            raise PublicToolError(ToolFailureCode.INVALID_RESPONSE)
+        if matching_status.get("status") != "success":
+            raise PublicToolError(ToolFailureCode.EXTRACTION_UNAVAILABLE)
         raw_results: object = document.get("results")
         if not isinstance(raw_results, list):
-            raise RuntimeError("Exa contents response has no results list.")
+            raise PublicToolError(ToolFailureCode.INVALID_RESPONSE)
         for raw_item in cast(list[object], raw_results):
             if not isinstance(raw_item, dict):
                 continue
@@ -122,7 +125,7 @@ class ExaContentsClient:
                     part for part in cast(list[object], content) if isinstance(part, str)
                 )
             if not isinstance(content, str):
-                raise RuntimeError("Exa contents returned no extractable content for the URL.")
+                raise PublicToolError(ToolFailureCode.EXTRACTION_UNAVAILABLE)
             image_links: list[dict[str, str]] = []
             extras: object = item.get("extras")
             images: object = (
@@ -156,4 +159,4 @@ class ExaContentsClient:
                     mode == "text" and len(content) >= _MAX_TEXT_CHARACTERS
                 ),
             }
-        raise RuntimeError("Exa contents did not return the requested URL.")
+        raise PublicToolError(ToolFailureCode.INVALID_RESPONSE)

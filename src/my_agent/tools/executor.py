@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 from typing import Any, cast
 
+import httpx
 from jsonschema.exceptions import ValidationError
 from jsonschema.validators import validator_for
 from pydantic import BaseModel, Field
@@ -22,6 +23,7 @@ from my_agent.domain.models import (
     ToolIdempotency,
     ToolSpec,
 )
+from my_agent.tools.failures import PublicToolError, ToolFailureCode
 from my_agent.tools.protocol import (
     ArgumentValidatingTool,
     BoundedResultTool,
@@ -211,6 +213,21 @@ class DefaultToolExecutor:
                 "path", "source_sha256", "start", "next_start", "page_count",
                 "document_images", "visual_evidence",
             )} if spec.name == "read_document" else {}),
+            # A screenshot path and verified media position describe the action,
+            # not page HTML. Keep them visible even when HTML consumes the preview.
+            # They remain part of the same final token/byte budget checked below.
+            **({key: typed_result[key] for key in ("path", "media_observations")
+                if key in typed_result} if spec.name == "browser_interact" else {}),
+            # Local result cursors cover this captured page, not the whole remote
+            # extraction. Show both continuation layers before the long content.
+            **({
+                **{key: typed_result[key] for key in (
+                    "url", "mode", "source", "total_characters", "next_offset_chars",
+                    "extraction_limit_characters", "extraction_may_be_truncated",
+                    "coverage_guidance",
+                ) if key in typed_result},
+                "extraction_page_truncated": typed_result.get("truncated", False),
+            } if spec.name == "exa_contents" else {}),
         }
         view = await asyncio.to_thread(ResultView.from_text, serialized)
         try:
@@ -301,6 +318,12 @@ def _json_path(error: ValidationError) -> str:
 def _public_error_summary(error: Exception) -> str:
     """Return a bounded message that cannot echo arbitrary tool or Secret content."""
 
+    if isinstance(error, PublicToolError):
+        return error.public_summary
+    if isinstance(error, httpx.TimeoutException):
+        return "The tool exceeded its execution timeout."
+    if isinstance(error, httpx.RequestError):
+        return PublicToolError(ToolFailureCode.CONNECTION_FAILED).public_summary
     if isinstance(error, FileNotFoundError):
         return "The executable or file was not found."
     if isinstance(error, PermissionError):
