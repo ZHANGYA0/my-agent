@@ -16,6 +16,7 @@ from my_agent.tools.external_protocol import (
     BrowserInteractionResult,
     BrowserInteractionStep,
 )
+from my_agent.tools.failures import PublicMediaToolError, ToolFailureCode
 from my_agent.tools.network import validate_network_target
 from my_agent.tools.protocol import ToolExecutionContext
 
@@ -138,10 +139,7 @@ class SandboxedChromiumInteraction:
                             value = cast(dict[str, object], raw_state).get(key)
                             if isinstance(value, (int, float)) and 0 <= value <= 86_400:
                                 media_state[key] = value
-                    raise RuntimeError(
-                        f"Browser media action failed: {code}; "
-                        f"media_state={json.dumps(media_state)}."
-                    )
+                    raise PublicMediaToolError(ToolFailureCode(code), dict(media_state))
                 raise RuntimeError(f"Browser interaction exited with code {result.exit_code}.")
             payload: object = json.loads(result.stdout)
             if not isinstance(payload, dict):

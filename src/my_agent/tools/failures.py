@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from enum import StrEnum
 
 
@@ -18,6 +19,14 @@ class ToolFailureCode(StrEnum):
     PDF_BYTE_LIMIT = "pdf_byte_limit"
     PDF_PAGE_LIMIT = "pdf_page_limit"
     PDF_ENCRYPTED = "pdf_encrypted"
+    MEDIA_NOT_FOUND = "MEDIA_NOT_FOUND"
+    MEDIA_METADATA_TIMEOUT = "MEDIA_METADATA_TIMEOUT"
+    MEDIA_UNAVAILABLE = "MEDIA_UNAVAILABLE"
+    MEDIA_PLAY_FAILED = "MEDIA_PLAY_FAILED"
+    MEDIA_TIME_OUT_OF_RANGE = "MEDIA_TIME_OUT_OF_RANGE"
+    MEDIA_SEEK_TIMEOUT = "MEDIA_SEEK_TIMEOUT"
+    MEDIA_FRAME_TIMEOUT = "MEDIA_FRAME_TIMEOUT"
+    MEDIA_POSITION_MISMATCH = "MEDIA_POSITION_MISMATCH"
 
 
 _GUIDANCE = {
@@ -69,6 +78,38 @@ _GUIDANCE = {
         "This is a reading limit, not evidence that the source is unavailable."
     ),
     ToolFailureCode.PDF_ENCRYPTED: "Encrypted Web PDFs are not supported.",
+    ToolFailureCode.MEDIA_NOT_FOUND: (
+        "No media element matched the selector within the bounded wait. "
+        "Check the selector and whether the player loaded before retrying."
+    ),
+    ToolFailureCode.MEDIA_METADATA_TIMEOUT: (
+        "Media metadata did not load in time. Check player availability; "
+        "no requested frame was verified."
+    ),
+    ToolFailureCode.MEDIA_UNAVAILABLE: (
+        "The player reported a media error. Check whether the media is accessible; "
+        "do not bypass access controls or treat this as evidence about its content."
+    ),
+    ToolFailureCode.MEDIA_PLAY_FAILED: (
+        "The player could not start playback. Inspect player state or use another "
+        "authorized retrieval method; no requested frame was verified."
+    ),
+    ToolFailureCode.MEDIA_TIME_OUT_OF_RANGE: (
+        "The requested position exceeds the loaded media duration. "
+        "Check the media identity and time before retrying."
+    ),
+    ToolFailureCode.MEDIA_SEEK_TIMEOUT: (
+        "The player did not finish seeking within the bounded wait. "
+        "Check loading state or retry later; no requested frame was verified."
+    ),
+    ToolFailureCode.MEDIA_FRAME_TIMEOUT: (
+        "A decoded frame at the requested position was not confirmed in time. "
+        "Do not treat a nearby or stale frame as the requested evidence."
+    ),
+    ToolFailureCode.MEDIA_POSITION_MISMATCH: (
+        "The verified media position changed before capture. "
+        "Re-seek and verify the position before using a screenshot as evidence."
+    ),
 }
 
 
@@ -95,6 +136,27 @@ class PublicToolError(RuntimeError):
 
 class PublicToolValueError(PublicToolError, ValueError):
     """Keep the adapter's ValueError contract for known, safe reading-limit errors."""
+
+
+class PublicMediaToolError(PublicToolError):
+    """Preserve fixed media failure codes and bounded numeric state, never page text."""
+
+    def __init__(self, code: ToolFailureCode, state: dict[str, object]) -> None:
+        self.media_state = dict(state)
+        super().__init__(code)
+
+    @property
+    def public_summary(self) -> str:
+        state: dict[str, int | float] = {}
+        for key in (
+            "requested_seconds", "actual_seconds", "duration_seconds",
+            "ready_state", "network_state", "media_error", "seekable_end",
+        ):
+            value = self.media_state.get(key)
+            if isinstance(value, (int, float)) and not isinstance(value, bool) \
+                    and 0 <= value <= 86_400:
+                state[key] = value
+        return f"{super().public_summary} media_state={json.dumps(state)}."
 
 
 def http_failure(status: int) -> PublicToolError:
