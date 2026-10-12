@@ -409,6 +409,9 @@ def filter_benchmark_search_result(
         marker = (
             task_id.casefold() in text
             or re.search(r"\b(?:task_id|true_answer|ground_truth)\b", text)
+            # Benchmark case walkthroughs can omit the benchmark's name.
+            # Match explicit case labels, not a particular paper or task topic.
+            or re.search(r"\berror\s+case\s+level\s*[123]\s*#\s*\d+\s+question\s*:", text)
             or (
                 re.search(r"\bgaia\b", text)
                 and re.search(r"\b(?:benchmark|dataset|answer[_ -]?key|validation)\b", text)

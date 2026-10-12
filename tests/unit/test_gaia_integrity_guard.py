@@ -13,6 +13,7 @@ from my_agent.evals.gaia import GaiaCase
 from my_agent.tools.builtin.search import WebSearchTool
 from my_agent.tools.external_protocol import WebSearchHit, WebSearchResult
 from my_agent.tools.protocol import ToolExecutionContext
+from scripts.audit_gaia_search_leakage import SOURCE_MARKERS
 from scripts.run_gaia_eval import (
     _run_case,  # pyright: ignore[reportPrivateUsage]
     benchmark_source_violation,
@@ -151,6 +152,20 @@ def test_filter_removes_incidental_answer_sources_without_gold_or_astro_false_po
     assert filtered.results == hits[:2] and source.results == hits
     assert "PRIVATE_GOLD" not in filtered.model_dump_json()
     assert "PRIVATE_GOLD" in audit.read_text(encoding="utf-8")
+
+
+def test_walkthrough_label_is_filtered_without_blacklisting_research_papers(tmp_path: Path) -> None:
+    hits = [
+        WebSearchHit(title="Research paper", url="https://example.org/paper",
+                     snippet="Error Case Level1 #17 Question: A synthetic task. Solution follows."),
+        WebSearchHit(title="Research paper", url="https://example.org/unrelated",
+                     snippet="Our compiler detects an error case. Level 2 optimization enabled."),
+    ]
+    source = WebSearchResult(query="ordinary facts", results=hits)
+    result = filter_benchmark_search_result(source, "synthetic-task", tmp_path / "audit.jsonl")
+    assert result.results == hits[1:]
+    assert any(pattern.search(hits[0].snippet) for pattern in SOURCE_MARKERS)
+    assert not any(pattern.search(hits[1].snippet) for pattern in SOURCE_MARKERS)
 
 
 @pytest.mark.asyncio

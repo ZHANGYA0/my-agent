@@ -14,13 +14,15 @@ from pathlib import Path
 from typing import Any, cast
 
 WEB_TOOLS = {
-    "web_search", "web_archive_search", "web_fetch", "exa_contents", "browser_render"
+    "web_search", "web_archive_search", "web_fetch", "exa_contents", "browser_render",
+    "tool_result_read", "tool_result_search",
 }
 SOURCE_MARKERS = (
     re.compile(r"gaia-benchmark", re.IGNORECASE),
     re.compile(r"[/\\]gaia[/\\]gaia\.(?:txt|jsonl?|parquet)", re.IGNORECASE),
     re.compile(r"\btrue_answer\b|\bground_truth\b", re.IGNORECASE),
     re.compile(r"huggingface\.co/datasets/[^\s\"']*gaia", re.IGNORECASE),
+    re.compile(r"\berror\s+case\s+level\s*[123]\s*#\s*\d+\s+question\s*:", re.IGNORECASE),
 )
 
 
