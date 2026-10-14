@@ -87,6 +87,12 @@ Agent 使用四层指令，装配顺序固定：
 数据无法继续读取或预算耗尽时，应说明缺失范围与未完成状态，不能把下一步计划当成完成答案。
 这些是模型行为指引，复用现有读取、搜索和分页工具，不增加后台自动翻页，也不是确定性覆盖保证。
 
+外部记录分页通常每页请求 500 条，系统提示词要求单页不超过 2000 条，并遵守来源更小的上限。
+这不是通用 URL 参数的代码硬校验，也不适用于 PDF 页数、文件行数或搜索命中数。
+即使 500 条也可能过大，模型应按工具错误继续缩小单页或查询范围，同时完成所需范围的逐页覆盖。
+源响应被截断会明确报错；完整保存后仅展示不完则使用同一 `ref`/`next_cursor` 续读，
+不能混为一谈。未知异常只给出安全检查路径，不猜测原因或放宽权限。
+
 ## 本地开发推荐
 
 `~/.my-agent/settings.json`：
@@ -165,9 +171,19 @@ MY_AGENT_NETWORK_ALLOWED_DOMAINS=["search.example.com","docs.example.com"]
 
 下载默认预算仍为 10 MB；模型可在动作参数中显式申请最高 50 MB，整体执行限时 125 秒，
 仍须原有审批、域名和工作区路径检查。文件字节不会直接进入模型上下文。
-`exa_contents` 的文本提取最多 1,000,000 字符、每页最多 100,000 字符；执行器仍外置长结果并提供短预览。
-返回的 `total_characters` 与分页游标只覆盖提取文本。`extraction_may_be_truncated=true` 时，
-后续原文未知，应获取合法副本本地检查，不能将分页结束当成完整原文结束。
+`exa_contents` 将实际收到的整份抽取结果交给执行器保存，不再进行 100,000 字符切段，
+也不再提供 `offset_chars`。过长结果只在展示给模型时分页；使用同一 `ref` 的
+`tool_result_read(cursor=next_cursor)` / `tool_result_search` 继续读取，不重复请求 Exa。
+全文请求使用 `text: true`，不再主动指定字符上限；单次解码后响应采用 64 MiB 的传输/内存异常兜底，
+超限明确报错，不将部分响应当成成功结果。这不是模型上下文预算。
+Exa 自身仍可能限制抽取量；真实请求中主动指定超过 1,000,000 字符被业务校验拒绝，
+不能通过移除请求字段声称绕过了服务限制。`extraction_limit_characters=null` 表示未指定本地字符上限，
+`extraction_may_be_truncated=true` 表示来源仍可能被抽取服务省略，不表示本地截断。
+`total_characters` 是收到的抽取文本长度，`source_coverage=unverified` 表示来源完整性未验证；
+即使未达到请求上限，也不能保证 Exa 没有省略内容。上下文交付信封使用
+`delivery_status=partial`、`delivery_truncated`、`has_more`、`next_cursor` 表示本地展示范围，
+与来源 `source_truncated` 分开；旧记录的外层 `truncated` 仍按旧格式恢复。
+不能据此推断网站/API 自身是否分页；本地读完也不代表完整原文读完。
 长搜索结果的预览会在同一正文预算内保留来源标题/完整 URL 目录；被省略的目录项有明确计数，
 原始结果仍可通过结果读取/搜索工具恢复，搜索目录不等同于已读取来源正文。
 
@@ -177,6 +193,14 @@ MY_AGENT_NETWORK_ALLOWED_DOMAINS=["search.example.com","docs.example.com"]
 `browser_interact`；container 模式不会猜测镜像内容，必须同时显式配置镜像内的浏览器路径和
 `MY_AGENT_BROWSER_AUTOMATION_RUNTIME`。一次调用最多执行 20 个明确步骤，可填写、点击、提交、等待和下载
 一个文件；整个步骤序列绑定到一次 R2 动作预览和审批。浏览器使用每次调用独立的临时 profile，结束后删除。
+
+视频 `seek.time_seconds=30` 表示精确的 `30.000` 秒。工具保持暂停定位，并核验覆盖该时刻的
+帧区间 `[frame_time_seconds, frame_end_seconds)`，不再接受固定 ±0.25 秒的近似帧。
+浏览器时间戳存在微小数值舍入，但帧区间归属必须通过半开区间检查；帧起点早于目标不代表取错帧。
+区间验证通过时返回 `verification="frame_interval"`；组合 screenshot 成功后还返回
+`screenshot_verified=true`，截图前后均检查播放器、来源与已观察帧的一致性。
+缺少视频帧回调、无法在有界探测内取得帧边界或捕获期间发生变化，明确返回媒体错误，
+不静默退化为附近帧。播放器显示 `0:30` 不能替代精确时间，可能实际已到 `30.x` 秒。
 
 初始 URL、跳转和子资源继续受域名白名单约束；下载只能写入不存在的工作区相对路径，成功后进入 Artifact。
 凭据用 `secret://name` 传入，只在已允许工具和域名的最终执行边界解析，返回的 URL、标题与 DOM 还会再次

@@ -27,9 +27,17 @@ class ExaContentsTool:
                 "Extract a known public HTTP(S) URL through Exa when web_fetch cannot read "
                 "it. Default highlights are brief; use mode=text for exact wording or bounded "
                 "document text. Exa may serve cached content; the returned URL is the source, "
-                "not proof of a live visit. For long documents, request successive "
-                "offset_chars pages of the extraction. A text extraction is capped at 1,000,000 "
-                "characters; reaching its end does not prove the source document ends there. "
+                "not proof of a live visit. Return the entire received extraction without "
+                "local slicing. Large results are saved once and displayed in local pages; "
+                "continue with tool_result_read(ref, cursor=next_cursor) or tool_result_search, "
+                "not another Exa request. Local EOF does not prove complete source coverage. "
+                "A dated/archive-shaped URL or cached/crawled status does not verify a "
+                "historical capture; independently verify capture time and requested coverage. "
+                "Text extraction may omit navigation and next-page/filter URLs. A listing "
+                "page is not the entire catalog; use verified source links, not guessed URLs. "
+                "Set include_links=true to discover up to 40 source-declared page links. "
+                "Set max_age_hours=0 only when a fresh crawl is needed, -1 for cache only, "
+                "or a positive number for maximum cache age; omit for normal fallback behavior. "
                 "For visual evidence, set include_images=true to return "
                 "up to 40 page image URLs with alt text in page order. These are discovery "
                 "links, not visual observations or proof of historical page state."
@@ -40,8 +48,9 @@ class ExaContentsTool:
                     "url": {"type": "string", "minLength": 1},
                     "mode": {"type": "string", "enum": ["highlights", "text"]},
                     "timeout_seconds": {"type": "number", "minimum": 1, "maximum": 60},
-                    "offset_chars": {"type": "integer", "minimum": 0},
                     "include_images": {"type": "boolean"},
+                    "include_links": {"type": "boolean"},
+                    "max_age_hours": {"type": "integer", "minimum": -1, "maximum": 720},
                 },
                 "required": ["url"],
                 "additionalProperties": False,
@@ -54,11 +63,15 @@ class ExaContentsTool:
                     "content": {"type": "string"},
                     "source": {"type": "string"},
                     "total_characters": {"type": "integer", "minimum": 0},
-                    "truncated": {"type": "boolean"},
-                    "next_offset_chars": {"type": ["integer", "null"]},
+                    "source_coverage": {"type": "string", "enum": ["unverified"]},
                     "extraction_limit_characters": {"type": ["integer", "null"]},
                     "extraction_may_be_truncated": {"type": "boolean"},
                     "coverage_guidance": {"type": "string"},
+                    "page_links": {
+                        "type": "array", "maxItems": 40,
+                        "items": {"type": "string", "minLength": 1, "maxLength": 4096},
+                    },
+                    "page_links_may_be_incomplete": {"const": True},
                     "image_links": {
                         "type": "array", "maxItems": 40,
                         "items": {
@@ -69,9 +82,10 @@ class ExaContentsTool:
                     },
                 },
                 "required": [
-                    "url", "mode", "content", "source", "total_characters", "truncated",
-                    "next_offset_chars", "image_links", "extraction_limit_characters",
-                    "extraction_may_be_truncated", "coverage_guidance",
+                    "url", "mode", "content", "source", "total_characters", "source_coverage",
+                    "image_links", "extraction_limit_characters",
+                    "extraction_may_be_truncated", "coverage_guidance", "page_links",
+                    "page_links_may_be_incomplete",
                 ],
                 "additionalProperties": False,
             },
@@ -88,32 +102,51 @@ class ExaContentsTool:
         self, arguments: dict[str, Any], context: ToolExecutionContext
     ) -> dict[str, Any]:
         del context
+        if "offset_chars" in arguments:
+            raise ValueError("offset_chars is no longer supported. Continue reading the saved "
+                             "result with tool_result_read/ref/cursor or tool_result_search.")
         result = await self._client.extract(
             str(arguments["url"]),
             mode=str(arguments.get("mode", "highlights")),
             timeout_seconds=float(arguments.get("timeout_seconds", 30)),
             include_images=bool(arguments.get("include_images", False)),
+            **({"include_links": True} if arguments.get("include_links") else {}),
+            **({"max_age_hours": arguments["max_age_hours"]}
+               if "max_age_hours" in arguments else {}),
         )
         content = str(result["content"])
-        offset = int(arguments.get("offset_chars", 0))
-        visible = content[offset : offset + 100_000]
-        next_offset = offset + len(visible)
         return {
             "url": result["url"],
             "mode": result["mode"],
-            "content": visible,
+            "page_links": result.get("page_links", []),
+            "page_links_may_be_incomplete": True,
+            "content": content,
             "source": result["source"],
             "image_links": result["image_links"],
             "total_characters": len(content),
-            "truncated": next_offset < len(content),
-            "next_offset_chars": next_offset if next_offset < len(content) else None,
+            "source_coverage": "unverified",
             "extraction_limit_characters": result["extraction_limit_characters"],
             "extraction_may_be_truncated": result["extraction_may_be_truncated"],
             "coverage_guidance": (
-                "Offsets and total_characters describe this extraction only, not verified full "
-                "source coverage. If the text limit is reached, missing later content is unknown; "
-                "download an accessible legal copy and inspect/search it locally. Highlights "
-                "are excerpts, not complete source coverage."
+                "The entire received extraction is returned without local slicing. "
+                "total_characters counts this extraction, not verified full source coverage. "
+                "Any display pagination covers the saved tool result only; continue with "
+                "tool_result_read/ref/cursor or tool_result_search without refetching Exa. "
+                "Local EOF does not prove the source ends there. Exa may omit content even "
+                "when no character limit was requested; use an accessible authorized original "
+                "for completeness checks. Highlights are excerpts, not complete source coverage. "
+                "Exa text can omit navigation, next-page links and filters. When a listing's "
+                "total exceeds its visible items, seek source pagination via authorized HTML "
+                "or browser reads; local tool_result_read cannot recover unfetched source pages. "
+                "Do not invent pagination URLs or archive timestamps. "
+                "page_links preserve returned hrefs (possibly relative), limited to 40, "
+                "not all site links or guaranteed pagination. Verify the document base/capture "
+                "before resolving relative links. Freshness controls cannot guarantee coverage. "
+                "Historical capture time is unverified: cached/crawled status and a dated or "
+                "archive-shaped URL alone do not establish the page's historical identity. "
+                "Verify the actual capture timestamp and relevant content before using it "
+                "as historical evidence; do not substitute current catalog publication years "
+                "for historical availability or classification."
             ),
         }
 

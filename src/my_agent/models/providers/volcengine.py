@@ -112,6 +112,8 @@ class VolcengineResponsesProvider(OpenAIResponsesProvider):
         client = cast(Any, self._client)
         stream: Any = await client.responses.create(**self._request_arguments(request), stream=True)
         completed: Any | None = None
+        reasoning_text: list[str] = []
+        reasoning_summary: list[str] = []
         try:
             async for event in stream:
                 event_type = getattr(event, "type", None)
@@ -133,6 +135,11 @@ class VolcengineResponsesProvider(OpenAIResponsesProvider):
                     "response.reasoning_text.delta",
                     "response.reasoning_summary_text.delta",
                 }:
+                    target = (
+                        reasoning_text if event_type == "response.reasoning_text.delta"
+                        else reasoning_summary
+                    )
+                    target.append(delta)
                     yield ModelStreamEvent.reasoning_delta(delta)
                 elif event_type == "response.output_text.delta":
                     yield ModelStreamEvent.text_delta(delta)
@@ -155,7 +162,15 @@ class VolcengineResponsesProvider(OpenAIResponsesProvider):
                     close_task.add_done_callback(_consume_background_task)
         if completed is None:
             raise RuntimeError("Model stream ended without response.completed")
-        yield ModelStreamEvent.completed(self._normalize(completed))
+        response = self._normalize(completed)
+        # Some compatible streams deliver text only through deltas. Preserve
+        # that received text in the durable completed response, not just the UI
+        # log. Prefer the final object; never merge full text and its summary.
+        if not response.reasoning:
+            recorded = "".join(reasoning_text or reasoning_summary)
+            if recorded:
+                response = response.model_copy(update={"reasoning": recorded})
+        yield ModelStreamEvent.completed(response)
 
 
 def _consume_background_task(task: asyncio.Task[Any]) -> None:

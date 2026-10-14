@@ -250,8 +250,11 @@ async def test_real_browser_verifies_seek_time_before_screenshot(
     result = await tool.execute(arguments, context)
     observation = result["media_observations"][0]
     assert observation["requested_seconds"] == seconds
-    assert abs(observation["actual_seconds"] - seconds) <= 0.25
-    assert abs(observation["frame_time_seconds"] - seconds) <= 0.25
+    assert observation["frame_time_seconds"] <= seconds < observation["frame_end_seconds"]
+    assert (observation["frame_time_seconds"] <= observation["actual_seconds"]
+            < observation["frame_end_seconds"])
+    assert observation["verification"] == "frame_interval"
+    assert observation["screenshot_verified"] is True
     assert observation["ready_state"] >= 2
     assert (tmp_path / "frames/media.png").is_file()
     with Image.open(tmp_path / "frames/media.png") as image:

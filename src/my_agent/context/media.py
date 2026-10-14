@@ -6,6 +6,7 @@ import json
 from dataclasses import dataclass
 from typing import Any, cast
 
+from my_agent.context.tool_text import decode_tool_result
 from my_agent.domain.models import ModelInputItem, ModelRequest
 
 
@@ -15,7 +16,7 @@ def image_references(item: ModelInputItem) -> list[dict[str, Any]]:
     if item.name not in {"view_image", "view_pdf_page", "read_document"}:
         return []
     try:
-        data: object = json.loads(item.content or "{}")
+        data: object = decode_tool_result(item.content or "{}")
     except (ValueError, TypeError):
         return []
     if not isinstance(data, dict):

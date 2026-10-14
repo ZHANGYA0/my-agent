@@ -20,6 +20,8 @@ from pypdf.errors import PdfReadError
 from my_agent.artifacts.local import LocalArtifactStore
 from my_agent.artifacts.models import StoredArtifact
 from my_agent.context.tokens import HeuristicTokenEstimator
+from my_agent.context.tool_delivery import project_tool_result
+from my_agent.context.tool_text import decode_tool_result
 from my_agent.domain.events import EventType
 from my_agent.domain.models import (
     ModelInputItem,
@@ -502,7 +504,7 @@ async def test_view_image_returns_verified_reference_without_inline_pixels(tmp_p
         ToolCall(call_id="image-call", name="view_image", arguments={"path": "board.png"}),
         context,
     )
-    assert "image_input" in json.loads(outcome.output)
+    assert "image_input" in decode_tool_result(outcome.output)
     image_item = ModelInputItem.tool_result("image-call", "view_image", outcome.output)
     estimator = HeuristicTokenEstimator()
     assert estimator.estimate_items([image_item]) == (
@@ -617,7 +619,7 @@ async def test_artifact_capture_failure_does_not_retry_successful_file_write(
         ToolExecutionContext(run_id=uuid4(), workspace=tmp_path),
     )
 
-    assert json.loads(outcome.output)["characters_written"] == len("written once")
+    assert decode_tool_result(outcome.output)["characters_written"] == len("written once")
     assert (tmp_path / "once.txt").read_text(encoding="utf-8") == "written once"
     assert outcome.artifacts == []
     assert outcome.artifact_capture_error_types == ["OSError"]
@@ -658,7 +660,7 @@ async def test_source_projection_failure_does_not_fail_completed_tool_call(
         ToolExecutionContext(run_id=uuid4(), workspace=tmp_path),
     )
 
-    assert json.loads(outcome.output) == {"value": "completed"}
+    assert decode_tool_result(outcome.output) == {"value": "completed"}
     assert outcome.sources == []
     assert outcome.source_capture_error_types == ["ValueError"]
 
@@ -806,7 +808,8 @@ async def test_executor_validates_output_timeout_retry_and_concurrency(tmp_path:
     with pytest.raises(ToolExecutionError, match="TimeoutError") as raised:
         await DefaultToolExecutor(ToolRegistry([slow])).execute(call, context)
     assert raised.value.error_type == "TimeoutError"
-    assert raised.value.public_summary == "The tool exceeded its execution timeout."
+    assert raised.value.public_summary.startswith("The tool exceeded its execution timeout.")
+    assert "Inspect state" in raised.value.public_summary
 
 
 def test_registry_rejects_retry_for_non_idempotent_side_effect() -> None:
@@ -877,14 +880,14 @@ async def test_large_result_is_immutable_and_readable_only_by_own_run(tmp_path: 
     outcome = await executor.execute_with_artifacts(
         ToolCall(call_id="large", name="contract_tool"), context
     )
-    envelope = json.loads(outcome.output)
-    assert envelope["truncated"] is True
-    assert envelope["total_bytes"] == len(content.encode())
+    assert outcome.output == content
+    envelope = decode_tool_result(project_tool_result(ModelInputItem.tool_result(
+        "large", "contract_tool", outcome.output), run_id, tool.spec).content or "{}")
+    assert envelope["delivery_status"] == "partial"
     assert envelope["next_cursor"] is not None
     assert "tail_preview" not in envelope
-    assert envelope["result_ref"].startswith(f"tool-result://{run_id}/")
-    assert [artifact.artifact_id for artifact in outcome.artifacts] == [envelope["artifact_id"]]
-    assert "tool_result_read" in envelope["available_operations"]
+    assert envelope["result_ref"] == f"tool-event://{run_id}/large"
+    assert len(outcome.artifacts) == 1
 
     events = InMemoryEventStore()
     await events.append(
@@ -898,7 +901,8 @@ async def test_large_result_is_immutable_and_readable_only_by_own_run(tmp_path: 
         {
             "call": {"call_id": "large", "name": "contract_tool", "arguments": {}},
             "output": outcome.output,
-            "artifact_ids": [envelope["artifact_id"]],
+            "artifact_ids": [artifact.artifact_id for artifact in outcome.artifacts],
+            "output_format": "complete-v1",
         },
     )
     reader = ReadToolResultTool(result_store, events)

@@ -15,6 +15,7 @@ import httpx
 from my_agent.tools.external_protocol import WebArchiveHit, WebArchiveSearchResult
 from my_agent.tools.failures import PublicToolError, ToolFailureCode, http_failure
 from my_agent.tools.network import validate_http_url, validate_network_target
+from my_agent.tools.retrieval_feedback import RetrievalService, retrieval_transport_error
 
 ARQUIVO_SEARCH_URL = "https://arquivo.pt/textsearch"
 _MAX_RESPONSE_BYTES = 1_000_000
@@ -81,17 +82,20 @@ class ArquivoSearchClient:
                 trust_env=False,
             ) as client:
                 async with client.stream("GET", ARQUIVO_SEARCH_URL, params=params) as response:
-                    if response.status_code != 200:
-                        raise http_failure(response.status_code)
                     raw = bytearray()
                     async for chunk in response.aiter_bytes():
                         if len(raw) + len(chunk) > _MAX_RESPONSE_BYTES:
                             raise PublicToolError(ToolFailureCode.RESPONSE_TOO_LARGE)
                         raw.extend(chunk)
-        except httpx.TimeoutException as error:
-            raise TimeoutError("Arquivo.pt search exceeded its time limit.") from error
-        except httpx.RequestError:
-            raise PublicToolError(ToolFailureCode.CONNECTION_FAILED) from None
+                    if response.status_code != 200:
+                        raise http_failure(
+                            response.status_code,
+                            body=raw.decode(response.encoding or "utf-8", errors="replace"),
+                            content_type=response.headers.get("content-type", ""),
+                            allow_source_details=True,
+                        )
+        except httpx.RequestError as error:
+            raise retrieval_transport_error(RetrievalService.ARQUIVO, error) from None
 
         try:
             payload: Any = json.loads(raw)
@@ -134,6 +138,9 @@ class ArquivoSearchClient:
                 except ValueError:
                     text_url = None
             title = _plain_text(item.get("title"), maximum=500) or cast(str, original_url)[:500]
+            raw_status = item.get("statusCode")
+            archived_status = (raw_status if type(raw_status) is int
+                               and 100 <= raw_status <= 599 else None)
             hits.append(
                 WebArchiveHit(
                     title=title,
@@ -141,6 +148,7 @@ class ArquivoSearchClient:
                     archive_url=cast(str, archive_url),
                     text_url=text_url,
                     captured_at=timestamp,
+                    archived_http_status=archived_status,
                     snippet=_plain_text(item.get("snippet"), maximum=4_000),
                 )
             )

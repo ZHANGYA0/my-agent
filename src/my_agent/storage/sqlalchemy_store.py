@@ -21,9 +21,23 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import JSON, Column, DateTime, Integer, MetaData, String, Table, func, select, text
+from sqlalchemy import (
+    JSON,
+    Column,
+    DateTime,
+    Integer,
+    MetaData,
+    String,
+    Table,
+    case,
+    func,
+    literal,
+    select,
+    text,
+)
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy.sql.elements import ColumnElement
 
 from my_agent.domain.events import (
     AgentEvent,
@@ -306,6 +320,20 @@ class SqlAlchemyEventStore:
             row = (await connection.execute(statement)).mappings().one_or_none()
         return _row_to_event(row) if row is not None else None
 
+    async def load_for_state(
+        self, run_id: UUID, *, after_sequence: int = 0,
+    ) -> list[AgentEvent]:
+        """Derived reducer view; full request archives stay in normal audit reads."""
+        statement = (
+            select(*_state_projection_columns())
+            .where(agent_events.c.run_id == str(run_id),
+                   agent_events.c.sequence > after_sequence)
+            .order_by(agent_events.c.sequence)
+        )
+        async with self.engine.connect() as connection:
+            rows = (await connection.execute(statement)).mappings().all()
+        return [_row_to_event(row) for row in rows]
+
     async def load_conversation(self, conversation_id: UUID) -> list[AgentEvent]:
         """读取会话内全部 Run 事件, 具体语义顺序由 parent_run_id 投影。
 
@@ -330,8 +358,32 @@ class SqlAlchemyEventStore:
             rows = (await connection.execute(statement)).mappings().all()
         return [_row_to_event(row) for row in rows]
 
+    async def load_conversation_for_state(self, conversation_id: UUID) -> list[AgentEvent]:
+        statement = (
+            select(*_state_projection_columns())
+            .where(agent_events.c.conversation_id == str(conversation_id))
+            .order_by(agent_events.c.occurred_at, agent_events.c.run_id, agent_events.c.sequence)
+        )
+        async with self.engine.connect() as connection:
+            rows = (await connection.execute(statement)).mappings().all()
+        return [_row_to_event(row) for row in rows]
+
     async def close(self) -> None:
         await self.engine.dispose()
+
+
+def _state_projection_columns() -> list[ColumnElement[Any]]:
+    # Typed JSON CASE is portable to both SQLite and PostgreSQL. Avoid loading
+    # an archive into Python merely to discard it after decoding.
+    empty: dict[str, Any] = {}
+    payload = case(
+        (agent_events.c.type == EventType.MODEL_STARTED.value, literal(empty, type_=JSON)),
+        else_=agent_events.c.payload,
+    ).label("payload")
+    columns: list[ColumnElement[Any]] = [
+        column for column in agent_events.c if column.name != "payload"
+    ]
+    return [*columns, payload]
 
 
 def _as_datetime(value: datetime | str) -> datetime:

@@ -20,6 +20,7 @@ from uuid import uuid4
 
 from arkruntime import AsyncArk  # pyright: ignore[reportMissingTypeStubs]
 
+from my_agent.context.tool_text import decode_tool_result
 from my_agent.domain.models import ModelInputItem, ModelRequest, RunState, ToolCall
 from my_agent.evals.gaia import gaia_answer_matches, load_gaia_cases
 from my_agent.models.errors import ModelResponseIncompleteError
@@ -191,8 +192,8 @@ def image_inventory(request: ModelRequest) -> list[dict[str, Any]]:
         if item.kind != "tool_result" or item.name not in {"view_image", "view_pdf_page"}:
             continue
         try:
-            data = json.loads(item.content or "")
-        except json.JSONDecodeError:
+            data = decode_tool_result(item.content or "")
+        except ValueError:
             continue
         image_raw: object = (
             cast(dict[str, Any], data).get("image_input") if isinstance(data, dict) else None

@@ -1,14 +1,15 @@
 from __future__ import annotations
 
-import json
 import sys
 from pathlib import Path
 from uuid import uuid4
 
 import pytest
 
+from my_agent.context.tool_delivery import project_tool_result
+from my_agent.context.tool_text import decode_tool_result
 from my_agent.domain.events import EventType
-from my_agent.domain.models import ToolCall
+from my_agent.domain.models import ModelInputItem, ToolCall
 from my_agent.sandbox.local import LocalProcessSandbox
 from my_agent.storage.in_memory_event_store import InMemoryEventStore
 from my_agent.tools.builtin.command import RunCommandTool
@@ -54,13 +55,16 @@ async def test_real_process_large_output_is_preserved_and_readable(tmp_path: Pat
         ),
         context,
     )
-    envelope = json.loads(output)
+    assert decode_tool_result(output)["stdout"].endswith("END-MARKER\r\n") or (
+        decode_tool_result(output)["stdout"].endswith("END-MARKER\n"))
+    envelope = decode_tool_result(project_tool_result(ModelInputItem.tool_result(
+        "real-large-command", "run_command", output), run_id, command.spec).content or "{}")
 
     assert [item.completed for item in progress] == [0, 1]
-    assert envelope["truncated"] is True
+    assert envelope["delivery_status"] == "partial"
+    assert envelope["exit_code"] == 0 and envelope["timed_out"] is False
     assert envelope["total_bytes"] > 1_000_000
-    assert envelope["result_ref"].startswith(f"tool-result://{run_id}/")
-    assert envelope["artifact_id"] == f"sha256:{envelope['sha256']}"
+    assert envelope["result_ref"] == f"tool-event://{run_id}/real-large-command"
 
     await events.append(
         run_id, EventType.RUN_STARTED,
@@ -69,7 +73,7 @@ async def test_real_process_large_output_is_preserved_and_readable(tmp_path: Pat
     await events.append(
         run_id, EventType.TOOL_COMPLETED,
         {"call": {"call_id": "real-large-command", "name": "run_command", "arguments": {}},
-         "output": output, "artifact_ids": [envelope["artifact_id"]]},
+         "output": output, "output_format": "complete-v1"},
     )
 
     tail = await reader.execute(
@@ -103,12 +107,15 @@ async def test_command_streams_directly_to_result_store(tmp_path: Path) -> None:
         ),
         context,
     )
-    result = json.loads(outcome)
+    result = decode_tool_result(outcome)
     assert result["stdout_total_bytes"] > 1_000_000
     assert result["stdout_ref"].startswith(f"tool-result://{run_id}/")
-    assert result["truncated"] is True
+    assert result["truncated"] is False
     assert "TAIL-SAVED" in result["stdout"]
-    assert len(outcome) < 6_000
+    assert len(outcome) > 1_000_000  # No hidden 4K stream preview in tool output.
+    delivered = project_tool_result(ModelInputItem.tool_result(
+        "direct-stream", "run_command", outcome), run_id, command.spec)
+    assert len(delivered.content or "") < 40_000
     events = InMemoryEventStore()
     await events.append(
         run_id, EventType.RUN_STARTED,
@@ -145,7 +152,7 @@ async def test_command_capture_quota_warns_without_failing_command(tmp_path: Pat
         ),
         ToolExecutionContext(run_id=run_id, workspace=tmp_path),
     )
-    result = json.loads(outcome)
+    result = decode_tool_result(outcome)
     assert result["exit_code"] == 0
     assert result["recoverable"] is False
     assert result["capture_error"] == "capture_quota_exceeded"

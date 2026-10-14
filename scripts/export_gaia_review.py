@@ -32,6 +32,13 @@ def _literal(value: object, limit: int = 2000) -> str:
     return f"{fence}text\n{clipped}{suffix}\n{fence}"
 
 
+def public_tool_scene(data: dict[str, Any]) -> dict[str, Any]:
+    """Keep actionable denial feedback as well as execution outcomes, never private fields."""
+    return {key: data[key] for key in (
+        "call", "output", "error_type", "error_summary", "reason", "source",
+    ) if key in data}
+
+
 def export(args: argparse.Namespace) -> dict[str, object]:
     handoff: Path = args.handoff.resolve()
     metadata: Path = args.metadata.resolve()
@@ -113,9 +120,7 @@ def export(args: argparse.Namespace) -> dict[str, object]:
                         continue
                     content: object = data["final_text"]
                 elif kind.startswith("tool."):
-                    content = {key: data[key] for key in (
-                        "call", "output", "error_type", "error_summary",
-                    ) if key in data}
+                    content = public_tool_scene(data)
                 else:
                     content = data
                 lines += [f"事件 {sequence} · {kind}", "", _literal(content), ""]

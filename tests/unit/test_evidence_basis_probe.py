@@ -64,5 +64,5 @@ def test_cases_cover_different_transformation_directions_and_unavailable_basis()
 def test_production_contract_matches_paired_candidate(tmp_path: Path) -> None:
     snapshot = InstructionAssembler().assemble(tmp_path)
     assert CONTRACT in snapshot.text
-    assert snapshot.sources[0].version == "system-v8"
+    assert snapshot.sources[0].version == "system-v10"
     assert snapshot.text.count(CONTRACT) == 1

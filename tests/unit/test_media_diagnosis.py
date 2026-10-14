@@ -32,7 +32,10 @@ async def test_media_diagnostic_instruments_without_relaxing_frame_checks(
     assert "Network.enable" in captured[0]
     assert "30000,'MEDIA_SEEK_TIMEOUT'" in captured[0]
     assert "!state.paused" in captured[0]
-    assert "Math.abs(state.time-observation.requested_seconds)>0.25" in captured[0]
+    assert ("observation.frame_time_seconds<=state.time && "
+            "state.time<observation.frame_end_seconds") in captured[0]
+    assert "state.frameTime!==observation.frame_time_seconds" in captured[0]
+    assert "observation.requested_seconds<observation.frame_end_seconds" in captured[0]
     assert sandbox.network == [{"host": "example.com", "status": 200}]
     assert sandbox.media_state == {"actual_seconds": 1, "paused": 0}
     assert "diagnostic_network" not in json.loads(result.stdout)

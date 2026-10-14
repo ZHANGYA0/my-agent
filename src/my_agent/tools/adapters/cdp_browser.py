@@ -13,8 +13,15 @@ import httpx
 from websockets.asyncio.client import connect
 
 from my_agent.tools.external_protocol import BrowserPage
+from my_agent.tools.failures import PublicToolError, ToolFailureCode, browser_error_evidence
 from my_agent.tools.network import validate_network_target
 from my_agent.tools.protocol import ToolExecutionContext
+
+
+def _browser_failure(diagnostics: dict[str, object]) -> PublicToolError:
+    error = PublicToolError(ToolFailureCode.BROWSER_ACTION_FAILED)
+    error.source_response = browser_error_evidence(diagnostics)
+    return error
 
 
 class _CdpClient:
@@ -30,16 +37,20 @@ class _CdpClient:
         )
         while True:
             raw = await self._websocket.recv()
-            message: object = json.loads(str(raw))
+            try:
+                message: object = json.loads(str(raw))
+            except ValueError as cause:
+                raise _browser_failure({"phase": "cdp_decode", "raw_response": str(raw),
+                                        "message": str(cause)}) from cause
             if not isinstance(message, dict):
                 continue
             typed_message = cast(dict[str, object], message)
             if typed_message.get("id") != request_id:
                 continue
             error = typed_message.get("error")
-            if isinstance(error, dict):
-                typed_error = cast(dict[str, object], error)
-                raise RuntimeError(str(typed_error.get("message", "Chromium CDP command failed.")))
+            if error is not None:
+                raise _browser_failure({"phase": "cdp_command", "method": method,
+                                        "protocol_error": error})
             result = typed_message.get("result", {})
             return cast(dict[str, Any], result) if isinstance(result, dict) else {}
 
@@ -58,7 +69,7 @@ class CdpChromiumBrowser:
         allow_private_networks: bool = False,
         allowed_domains: tuple[str, ...] = (),
         minimum_settle_seconds: float = 5.0,
-        max_html_bytes: int = 5_000_000,
+        max_html_bytes: int = 64 * 1024 * 1024,
     ) -> None:
         self._executable = executable
         self._allow_private_networks = allow_private_networks
@@ -84,13 +95,30 @@ class CdpChromiumBrowser:
             raise PermissionError("Browser profile escapes workspace.")
         profile.mkdir(parents=True, exist_ok=True)
 
-        process = await self._start_browser(profile)
+        try:
+            process = await self._start_browser(profile)
+        except Exception as cause:
+            raise _browser_failure({"phase": "browser_launch",
+                                    "exception_type": type(cause).__name__,
+                                    "message": str(cause)}) from cause
+        stderr_chunks: list[bytes] = []
+
+        async def drain_stderr() -> None:
+            if process.stderr is not None:
+                while chunk := await process.stderr.read(65_536):
+                    stderr_chunks.append(chunk)
+
+        stderr_task = asyncio.create_task(drain_stderr())
         browser_client: _CdpClient | None = None
+        phase = "debug_endpoint"
+        failure: Exception | None = None
+        rendered: BrowserPage | None = None
         try:
             port, browser_path = await self._wait_for_debug_endpoint(
                 profile, process, timeout_seconds=min(timeout_seconds, 15)
             )
             browser_url = f"ws://127.0.0.1:{port}{browser_path}"
+            phase = "browser_connect"
             async with connect(browser_url, max_size=None, open_timeout=5) as browser_socket:
                 browser_client = _CdpClient(browser_socket)
                 page_url = await self._page_websocket_url(port)
@@ -98,8 +126,13 @@ class CdpChromiumBrowser:
                     page = _CdpClient(page_socket)
                     await page.send("Page.enable")
                     await page.send("Runtime.enable")
-                    await page.send("Page.navigate", {"url": url})
+                    phase = "navigation"
+                    navigation = await page.send("Page.navigate", {"url": url})
+                    if navigation.get("errorText"):
+                        raise _browser_failure({"phase": phase, "navigation_result": navigation})
+                    phase = "page_settle"
                     snapshot = await self._wait_until_settled(page, timeout_seconds)
+                    phase = "final_snapshot"
                     final = await self._evaluate(
                         page,
                         "({url:location.href,title:document.title,html:"
@@ -110,13 +143,15 @@ class CdpChromiumBrowser:
                     encoded = html.encode("utf-8")
                     truncated = len(encoded) > self._max_html_bytes
                     if truncated:
-                        html = encoded[: self._max_html_bytes].decode("utf-8", errors="ignore")
-                    return BrowserPage(
+                        raise PublicToolError(ToolFailureCode.SOURCE_RESPONSE_TRUNCATED)
+                    rendered = BrowserPage(
                         url=final_url,
                         html=html,
                         stderr="",
                         truncated=truncated,
                     )
+        except Exception as cause:
+            failure = cause
         finally:
             if browser_client is not None:
                 try:
@@ -124,6 +159,22 @@ class CdpChromiumBrowser:
                 except Exception:
                     pass
             await self._stop_browser(process)
+            await stderr_task
+        stderr = b"".join(stderr_chunks).decode("utf-8", errors="replace")
+        if failure is not None:
+            diagnostics: dict[str, object] = {
+                "phase": phase, "exception_type": type(failure).__name__,
+                "message": str(failure), "stderr": stderr, "exit_code": process.returncode,
+            }
+            if (isinstance(failure, PublicToolError)
+                    and failure.code == ToolFailureCode.SOURCE_RESPONSE_TRUNCATED):
+                failure.source_response = browser_error_evidence(diagnostics, truncated=True)
+                raise failure
+            if isinstance(failure, PublicToolError) and failure.source_response is not None:
+                diagnostics["cause"] = json.loads(failure.source_response.excerpt)
+            raise _browser_failure(diagnostics) from failure
+        assert rendered is not None
+        return rendered.model_copy(update={"stderr": stderr})
 
     async def _start_browser(self, profile: Path) -> asyncio.subprocess.Process:
         # Chromium leaves this discovery file behind after Browser.close().  Reusing the
@@ -157,7 +208,7 @@ class CdpChromiumBrowser:
             *arguments,
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.DEVNULL,
-            stderr=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.PIPE,
             creationflags=creationflags,
         )
 
@@ -210,6 +261,7 @@ class CdpChromiumBrowser:
         previous: tuple[str, str, int] | None = None
         stable_count = 0
         last_snapshot: dict[str, Any] = {}
+        evaluation_failures: list[object] = []
         while loop.time() < deadline:
             try:
                 snapshot = await self._evaluate(
@@ -218,7 +270,12 @@ class CdpChromiumBrowser:
                     "length:document.documentElement?document.documentElement.outerHTML.length:0,"
                     "securityInterstitial:!!document.getElementById('anubis_challenge')})",
                 )
-            except RuntimeError:
+            except RuntimeError as error:
+                evaluation_failures.append(
+                    json.loads(error.source_response.excerpt)
+                    if isinstance(error, PublicToolError) and error.source_response else
+                    {"exception_type": type(error).__name__, "message": str(error)}
+                )
                 await asyncio.sleep(0.25)
                 continue
             last_snapshot = snapshot
@@ -240,7 +297,11 @@ class CdpChromiumBrowser:
             await asyncio.sleep(0.25)
         if last_snapshot:
             return last_snapshot
-        raise TimeoutError("Browser page did not become readable before the timeout.")
+        raise _browser_failure({
+            "phase": "page_settle", "timed_out": True, "timeout_seconds": timeout_seconds,
+            "message": "Browser page did not become readable before the timeout.",
+            "evaluation_failures": evaluation_failures,
+        })
 
     @staticmethod
     async def _evaluate(page: _CdpClient, expression: str) -> dict[str, Any]:
@@ -249,7 +310,8 @@ class CdpChromiumBrowser:
             {"expression": expression, "awaitPromise": True, "returnByValue": True},
         )
         if result.get("exceptionDetails"):
-            raise RuntimeError("Browser page evaluation failed.")
+            raise _browser_failure({"phase": "page_evaluate",
+                                    "exception_details": result["exceptionDetails"]})
         remote = result.get("result")
         typed_remote = cast(dict[str, object], remote) if isinstance(remote, dict) else {}
         value = typed_remote.get("value")

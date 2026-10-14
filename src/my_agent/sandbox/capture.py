@@ -12,32 +12,6 @@ class CaptureSink(Protocol):
     def write(self, chunk: bytes) -> None: ...
 
 
-class _Preview:
-    def __init__(self, limit: int = 4_096) -> None:
-        self.limit = limit
-        self.total_bytes = 0
-        self._full = bytearray()
-        self._head = bytearray()
-        self._tail = bytearray()
-
-    def add(self, chunk: bytes) -> None:
-        self.total_bytes += len(chunk)
-        if self.total_bytes <= self.limit:
-            self._full.extend(chunk)
-        else:
-            self._full.clear()
-        head_needed = max(0, self.limit // 2 - len(self._head))
-        self._head.extend(chunk[:head_needed])
-        self._tail.extend(chunk)
-        if len(self._tail) > self.limit // 2:
-            del self._tail[: -self.limit // 2]
-
-    def render(self) -> bytes:
-        if self.total_bytes <= self.limit:
-            return bytes(self._full)
-        return bytes(self._head) + b"\n[output omitted; use stream reference]\n" + bytes(self._tail)
-
-
 async def capture_process_output(
     process: asyncio.subprocess.Process,
     *,
@@ -75,18 +49,13 @@ async def capture_process_output(
             await process.communicate()
             raise
 
-    stdout_preview = _Preview()
-    stderr_preview = _Preview()
-
     async def drain(
-        stream: asyncio.StreamReader, spool: Any, sink: CaptureSink | None, preview: _Preview
+        stream: asyncio.StreamReader, spool: Any, sink: CaptureSink | None
     ) -> None:
         while chunk := await stream.read(65_536):
             if sink is not None:
                 sink.write(chunk)
-                preview.add(chunk)
-            else:
-                spool.write(chunk)
+            spool.write(chunk)
 
     async def feed() -> None:
         if process.stdin is None:
@@ -109,7 +78,6 @@ async def capture_process_output(
                 cast(asyncio.StreamReader, process.stdout),
                 stdout_spool,
                 stdout_sink,
-                stdout_preview,
             )
         )
         stderr_task = asyncio.create_task(
@@ -117,7 +85,6 @@ async def capture_process_output(
                 cast(asyncio.StreamReader, process.stderr),
                 stderr_spool,
                 stderr_sink,
-                stderr_preview,
             )
         )
         feed_task = asyncio.create_task(feed())
@@ -137,7 +104,7 @@ async def capture_process_output(
         stdout_spool.seek(0)
         stderr_spool.seek(0)
         return (
-            stdout_preview.render() if stdout_sink is not None else stdout_spool.read(),
-            stderr_preview.render() if stderr_sink is not None else stderr_spool.read(),
+            stdout_spool.read(),
+            stderr_spool.read(),
             timed_out,
         )

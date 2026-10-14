@@ -18,6 +18,7 @@ from openai import AsyncOpenAI
 from openai.types.responses import ResponseInputParam
 from PIL import Image, UnidentifiedImageError
 
+from my_agent.context.tool_text import decode_tool_result
 from my_agent.domain.models import (
     ModelInputItem,
     ModelProviderCapabilities,
@@ -239,8 +240,8 @@ class OpenAIResponsesProvider:
 def _document_output(content: str) -> list[dict[str, Any]]:
     """Keep textual evidence and materialize bounded, hash-checked source pages."""
     try:
-        parsed: object = json.loads(content)
-    except json.JSONDecodeError:
+        parsed: object = decode_tool_result(content)
+    except ValueError:
         parsed = None
     if not isinstance(parsed, dict):
         return [{"type": "input_text", "text": (
@@ -282,7 +283,7 @@ def _view_image_output(
 
     region: dict[str, object] | None = None
     try:
-        parsed: object = json.loads(content)
+        parsed: object = decode_tool_result(content)
         if not isinstance(parsed, dict):
             return None
         result = cast(dict[str, object], parsed)
@@ -365,16 +366,22 @@ def _view_image_output(
 
 
 def _reasoning_texts(item: dict[str, Any]) -> list[str]:
-    parts: list[str] = []
-    raw_content: object = item.get("content")
-    content = cast(list[object], raw_content) if isinstance(raw_content, list) else []
-    for raw_part in content:
-        if not isinstance(raw_part, dict):
-            continue
-        part = cast(dict[str, Any], raw_part)
-        if part.get("type") in {"reasoning_text", "summary_text"} and part.get("text"):
-            parts.append(str(part["text"]))
-    return parts
+    # Ark-compatible responses may put the provider-reported plaintext in summary
+    # rather than content. Preserve that text, without duplicating both shapes or
+    # pretending to recover any hidden reasoning the provider never returned.
+    for field in ("content", "summary"):
+        parts: list[str] = []
+        raw_content: object = item.get(field)
+        content = cast(list[object], raw_content) if isinstance(raw_content, list) else []
+        for raw_part in content:
+            if not isinstance(raw_part, dict):
+                continue
+            part = cast(dict[str, Any], raw_part)
+            if part.get("type") in {"reasoning_text", "summary_text"} and part.get("text"):
+                parts.append(str(part["text"]))
+        if parts:
+            return parts
+    return []
 
 
 def _output_texts(response: dict[str, Any]) -> str:

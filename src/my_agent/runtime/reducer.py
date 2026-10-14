@@ -219,8 +219,10 @@ def apply_run_event(state: RunState, event: AgentEvent) -> None:
         side_effect_type = contract.get("side_effect_type")
         trust = (
             "untrusted_external"
-            if event.type == EventType.TOOL_COMPLETED
-            and side_effect_type in {"network_read", "network_write", "browser", "mcp"}
+            if call.name in {"tool_result_read", "tool_result_search"}
+            or ((event.type == EventType.TOOL_COMPLETED
+                or isinstance(payload.get("source_response"), dict))
+                and side_effect_type in {"network_read", "network_write", "browser", "mcp"})
             else "original"
         )
         # 网络、浏览器和 MCP 返回值属于外部不可信数据。ContextBuilder 后续会给这些内容加

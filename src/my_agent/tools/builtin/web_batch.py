@@ -14,6 +14,7 @@ from my_agent.domain.models import (
     ToolSpec,
 )
 from my_agent.tools.external_protocol import WebClient
+from my_agent.tools.failures import PublicToolError, ToolFailureCode, http_failure
 from my_agent.tools.protocol import ToolExecutionContext, ToolProgress
 
 _MAX_URLS = 100
@@ -134,6 +135,33 @@ class WebBatchCheckTool:
                         "matches": [],
                         "snippets": {},
                         "error": type(error).__name__,
+                        "guidance": (
+                            error.public_summary if isinstance(error, PublicToolError) else
+                            "This page could not be checked. Check the URL, request scope and "
+                            "service availability, then use a smaller request or an authorized "
+                            "alternative source. Do not infer absence from this failed check."
+                        ),
+                    }
+                failure = (
+                    http_failure(page.status_code, body=page.body,
+                                 content_type=page.content_type, allow_source_details=True,
+                                 truncated=page.truncated)
+                    if not 200 <= page.status_code < 300
+                    else PublicToolError(ToolFailureCode.SOURCE_RESPONSE_TRUNCATED)
+                    if page.truncated else None
+                )
+                if failure is not None:
+                    return index, {
+                        "url": page.url,
+                        "status_code": page.status_code,
+                        "content_type": page.content_type,
+                        "truncated": page.truncated,
+                        "matches": [],
+                        "snippets": {},
+                        "error": failure.code.value,
+                        "guidance": failure.public_summary,
+                        **({"source_response": failure.source_response.model_dump(mode="json")}
+                           if failure.source_response is not None else {}),
                     }
                 folded = page.body.casefold()
                 matches: list[str] = []

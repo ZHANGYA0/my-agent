@@ -6,7 +6,9 @@ from uuid import uuid4
 
 import pytest
 
-from my_agent.domain.models import SourceReference, SourceReferenceKind, ToolCall
+from my_agent.context.tool_delivery import project_tool_result
+from my_agent.context.tool_text import decode_tool_result
+from my_agent.domain.models import ModelInputItem, SourceReference, SourceReferenceKind, ToolCall
 from my_agent.tools.builtin.search import WebSearchTool
 from my_agent.tools.executor import DefaultToolExecutor
 from my_agent.tools.external_protocol import WebSearchHit, WebSearchResult
@@ -45,14 +47,16 @@ async def test_long_search_excerpts_do_not_hide_middle_source_identities(
         call_id="search", name="web_search",
         arguments={"query": "unrelated book", "max_results": 8},
     ), context)
-    envelope = json.loads(outcome.output)
-    assert envelope["truncated"] is True
+    envelope = decode_tool_result(project_tool_result(ModelInputItem.tool_result(
+        "search", "web_search", outcome.output), context.run_id, tool.spec).content or "{}")
+    assert envelope["delivery_status"] == "partial"
     assert "https://source-3.example/work" in outcome.output
     assert envelope["search_result_index"]["omitted_count"] == 0
     assert [item["rank"] for item in envelope["search_result_index"]["items"]] == list(range(1, 9))
-    chunk = await store.read_text(envelope["result_ref"], run_id=context.run_id,
+    chunk = await store.read_text(f"tool-result://{context.run_id}/{outcome.artifacts[0].sha256}",
+                                  run_id=context.run_id,
                                   offset_bytes=0, limit_bytes=envelope["total_bytes"])
-    original = json.loads(chunk.content)
+    original = decode_tool_result(chunk.content)
     assert original["results"][2]["snippet"] == snippet
     assert "search_result_index" not in original
     assert result_fits("web_search", "search", max_bytes=tool.spec.max_result_bytes)(envelope)

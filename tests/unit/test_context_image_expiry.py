@@ -3,6 +3,7 @@ from uuid import uuid4
 
 from my_agent.context.builder import DefaultContextBuilder
 from my_agent.context.tokens import HeuristicTokenEstimator
+from my_agent.context.tool_text import decode_tool_result
 from my_agent.domain.models import ModelInputItem, RunState, ToolCall, ToolSpec
 
 
@@ -133,7 +134,7 @@ def test_all_image_pixels_stay_in_request_until_runtime_budget_cleanup() -> None
     request = DefaultContextBuilder().build(state, [])
 
     assert all("image_input" in (item.content or "") for item in request.items)
-    assert json.loads(request.items[0].content or "{}")["path"] == "attachment/image-0.png"
+    assert decode_tool_result(request.items[0].content or "{}")["path"] == "attachment/image-0.png"
     assert [item.call_id for item in request.items] == [item.call_id for item in items]
     assert all("image_input" in (item.content or "") for item in state.items)
     assert HeuristicTokenEstimator().estimate_request(request) >= (
@@ -158,7 +159,7 @@ def test_old_pdf_page_pixels_and_page_reference_remain_visible() -> None:
     state = RunState(run_id=uuid4(), model="test", instructions="test", items=items)
     request = DefaultContextBuilder().build(state, [])
 
-    older = json.loads(request.items[0].content or "{}")
+    older = decode_tool_result(request.items[0].content or "{}")
     assert older["path"] == "book.pdf"
     assert older["page"] == 1
     assert "image_input" in older

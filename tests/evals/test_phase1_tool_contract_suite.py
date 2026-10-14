@@ -1,15 +1,17 @@
 from __future__ import annotations
 
 import asyncio
-import json
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from my_agent.context.builder import DefaultContextBuilder
+from my_agent.context.tool_delivery import project_tool_result
+from my_agent.context.tool_text import decode_tool_result
 from my_agent.domain.events import EventType
 from my_agent.domain.models import (
+    ModelInputItem,
     ModelRequest,
     ModelResponse,
     RiskLevel,
@@ -84,7 +86,7 @@ class _EvalTool:
 
 @pytest.mark.asyncio
 async def test_versioned_tool_contract_cases(tmp_path: Path) -> None:
-    cases: list[dict[str, Any]] = json.loads(
+    cases: list[dict[str, Any]] = decode_tool_result(
         Path(__file__).with_name("phase1_tool_contract_cases.json").read_text(encoding="utf-8")
     )
     tool = _EvalTool()
@@ -116,7 +118,9 @@ async def test_versioned_tool_contract_cases(tmp_path: Path) -> None:
         for index, event in enumerate(events)
         if event.type == EventType.TOOL_PROGRESS
     ]
-    envelope = json.loads(str(completed.payload["output"]))
+    envelope = decode_tool_result(project_tool_result(ModelInputItem.tool_result(
+        "large-1", "eval_tool", str(completed.payload["output"])), events[0].run_id,
+        tool.spec).content or "{}")
     read_context = ToolExecutionContext(run_id=events[0].run_id, workspace=tmp_path)
     outside = await registry.get("tool_result_read").execute(
         {
@@ -140,7 +144,7 @@ async def test_versioned_tool_contract_cases(tmp_path: Path) -> None:
         and all(started_index < index < completed_index for index, _ in progress)
         and all(event.payload["call_id"] == "large-1" for _, event in progress)
         and "PRIVATE" not in repr([event.payload for _, event in progress]),
-        "large_result_recovery": envelope["truncated"] is True
+        "large_result_recovery": envelope["delivery_status"] == "partial"
         and envelope["recoverable"] is True
         and envelope["next_cursor"] is not None
         and (not envelope["content"] or envelope["content"].startswith("preview-"))

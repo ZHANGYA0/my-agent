@@ -69,6 +69,7 @@ class WebArchiveHit(BaseModel):
     archive_url: str = Field(min_length=1, max_length=4_096)
     text_url: str | None = Field(default=None, max_length=4_096)
     captured_at: str = Field(pattern=r"^\d{14}$")
+    archived_http_status: int | None = Field(default=None, ge=100, le=599)
     snippet: str = Field(default="", max_length=4_000)
 
 
@@ -124,6 +125,9 @@ class MediaSeekObservation(BaseModel):
     duration_seconds: float | None = None
     ready_state: int
     frame_time_seconds: float | None = None
+    frame_end_seconds: float | None = None
+    verification: Literal["unverified", "frame_interval"] = "unverified"
+    screenshot_verified: bool = False
 
 
 class BrowserInteractionResult(BaseModel):

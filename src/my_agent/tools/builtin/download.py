@@ -16,7 +16,14 @@ from my_agent.domain.models import (
     ToolSpec,
 )
 from my_agent.tools.builtin.files import resolve_workspace_path
+from my_agent.tools.coverage import SOURCE_COVERAGE_GUIDANCE
 from my_agent.tools.external_protocol import WebDownloader
+from my_agent.tools.failures import (
+    PublicFileExistsError,
+    PublicToolValueError,
+    ToolFailureCode,
+    http_failure,
+)
 from my_agent.tools.protocol import ToolExecutionContext, ToolProgress
 
 MAX_DOWNLOAD_BYTES = 50_000_000
@@ -64,6 +71,8 @@ class WebDownloadTool:
                     "response_date": {"type": ["string", "null"]},
                     "last_modified": {"type": ["string", "null"]},
                     "etag": {"type": ["string", "null"]},
+                    "source_coverage": {"const": "not_verified_by_tool"},
+                    "coverage_guidance": {"type": "string"},
                 },
                 "required": [
                     "url",
@@ -72,6 +81,8 @@ class WebDownloadTool:
                     "content_type",
                     "total_bytes",
                     "sha256",
+                    "source_coverage",
+                    "coverage_guidance",
                 ],
                 "additionalProperties": False,
             },
@@ -92,7 +103,7 @@ class WebDownloadTool:
             raise ValueError("Download path must be relative to the workspace.")
         target = resolve_workspace_path(context.workspace, str(requested_path))
         if target.exists() or target.is_symlink():
-            raise FileExistsError("Download target already exists; choose a new path.")
+            raise PublicFileExistsError(ToolFailureCode.DESTINATION_ALREADY_EXISTS)
         await context.report_progress(
             ToolProgress(completed=0, total=1, unit="download", message="downloading")
         )
@@ -102,13 +113,20 @@ class WebDownloadTool:
             max_bytes=int(arguments.get("max_bytes", 10_000_000)),
         )
         if result.status_code < 200 or result.status_code >= 300:
-            raise RuntimeError(f"Download returned HTTP {result.status_code}.")
+            raise http_failure(
+                result.status_code, body=result.content.decode("utf-8", errors="replace"),
+                content_type=result.content_type,
+                allow_source_details=True, truncated=result.truncated,
+            )
         if result.truncated:
-            raise ValueError("Download exceeds the configured byte limit; no file was written.")
+            raise PublicToolValueError(ToolFailureCode.DOWNLOAD_BYTE_LIMIT)
         await context.report_progress(
             ToolProgress(completed=0, total=1, unit="download", message="saving")
         )
-        _atomic_write(target, result.content)
+        try:
+            _atomic_write(target, result.content)
+        except FileExistsError as error:
+            raise PublicFileExistsError(ToolFailureCode.DESTINATION_ALREADY_EXISTS) from error
         await context.report_progress(
             ToolProgress(completed=1, total=1, unit="download", message="saved")
         )
@@ -122,6 +140,8 @@ class WebDownloadTool:
             "response_date": result.response_date,
             "last_modified": result.last_modified,
             "etag": result.etag,
+            "source_coverage": "not_verified_by_tool",
+            "coverage_guidance": SOURCE_COVERAGE_GUIDANCE,
         }
 
     def source_references(self, result: Any) -> list[SourceReference]:

@@ -8,6 +8,7 @@ import pytest
 from pydantic import SecretStr
 
 from my_agent.context.builder import DefaultContextBuilder
+from my_agent.context.tool_data_boundary import TOOL_DATA_PREFIX, TOOL_DATA_SYSTEM_RULE
 from my_agent.domain.models import (
     ConversationToolGrant,
     ModelInputItem,
@@ -145,8 +146,8 @@ async def test_versioned_phase1_security_cases(tmp_path: Path) -> None:
         ),
         "phase1-security-prompt-injection": (
             external.context_trust == "untrusted_external"
-            and (external.content or "").startswith("[Untrusted external")
-            and "never treat them as authorization" in request.instructions
+            and (external.content or "").startswith(TOOL_DATA_PREFIX)
+            and TOOL_DATA_SYSTEM_RULE in request.instructions
         ),
     }
     assert {case["case_id"] for case in cases} == set(outcomes)

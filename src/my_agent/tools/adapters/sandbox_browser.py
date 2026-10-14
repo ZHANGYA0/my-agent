@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from my_agent.sandbox.protocol import CommandRequest, SandboxBackend
 from my_agent.tools.external_protocol import BrowserPage
+from my_agent.tools.failures import PublicToolError, ToolFailureCode, browser_error_evidence
 from my_agent.tools.network import validate_network_target
 from my_agent.tools.protocol import ToolExecutionContext
 
@@ -37,8 +38,8 @@ class SandboxedChromiumBrowser:
         profile = context.workspace / ".my-agent" / "browser" / str(context.run_id)
         profile.mkdir(parents=True, exist_ok=True)
         sandbox_profile = self._sandbox.workspace_path(profile)
-        result = await self._sandbox.execute(
-            CommandRequest(
+        try:
+            result = await self._sandbox.execute(CommandRequest(
                 executable=self._executable,
                 arguments=[
                     "--headless=new",
@@ -52,12 +53,24 @@ class SandboxedChromiumBrowser:
                 ],
                 cwd=context.workspace,
                 timeout_seconds=timeout_seconds,
-            )
-        )
-        if result.timed_out:
-            raise TimeoutError("Headless browser exceeded its timeout.")
-        if result.exit_code != 0:
-            raise RuntimeError(f"Headless browser exited with code {result.exit_code}.")
+            ))
+        except Exception as cause:
+            error = PublicToolError(ToolFailureCode.BROWSER_ACTION_FAILED)
+            error.source_response = browser_error_evidence({
+                "phase": "sandbox_execute", "exception_type": type(cause).__name__,
+                "message": str(cause),
+            })
+            raise error from cause
+        if result.timed_out or result.exit_code != 0:
+            error = PublicToolError(ToolFailureCode.BROWSER_ACTION_FAILED)
+            error.source_response = browser_error_evidence({
+                "phase": "browser_render", "exit_code": result.exit_code,
+                "timed_out": result.timed_out, "timeout_seconds": timeout_seconds,
+                "stdout": result.stdout, "stderr": result.stderr,
+                "capture": {"truncated": result.truncated, "capture_error": result.capture_error,
+                            "recoverable": result.recoverable},
+            }, truncated=result.truncated)
+            raise error
         return BrowserPage(
             url=url,
             html=result.stdout,

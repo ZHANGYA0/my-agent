@@ -27,13 +27,15 @@ from my_agent.domain.models import (
     ToolSideEffect,
     ToolSpec,
 )
+from my_agent.tools.failures import PublicToolValueError, ToolFailureCode
 from my_agent.tools.protocol import ToolExecutionContext
 
 STRUCTURE_LOSS_WARNING = (
-    "Text extraction may distort tables, columns, merged cells, reading order, and "
+    "Text extraction may distort tables, columns, merged cells, equations, fractions, "
+    "superscripts, subscripts, reading order, and "
     "label/value relationships. Use this text for search and initial screening. "
     "If a conclusion depends on structure, actively inspect the relevant original "
-    "page images and verify headers, rows/columns, dates, units, and footnotes. "
+    "page images and verify headers, rows/columns, dates, units, formulas, and footnotes. "
     "If text conflicts with the source-page image, use the image; an Office-converted "
     "page may itself differ from the author's layout. Choose the needed pages or "
     "regions yourself. No images are attached by this text tool."
@@ -115,11 +117,7 @@ class ReadTextFileTool:
         try:
             return await asyncio.to_thread(self._execute_sync, arguments, context)
         except UnicodeDecodeError:
-            raise ValueError(
-                "File is not UTF-8 text. For PDF or Office documents use inspect_file; "
-                "for other formats use an appropriate reader or convert text to UTF-8. "
-                "No bytes were replaced or ignored."
-            ) from None
+            raise PublicToolValueError(ToolFailureCode.INVALID_TEXT_ENCODING) from None
 
     def _execute_sync(self, arguments: dict[str, Any], context: ToolExecutionContext) -> str:
         target = resolve_workspace_path(context.workspace, str(arguments["path"]))
@@ -135,10 +133,7 @@ class ReadTextFileTool:
                     if number >= start_line + line_count:
                         break
                     if "\x00" in line:
-                        raise ValueError(
-                            "Binary files cannot be read as raw text. For supported PDF/Office "
-                            "documents use inspect_file; use an appropriate tool for other formats."
-                        )
+                        raise PublicToolValueError(ToolFailureCode.BINARY_TEXT_READ)
                     rendered = f"{number}: {line}"
                     total_bytes += len(rendered.encode("utf-8"))
                     if total_bytes > 65_536:
@@ -150,10 +145,7 @@ class ReadTextFileTool:
             target, 1_000_000, "Raw text reads are limited to 1,000,000 bytes."
         )
         if b"\x00" in raw:
-            raise ValueError(
-                "Binary files cannot be read as raw text. For supported PDF/Office "
-                "documents use inspect_file; use an appropriate tool for other formats."
-            )
+            raise PublicToolValueError(ToolFailureCode.BINARY_TEXT_READ)
         return raw.decode("utf-8-sig")
 
 
@@ -164,14 +156,14 @@ class InspectFileTool:
     MAX_PDF_SOURCE_BYTES = 64 * 1024 * 1024
     _MAX_PDF_PAGES_PER_CALL = 20
     _OFFICE_SUFFIXES = frozenset({".docx", ".xlsx", ".pptx"})
-    _TEXT_SUFFIXES = frozenset({".txt", ".log", ".md", ".markdown", ".json", ".csv"})
+    _TEXT_SUFFIXES = frozenset({".txt", ".log", ".md", ".markdown", ".json", ".jsonld", ".csv"})
 
     @property
     def spec(self) -> ToolSpec:
         return ToolSpec(
             name="inspect_file",
             description=(
-                "Parse UTF-8 text, Markdown, JSON, CSV, PDF, DOCX, XLSX, or PPTX inside "
+                "Parse UTF-8 text, Markdown, JSON/JSON-LD, CSV, PDF, DOCX, XLSX, or PPTX inside "
                 "the workspace. PDF start/limit select pages (at most 20 per call); "
                 "PDF page_count and start use physical pages including covers, not printed "
                 "body pagination. For a requested edition/page length, inspect its first "
@@ -183,7 +175,8 @@ class InspectFileTool:
                 "slide text frames and "
                 "tables, not embedded pictures. For PDF tables or columns, set "
                 "preserve_layout=true so extracted text keeps approximate horizontal layout. "
-                "Text-only extraction for initial screening; tables/columns may lose structure. "
+                "Text-only extraction for initial screening; tables/columns and mathematical "
+                "typesetting (fractions, superscripts/subscripts) may lose structure. "
                 "For structure-dependent conclusions, actively choose relevant page images "
                 "with read_document or view_pdf_page to verify labels and values. "
                 "This tool never attaches images or forces another tool call. "
@@ -259,7 +252,10 @@ class InspectFileTool:
     async def execute(
         self, arguments: dict[str, Any], context: ToolExecutionContext
     ) -> dict[str, Any]:
-        return await asyncio.to_thread(self._execute_sync, arguments, context)
+        try:
+            return await asyncio.to_thread(self._execute_sync, arguments, context)
+        except UnicodeDecodeError:
+            raise PublicToolValueError(ToolFailureCode.INVALID_TEXT_ENCODING) from None
 
     def _execute_sync(
         self, arguments: dict[str, Any], context: ToolExecutionContext
@@ -268,10 +264,7 @@ class InspectFileTool:
         target = resolve_workspace_path(context.workspace, requested)
         suffix = target.suffix.casefold()
         if suffix not in self._TEXT_SUFFIXES | self._OFFICE_SUFFIXES | {".pdf"}:
-            raise ValueError(
-                "Unsupported file type; expected text, Markdown, JSON, CSV, PDF, DOCX, "
-                "XLSX, or PPTX. Use a dedicated image or audio tool for media files."
-            )
+            raise PublicToolValueError(ToolFailureCode.UNSUPPORTED_FILE_FORMAT)
         source_limit = (
             self.MAX_PDF_SOURCE_BYTES if suffix == ".pdf" else self._MAX_SOURCE_BYTES
         )
@@ -338,10 +331,10 @@ class InspectFileTool:
         else:
             text = raw.decode("utf-8-sig")
             content = text
-            if suffix == ".json":
+            if suffix in {".json", ".jsonld"}:
                 parsed: object = json.loads(text)
                 file_type = "json"
-                media_type = "application/json"
+                media_type = "application/ld+json" if suffix == ".jsonld" else "application/json"
                 metadata = {
                     "root_type": type(parsed).__name__,
                     "item_count": (

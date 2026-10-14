@@ -140,6 +140,7 @@ class AgentService:
         *,
         action_digest: str | None = None,
         scope: ApprovalScope = ApprovalScope.ONCE,
+        denial_reason: str | None = None,
     ) -> RunView:
         """提交审批决定并返回恢复后的最新视图."""
 
@@ -148,6 +149,7 @@ class AgentService:
             decision,
             action_digest=action_digest,
             scope=scope,
+            denial_reason=denial_reason,
         ):
             pass
         return await self.get(run_id)
@@ -159,7 +161,13 @@ class AgentService:
         *,
         action_digest: str | None = None,
         scope: ApprovalScope = ApprovalScope.ONCE,
+        denial_reason: str | None = None,
     ) -> AsyncIterator[AgentEvent]:
+        if denial_reason is not None:
+            return self._runtime.resume(
+                run_id, decision, action_digest=action_digest, scope=scope,
+                denial_reason=denial_reason,
+            )
         return self._runtime.resume(
             run_id,
             decision,

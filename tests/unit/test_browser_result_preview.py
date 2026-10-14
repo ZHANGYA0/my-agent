@@ -1,13 +1,14 @@
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
 import pytest
 
-from my_agent.domain.models import ToolCall
+from my_agent.context.tool_delivery import project_tool_result
+from my_agent.context.tool_text import decode_tool_result
+from my_agent.domain.models import ModelInputItem, ToolCall
 from my_agent.tools.builtin.browser_interact import BrowserInteractTool
 from my_agent.tools.executor import DefaultToolExecutor
 from my_agent.tools.external_protocol import (
@@ -28,7 +29,7 @@ class _MediaPage:
             url="https://example.org/training-video",
             title="Unrelated training page",
             html="<script>seek settings; " + "x" * (90_000 if large else 10) + "</script>",
-            truncated=True,
+            truncated=False,
             path="frames/training.png",
             media_observations=[MediaSeekObservation(
                 selector="video", requested_seconds=12.5, actual_seconds=12.5,
@@ -63,9 +64,12 @@ async def test_long_browser_result_keeps_media_evidence_in_first_response(
         }),
         ToolExecutionContext(run_id=run_id, workspace=tmp_path),
     )
-    first: dict[str, Any] = json.loads(outcome.output)
-    assert first["truncated"]
-    assert first["recoverable"] is capture_available
+    assert decode_tool_result(outcome.output) == backend.result.model_dump(mode="json")
+    first: dict[str, Any] = decode_tool_result(project_tool_result(ModelInputItem.tool_result(
+        "capture", "browser_interact", outcome.output), run_id,
+        BrowserInteractTool(backend).spec).content or "{}")
+    assert first["delivery_status"] == "partial"
+    assert first["recoverable"] is True  # Complete runtime event is the recovery fallback.
     assert first["path"] == "frames/training.png"
     assert first["media_observations"] == [
         item.model_dump(mode="json") for item in backend.result.media_observations
@@ -74,10 +78,10 @@ async def test_long_browser_result_keeps_media_evidence_in_first_response(
     assert backend.calls == 1
     if store is not None:
         original = await store.read_text(
-            first["result_ref"], run_id=run_id, offset_bytes=0,
+            f"tool-result://{run_id}/{outcome.artifacts[0].sha256}", run_id=run_id, offset_bytes=0,
             limit_bytes=first["total_bytes"],
         )
-        assert json.loads(original.content) == backend.result.model_dump(mode="json")
+        assert decode_tool_result(original.content) == backend.result.model_dump(mode="json")
 
 
 @pytest.mark.asyncio
@@ -90,5 +94,5 @@ async def test_small_browser_result_remains_unchanged(tmp_path: Path) -> None:
         }),
         ToolExecutionContext(run_id=uuid4(), workspace=tmp_path),
     )
-    assert json.loads(output) == backend.result.model_dump(mode="json")
+    assert decode_tool_result(output) == backend.result.model_dump(mode="json")
     assert backend.calls == 1

@@ -23,7 +23,11 @@ from my_agent.domain.models import (
     ToolIdempotency,
     ToolSpec,
 )
-from my_agent.tools.failures import PublicToolError, ToolFailureCode
+from my_agent.tools.failures import (
+    HttpErrorEvidence,
+    PublicToolError,
+    ToolFailureCode,
+)
 from my_agent.tools.protocol import (
     ArgumentValidatingTool,
     BoundedResultTool,
@@ -31,7 +35,11 @@ from my_agent.tools.protocol import (
     ToolExecutionContext,
 )
 from my_agent.tools.registry import ToolRegistry
-from my_agent.tools.result_paging import ResultView, read_page, result_fits, serialize_result
+from my_agent.tools.result_paging import (
+    ResultFits,
+    result_fits,
+    serialize_result,
+)
 from my_agent.tools.results import ToolResultStore
 
 
@@ -44,10 +52,16 @@ class ToolExecutionError(RuntimeError):
         *,
         error_type: str | None = None,
         public_summary: str | None = None,
+        source_response: HttpErrorEvidence | None = None,
+        output: str | None = None,
+        artifact_ids: list[str] | None = None,
     ) -> None:
         super().__init__(message)
         self.error_type = error_type or type(self).__name__
         self.public_summary = public_summary or "The tool failed during execution."
+        self.source_response = source_response
+        self.output = output
+        self.artifact_ids = artifact_ids or []
 
 
 class ToolArgumentsError(ToolExecutionError):
@@ -120,10 +134,17 @@ class DefaultToolExecutor:
                         not spec.has_side_effects or spec.idempotency != ToolIdempotency.NONE
                     )
                     if attempt >= spec.retry.max_attempts or not retry_safe:
+                        summary = _public_error_summary(error)
+                        evidence = (error.source_response
+                                    if isinstance(error, PublicToolError) else None)
+                        output, evidence, artifact_ids = await self._failure_output(
+                            call, context, type(error).__name__, summary, evidence, fits,
+                        )
                         raise ToolExecutionError(
-                            f"{type(error).__name__}: {error}",
+                            f"{type(error).__name__}: {summary}",
                             error_type=type(error).__name__,
-                            public_summary=_public_error_summary(error),
+                            public_summary=summary, source_response=evidence,
+                            output=output, artifact_ids=artifact_ids,
                         ) from error
                     if spec.retry.backoff_seconds:
                         await asyncio.sleep(spec.retry.backoff_seconds * attempt)
@@ -168,7 +189,6 @@ class DefaultToolExecutor:
                 # 工具副作用已经成功; Artifact 捕获失败不能诱导 Runtime 重试该副作用.
                 capture_errors.append(type(error).__name__)
         serialized = serialize_result(result)
-        raw = serialized.encode("utf-8")
         if isinstance(tool, BoundedResultTool) and tool.bounded_output and not fits(result):
             raise ToolOutputError("Bounded result tool exceeded its output budget; "
                                   "output was not recursively stored.")
@@ -198,62 +218,40 @@ class DefaultToolExecutor:
             capture_errors.append("ResultStoreUnavailable")
         if stored is not None:
             artifacts.append(StoredArtifact.model_validate(stored.model_dump()))
-        search_index = _search_result_index(sources, budget=min(spec.max_result_bytes // 4, 1000))
-        envelope: dict[str, Any] = {
-            "status": "completed", "content_type": content_type, "truncated": True,
-            "result_ref": stored.ref if stored is not None else None,
-            "artifact_id": stored.artifact_id if stored is not None else None,
-            "total_bytes": len(raw), "sha256": stored.sha256 if stored is not None else None,
-            "capture_error": capture_errors[-1] if stored is None else None,
-            "recoverable": stored is not None,
-            "available_operations": ["tool_result_read", "tool_result_search"] if stored else [],
-            **({"search_result_index": search_index} if search_index is not None else {}),
-            # Explicit viewing calls keep bounded image references, never auto-add pixels to text.
-            **({key: typed_result[key] for key in (
-                "path", "source_sha256", "start", "next_start", "page_count",
-                "document_images", "visual_evidence",
-            )} if spec.name == "read_document" else {}),
-            # A screenshot path and verified media position describe the action,
-            # not page HTML. Keep them visible even when HTML consumes the preview.
-            # They remain part of the same final token/byte budget checked below.
-            **({key: typed_result[key] for key in ("path", "media_observations")
-                if key in typed_result} if spec.name == "browser_interact" else {}),
-            # Local result cursors cover this captured page, not the whole remote
-            # extraction. Show both continuation layers before the long content.
-            **({
-                **{key: typed_result[key] for key in (
-                    "url", "mode", "source", "total_characters", "next_offset_chars",
-                    "extraction_limit_characters", "extraction_may_be_truncated",
-                    "coverage_guidance",
-                ) if key in typed_result},
-                "extraction_page_truncated": typed_result.get("truncated", False),
-            } if spec.name == "exa_contents" else {}),
-        }
-        view = await asyncio.to_thread(ResultView.from_text, serialized)
-        try:
-            page = read_page(view, stored.ref if stored else "", fits, extra=envelope,
-                             recoverable=stored is not None)
-        except ValueError as error:
-            # Very small per-tool budgets may hold a recovery pointer but not a full page header.
-            # The original action already succeeded: do not retry it or capture a nested result.
-            page = {**envelope, "content": "", "has_more": bool(view.text),
-                    "next_cursor": view.cursor(stored.ref, 0) if stored and view.text else None,
-                    "guidance": "Page metadata exceeds this tool's budget. Read/search result_ref; "
-                                "do not rerun the original action." if stored else
-                                "Full result capture failed; omitted content is unavailable. "
-                                "Do not rerun the original action."}
-            if not fits(page):
-                raise ToolOutputError(
-                    "Result saved when possible, but budget cannot hold its recovery metadata. "
-                    "Do not rerun the original action."
-                ) from error
+        # Preserve the full output in runtime events. Only ContextBuilder limits
+        # delivery to the model; stored artifacts are an additional durable copy.
         return ToolExecutionOutcome(
-            output=serialize_result(page),
+            output=serialized,
             artifacts=_unique_artifacts(artifacts),
             artifact_capture_error_types=capture_errors,
             source_capture_error_types=source_capture_errors,
             sources=sources,
         )
+
+    async def _failure_output(
+        self, call: ToolCall, context: ToolExecutionContext, error_type: str,
+        summary: str, evidence: HttpErrorEvidence | None, fits: ResultFits,
+    ) -> tuple[str | None, HttpErrorEvidence | None, list[str]]:
+        """Keep full redacted failure evidence; delivery is a context concern."""
+        if evidence is None:
+            return None, None, []
+        envelope: dict[str, Any] = {
+            "error_type": error_type, "guidance": summary,
+            "source_response": evidence.model_dump(mode="json"),
+        }
+        artifact_ids: list[str] = []
+        if not fits(envelope) and self._result_store is not None:
+            try:
+                stored = await self._result_store.save_text(
+                    context.run_id, call.call_id, serialize_result(envelope),
+                    media_type="application/json", filename=f"tool-error-{call.call_id}.txt",
+                )
+                artifact_ids.append(stored.artifact_id)
+            except Exception as error:
+                # The full redacted output still survives in TOOL_FAILED. Do
+                # not call it irrecoverable or rerun the failed remote request.
+                envelope["capture_error"] = type(error).__name__
+        return serialize_result(envelope), evidence, artifact_ids
 
     def validate(self, call: ToolCall) -> None:
         """在任何策略判断或工具代码运行前校验模型参数."""
@@ -320,23 +318,44 @@ def _public_error_summary(error: Exception) -> str:
 
     if isinstance(error, PublicToolError):
         return error.public_summary
+    if isinstance(error, httpx.ConnectTimeout):
+        return ("[connection_failed] stage=connection_setup_timeout. No HTTP response was "
+                "received. This alone does not identify DNS, TCP, TLS, or the responsible "
+                "network. Check connectivity or use another authorized method; "
+                "a smaller query is not an established fix. Avoid unchanged retries.")
+    if isinstance(error, httpx.ReadTimeout):
+        return ("[connection_failed] stage=response_read_timeout. Reading the response timed "
+                "out; complete source content was not verified. Retry later or use another "
+                "authorized retrieval method. Do not infer an empty source or an oversized "
+                "query from this timeout alone; avoid repeated unchanged requests.")
     if isinstance(error, httpx.TimeoutException):
-        return "The tool exceeded its execution timeout."
+        return ("The tool exceeded its execution timeout. Check service availability; reduce "
+                "request scope if appropriate or use another authorized method. Inspect state "
+                "before retrying an action that may have side effects.")
     if isinstance(error, httpx.RequestError):
         return PublicToolError(ToolFailureCode.CONNECTION_FAILED).public_summary
     if isinstance(error, FileNotFoundError):
-        return "The executable or file was not found."
+        return ("The executable or file was not found. Check the workspace path or installed "
+                "tool using available inspection tools before correcting the request.")
     if isinstance(error, PermissionError):
-        return "Permission was denied."
+        return ("Permission was denied. Check the configured workspace and authorization; "
+                "use an authorized target or report the blocker. Do not weaken access controls.")
     if isinstance(error, TimeoutError):
-        return "The tool exceeded its execution timeout."
+        return ("The tool exceeded its execution timeout. Check service availability; reduce "
+                "request scope if appropriate or use another authorized method. Inspect state "
+                "before retrying an action that may have side effects.")
     if isinstance(error, IsADirectoryError):
-        return "A file was required but the target is a directory."
+        return ("A file was required but the target is a directory. Inspect the directory "
+                "and choose the intended file before retrying.")
     if isinstance(error, NotADirectoryError):
-        return "A directory was required but the target is not a directory."
+        return ("A directory was required but the target is not a directory. Check the path "
+                "and choose the intended directory before retrying.")
     if isinstance(error, OSError):
-        return "The operating system rejected the tool operation."
-    return "The tool failed during execution."
+        return ("The operating system rejected the tool operation. Check the target, resources "
+                "and permissions; inspect state before retrying a side-effecting action.")
+    return ("The tool failed during execution. Check arguments and the tool contract. "
+            "The cause is unknown; inspect state before retrying a side-effecting action, "
+            "avoid unchanged retries, and report the limitation if no safe recovery is known.")
 
 
 def _unique_artifacts(artifacts: list[StoredArtifact]) -> list[StoredArtifact]:

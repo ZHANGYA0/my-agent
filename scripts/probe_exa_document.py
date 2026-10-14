@@ -1,4 +1,4 @@
-"""Audit known-URL long-document transport/paging, without an LLM or answer key."""
+"""Audit one complete known-URL extraction and local capture, without an LLM."""
 
 from __future__ import annotations
 
@@ -52,7 +52,7 @@ async def run(args: argparse.Namespace) -> None:
     plan = {
         "created_at": datetime.now(UTC).isoformat(), "diagnostic_only": True,
         "llm_called": False, "source_selection": "human_availability_audit", "url": args.url,
-        "planned_pages": 2, "page_characters": 100_000,
+        "planned_extractions": 1, "local_display_pagination_only": True,
         "script_sha256": hashlib.sha256(
             await asyncio.to_thread(Path(__file__).read_bytes)
         ).hexdigest(),
@@ -62,46 +62,39 @@ async def run(args: argparse.Namespace) -> None:
     }
     (directory / "plan.json").write_text(json.dumps(plan, indent=2), encoding="utf-8")
     report: dict[str, Any] = {"pages": []}
-    offset = 0
     try:
-        for index in range(2):
-            outcome = await executor.execute_with_artifacts(ToolCall(
-                call_id=f"page-{index}", name="exa_contents",
-                arguments={"url": args.url, "mode": "text", "offset_chars": offset},
-            ), context)
-            envelope = json.loads(outcome.output)
-            (directory / f"page-{index}-preview.json").write_text(
-                outcome.output, encoding="utf-8",
-            )
-            if "result_ref" in envelope:
-                recovered = bytearray()
-                while True:
-                    chunk = await store.read_text(
-                        envelope["result_ref"], run_id=context.run_id,
-                        offset_bytes=len(recovered), limit_bytes=65536,
-                    )
-                    recovered.extend(base64.b64decode(chunk.content_base64)
-                                     if chunk.content_base64 else chunk.content.encode())
-                    if not chunk.has_more:
-                        break
-                page = json.loads(recovered)
-            else:
-                page = envelope
-            (directory / f"page-{index}.json").write_text(
-                json.dumps(page, ensure_ascii=False, indent=2), encoding="utf-8",
-            )
-            report["pages"].append({
-                "offset_chars": offset, "returned_characters": len(page["content"]),
-                "total_characters": page["total_characters"],
-                "next_offset_chars": page["next_offset_chars"],
-                "model_preview_bytes": len(outcome.output.encode()),
-                "recoverable": envelope.get("recoverable", False),
-                "extraction_may_be_truncated": page["extraction_may_be_truncated"],
-                "extraction_limit_characters": page["extraction_limit_characters"],
-            })
-            if page["next_offset_chars"] is None:
-                break
-            offset = page["next_offset_chars"]
+        outcome = await executor.execute_with_artifacts(ToolCall(
+            call_id="whole-extraction", name="exa_contents",
+            arguments={"url": args.url, "mode": "text"},
+        ), context)
+        envelope = json.loads(outcome.output)
+        (directory / "preview.json").write_text(outcome.output, encoding="utf-8")
+        if "result_ref" in envelope:
+            recovered = bytearray()
+            while True:
+                chunk = await store.read_text(
+                    envelope["result_ref"], run_id=context.run_id,
+                    offset_bytes=len(recovered), limit_bytes=65536,
+                )
+                recovered.extend(base64.b64decode(chunk.content_base64)
+                                 if chunk.content_base64 else chunk.content.encode())
+                if not chunk.has_more:
+                    break
+            page = json.loads(recovered)
+        else:
+            page = envelope
+        (directory / "extraction.json").write_text(
+            json.dumps(page, ensure_ascii=False, indent=2), encoding="utf-8",
+        )
+        report["pages"].append({
+            "returned_characters": len(page["content"]),
+            "total_characters": page["total_characters"],
+            "source_coverage": page["source_coverage"],
+            "model_preview_bytes": len(outcome.output.encode()),
+            "recoverable": envelope.get("recoverable", False),
+            "extraction_may_be_truncated": page["extraction_may_be_truncated"],
+            "extraction_limit_characters": page["extraction_limit_characters"],
+        })
         report["status"] = "success"
     except Exception as error:
         report.update(

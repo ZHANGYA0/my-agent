@@ -24,7 +24,10 @@ from my_agent.tools.protocol import ToolExecutionContext
 NETWORK_INSTRUMENT = """
       if(message.method==='Network.responseReceived') {
         const r=message.params.response;
-        if(diagnosticNetwork.length<100) diagnosticNetwork.push({
+        const relevant=message.params.type==='Document' || message.params.type==='Media'
+          || /(?:json|audio|video)/i.test(r.mimeType)
+          || new URL(r.url).hostname.endsWith('.googlevideo.com');
+        if(relevant && diagnosticNetwork.length<100) diagnosticNetwork.push({
           kind:'response',host:new URL(r.url).hostname,
           status:r.status,mime:r.mimeType,type:message.params.type});
       }
@@ -65,12 +68,12 @@ class InstrumentedSandbox(LocalProcessSandbox):
             "media_observations:mediaObservations }": (
                 "media_observations:mediaObservations,diagnostic_network:diagnosticNetwork }"
             ),
-            "throw new Error('MEDIA_POSITION_MISMATCH');\n          observation.actual_seconds": (
+            "throw new Error('MEDIA_POSITION_MISMATCH');\n            observation.actual_seconds": (
                 "{const error=new Error('MEDIA_POSITION_MISMATCH');"
                 "error.mediaState={requested_seconds:observation.requested_seconds,"
                 "actual_seconds:state?.time,ready_state:state?.ready,"
                 "paused:state?.paused?1:0,seeking:state?.seeking?1:0};throw error;}\n"
-                "          observation.actual_seconds"
+                "            observation.actual_seconds"
             ),
         }
         for old, new in replacements.items():

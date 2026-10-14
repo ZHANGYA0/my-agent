@@ -7,7 +7,9 @@ from uuid import uuid4
 import httpx
 import pytest
 
-from my_agent.domain.models import ToolCall
+from my_agent.context.tool_delivery import project_tool_result
+from my_agent.context.tool_text import decode_tool_result
+from my_agent.domain.models import ModelInputItem, ToolCall
 from my_agent.tools.adapters import exa_contents
 from my_agent.tools.adapters.exa_contents import ExaContentsClient
 from my_agent.tools.builtin.exa_contents import ExaContentsTool
@@ -26,7 +28,7 @@ def test_extraction_mode_enum_declares_type_on_both_contracts() -> None:
 
 
 @pytest.mark.asyncio
-async def test_long_exa_document_can_be_paginated_before_model_ingestion(
+async def test_long_exa_document_is_fully_saved_before_display_pagination(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     async def allow_endpoint(*args: object, **kwargs: object) -> None:
@@ -48,39 +50,39 @@ async def test_long_exa_document_can_be_paginated_before_model_ingestion(
     ))
     context = ToolExecutionContext(run_id=uuid4(), workspace=tmp_path)
     first = await tool.execute({"url": target, "mode": "text"}, context)
-    last = await tool.execute(
-        {"url": target, "mode": "text", "offset_chars": 900_000}, context,
-    )
-    assert len(first["content"]) == 100_000
-    assert first["truncated"] is True
+    assert first["content"] == content
+    assert "truncated" not in first
     assert first["total_characters"] == len(content)
-    assert last["content"] == content[900_000:]
-    assert last["next_offset_chars"] is None
-    assert last["extraction_may_be_truncated"] is True
-    assert last["extraction_limit_characters"] == 1_000_000
-    assert "missing later content is unknown" in last["coverage_guidance"]
+    assert "next_offset_chars" not in first
+    assert first["extraction_may_be_truncated"] is True
+    assert first["extraction_limit_characters"] is None
+    assert first["source_coverage"] == "unverified"
     store = LocalToolResultStore(tmp_path / "results")
     executor = DefaultToolExecutor(ToolRegistry([tool]), result_store=store)
     outcome = await executor.execute_with_artifacts(ToolCall(
         call_id="long-document", name="exa_contents", arguments={"url": target, "mode": "text"},
     ), context)
-    envelope = json.loads(outcome.output)
-    assert envelope["truncated"] is True
-    assert envelope["next_offset_chars"] == first["next_offset_chars"]
+    envelope = decode_tool_result(project_tool_result(ModelInputItem.tool_result(
+        "long-document", "exa_contents", outcome.output), context.run_id, tool.spec,
+    ).content or "{}")
+    assert envelope["delivery_status"] == "partial"
+    assert "next_offset_chars" not in envelope
     assert envelope["total_characters"] == len(content)
-    assert envelope["extraction_page_truncated"] is True
+    assert "extraction_page_truncated" not in envelope
     assert envelope["extraction_may_be_truncated"] is True
     assert envelope["source"] == "cached"
     assert "not verified full source coverage" in envelope["coverage_guidance"]
     from my_agent.tools.result_paging import result_fits
 
-    assert result_fits("exa_contents")(envelope)
+    assert result_fits("exa_contents", "long-document",
+                       max_bytes=tool.spec.max_result_bytes)(envelope)
     assert "tail_preview" not in envelope
     assert envelope["next_cursor"] is not None
     recovered = await store.read_text(
-        envelope["result_ref"], run_id=context.run_id, offset_bytes=0, limit_bytes=110_000,
+        f"tool-result://{context.run_id}/{outcome.artifacts[0].sha256}", run_id=context.run_id,
+        offset_bytes=0, limit_bytes=envelope["total_bytes"],
     )
-    assert json.loads(recovered.content) == first
+    assert decode_tool_result(recovered.content) == first
 
 
 @pytest.mark.asyncio
@@ -89,20 +91,21 @@ async def test_exa_contents_transport_is_still_bounded(monkeypatch: pytest.Monke
         del args, kwargs
 
     monkeypatch.setattr(exa_contents, "validate_network_target", allow_endpoint)
+    monkeypatch.setattr(exa_contents, "_MAX_RESPONSE_BYTES", 1024)
 
     def handler(request: httpx.Request) -> httpx.Response:
         del request
-        return httpx.Response(200, content=b"A" * (8 * 1024 * 1024 + 1))
+        return httpx.Response(200, content=b"A" * 1025)
 
     client = ExaContentsClient(
         "test-key", allowed_domains=("*",), transport=httpx.MockTransport(handler),
     )
-    with pytest.raises(RuntimeError, match="exceeded the size limit"):
+    with pytest.raises(RuntimeError, match="response_too_large"):
         await client.extract("https://example.org/huge", mode="text", timeout_seconds=1)
 
 
 @pytest.mark.asyncio
-async def test_exa_contents_extracts_exact_url_with_bounded_pages(
+async def test_exa_contents_extracts_exact_url_without_local_slicing(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     async def allow_endpoint(*args: object, **kwargs: object) -> None:
@@ -132,15 +135,13 @@ async def test_exa_contents_extracts_exact_url_with_bounded_pages(
     assert calls[-1] == {"urls": [target], "highlights": True}
 
     first = await tool.execute({"url": target, "mode": "text"}, context)
-    second = await tool.execute(
-        {"url": target, "mode": "text", "offset_chars": first["next_offset_chars"]}, context
-    )
-    assert calls[-1] == {"urls": [target], "text": {"maxCharacters": 1_000_000}}
-    assert len(first["content"]) == 100_000
-    assert first["truncated"] is True
-    assert first["extraction_may_be_truncated"] is False
-    assert second["content"] == "AAAAA"
-    assert second["next_offset_chars"] is None
+    assert calls[-1] == {"urls": [target], "text": True}
+    assert len(first["content"]) == 100_005
+    assert "truncated" not in first
+    assert first["extraction_may_be_truncated"] is True
+    with pytest.raises(ValueError, match="no longer supported"):
+        await tool.execute({"url": target, "mode": "text", "offset_chars": 100_000}, context)
+    assert len(calls) == 2
 
     with pytest.raises(PermissionError, match="Non-public IP"):
         await client.extract("https://127.0.0.1/private", mode="text", timeout_seconds=1)

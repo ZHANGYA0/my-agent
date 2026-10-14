@@ -16,6 +16,7 @@ from my_agent.tools.external_protocol import (
     BrowserInteractionBackend,
     BrowserInteractionStep,
 )
+from my_agent.tools.failures import PublicToolError, ToolFailureCode, browser_error_evidence
 from my_agent.tools.protocol import ToolExecutionContext, ToolProgress
 from my_agent.tools.secrets import DenyAllSecretResolver, SecretResolver
 
@@ -67,7 +68,10 @@ class BrowserInteractTool:
                 },
                 "time_seconds": {
                     "type": "number", "minimum": 0, "maximum": 86_400,
-                    "description": "Media timestamp in seconds; only for seek, never for wait.",
+                    "description": (
+                        "Exact media timestamp in seconds (30 means 30.000), only for seek. "
+                        "Selects the frame covering this instant, not a nearby frame."
+                    ),
                 },
             },
             "required": ["action"],
@@ -80,7 +84,13 @@ class BrowserInteractTool:
                 "download, media seek, or viewport screenshot steps in a temporary headless "
                 "browser. A seek step targets an HTML media element such as video and a "
                 "screenshot writes a PNG that can be inspected with image tools. Seek "
-                "returns requested/actual media time and frame readiness; a failed seek "
+                "returns requested/actual media time and the verified half-open frame "
+                "interval [frame_time_seconds, frame_end_seconds). Frame start may precede "
+                "the target legitimately. Boundary recovery may position playback inside "
+                "that SAME verified frame; actual_seconds reports the real clock and does "
+                "not replace requested_seconds. Both must lie inside the reported interval. "
+                "screenshot_verified means capture passed checks. "
+                "Player labels show whole seconds, not necessarily an exact instant. A failed seek "
                 "does not produce a timestamp-verified screenshot. Payment and "
                 "CAPTCHA actions are unsupported. Each call may contain at most one output "
                 "step (download or screenshot); combine seek and one screenshot in a call."
@@ -101,7 +111,7 @@ class BrowserInteractTool:
                     "max_bytes": {
                         "type": "integer",
                         "minimum": 1_024,
-                        "maximum": 250_000,
+                        "maximum": 64 * 1024 * 1024,
                     },
                 },
                 "required": ["url", "steps"],
@@ -126,9 +136,16 @@ class BrowserInteractTool:
                                 "duration_seconds": {"type": ["number", "null"]},
                                 "ready_state": {"type": "integer"},
                                 "frame_time_seconds": {"type": ["number", "null"]},
+                                "frame_end_seconds": {"type": ["number", "null"]},
+                                "verification": {
+                                    "type": "string", "enum": ["unverified", "frame_interval"],
+                                },
+                                "screenshot_verified": {"type": "boolean"},
                             },
                             "required": ["selector", "requested_seconds", "actual_seconds",
-                                         "duration_seconds", "ready_state", "frame_time_seconds"],
+                                         "duration_seconds", "ready_state", "frame_time_seconds",
+                                         "frame_end_seconds", "verification",
+                                         "screenshot_verified"],
                             "additionalProperties": False,
                         },
                     },
@@ -217,9 +234,19 @@ class BrowserInteractTool:
             url,
             resolved_steps,
             timeout_seconds=float(arguments.get("timeout_seconds", 90)),
-            max_bytes=int(arguments.get("max_bytes", 200_000)),
+            max_bytes=int(arguments.get("max_bytes", 64 * 1024 * 1024)),
             context=context,
         )
+        if result.truncated:
+            error = PublicToolError(ToolFailureCode.SOURCE_RESPONSE_TRUNCATED)
+            error.source_response = browser_error_evidence({
+                "phase": "final_snapshot", "url": result.url, "path": result.path,
+                "media_observations": [item.model_dump(mode="json")
+                                       for item in result.media_observations],
+                "guidance": "Earlier browser actions may have completed; inspect output "
+                            "paths before retrying. Incomplete HTML is not a full source read.",
+            }, truncated=True)
+            raise error
         await context.report_progress(
             ToolProgress(
                 completed=len(resolved_steps),

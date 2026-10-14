@@ -1,3 +1,6 @@
+# Adapter contract tests intentionally inspect private wire-conversion helpers.
+# pyright: reportPrivateUsage=false
+
 from __future__ import annotations
 
 import asyncio
@@ -6,6 +9,7 @@ from typing import Any, cast
 
 import pytest
 from openai import AsyncOpenAI
+from pydantic import SecretStr
 
 from my_agent.composition.bootstrap import build_provider
 from my_agent.composition.settings import Settings
@@ -119,7 +123,7 @@ class _StalledClient:
 
 def test_agent_plan_secret_default_model_and_endpoint_are_separate() -> None:
     marker = "VOLCENGINE-TEST-SECRET"
-    settings = Settings(provider="volcengine", volcengine_api_key=marker)
+    settings = Settings(provider="volcengine", volcengine_api_key=SecretStr(marker))
     provider = build_provider(settings)
 
     assert settings.resolved_model == VOLCENGINE_DEFAULT_MODEL
@@ -220,6 +224,7 @@ async def test_agent_plan_stream_emits_deltas_and_final_tool_response() -> None:
     assert client.responses.arguments["stream"] is True
     assert events[-1].response is not None
     assert events[-1].response.tool_calls[0].name == "echo"
+    assert events[-1].response.reasoning == "thinking"
 
 
 def test_agent_plan_normalizes_official_sdk_message_text() -> None:
@@ -229,6 +234,73 @@ def test_agent_plan_normalizes_official_sdk_message_text() -> None:
 
     assert response.final_text == "OK"
     assert response.usage.total_tokens == 5
+
+
+class _ArkSummaryReasoningResponse(_ArkResponse):
+    def __init__(self, *, with_content: bool = False) -> None:
+        self.with_content = with_content
+
+    def model_dump(self) -> dict[str, Any]:
+        raw = super().model_dump()
+        item: dict[str, Any] = {
+            "type": "reasoning", "id": "rs_ark",
+            "summary": [
+                {"type": "summary_text", "text": "provider "},
+                {"type": "summary_text", "text": "reported reasoning"},
+            ],
+        }
+        if self.with_content:
+            item["content"] = [{"type": "reasoning_text", "text": "primary content"}]
+        raw["output"].insert(0, item)
+        return raw
+
+
+def test_agent_plan_preserves_summary_field_reasoning_for_replay() -> None:
+    provider = VolcengineResponsesProvider("unused")
+    response = provider._normalize(_ArkSummaryReasoningResponse())
+
+    assert response.reasoning == "provider reported reasoning"
+    assert response.reasoning_id == "rs_ark"
+    request = ModelRequest(
+        model="deepseek-v4.1-flash", instructions="test",
+        items=[ModelInputItem.reasoning(response.reasoning, item_id=response.reasoning_id)],
+    )
+    wire = provider._request_arguments(request)["input"]
+    assert wire == [{
+        "type": "reasoning", "id": "rs_ark", "summary": [],
+        "content": [{"type": "reasoning_text", "text": "provider reported reasoning"}],
+    }]
+
+
+def test_agent_plan_does_not_duplicate_content_and_summary_reasoning() -> None:
+    provider = VolcengineResponsesProvider("unused")
+    response = provider._normalize(_ArkSummaryReasoningResponse(with_content=True))
+
+    assert response.reasoning == "primary content"
+    assert response.reasoning_id == "rs_ark"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("with_final_reasoning", [False, True])
+async def test_agent_plan_stream_reasoning_fallback_does_not_duplicate_or_replace_final(
+    with_final_reasoning: bool,
+) -> None:
+    final = _ArkSummaryReasoningResponse() if with_final_reasoning else _Response()
+    client = _Client([
+        SimpleNamespace(type="response.reasoning_summary_text.delta", delta="stream summary"),
+        SimpleNamespace(type="response.reasoning_text.delta", delta="stream full text"),
+        SimpleNamespace(type="response.completed", response=final),
+    ])
+    provider = VolcengineResponsesProvider(
+        "unused", client=cast(AsyncOpenAI, cast(object, client))
+    )
+    events = [event async for event in provider.stream(
+        ModelRequest(model="deepseek-v4.1-flash", instructions="test", items=[])
+    )]
+    assert events[-1].response is not None
+    assert events[-1].response.reasoning == (
+        "provider reported reasoning" if with_final_reasoning else "stream full text"
+    )
 
 
 @pytest.mark.asyncio

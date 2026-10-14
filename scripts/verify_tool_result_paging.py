@@ -11,8 +11,10 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from my_agent.context.builder import DefaultContextBuilder
+from my_agent.context.tool_text import decode_tool_result
 from my_agent.domain.events import EventType
-from my_agent.domain.models import RiskLevel, ToolCall, ToolSpec
+from my_agent.domain.models import ModelInputItem, RiskLevel, RunState, ToolCall, ToolSpec
 from my_agent.storage.in_memory_event_store import InMemoryEventStore
 from my_agent.tools.builtin.results import ReadToolResultTool, SearchToolResultTool
 from my_agent.tools.executor import DefaultToolExecutor
@@ -49,7 +51,7 @@ class FixtureTool:
 
 
 def make_cases() -> list[tuple[str, Any, str]]:
-    specification = json.loads(FIXTURES.read_text(encoding="utf-8"))
+    specification = decode_tool_result(FIXTURES.read_text(encoding="utf-8"))
     cases: list[tuple[str, Any, str]] = []
     for entry in specification["cases"]:
         kind = entry["kind"]
@@ -96,13 +98,19 @@ async def exercise_case(root: Path, name: str, value: Any, query: str) -> dict[s
                         {"input": "offline fixture", "model": "none", "instructions": "test"})
     initial_call = ToolCall(call_id="initial", name="fixture_result", arguments={})
     initial = await executor.execute_with_artifacts(initial_call, context)
-    first: dict[str, Any] = json.loads(initial.output)
-    assert first["truncated"] and first["recoverable"]
+    assert initial.output == serialize_result(value)
+    request = DefaultContextBuilder().build(RunState(
+        run_id=context.run_id, items=[ModelInputItem.tool_result(
+            initial_call.call_id, initial_call.name, initial.output)],
+    ), [FixtureTool(value).spec, reader.spec, searcher.spec])
+    first: dict[str, Any] = decode_tool_result(request.items[0].content or "{}")
+    assert first["delivery_status"] == "partial" and first["recoverable"]
     assert "tail_preview" not in first
     assert result_fits(initial_call.name, initial_call.call_id)(first)
     await events.append(context.run_id, EventType.TOOL_COMPLETED,
                         {"call": initial_call.model_dump(mode="json"), "output": initial.output,
-                         "artifact_ids": [a.artifact_id for a in initial.artifacts]})
+                         "artifact_ids": [a.artifact_id for a in initial.artifacts],
+                         "output_format": "complete-v1"})
     ref = str(first["result_ref"])
     expected = ResultView.from_text(serialize_result(value))
     pages = [first]
@@ -116,7 +124,7 @@ async def exercise_case(root: Path, name: str, value: Any, query: str) -> dict[s
         call = ToolCall(call_id=f"page-{len(pages)}", name="tool_result_read",
                         arguments={"ref": ref, "cursor": cursor, "limit": 100})
         outcome = await executor.execute_with_artifacts(call, context)
-        page: dict[str, Any] = json.loads(outcome.output)
+        page: dict[str, Any] = decode_tool_result(outcome.output)
         assert result_fits(call.name, call.call_id)(page)
         assert "result_ref" not in page and not outcome.artifacts
         assert page["ref"] == ref and page["content"]
@@ -146,7 +154,7 @@ async def exercise_case(root: Path, name: str, value: Any, query: str) -> dict[s
         call = ToolCall(call_id=f"search-{len(searches)}", name="tool_result_search",
                         arguments=arguments)
         outcome = await executor.execute_with_artifacts(call, context)
-        page = json.loads(outcome.output)
+        page = decode_tool_result(outcome.output)
         assert result_fits(call.name, call.call_id)(page)
         assert "result_ref" not in page and not outcome.artifacts
         searches.append(page)
@@ -160,7 +168,7 @@ async def exercise_case(root: Path, name: str, value: Any, query: str) -> dict[s
     assert [hit["offset_bytes"] for hit in hits] == expected_offsets
     assert store.saves == 1
     hit = hits[0]
-    follow = json.loads(await executor.execute(ToolCall(
+    follow = decode_tool_result(await executor.execute(ToolCall(
         call_id="read-hit", name="tool_result_read",
         arguments={"ref": ref, "cursor": hit["read_cursor"], "limit": 100},
     ), context))
@@ -171,9 +179,9 @@ async def exercise_case(root: Path, name: str, value: Any, query: str) -> dict[s
         )]
         assert len(values) == len(value["content"].splitlines())
         assert max(values, key=lambda row: row[1]) == ("ROW-0287", 9999)
-    source = store.capture_blob_path(ref.rsplit("/", 1)[-1])
+    source = store.capture_blob_path(initial.artifacts[0].sha256)
     digest = hashlib.sha256(source.read_bytes()).hexdigest()
-    assert digest == ref.rsplit("/", 1)[-1]
+    assert digest == initial.artifacts[0].sha256
     await asyncio.to_thread(_save_case, root, name, value, pages, searches)
     return {"case": name, "passed": True, "read_pages": len(pages),
             "partial_line_seen": partial, "search_pages": len(searches), "matches": len(hits),
@@ -193,13 +201,35 @@ def _save_case(
     ), encoding="utf-8")
 
 
-async def verify(output: Path) -> dict[str, Any]:
+async def verify(output: Path, captured_result: Path | None = None) -> dict[str, Any]:
     await asyncio.to_thread(output.mkdir, parents=True, exist_ok=False)
     cases = [await exercise_case(output, *case) for case in make_cases()]
-    report = {"model_calls": 0, "scope": "Real executor/storage/tool chain, not LLM behavior.",
+    replay = None
+    if captured_result is not None:
+        snapshot = await asyncio.to_thread(captured_result.read_bytes)
+        captured = json.loads(snapshot)
+        html = captured["body"]
+        rebuilt = {key: value for key, value in captured.items()
+                   if key not in {"readable_text", "readable_truncated", "filter_summary"}}
+        assert rebuilt["body"] == html
+        replay_case = await exercise_case(output, "captured_html_replay", rebuilt, "Domestic")
+        cases.append(replay_case)
+        replay = {
+            "snapshot_sha256": hashlib.sha256(snapshot).hexdigest(),
+            "source_was_truncated": captured.get("truncated"),
+            "delivery_format": "raw_html",
+            "readable_text_generated": False,
+            "captured_html_preserved_exactly": True,
+            "same_page_domestic_sort_link_preserved": "sort=domesticGrossToDate" in html,
+            "scope": "Replay of received HTML only, NOT proof of complete source acquisition "
+                     "or improved GAIA answer correctness.",
+        }
+    report: dict[str, Any] = {
+              "model_calls": 0, "scope": "Real executor/storage/tool chain, not LLM behavior.",
               "fixture_sha256": hashlib.sha256(FIXTURES.read_bytes()).hexdigest(),
               "implementation_sha256": await asyncio.to_thread(_implementation_hashes),
               "cases": cases}
+    report["captured_html_replay"] = replay
     (output / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2),
                                         encoding="utf-8")
     lines = ["# Tool-result paging acceptance", "",
@@ -219,6 +249,9 @@ def _implementation_hashes() -> dict[str, str]:
     project = FIXTURES.parents[2]
     paths = ["src/my_agent/tools/result_paging.py", "src/my_agent/tools/builtin/results.py",
              "src/my_agent/tools/executor.py", "src/my_agent/tools/protocol.py",
+             "src/my_agent/context/builder.py", "src/my_agent/context/tool_delivery.py",
+             "src/my_agent/context/tool_text.py", "src/my_agent/context/tool_data_boundary.py",
+             "src/my_agent/tools/readable.py", "src/my_agent/sandbox/capture.py",
              "scripts/verify_tool_result_paging.py", "tests/unit/test_tool_result_paging.py"]
     return {path: hashlib.sha256((project / path).read_bytes()).hexdigest() for path in paths}
 
@@ -226,5 +259,7 @@ def _implementation_hashes() -> dict[str, str]:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output-directory", type=Path, required=True)
-    report = asyncio.run(verify(parser.parse_args().output_directory))
+    parser.add_argument("--captured-result", type=Path)
+    args = parser.parse_args()
+    report = asyncio.run(verify(args.output_directory, args.captured_result))
     print(json.dumps(report, ensure_ascii=False))

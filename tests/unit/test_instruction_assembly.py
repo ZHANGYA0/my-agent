@@ -30,7 +30,7 @@ def test_instruction_layers_have_stable_order_and_auditable_sources(tmp_path: Pa
     ) < snapshot.text.index("Run pytest before finishing.") < snapshot.text.index(
         "Answer in Chinese."
     )
-    assert snapshot.sources[0].version == "system-v8"
+    assert snapshot.sources[0].version == "system-v10"
     assert snapshot.sources[1].path == str(global_file.resolve())
     assert snapshot.sources[2].path == str(project_file)
     assert snapshot.sources[2].sha256 == hashlib.sha256(project_file.read_bytes()).hexdigest()

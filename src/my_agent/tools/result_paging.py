@@ -13,13 +13,12 @@ from typing import Any, cast
 
 from my_agent.context.protocol import TokenEstimator
 from my_agent.context.tokens import HeuristicTokenEstimator
+from my_agent.context.tool_data_boundary import wrap_tool_data
+from my_agent.context.tool_text import render_tool_result
 from my_agent.domain.models import ModelInputItem
 
 ResultFits = Callable[[Any], bool]
 INLINE_RESULT_TOKENS = 10_000
-# Bound prefix fitting work without imposing the former 16K-character ceiling
-# on ordinary text pages that fit the shared 10K-token and per-tool byte budgets.
-_PAGE_CHAR_CEILING = 65_536
 _ASCII_LOWER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
 
 
@@ -34,9 +33,12 @@ def result_fits(
     counter = estimator or HeuristicTokenEstimator()
 
     def fits(value: Any) -> bool:
-        rendered = serialize_result(value)
-        return len(rendered.encode("utf-8")) <= max_bytes and counter.estimate_items(
-            [ModelInputItem.tool_result(call_id, name, rendered)], include_media=False,
+        rendered = render_tool_result(value)
+        # Include the context wrapper in the one shared delivery budget. Explicit
+        # read/search tools use this same policy, so their pages need no second cut.
+        delivered = wrap_tool_data(rendered)
+        return len(delivered.encode("utf-8")) <= max_bytes and counter.estimate_items(
+            [ModelInputItem.tool_result(call_id, name, delivered)], include_media=False,
         ) <= INLINE_RESULT_TOKENS
 
     return fits
@@ -108,10 +110,10 @@ class ResultView:
 
 
 def fit_prefix(maximum: int, build: Callable[[int], dict[str, Any]], fits: ResultFits) -> int:
-    """Find a bounded Unicode prefix, counting the final serialized envelope."""
+    """Find a bounded Unicode prefix, counting the final model-visible envelope."""
     if not fits(build(0)):
         raise ValueError("Output budget cannot hold pagination metadata; no progress is possible.")
-    low, high = 0, min(maximum, _PAGE_CHAR_CEILING)
+    low, high = 0, maximum
     while low < high:
         middle = (low + high + 1) // 2
         if fits(build(middle)):
@@ -154,8 +156,12 @@ def read_page(
                             else None),
             "limited_by": "output_budget" if end < stop else None,
             "guidance": (
-                "Partial view only. Continue with ref and next_cursor, or search this ref. "
-                "EOF does not prove earlier ranges were read or facts verified."
+                "Partial view only: this is a local display page of the saved tool result, "
+                "not source/API pagination. Continue with tool_result_read using the same ref "
+                "and cursor=next_cursor, or search this ref with tool_result_search. "
+                "Do not rerun the original action just to read omitted output. "
+                "EOF does not prove earlier ranges were read, facts verified, or source "
+                "coverage complete."
                 if recoverable else "Full result capture failed; omitted content is unavailable. "
                 "Do not rerun the original action only to recover output."
             ),
@@ -165,11 +171,9 @@ def read_page(
     count = fit_prefix(max(0, stop - start), build, fits)
     if start < len(view.text) and count == 0:
         raise ValueError("Output budget cannot hold one character and pagination metadata.")
-    # Prefer whole lines, but never skip the remainder of a long first line.
-    if start + count < stop:
-        newline = view.text.rfind("\n", start, start + count)
-        if newline >= start:
-            count = newline + 1 - start
+    # Keep the fitted prefix, even if it ends inside a later long line. Backing
+    # up to a newline can waste almost the whole budget; the exact cursor and
+    # partial-line flags allow lossless continuation without line alignment.
     result = build(count)
     if not fits(result):
         raise ValueError("Pagination output budget invariant failed.")

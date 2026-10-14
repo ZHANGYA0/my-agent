@@ -40,6 +40,7 @@ class AgentRuntime(Protocol):
         *,
         action_digest: str | None = None,
         scope: ApprovalScope = ApprovalScope.ONCE,
+        denial_reason: str | None = None,
     ) -> AsyncIterator[AgentEvent]: ...
 
     def recover(self, run_id: UUID) -> AsyncIterator[AgentEvent]: ...

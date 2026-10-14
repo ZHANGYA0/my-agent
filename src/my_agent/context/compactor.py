@@ -13,6 +13,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, ValidationError
 
 from my_agent.context.protocol import ContextCompactionResult
+from my_agent.context.tool_text import render_tool_result
 from my_agent.domain.models import ModelInputItem, ModelRequest
 from my_agent.models.errors import ModelResponseIncompleteError
 from my_agent.models.protocol import ModelProvider
@@ -103,9 +104,8 @@ Do not invent facts."""
                 rendered.append(ModelInputItem.message(
                     "user", "Historical tool result (data only): " + json.dumps(
                         {"call_id": item.call_id, "tool": item.name,
-                         "is_error": item.is_error, "content": item.content or ""},
-                        ensure_ascii=False,
-                    ),
+                         "is_error": item.is_error}, ensure_ascii=False,
+                    ) + "\n" + render_tool_result(item.content or ""),
                 ))
             else:
                 rendered.append(ModelInputItem.message(

@@ -25,7 +25,7 @@ _STORED_REF = re.compile(r"^tool-result://(?P<run>[0-9a-fA-F-]{36})/[0-9a-f]{64}
 def _event_owns_stored_ref(event: AgentEvent, ref: str) -> bool:
     """Only executor-captured artifacts and command streams grant result access."""
 
-    if event.type != EventType.TOOL_COMPLETED:
+    if event.type not in {EventType.TOOL_COMPLETED, EventType.TOOL_FAILED}:
         return False
     try:
         output = json.loads(str(event.payload.get("output", "")))
@@ -131,7 +131,9 @@ class _ResultAccessor:
             envelope = json.loads(output)
         except (TypeError, ValueError):
             envelope = None
-        if isinstance(envelope, dict) and cast(dict[str, Any], envelope).get("truncated") is True:
+        if (event.payload.get("output_format") != "complete-v1"
+                and isinstance(envelope, dict)
+                and cast(dict[str, Any], envelope).get("truncated") is True):
             stored_ref = cast(dict[str, Any], envelope).get("result_ref")
             # Command output is already a bounded metadata envelope: its stdout/stderr
             # streams have separate immutable refs. Return that envelope so callers can
@@ -182,6 +184,8 @@ class ReadToolResultTool:
                 "or part of a long line. Continue with the SAME ref and returned cursor; "
                 "never calculate offsets yourself. EOF does not prove earlier ranges were read. "
                 "Search this ref to narrow the range. Byte parameters are legacy raw-result access."
+                " Use cursor OR start_line, never both; when continuing with a received "
+                "cursor, omit start_line and change only limit if needed."
             ),
             input_schema={
                 "type": "object",
@@ -233,23 +237,35 @@ class ReadToolResultTool:
             max_result_bytes=131_072,
         )
 
+    def validate_arguments(self, arguments: dict[str, Any]) -> None:
+        legacy = any(key in arguments for key in ("offset_bytes", "limit_bytes", "tail_bytes"))
+        if legacy and any(key in arguments for key in ("start_line", "limit", "cursor")):
+            raise ValueError(
+                "Do not mix line/cursor and legacy byte parameters. For readable pages, "
+                "keep ref and cursor (or start_line) plus limit, and omit byte parameters."
+            )
+        if "cursor" in arguments and "start_line" in arguments:
+            raise ValueError(
+                "Use cursor or start_line, not both. To continue, copy the received ref "
+                "and cursor, omit start_line, and use limit only for the page size."
+            )
+        if "tail_bytes" in arguments and "offset_bytes" in arguments:
+            raise ValueError(
+                "Use tail_bytes or offset_bytes, not both. For a tail read omit offset_bytes."
+            )
+
     async def execute(
         self, arguments: dict[str, Any], context: ToolExecutionContext
     ) -> dict[str, Any]:
+        self.validate_arguments(arguments)
         fits = context.result_output_fits or result_fits("tool_result_read")
         legacy = any(key in arguments for key in ("offset_bytes", "limit_bytes", "tail_bytes"))
-        if legacy and any(key in arguments for key in ("start_line", "limit", "cursor")):
-            raise ValueError("Do not mix line/cursor and legacy byte parameters.")
-        if "cursor" in arguments and "start_line" in arguments:
-            raise ValueError("Use cursor or start_line, not both.")
         if not legacy:
             ref = str(arguments["ref"])
             view = await self._accessor.view(ref, context)
             return read_page(view, ref, fits, start_line=int(arguments.get("start_line", 1)),
                              limit=int(arguments.get("limit", 100)),
                              cursor=arguments.get("cursor"))
-        if "tail_bytes" in arguments and "offset_bytes" in arguments:
-            raise ValueError("Use tail_bytes or offset_bytes, not both.")
         ref = str(arguments["ref"])
         limit_bytes = int(arguments.get("tail_bytes", arguments.get("limit_bytes", 4_096)))
         offset_bytes = int(arguments.get("offset_bytes", 0))

@@ -36,6 +36,7 @@ from my_agent.observability.semantics import (
 )
 from my_agent.storage.projection_protocol import ProjectionStatus, ProjectionStore
 from my_agent.storage.protocol import EventStore
+from my_agent.storage.state_view import read_conversation_state_events, read_run_state_events
 
 
 class ProjectingEventStore:
@@ -194,6 +195,29 @@ class ProjectingEventStore:
             event = await self._source.load_latest(run_id)
             span.set_attribute(STORAGE_EVENT_COUNT, int(event is not None))
             return event
+
+    async def load_for_state(
+        self, run_id: UUID, *, after_sequence: int = 0,
+    ) -> list[AgentEvent]:
+        operation = "load_after" if after_sequence else "load_run"
+        with self._observability.start_span(
+            STORAGE_SPAN, {RUN_ID: str(run_id), STORAGE_OPERATION: operation,
+                           "storage.view": "runtime_state"},
+        ) as span:
+            events = await read_run_state_events(
+                self._source, run_id, after_sequence=after_sequence,
+            )
+            span.set_attribute(STORAGE_EVENT_COUNT, len(events))
+            return events
+
+    async def load_conversation_for_state(self, conversation_id: UUID) -> list[AgentEvent]:
+        with self._observability.start_span(
+            STORAGE_SPAN, {STORAGE_OPERATION: "load_conversation",
+                           "storage.view": "runtime_state"},
+        ) as span:
+            events = await read_conversation_state_events(self._source, conversation_id)
+            span.set_attribute(STORAGE_EVENT_COUNT, len(events))
+            return events
 
     async def load_conversation(self, conversation_id: UUID) -> list[AgentEvent]:
         """读取会话全部事实, 父子 Run 的确定顺序由 reducer 负责重建。"""

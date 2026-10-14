@@ -44,6 +44,8 @@ from my_agent.context.media import (
 )
 from my_agent.context.protocol import ContextBuilder, ContextCompactor, TokenEstimator
 from my_agent.context.tokens import HeuristicTokenEstimator
+from my_agent.context.tool_delivery import project_tool_result
+from my_agent.context.tool_text import decode_tool_result, render_tool_result
 from my_agent.domain.events import AgentEvent, EventType, SensitivityLevel
 from my_agent.domain.models import (
     INVALID_TOOL_ARGUMENTS_KEY,
@@ -148,6 +150,7 @@ from my_agent.runtime.reducer import (
     unresolved_tool_calls,
 )
 from my_agent.storage.protocol import ConcurrencyError, EventStore
+from my_agent.storage.state_view import RuntimeStateReader
 from my_agent.tools.executor import (
     DefaultToolExecutor,
     ToolArgumentsError,
@@ -334,6 +337,9 @@ class AgentLoop:
         self._executor = executor
         self._policy = policy
         self._event_store = event_store
+        # Writes and public audit reads keep complete immutable facts. Only
+        # reducer/state reads avoid repeatedly decoding archived request copies.
+        self._state_reader = RuntimeStateReader(event_store)
         self._options = options
         self._context_compactor = context_compactor
         self._instruction_assembler = instruction_assembler
@@ -481,6 +487,7 @@ class AgentLoop:
         *,
         action_digest: str | None = None,
         scope: ApprovalScope = ApprovalScope.ONCE,
+        denial_reason: str | None = None,
     ) -> AsyncIterator[AgentEvent]:
         """处理人工审批, 然后从持久化事件继续原来的 run.
 
@@ -488,7 +495,12 @@ class AgentLoop:
         让模型有机会改用低风险方案, 而不是直接把整个 run 判为失败.
         """
 
-        state = reduce_run(await self._event_store.load(run_id), run_id=run_id)
+        if denial_reason is not None and (
+            decision != ApprovalDecision.DENY
+            or not denial_reason.strip() or len(denial_reason) > 1024
+        ):
+            raise ValueError("denial_reason must be 1-1024 characters and used only with DENY.")
+        state = reduce_run(await self._state_reader.load(run_id), run_id=run_id)
         if (
             state.status != RunStatus.PAUSED
             or state.pending_tool_call is None
@@ -499,7 +511,7 @@ class AgentLoop:
         approval_id = state.pending_approval_id
         approval_event = next(
             event
-            for event in reversed(await self._event_store.load(run_id))
+            for event in reversed(await self._state_reader.load(run_id))
             if event.type == EventType.TOOL_APPROVAL_REQUIRED and event.approval_id == approval_id
         )
         expected_digest = approval_event.payload.get("action_digest")
@@ -552,7 +564,9 @@ class AgentLoop:
             yield await self._record(
                 run_id,
                 EventType.TOOL_DENIED,
-                {"call": call.model_dump(mode="json"), "reason": "Denied by user."},
+                {"call": call.model_dump(mode="json"),
+                 "reason": denial_reason or "Denied by user.",
+                 **({"source": "reviewer"} if denial_reason is not None else {})},
                 approval_id=approval_id,
             )
         else:
@@ -624,7 +638,7 @@ class AgentLoop:
     async def recover(self, run_id: UUID) -> AsyncIterator[AgentEvent]:
         """继续一个因进程退出而停在 running 状态的持久化 run."""
 
-        events = await self._event_store.load(run_id)
+        events = await self._state_reader.load(run_id)
         if not events:
             raise KeyError(f"Run {run_id} was not found.")
         state = reduce_run(events, run_id=run_id)
@@ -662,7 +676,7 @@ class AgentLoop:
         """持久化用户取消; 重复取消返回同一事实, 不创建第二个终态."""
 
         while True:
-            events = await self._event_store.load(run_id)
+            events = await self._state_reader.load(run_id)
             if not events:
                 self._cancel_requests.pop(run_id, None)
                 raise KeyError(f"Run {run_id} was not found.")
@@ -707,7 +721,7 @@ class AgentLoop:
             {RUN_ID: str(run_id), OPERATION: "steer"},
         ) as steering_span:
             while True:
-                events = await self._event_store.load(run_id)
+                events = await self._state_reader.load(run_id)
                 if not events:
                     raise KeyError(f"Run {run_id} was not found.")
                 state = reduce_run(events, run_id=run_id)
@@ -741,7 +755,7 @@ class AgentLoop:
         为避免不确定副作用, 执行过工具或包含 Steering 的 Run 不允许走同输入重试。
         """
 
-        source_events = await self._event_store.load(run_id)
+        source_events = await self._state_reader.load(run_id)
         if not source_events:
             raise KeyError(f"Run {run_id} was not found.")
         source = reduce_run(source_events, run_id=run_id)
@@ -763,7 +777,7 @@ class AgentLoop:
             )
         conversation_id = source_events[0].resolved_conversation_id
         conversation = reduce_conversation(
-            await self._event_store.load_conversation(conversation_id),
+            await self._state_reader.load_conversation(conversation_id),
             conversation_id=conversation_id,
         )
         if conversation.latest_run.run_id != run_id:
@@ -818,7 +832,7 @@ class AgentLoop:
         跳过目标 Run 的消息, 但审计仍可看到目标 Run 和撤销动作的完整事实。
         """
 
-        conversation_events = await self._event_store.load_conversation(conversation_id)
+        conversation_events = await self._state_reader.load_conversation(conversation_id)
         if not conversation_events:
             raise KeyError(f"Conversation {conversation_id} was not found.")
         projection = reduce_conversation(conversation_events, conversation_id=conversation_id)
@@ -842,7 +856,7 @@ class AgentLoop:
         )
         if target is None:
             raise ValueError("Conversation has no remaining run to undo.")
-        target_events = await self._event_store.load(target.run_id)
+        target_events = await self._state_reader.load(target.run_id)
         self._reject_control_after_tool_execution(target_events, operation="undo")
         target_state = reduce_run(target_events, run_id=target.run_id)
         workspace_key = self._continue_workspace_key(target_state.workspace_key)
@@ -908,7 +922,7 @@ class AgentLoop:
     ) -> AsyncIterator[AgentEvent]:
         """追加会话授权撤销控制 Run; 授权历史仍可完整审计。"""
 
-        conversation_events = await self._event_store.load_conversation(conversation_id)
+        conversation_events = await self._state_reader.load_conversation(conversation_id)
         if not conversation_events:
             raise KeyError(f"Conversation {conversation_id} was not found.")
         projection = reduce_conversation(conversation_events, conversation_id=conversation_id)
@@ -931,7 +945,7 @@ class AgentLoop:
         }
         if grant_event_id not in grants or grant_event_id in revoked:
             raise ValueError("The conversation authorization is not active.")
-        latest_events = await self._event_store.load(latest.run_id)
+        latest_events = await self._state_reader.load(latest.run_id)
         latest_state = reduce_run(latest_events, run_id=latest.run_id)
         workspace_key = self._continue_workspace_key(latest_state.workspace_key)
         workspace_root = self._continue_workspace_root(latest_state.workspace_root)
@@ -983,7 +997,7 @@ class AgentLoop:
     ) -> AsyncIterator[AgentEvent]:
         """Explicitly merge one old raw segment into the rolling conversation summary."""
 
-        conversation_events = await self._event_store.load_conversation(conversation_id)
+        conversation_events = await self._state_reader.load_conversation(conversation_id)
         if not conversation_events:
             raise KeyError(f"Conversation {conversation_id} was not found.")
         projection = reduce_conversation(conversation_events, conversation_id=conversation_id)
@@ -994,7 +1008,7 @@ class AgentLoop:
             RunStatus.CANCELLED,
         }:
             raise ValueError("Conversation cannot be compacted while its latest run is active.")
-        latest_events = await self._event_store.load(latest.run_id)
+        latest_events = await self._state_reader.load(latest.run_id)
         latest_state = reduce_run(latest_events, run_id=latest.run_id)
         workspace_key = self._continue_workspace_key(latest_state.workspace_key)
         workspace_root = self._continue_workspace_root(latest_state.workspace_root)
@@ -1028,7 +1042,7 @@ class AgentLoop:
                 current_run_id, run_events=[started]
             )
             await self._v2_compact_prior(current_run_id, history)
-            emitted = await self._event_store.load_after(current_run_id, started.sequence)
+            emitted = await self._state_reader.load_after(current_run_id, started.sequence)
         else:
             _, emitted = await self._prior_conversation_messages(
                 current_run_id, run_events=[started]
@@ -1069,7 +1083,7 @@ class AgentLoop:
         摘要段和近期原始消息, 避免不同入口形成不同上下文规则。
         """
 
-        conversation_events = await self._event_store.load_conversation(conversation_id)
+        conversation_events = await self._state_reader.load_conversation(conversation_id)
         if not conversation_events:
             raise KeyError(f"Conversation {conversation_id} was not found.")
         conversation = reduce_conversation(conversation_events, conversation_id=conversation_id)
@@ -1133,7 +1147,7 @@ class AgentLoop:
 
         # Read persisted facts first; they are the observation baseline for this continuation.
         # Resolve correlation fields from facts so the span never depends on process-local caches.
-        initial_events = await self._event_store.load(run_id)
+        initial_events = await self._state_reader.load(run_id)
         if not initial_events:
             raise KeyError(f"Run {run_id} was not found.")
         conversation_id = initial_events[0].resolved_conversation_id
@@ -1193,7 +1207,7 @@ class AgentLoop:
             # initial_events is an entry snapshot. Replay it, then apply facts appended after its
             # cursor to obtain the exact RunState at the end of this span.
             final_state = reduce_run(initial_events, run_id=run_id)
-            for event in await self._event_store.load_after(run_id, final_state.last_sequence):
+            for event in await self._state_reader.load_after(run_id, final_state.last_sequence):
                 apply_run_event(final_state, event)
             run_span.set_attribute(RUN_STATUS, final_state.status.value)
             run_span.set_attribute(STEERING_APPLIED_COUNT, steering_applied_count)
@@ -1467,10 +1481,10 @@ class AgentLoop:
                         if event is not None:
                             break
                         # Do not repeat a failed summary under another retention target.
-                        latest = await self._event_store.load(run_id)
+                        latest = await self._state_reader.load(run_id)
                         if latest and latest[-1].type == EventType.CONTEXT_COMPACTION_FAILED:
                             break
-                    latest = await self._event_store.load(run_id)
+                    latest = await self._state_reader.load(run_id)
                     if (event is None and latest
                             and latest[-1].type == EventType.CONTEXT_COMPACTION_FAILED):
                         prepared = None
@@ -2442,7 +2456,7 @@ class AgentLoop:
         return self._resolve_workspace(self._options.workspace / state.workspace_path)[0]
 
     async def _workspace_for_run(self, run_id: UUID) -> Path:
-        events = await self._event_store.load(run_id)
+        events = await self._state_reader.load(run_id)
         if not events:
             raise KeyError(f"Run {run_id} was not found.")
         return self._workspace_from_state(reduce_run(events, run_id=run_id))
@@ -2665,7 +2679,7 @@ class AgentLoop:
         此方法只做工具存在性和权限判断. 真正执行统一委托给 `_execute_call`.
         """
 
-        prior_events = await self._event_store.load(run_id)
+        prior_events = await self._state_reader.load(run_id)
         if any(
             event.type == EventType.TOOL_STARTED
             and event.payload.get("call", {}).get("call_id") == call.call_id
@@ -2850,10 +2864,10 @@ class AgentLoop:
         return _PreparedToolCall(call=call, events=events, ready=True)
 
     async def _session_authorizations(self, run_id: UUID) -> list[ConversationToolGrant]:
-        run_events = await self._event_store.load(run_id)
+        run_events = await self._state_reader.load(run_id)
         if not run_events:
             return []
-        conversation_events = await self._event_store.load_conversation(
+        conversation_events = await self._state_reader.load_conversation(
             run_events[0].resolved_conversation_id
         )
         active: dict[UUID, ConversationToolGrant] = {}
@@ -2949,7 +2963,7 @@ class AgentLoop:
         """执行已经获准的工具, 并把成功或失败统一转换成领域事件."""
 
         spec = self._registry.get(call.name).spec
-        prior_events = await self._event_store.load(run_id)
+        prior_events = await self._state_reader.load(run_id)
         prior_started = next(
             (
                 event
@@ -3083,6 +3097,17 @@ class AgentLoop:
                 output = outcome.output
             except ToolExecutionError as error:
                 tool_span.set_error(type(error).__name__)
+                source_response = (
+                    error.source_response.model_dump(mode="json") if error.source_response else None
+                )
+                error_output = f"{error.error_type}: {error.public_summary}"
+                if source_response is not None:
+                    error_output = json.dumps({
+                        "error_type": error.error_type, "guidance": error.public_summary,
+                        "source_response": source_response,
+                    }, ensure_ascii=False)
+                if error.output is not None:
+                    error_output = error.output
                 # 工具失败不会在这里抛穿 Runtime. 失败结果会在下一轮交给模型处理.
                 yield await self._record(
                     run_id,
@@ -3091,7 +3116,10 @@ class AgentLoop:
                         "call": call.model_dump(mode="json"),
                         # Tool exception text may contain credentials or remote payloads.
                         # Persist/replay only bounded diagnostics selected by the executor.
-                        "output": f"{error.error_type}: {error.public_summary}",
+                        "output": error_output,
+                        "output_format": "complete-v1",
+                        "source_response": source_response,
+                        "artifact_ids": error.artifact_ids,
                         "error_type": error.error_type,
                         "error_summary": error.public_summary,
                         "idempotency_key": idempotency_key,
@@ -3162,19 +3190,19 @@ class AgentLoop:
                         "call": call.model_dump(mode="json"),
                         "output": output,
                         "idempotency_key": idempotency_key,
+                        "output_format": "complete-v1",
                         "recovery": recovery,
                         "contract": self._tool_contract_snapshot(spec),
                         "artifact_ids": [artifact.artifact_id for artifact in outcome.artifacts],
                         "artifact_capture_error_types": outcome.artifact_capture_error_types,
                         "source_capture_error_types": outcome.source_capture_error_types,
                         "result_capture_warning": (
-                            "Full tool output could not be saved; the omitted portion is "
-                            "not recoverable. The tool was not rerun."
-                            if result_envelope is not None
-                            and (
-                                result_envelope.get("recoverable") is False
-                                or result_envelope.get("capture_error") is not None
-                            )
+                            "Additional artifact capture failed; complete tool output remains "
+                            "in this event and can be read via tool-event reference. "
+                            "The tool was not rerun."
+                            if outcome.artifact_capture_error_types or (
+                                result_envelope is not None
+                                and result_envelope.get("capture_error") is not None)
                             else None
                         ),
                     },
@@ -3202,7 +3230,7 @@ class AgentLoop:
             recoverable = True
             stream_refs: dict[str, str] = {}
             try:
-                envelope = json.loads(item.content)
+                envelope = decode_tool_result(item.content)
                 if isinstance(envelope, dict):
                     typed_envelope = cast(dict[str, Any], envelope)
                     if typed_envelope.get("old_tool_result_cleared") is True:
@@ -3224,7 +3252,7 @@ class AgentLoop:
             if recoverable and ref is None and item.call_id is not None:
                 ref = f"tool-event://{source_run}/{item.call_id}"
             image_locations = image_recovery_locations(item)
-            item.content = json.dumps(
+            item.content = render_tool_result(
                 {
                     "old_tool_result_cleared": True,
                     "tool": item.name,
@@ -3247,7 +3275,6 @@ class AgentLoop:
                         else "Original capture failed; omitted content is unavailable."
                     ),
                 },
-                ensure_ascii=False,
             )
             cleared += 1
             candidate = request.model_copy(update={"items": items})
@@ -3265,11 +3292,19 @@ class AgentLoop:
             return limits.fits(request)
         return True
 
+    def _tool_delivery_items(
+        self, items: list[ModelInputItem], run_id: UUID,
+    ) -> list[ModelInputItem]:
+        specs = {spec.name: spec for spec in self._registry.specs()}
+        return [project_tool_result(item, run_id, specs.get(item.name or ""),
+                                    self._token_estimator) for item in items]
+
     def _v2_compaction_request(
-        self, items: list[ModelInputItem], model: str
+        self, items: list[ModelInputItem], model: str, run_id: UUID,
     ) -> ModelRequest:
         """Build the summary request used for preflight capacity checks."""
 
+        items = self._tool_delivery_items(items, run_id)
         request_for = getattr(self._context_compactor, "request_for", None)
         if callable(request_for):
             return cast(Callable[[list[ModelInputItem]], ModelRequest], request_for)(items)
@@ -3388,7 +3423,7 @@ class AgentLoop:
         while segment:
             raw_items = _flatten_history_items(history.items_by_message_id, segment)
             source_items = ([previous] if previous is not None else []) + raw_items
-            source_request = self._v2_compaction_request(source_items, "compaction")
+            source_request = self._v2_compaction_request(source_items, "compaction", run_id)
             capacity = self._v2_context_budget(
                 source_request,
                 self._default_budget(),
@@ -3532,7 +3567,7 @@ class AgentLoop:
         if source_end <= source_start:
             return None
         source_items = list(state.items[source_start:source_end])
-        source_request = self._v2_compaction_request(source_items, state.model)
+        source_request = self._v2_compaction_request(source_items, state.model, run_id)
         capacity = self._v2_context_budget(
             source_request,
             state.budget or self._default_budget(),
@@ -3761,7 +3796,9 @@ class AgentLoop:
             },
         ) as context_span:
             try:
-                result = await self._context_compactor.compact(source_items)
+                result = await self._context_compactor.compact(
+                    self._tool_delivery_items(source_items, run_id)
+                )
             except Exception as error:
                 context_span.set_error(type(error).__name__)
                 # 压缩失败不会丢弃原上下文。记录失败事实后回退到 full_context, 主循环仍可
@@ -3886,7 +3923,7 @@ class AgentLoop:
         ``load_after`` 追赶; 若工作副本丢失, 仍可用完整事件调用 ``reduce_run`` 重建。
         """
 
-        new_events = await self._event_store.load_after(run_id, state.last_sequence)
+        new_events = await self._state_reader.load_after(run_id, state.last_sequence)
         for event in new_events:
             apply_run_event(state, event)
         collected_events.extend(new_events)
@@ -3897,7 +3934,7 @@ class AgentLoop:
         """从原始事件和最新仍有效的滚动摘要构造跨 Run 历史。"""
 
         conversation_id = run_events[0].resolved_conversation_id
-        events = await self._event_store.load_conversation(conversation_id)
+        events = await self._state_reader.load_conversation(conversation_id)
         projection = reduce_conversation(events, conversation_id=conversation_id)
         run_order = [run.run_id for run in projection.runs]
         current_index = run_order.index(run_id)
@@ -3971,11 +4008,11 @@ class AgentLoop:
         也会失效。
         """
 
-        resolved_run_events = run_events or await self._event_store.load(run_id)
+        resolved_run_events = run_events or await self._state_reader.load(run_id)
         if not resolved_run_events:
             raise KeyError(f"Run {run_id} was not found.")
         conversation_id = resolved_run_events[0].resolved_conversation_id
-        conversation_events = await self._event_store.load_conversation(conversation_id)
+        conversation_events = await self._state_reader.load_conversation(conversation_id)
         projection = reduce_conversation(
             conversation_events,
             conversation_id=conversation_id,
@@ -4100,7 +4137,9 @@ class AgentLoop:
                 },
             ) as context_span:
                 try:
-                    result = await self._context_compactor.compact(source_items)
+                    result = await self._context_compactor.compact(
+                        self._tool_delivery_items(source_items, run_id)
+                    )
                 except Exception as error:
                     context_span.set_error(type(error).__name__)
                     # 会话级压缩失败时只保留有界的近期原文, 防止因摘要服务故障把无限历史

@@ -12,6 +12,7 @@ import httpx
 from my_agent.tools.external_protocol import WebSearchHit, WebSearchResult
 from my_agent.tools.failures import PublicToolError, ToolFailureCode, http_failure
 from my_agent.tools.network import validate_http_url, validate_network_target
+from my_agent.tools.retrieval_feedback import RetrievalService, retrieval_transport_error
 
 EXA_SEARCH_URL = "https://api.exa.ai/search"
 _MAX_RESPONSE_BYTES = 1_000_000
@@ -68,17 +69,20 @@ class ExaSearchClient:
                         "contents": {"highlights": True},
                     },
                 ) as response:
-                    if response.status_code != 200:
-                        raise http_failure(response.status_code)
                     raw = bytearray()
                     async for chunk in response.aiter_bytes():
                         if len(raw) + len(chunk) > _MAX_RESPONSE_BYTES:
                             raise PublicToolError(ToolFailureCode.RESPONSE_TOO_LARGE)
                         raw.extend(chunk)
-        except httpx.TimeoutException as error:
-            raise TimeoutError("Exa search exceeded its time limit.") from error
-        except httpx.RequestError:
-            raise PublicToolError(ToolFailureCode.CONNECTION_FAILED) from None
+                    if response.status_code != 200:
+                        raise http_failure(
+                            response.status_code,
+                            body=raw.decode(response.encoding or "utf-8", errors="replace"),
+                            content_type=response.headers.get("content-type", ""),
+                            allow_source_details=True, secret_values=(self._api_key,),
+                        )
+        except httpx.RequestError as error:
+            raise retrieval_transport_error(RetrievalService.EXA, error) from None
 
         try:
             payload: Any = json.loads(raw)

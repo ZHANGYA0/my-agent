@@ -10,7 +10,7 @@ from importlib.resources import files
 from pathlib import Path
 from typing import Literal
 
-CORE_PROMPT_VERSION = "system-v8"
+CORE_PROMPT_VERSION = "system-v10"
 _MAX_CONTEXT_FILE_BYTES = 64 * 1024
 
 

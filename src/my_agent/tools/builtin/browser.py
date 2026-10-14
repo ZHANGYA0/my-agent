@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Any, cast
+from urllib.parse import urlsplit
 
 from my_agent.domain.models import (
     RiskLevel,
@@ -12,8 +13,8 @@ from my_agent.domain.models import (
     ToolSpec,
 )
 from my_agent.tools.external_protocol import BrowserBackend
+from my_agent.tools.failures import PublicToolError, ToolFailureCode, browser_error_evidence
 from my_agent.tools.protocol import ToolExecutionContext, ToolProgress
-from my_agent.tools.readable import html_filter_summary, html_preview
 
 
 class BrowserRenderTool:
@@ -25,9 +26,12 @@ class BrowserRenderTool:
         return ToolSpec(
             name="browser_render",
             description=(
-                "Render one approved HTTP(S) page. The result starts with a compact summary "
-                "of available search filters followed by readable_text. The original HTML is "
-                "retained; search it for an exact filter label to recover its URL."
+                "Render one approved HTTP(S) page and return the rendered page's HTML in html "
+                "without HTML-to-text conversion, filtering, or an extracted filter summary. "
+                "Model context delivery may page the saved result; use tool_result_read or "
+                "tool_result_search for exact markup, labels, attributes and URLs. "
+                "Browser-internal error pages are failures, not source documents. A rendered "
+                "HTTP(S) page can still be an access challenge; inspect its content before use."
             ),
             input_schema={
                 "type": "object",
@@ -42,16 +46,12 @@ class BrowserRenderTool:
                 "type": "object",
                 "properties": {
                     "url": {"type": "string"},
-                    "filter_summary": {"type": "string"},
-                    "readable_text": {"type": "string"},
-                    "readable_truncated": {"type": "boolean"},
                     "html": {"type": "string"},
                     "stderr": {"type": "string"},
                     "truncated": {"type": "boolean"},
                 },
                 "required": [
-                    "url", "filter_summary", "readable_text", "readable_truncated", "html",
-                    "stderr", "truncated",
+                    "url", "html", "stderr", "truncated",
                 ],
                 "additionalProperties": False,
             },
@@ -75,15 +75,27 @@ class BrowserRenderTool:
             timeout_seconds=float(arguments.get("timeout_seconds", 45)),
             context=context,
         )
+        # Chromium can finish loading its own error UI after a failed navigation.
+        # Its DOM is not a successful retrieval of the requested public document.
+        if urlsplit(page.url).scheme.casefold() not in {"http", "https"}:
+            error = PublicToolError(ToolFailureCode.CONNECTION_FAILED)
+            error.source_response = browser_error_evidence({
+                "phase": "navigation_result", "requested_url": str(arguments["url"]),
+                "returned_url": page.url, "html": page.html, "stderr": page.stderr,
+            }, truncated=page.truncated)
+            raise error
         await context.report_progress(
             ToolProgress(completed=1, total=1, unit="page", message="rendered")
         )
-        readable, omitted = html_preview(page.html, page.url)
+        if page.truncated:
+            error = PublicToolError(ToolFailureCode.SOURCE_RESPONSE_TRUNCATED)
+            error.source_response = browser_error_evidence({
+                "phase": "final_snapshot", "url": page.url, "html": page.html,
+                "stderr": page.stderr,
+            }, truncated=True)
+            raise error
         return {
             "url": page.url,
-            "filter_summary": html_filter_summary(page.html),
-            "readable_text": readable,
-            "readable_truncated": omitted,
             "html": page.html,
             "stderr": page.stderr,
             "truncated": page.truncated,

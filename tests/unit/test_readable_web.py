@@ -4,7 +4,9 @@ import json
 from pathlib import Path
 from uuid import uuid4
 
-from my_agent.domain.models import ToolCall
+from my_agent.context.tool_delivery import project_tool_result
+from my_agent.context.tool_text import decode_tool_result
+from my_agent.domain.models import ModelInputItem, ToolCall
 from my_agent.tools.builtin.browser import BrowserRenderTool
 from my_agent.tools.builtin.web import WebFetchTool
 from my_agent.tools.executor import DefaultToolExecutor
@@ -20,7 +22,7 @@ def test_html_preview_is_bounded_and_keeps_source_links() -> None:
         '<html><head><title>Useful page</title><meta name="description" '
         'content="A short source summary"></head><body><nav>Menu '
         '<a href="/browse">Browse</a></nav>'
-        '<script>do_not_show()</script><main><h1>Answer evidence</h1>'
+        "<script>do_not_show()</script><main><h1>Answer evidence</h1>"
         '<a href="/source">Primary source</a></main></body></html>'
     )
     preview, truncated = html_preview(html, "https://example.test/page")
@@ -30,18 +32,18 @@ def test_html_preview_is_bounded_and_keeps_source_links() -> None:
     assert "Answer evidence" in preview
     assert "Primary source <https://example.test/source>" in preview
     assert "do_not_show" not in preview
-    assert "Menu" not in preview
-    assert "## Navigation\n- Browse <https://example.test/browse>" in preview
+    assert "Menu Browse <https://example.test/browse>" in preview
+    assert preview.count("Browse <https://example.test/browse>") == 1
     assert truncated is False
 
 
 def test_html_preview_keeps_svg_chart_text_without_graphics_or_scripts() -> None:
     html = (
-        '<main><p>Share of women in computing</p>'
+        "<main><p>Share of women in computing</p>"
         '<svg viewBox="0 0 100 100"><path d="M0 0 L100 100" />'
         '<text x="0">1995</text><text x="50">37%</text>'
         '<text x="75">2017</text><text x="100">24%</text>'
-        '<script>do_not_show()</script></svg></main>'
+        "<script>do_not_show()</script></svg></main>"
     )
 
     preview, truncated = html_preview(html, "https://example.test/chart")
@@ -65,17 +67,15 @@ def test_html_preview_preserves_image_resources_and_their_local_context() -> Non
 
     preview, truncated = html_preview(html, "https://example.test/gallery")
 
-    assert preview.index('## Primary exhibit') < preview.index('[Image: Exhibit photograph]')
-    assert (
-        '[Image: Exhibit photograph] <https://example.test/photos/exhibit.jpg>'
-    ) in preview
-    assert '<https://example.test/detail>' in preview
-    assert preview.index('[Image: Exhibit photograph]') < preview.index('Photographed in 2021.')
-    assert '[Image: Comparison] <https://cdn.example.test/other.png>' in preview
+    assert preview.index("## Primary exhibit") < preview.index("[Image: Exhibit photograph]")
+    assert ("[Image: Exhibit photograph] <https://example.test/photos/exhibit.jpg>") in preview
+    assert "<https://example.test/detail>" in preview
+    assert preview.index("[Image: Exhibit photograph]") < preview.index("Photographed in 2021.")
+    assert "[Image: Comparison] <https://cdn.example.test/other.png>" in preview
     assert "Photographed in 2021." in preview
     assert "base64" not in preview
     assert "javascript" not in preview
-    assert "hidden.jpg" not in preview
+    assert "[aria-hidden=true] [Image: hidden] <https://example.test/hidden.jpg>" in preview
     assert "script.jpg" not in preview
     assert truncated is False
 
@@ -91,12 +91,12 @@ def test_image_discovery_never_turns_a_long_resource_url_into_a_different_url() 
     assert truncated is True
 
 
-def test_html_preview_bounds_image_links_and_reports_omission() -> None:
-    html = '<main>' + ''.join(f'<img src="/{i}.png">' for i in range(100)) + '</main>'
+def test_html_projection_does_not_silently_cap_image_links() -> None:
+    html = "<main>" + "".join(f'<img src="/{i}.png">' for i in range(100)) + "</main>"
     preview, truncated = html_preview(html, "https://example.test", max_chars=10_000)
 
-    assert preview.count('[Image:') == 40
-    assert truncated is True
+    assert preview.count("[Image:") == 100
+    assert truncated is False
 
 
 def test_html_preview_ignores_markup_indentation_before_relevant_content() -> None:
@@ -126,13 +126,13 @@ def test_html_preview_preserves_heading_and_list_structure() -> None:
 
 def test_html_filter_summary_prioritizes_bounded_faceted_search_choices() -> None:
     html = (
-        '<main><p>Thousands of long search results</p></main>'
+        "<main><p>Thousands of long search results</p></main>"
         '<div class="facet-group" data-title="Language">'
         '<a data-title="English" data-count="3752" href="?lang=eng">English</a>'
         '<a data-title="Unknown" data-count="52" href="?lang=unknown">Unknown</a>'
         '</div><div class="facet-group" data-title="Access">'
         '<a data-title="Open access" data-count="100" href="?access=open">Open</a>'
-        '</div>'
+        "</div>"
     )
 
     summary = html_filter_summary(html)
@@ -163,7 +163,7 @@ def test_html_table_summary_preserves_bounded_rows_and_cells() -> None:
     assert summary in preview
 
 
-async def test_web_fetch_preview_precedes_recoverable_original_html(tmp_path: Path) -> None:
+async def test_web_fetch_raw_html_is_paged_without_conversion(tmp_path: Path) -> None:
     html = "<html><body><main><h1>Relevant finding</h1>" + "<p>noise</p>" * 4_000
 
     class Web:
@@ -176,9 +176,7 @@ async def test_web_fetch_preview_precedes_recoverable_original_html(tmp_path: Pa
             headers: dict[str, str] | None = None,
         ) -> WebFetchResult:
             del timeout_seconds, max_bytes, headers
-            return WebFetchResult(
-                url=url, status_code=200, content_type="text/html", body=html
-            )
+            return WebFetchResult(url=url, status_code=200, content_type="text/html", body=html)
 
     tool = WebFetchTool(Web())
     store = LocalToolResultStore(tmp_path / "blobs")
@@ -188,21 +186,37 @@ async def test_web_fetch_preview_precedes_recoverable_original_html(tmp_path: Pa
         ToolCall(call_id="page-1", name="web_fetch", arguments={"url": "https://example.test"}),
         context,
     )
-    envelope = json.loads(result.output)
+    original_result = json.loads(result.output)
+    assert original_result["body"] == html
+    assert "readable_text" not in original_result
+    assert "readable_truncated" not in original_result
+    envelope = decode_tool_result(
+        project_tool_result(
+            ModelInputItem.tool_result("page-1", "web_fetch", result.output),
+            context.run_id,
+            tool.spec,
+        ).content
+        or "{}"
+    )
 
-    assert envelope["truncated"] is True
-    assert "Relevant finding" in envelope["content"]
+    assert envelope["delivery_status"] == "partial"
+    assert envelope["source_truncated"] is False
+    # The existing line-aligned delivery gate may stop before a huge HTML line.
+    # It must expose the original body field and a continuation, not make a preview.
+    assert '[$["body"]]' in envelope["content"]
     assert envelope["next_cursor"]
     chunk = await store.read_text(
-        envelope["result_ref"], run_id=context.run_id,
-        offset_bytes=0, limit_bytes=100_000,
+        f"tool-result://{context.run_id}/{result.artifacts[0].sha256}",
+        run_id=context.run_id,
+        offset_bytes=0,
+        limit_bytes=100_000,
     )
     original_result = json.loads(chunk.content)
     assert original_result["body"] == html
-    assert original_result["readable_text"].startswith("# Relevant finding")
+    assert "readable_text" not in original_result
 
 
-async def test_browser_render_keeps_original_html_with_readable_preview(tmp_path: Path) -> None:
+async def test_browser_render_keeps_only_original_html_without_preview(tmp_path: Path) -> None:
     class Browser:
         async def render(
             self, url: str, *, timeout_seconds: float, context: ToolExecutionContext
@@ -215,5 +229,7 @@ async def test_browser_render_keeps_original_html_with_readable_preview(tmp_path
         ToolExecutionContext(run_id=uuid4(), workspace=tmp_path),
     )
 
-    assert "Visible page text" in result["readable_text"]
+    assert "readable_text" not in result
+    assert "readable_truncated" not in result
+    assert "filter_summary" not in result
     assert result["html"] == "<main><p>Visible page text</p></main>"

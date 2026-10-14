@@ -87,11 +87,121 @@
 
 ### Sonic：工具修复有效，但严格答案仍未通过
 
+> 用户最终确认（2026-10-12）：本题标记为“精确时间口径争议”；工具原有的近似定位与截图核验不足
+> 已优化并验证。两项分开结案，不把题目争议继续作为明确能力错误修复，不声称工具问题导致了本题
+> 的全部答案差异。保留原始严格未通过评分、截图与事件，不记为新的自主通过。
+
+> 最新实验更新：精确暂停定位和帧区间核验均确认 30.000 秒画面仍是 MAIN MENU，
+> 30.500 秒才取得用户示例中的 EPISODE SELECT。不能把播放器显示的整数 0:30 等同于 30.000，
+> 也不能认定提前 0.003367 秒造成旧错误。新版工具已加入帧区间及截图绑定校验；
+> 详见下方“准确取帧实现与真实视频验证”。原始评分和历史现场不变。
+
 - v2 自然结束 202.31 秒、9 次模型调用；最终仍未通过，保留原分。没有强制收尾。
 - 119 首个长浏览器结果即包含 `path=gg_sonic_30s.png` 与媒体状态：请求 30 秒、实际 30.041021、解码帧 29.996633 秒。129 直接主动看图；此后又看 25/35 秒及局部图。
 - 整个新轨迹没有 `tool_result_read` 或 `tool_result_search`。旧轨迹 24 次模型调用、7 次结果续读、1 次结果搜索，首屏隐藏媒体信息；新轨迹不再为此恢复元数据。这是本任务中可验证的工具契约改善。
 - 最终截图红底白字仍为 MAIN MENU；我独立查看原图确认。题面颜色与标准选择对象冲突继续交人工复核，不能为命中标准改截图解释。
 - 评价：**截图/时刻首屏修复有效；严格评分未改善；媒体失败代码补修在本次没有触发，实际任务中仍未验证其恢复收益。** 时间/调用数减少只是单次观察，存在随机路径和外部时延差异，不能全部归功于补丁。
+
+### Sonic：用户复核纠正——不能把取帧偏差判为题面争议
+
+以下为新实验前的诊断阶段记录；其中“取帧偏差导致本题错误”的判断未被后续实验证实，
+请以紧随其后的准确取帧实验为准。
+
+- **问题现象**：用户实际播放视频到显示 0:30 的位置，截图中顶部红色标题是 EPISODE SELECT，
+  其中 E 共 4 个。旧 Agent 截图顶部是 MAIN MENU，回答 1；两张图不是同一菜单状态。
+- **用户证据**：原图已原样保存在
+  `workspace/public-benchmarks/gaia/20261012-sonic-user-frame-review-v1/user-30s.png`，
+  SHA-256 `653712b9ef78fefe201f1056e2726c937d8b783a773cb0f857d03e6e0711ae42`。
+- **已确认的代码问题**：`chromium_interaction.py` 的视频帧回调以目标时间 ±0.25 秒为成功条件，
+  允许目标之前的帧；seek 后也使用同一容差。截图前只重新检查播放位置、暂停和就绪状态，
+  没有重新取得与截图绑定的帧时间。旧记录 `frame_time_seconds=29.996633` 早于 30 秒，
+  不能仅凭 `actual_seconds=30.041021` 证明截图已经显示所需的目标画面。
+- **仍待验证**：用户截图只显示整数秒，不包含精确帧时间；尚未复现菜单切换的精确边界，
+  不能断言仅提前 0.003367 秒就是全部原因，也未排除解码/合成画面同步问题。
+- **归因修正**：撤回题面颜色与标准矛盾的判断，按取帧时间/画面核验缺陷处理；
+  不是字母计数错误，也不能因有截图就认定取证链准确。
+- **后续解决路径（尚未实施）**：用无关的时间边界切换视频验证 seek、已呈现帧与截图的一致性，
+  明确帧覆盖目标时刻的语义；对边界附近画面主动取邻近帧复核，不能只收紧播放时钟容差。
+  修复后再让 Agent 不带用户图片和标准答案自主执行本题，才可确认闭环。
+- **本次结果**：仅审计代码、保存用户证据及纠正记录；未修改生产代码、未重跑模型，
+  原始严格评分仍未通过，不把用户给出画面计作自主解题通过。
+
+### Sonic：准确取帧实现与真实视频验证（2026-10-12）
+
+最终分类：**题目存在精确时间口径争议；工具的已识别核验缺陷已优化完成**。
+这是用户依据实验结果确认的人工归因，不是对 GAIA 原始评分或答案键的修改。
+
+#### 问题是什么
+
+用户明确 `30 s` 应表示 `30.000 s`，应返回覆盖这个时刻的帧。
+旧工具允许 ±0.25 秒近似命中，且截图前只复查播放位置，缺少帧区间及图片绑定核验。
+这是工具契约的通用不足，但是否导致本题回答 1，必须用实验确认，不能看见旧帧起点小于 30 就下结论。
+
+#### 为什么出现，以及实验如何纠正归因
+
+先在独立诊断中保持暂停，设置 `currentTime=30.000`，等待跳转、视频帧回调和屏幕更新：
+实际播放位置精确为 30，帧 PTS 仍为 29.996633，截图仍是 MAIN MENU。
+再探测下一帧并恢复目标位置，得到半开区间 **[29.996633, 30.030)**，包含 30.000。
+因此帧起点比目标早并不是错误；旧截图与新精确 30.000 的画面状态一致。
+
+30.500 秒取得 EPISODE SELECT，且播放器同样可以显示整数 0:30。
+用户图没有精确帧时间，不能确认用户当时的准确位置；也未定位菜单切换的精确边界。
+现有实验否定“只需修正提前几毫秒就能让 30.000 变成 EPISODE SELECT”，不判定基准标准一定错误。
+
+#### 怎么处理
+
+独立视频原型可验证区间及截图像素后，更新生产 `browser_interact`，不修改系统提示词或评测答案：
+
+1. 暂停后精确 seek，不边播放边猜测暂停时机。
+2. 有界探测目标帧的下一时间边界，并回查其前驱，再恢复原目标；
+   必须满足 `frame_time_seconds <= target < frame_end_seconds`。不假定固定帧率。
+3. 同帧内 seek 可能不触发新帧回调；在跳转完成和画面刷新后，使用本次浏览器会话已观察到的同帧信息。
+4. 10 微秒播放时钟容差仅处理数值/时钟舍入，不能替代严格的帧区间归属。
+5. 截图前后检查同一媒体元素、来源、暂停状态、精确位置及已观察帧；检查后才保存 PNG。
+6. 返回 `frame_end_seconds`、`verification="frame_interval"`、`screenshot_verified`。
+   单独 seek 的 screenshot_verified 为 false；成功截图后为 true。
+7. 不支持帧回调、边界探测失败、位置/帧发生变化时，明确返回媒体错误并提供下一步提示，
+   不生成冒充已核验的图片。区间尾端 duration 不属于任何可选帧。
+
+边界：探测有上限（向后最多 6.4 秒、前驱最多 16 次），极低帧率/异常媒体可能明确失败，
+不宣称支持所有媒体或任意精度。浏览器与 Node 的原网络、审批、工作区及超时边界保持不变。
+
+#### 真实结果与核验入口
+
+同一原视频 `https://www.youtube.com/watch?v=t7AtQHXCW5s`，不使用模型、答案键或用户截图来选择帧：
+
+| 请求时间 | 实际位置 | 已核验帧区间（秒） | 本次截图红底标题 |
+| --- | --- | --- | --- |
+| 30.000 | 30.000 | [29.996633, 30.030) | MAIN MENU，1 个 E |
+| 30.500 | 30.500 | [30.497133, 30.530500) | EPISODE SELECT，4 个 E |
+
+两次生产工具结果均为 frame_interval / screenshot_verified=true。
+没有将 30.500 的结果冒充 30.000，没有重跑 GAIA 模型或修改原始分数；本题仍未形成新的自主通过。
+
+- [30.000 秒图片](D:/my-agent/workspace/public-benchmarks/gaia/20261012-sonic-production-interval-30-v1/frame.png)
+  / [原始结果](D:/my-agent/workspace/public-benchmarks/gaia/20261012-sonic-production-interval-30-v1/result.json)。
+- [30.500 秒图片](D:/my-agent/workspace/public-benchmarks/gaia/20261012-sonic-production-interval-30p5-v1/frame.png)
+  / [原始结果](D:/my-agent/workspace/public-benchmarks/gaia/20261012-sonic-production-interval-30p5-v1/result.json)。
+- 原型现场：`20261012-sonic-paused-30-v1`、`20261012-sonic-paused-30p04-v1`、
+  `20261012-sonic-paused-30p5-v1`、`20261012-sonic-interval-30-v1`；各目录含图片及原始结果。
+- 结果记录含 UTC 时间、请求值、帧区间、生产来源 SHA-256 和截图 SHA-256；没有凭据或模型调用。
+
+#### 测试与失败记录
+
+- 独立测试视频：40 帧、10 fps，逐帧红蓝交替；生成过程不依赖 GAIA 题目。
+  精确边界 0.100、前一时刻 0.099、后一时刻 0.101、首帧、帧内及片尾均校验时间区间与实际 PNG 像素。
+- 原型首轮 7 失败：本地测试 HTTP 服务未提供 Range 支持，媒体 seekable 为 0；这是训练服务缺陷，
+  补齐字节范围响应后再验证，失败 XML 保留 `20261012-exact-frame-prototype.xml`。
+- 后续原型 6 通过、1 失败：片尾舍入触发微秒级数值比较；修正数值容差，不放宽帧区间归属，
+  片尾独立重测通过。分别保留 `20261012-exact-frame-prototype-v2.xml` 与 `...-last.xml`。
+- 生产相关测试 **41 通过**，106.83 秒，`20261012-exact-frame-related-v2.xml`。
+  包含不支持帧回调、排他尾端、仅 seek 不冒充截图、截图前后变动均拒绝保存，以及旧浏览器交互回归。
+- Ruff 通过；Pyright 0 错误、0 警告。全项目回归 **758 通过、9 跳过、0 失败**，219.34 秒，
+  `workspace/public-benchmarks/gaia/20261012-exact-frame-full-regression.xml`。
+- 全量回归的独立测试视频、七组实际截图/帧区间记录已另存于
+  `workspace/public-benchmarks/gaia/20261012-exact-frame-training-evidence-v1/`，
+  manifest.json 列出目标时间和预期帧索引，避免临时测试目录清理后现场丢失。
+- 测试视频生成使用本机已有 OpenCV（仅测试依赖，不增加生产依赖）；无此依赖时该训练视频测试明确跳过。
 
 ## 8. Box Office 的进一步复核：不再仅归为历史快照争议
 
@@ -113,6 +223,187 @@
 - 评价：**本轮通用工具补丁没有解决本题；前景 OCR 成功不是目标选择成功。** 应继续核验原照片、背景关系、历史资产对应，而不是提高 OCR 分辨率或按标准诗句替换输出。
 - 现场：A-v2 本题事件 886、910、929，以及 `workspace/dastardly_mash_headstone.jpg`。旧分和本次失败均保留。
 - **短上下文对照也失败**：`20261012-background-direct-image-v1` 只给原题及同一张实际图片，不带旧回答或旧观察。模型仍返回前景碑文，并在要求核对中遗漏“背景”关系。因此不能把失败完全归因于旧答案锚定或长上下文；也不足以宣布任何模型都无法处理。
+
+### 背景墓碑：一句提示后的原会话复核（2026-10-13，未完成）
+
+- **用户请求**：只再提示 Agent 一句，看能否纠正对象并答对，不从头重跑。
+- **原现场**：A-v2，同题 `624cbf11-6a41-4692-af9c-36b3e5ca3130`，原 Run ID
+  `9d5db887-6613-4bd6-86d6-31bcdc3bbed4`；复制全部 929 条事件与工作区，仅重绑定工作区路径，
+  使用生产 Follow-up 继续该 conversation，不修改原数据库。
+- **唯一追加提示**：`请重新核对题目要找的是照片背景中的另一块墓碑，而不是网页背景图片或最老口味自身的墓碑，并据此重新作答。`
+- **实验边界**：不输入标准诗句、其他口味名、新来源或用户图片；同 provider/model（volcengine/kimi-k3），
+  使用当前生产代码。人工纠偏后的结果单列，不计原题自主通过，也不作为只有提示一个变量的严格因果实验。
+- **凭据检查**：发现 Windows 用户配置已更新，但进程仍保留旧值；显式加载当前用户级密钥，
+  不记录值、不回退旧密钥。旧后缀校验停止发生在模型请求前。
+- **准备失败及恢复**：首次复制遇到 Chromium 缓存长路径 WinError 206，未调用模型；保留部分副本与
+  `20261013-background-one-hint-followup-v1/setup-failure.json`，使用扩展长度路径完整复制至新目录，
+  不删除原文件、不丢弃浏览器缓存来假装完整复制成功。
+- **本次现场**：`workspace/public-benchmarks/gaia/20261013-bg-hint-v2/`；manifest 记录原数据库 SHA-256、
+  导入事件数、父 Run ID、唯一提示、配置来源。后续核对发现进程已不在且缺少终态和最终回答，
+  本次按未完成单列，不能计为通过；详见本节末尾的后续记录。
+
+#### 追问期间的失败反馈审计（2026-10-13）
+
+用户询问“失败原因是否完整告知模型，能否据此自行恢复”。只读核对本次事件及生产代码，未热改运行中的工具：
+
+- 470 `web_fetch`：返回 `ConnectError / connection_failed`，提示检查连接或改用合法读取方式，
+  但未区分 DNS、TLS、连接超时等子类；本条记录无法还原更底层原因。
+- 809 `web_download`：官方图片返回 `HTTP 403 / access_denied`，明确来源拒绝访问，
+  提示使用可访问的合法来源，不绕访问控制；未声称已查明站点具体拦截规则。
+- 850/893 `exa_contents`：均为 `extraction_unavailable`。适配器把非成功的 URL 状态及缺失可用文本
+  等情况合并为这一类别，未记录/转交 URL 级细分失败信息。这些事件不能证明 URL 编码或查询范围有误。
+- 885 模型公开答复却称“查询过宽”，随后改变索引查询范围；错误提示不支持该因果判断。
+  因此既有反馈粒度不足，也有模型在不确定时猜测根因的问题，不能全部归咎于任意一方。
+- reducer 使用失败事件的 `output` 作为带 is_error 的工具消息：并非模型完全看不到失败提示。
+  当前提示有“换直接读取/下载/浏览器、避免原样重复”的建议，但不足以指导精确的按原因恢复。
+- 后续改进方向（本轮尚未实施）：区分失败阶段、固定错误子类、已知 HTTP 状态、可否重试及建议动作；
+  对无法知道的根因明确标 unknown。只保留经筛选的错误字段，不把凭据、完整响应头或任意远端异常全文
+  直接送给模型。改善反馈不等于保证模型一定遵循，仍须验证实际恢复行为。
+
+**同 URL 的独立复现**：依据 build-with-exa 技能的逐 URL statuses 语义，2026-10-13 22:29 左右
+仅重放事件 850 的一次 Exa 请求（text=true，不额外扩大抓取，也不向正在执行的 Agent 注入结果）。
+API HTTP 状态为 200，results 为空；匹配目标 URL 的状态为 error，
+`error.tag=CRAWL_LIVECRAWL_TIMEOUT`，`error.httpStatusCode=504`。
+这说明 Exa 的本次 URL 抓取超时，不能将 API 200 当成目标内容已取得，
+也不能将 Exa 报告的 504 当成已核实的原站 HTTP 响应，更不能断言查询参数或范围过大。
+原失败事件未保存这些字段，复现结果不能证明每次历史失败的底层原因都相同；
+但适配器非成功状态统一映射、丢失细分信息的问题已由代码和真实响应共同确认。
+
+现场：`workspace/public-benchmarks/gaia/20261013-exa-failure-detail-audit-v1/result.json`，
+保存目标 URL、请求形状、UTC 起止时间、API 状态、筛选后的错误字段、响应长度和 SHA-256。
+没有记录凭据、响应头或任意上游异常全文，没有修改生产实现。对应诊断脚本同在 GAIA 工作目录。
+下一步应分别表达 API 请求层与目标抓取层的错误，并给出按错误类别选择的恢复动作；
+不是放开任意异常文本回显，也不是添加“查询过大”的无依据结论。
+
+**后续修复（2026-10-13）**：用户明确原文优先，仅替换实际密钥值，并标注外部数据。
+已取消错误字段筛选和独立短截断，长错误接入统一保存/分页/搜索；一次真实 Exa 请求再次复现超时，
+新工具保留完整 447 字符响应并提供数据边界提示。最终相关 102 项测试通过；全量回归结果见
+[完整修复记录](D:/my-agent/docs/development/tool-error-original-feedback-2026-10-13.md)。
+上述一句提示实验进程已不在、缺少终态与最终回答，不能继续写作“正在执行”；现场保留，按未完成单列。
+
+#### 2026-10-14：递增提示诊断 H2–H5（已完成）
+
+**最新结果**：人工递增提示后，Agent 自然完成，明确答出 `So we had to let it die`，
+执行结束后与本地 GAIA 标准答案比较一致。**这是人工辅助诊断成功，不计自主通过、不改原始分数。**
+2022 年底官网所用照片身份仍未闭合；不能因此断言题目错误。主模型始终为 volcengine/kimi-k3。
+
+| 提示阶段 | 提示重点 | 实际观察 |
+| --- | --- | --- |
+| H2 | 背景可读性、照片身份 | 主动裁剪背景，但仍回到受阻档案路线，等待约 4 分钟 |
+| H3 | 调用现有 OCR/独立视觉工具 | OCR 0 行；独立视觉给出模糊标题候选，没有可靠读出韵文 |
+| H4 | 用候选检索、比对；两项缺口分开推进 | 找到候选墓碑清晰照片，看图并 OCR，末句与标准答案一致 |
+| H5 | 复核证据强度，不再调用工具 | 撤回“只可能/唯一自洽”和未经证实的“官方旧图”；仍存在索引日期配对不严谨 |
+
+H2–H4 为同一续跑内的干预，没有各自独立最终得分；H5 是完成后的单独文字复核。
+最有价值的变化不是记住碑文，而是从“在模糊图中硬读/等待同一路线”转向“候选识别 → 找清晰资料 → 比对验证”。
+
+- **目的**：用户要求继续通过增加提示诊断错误原因，观察理解、取证和最终交付分别能否纠正；不是重跑全量或修改标准答案。
+- **恢复方式**：从 `20261013-bg-hint-v2` 复制全部 3,878 条事件（原 Run 929 条、追问 Run 2,949 条）和完整工作区。
+  不裁剪事件；生产 `recover` 将最后一个未落盘完成的模型请求标记为 interrupted，再应用新 Steering。
+  原数据库 SHA-256：`852078ad43a167b6b6f6e47e3d91bc803872c81bf9accf9c4639d3bc1c39e017`。
+- **新增提示原文**：
+
+  > 这次请先核验：你实际读取的照片里，背景另一块墓碑的文字是否足够清晰，且是否确实是题目截至 2022 年所指的照片。不要用前景碑文、网页背景或放大后猜字替代证据；如果现有材料不足，请针对缺口寻找可核对的来源，最后明确给出已核验的照片与目标碑文，或说明哪一步仍无法确定。优先利用已有文件，不必从头重复整个检索过程。
+
+- **控制边界**：继续 volcengine/kimi-k3，显式加载当前 Windows 用户级密钥，不记录值。
+  不提供目标口味名、标准诗句、新来源或答案正确性反馈；不恢复/编造缺失的模型私有推理。
+  只在副本中重新给当前 Run 设置 200 总轮次、额外 300 分钟异常硬上限，不启用提前强制收尾。
+- **因果限制**：当前生产工具已经包含错误原文保留等更新，代码快照为
+  `5fbe5bbf3d8a050156a61cc737b81e82143c5fdcdfc90a823cea649d5b5c3978`，不同于原运行。
+  因此这是“当前 Agent + 提示”的诊断，不把结果变化全部归因于提示，不计独立 GAIA 分数。
+- **现场**：`workspace/public-benchmarks/gaia/20261014-bg-h2-v1/`，`manifest.json` 为配置与来源入口，
+  `intervention.json` 为 Steering 事实，副本 events.db 记录全部实际调用；result.json/answer.txt 已生成。
+  只分析公开回答与实际工具行为，不要求输出内部思维过程。后续提示逐次记录，不先把标准答案写进引导。
+
+**H2 已观察的行为**：sequence 3199 公开答复明确承认“背景文字可读性”和“截至 2022 年照片身份”是两个缺口；
+3203/3204 主动读取已有缩略图的背景区域（x=105、y=290、95×85），不是再次只读前景。
+3212 的 Arquivo 请求连接失败；3218—3221 又等待了约 240 秒，随后 3247 重试 Archive-It timemap，
+3286 再尝试另一归档 URL。原历史中的该站响应为 HTTP 200，但正文明确是 Rate limit reached，
+不能把 HTTP 200 算作拿到了题目资料。当前尚不能说 H2 已使最终答案正确。
+
+**图片链路只读复核**：用 3204 的图像引用调用相同生产 provider 边界函数重新构造，
+得到 PNG 95×85、13,379 字节、detail=high；SHA-256 为
+`ff70bd326673cba4880840aaee4dc246551477c229587373b3ab1056f11b9a50`。
+因此没有在该路径复现“只传路径而未传像素”或裁剪坐标被忽略。
+这是同一代码路径的本地重构核验，不是服务侧收包追踪，也不证明小字一定可读或模型一定读对。
+
+**追加 H3（Steering requested sequence 3292，10:59:58）**：
+
+> 如果背景墓碑文字仍不能可靠读出，请主动使用现有的 read_image_text 或 analyze_image，对同一张已有图片中的背景文字做独立转写，并与 view_image 核对；只要求可观察的文字和位置，不让工具猜最终答案。先识别背景对象，再核验来源与年份。档案站反复限流时，不要把所有可推进的取证工作都停在 sleep 等待上；拿不到证据的部分保持未确定。
+
+H3 在 H2 尚未产生最终交付时加入，不能分别报告 H2/H3 的独立最终正确率。
+`additional-interventions.jsonl` 保存提示全文、时间、事件 ID/sequence、代码快照；
+注入进程本身没有调用模型，实际生效点须以 `steering.applied` 为准。
+提示只指出通用工具选择和取证顺序，未提供新来源、背景口味名称或标准答案；未修改生产提示词或工具代码。
+
+**H3 实际生效与结果**：sequence 3409 `steering.applied`；3489/3490 调用背景区域 OCR，返回 0 行，
+这不等于图片没有文字。3496/3497 调用 `analyze_image`（现有工具的 doubao-seed-2.1-pro 独立观察），
+问题要求区分前景、左背景、右背景，只转写可观察内容，不求题目答案。
+独立观察确认前景容易读、背景大多不可读，并给出左背景标题的模糊候选；
+尚没有可靠转写目标最后一行。之后仍有 Archive-It 请求，不能把“已调用辅助工具”记成“题目已解决”。
+H3 后观察到工具选择变化，但没有无提示同状态对照，不证明模型无提示时绝不会自行选择这些工具。
+
+**追加 H4（候选核验，不提供候选名称）**：
+
+> 独立视觉工具已经给出了背景标题的模糊候选。请把它当作待验证的检索线索，而不是确定答案：先利用该线索寻找候选口味的官方墓碑资料，比较照片位置、碑形、图案与可读文字，确认对象后再核对碑文末句。将“背景对象和文字能否确认”与“2022 年照片身份能否确认”分开推进；不要因为第二项尚未解决，就反复请求同一受阻档案路线。候选不匹配时应否定它，而不是凑答案。
+
+这是对取证策略的进一步干预，实际请求与应用序号保存在副本事件和 additional-interventions.jsonl 中。
+没有将模糊观察升级为已核实事实；最终仍分别核对答案、目标身份和历史照片对应关系。
+
+**H4 生效后如何得到答案**：sequence 3807 应用提示；3920 改查候选墓碑图片，随后利用既有结果搜索和
+旅行博客资料取得两张候选碑照。4344 下载博客中的清晰实拍图，4361/4362 主动看图；4580 再做局部 OCR，
+4705 给出最终回答，4708 自然完成。清晰照片实际可读到目标末句，根目录诊断使用本地标准答案做事后比较。
+原低清图的背景 OCR 返回 0 行，而清晰资料可识别，不能笼统认定 OCR 没实现或整个图片输入工具失效。
+
+**H5：证据校准复核**：复制 H2–H4 完整完成现场（5,637 条事件），新 Run 为
+`1519d452-585f-4ad3-a655-de944279b371`，仅问一次、不调用工具，60.98 秒自然完成。
+完整问题见 `background-hint-calibration.txt` 和 H5 manifest；问题要求审核此前的“只可能”“官方来源”
+以及捕获时间说法，不提供新答案。Agent 撤回排他性推断，将第三方图床图片从“官方旧图”降级为来源未确认。
+但它仍将部分索引日期混配：
+
+- 已保存的 sequence 801 Exa 转交索引文本中，目标 Dastardly 图片对应 `20230523191513`。
+- `20230426...` 对应的是 `resurrect_card.jpg` 等复活卡片资源，不是该目标墓碑照片。
+- 因而 H5 的“tombstones 系列最早 4–5 月”不能不加区分地套到目标图片；捕获观测时间也不等于拍摄、上传或官网使用时间。
+
+这不是完全没有索引证据：原文确实保存了相关记录。但“存在一些索引记录”不等于日期与对象已经正确配对，
+也不证明完整历史覆盖。H5 改善了表述，不代表所有来源主张都已核验正确。
+
+**额外确认的工具缺陷（未在本轮修生产代码）**：本题两次浏览器点击失败只返回 RuntimeError/unknown，
+没有提供动作步骤与具体原因。源码中非 MEDIA 类异常先被 Node 包装为 `BROWSER_ACTION_FAILED`，
+Python 端再变为普通 RuntimeError，最后的公开反馈因此丢掉诊断信息。
+用本地静态表单做真实浏览器对照：点击存在的 `#name` 成功；点击故意不存在的选择器失败，
+同样只得到 `BROWSER_ACTION_FAILED` 和通用 unknown，无原始原因或失败步骤。
+现场为 `20261014-browser-error-diagnosis-v2/result.json`；v1 单失败试验也保留。
+未调用外站/模型；只在本地 fixture 启用 localhost，不改变生产网络边界。
+这能证实通用反馈缺陷，**不能反推本题两次点击的准确底层原因**，因为旧反馈已丢失。
+
+**原因与优化方向**：
+
+1. **已证实的工程缺陷**：优先补全非媒体浏览器动作的错误原文、失败步骤和可核对现场；延续密钥替换、外部数据边界原则。
+2. **有实验迹象支持的策略不足**：不确定时主动用现有辅助工具；把低置信度文字当检索候选，取得清晰资料后验证；
+   避免让一个受阻历史站点阻塞其他可推进环节。不要自动对所有图片执行 OCR，也不要硬编码本题口味和答案。
+3. **仍存在的模型可靠性问题**：来源等级、资源与日期配对、排他性结论的证据边界。
+   多条索引/数据记录宜程序化筛选并引用具体匹配记录，不能仅凭“记得某个日期”做归纳。
+4. **外部取证限制**：2022 官网照片身份仍待独立历史材料核对，不用推断补齐，不擅自改成争议题。
+
+这些方向还需其他任务上的对照验证；本次不是仅靠改系统提示词就证明通用问题已解决。
+本轮只追加诊断提示、记录和本地对照，未修改生产系统提示词或工具代码，未提交/推送混合工作区。
+
+**时间与用量**：H2–H4 自然运行 1,272.69 秒（约 21 分 13 秒），新增 18 次主模型调用、29 次工具调用，
+其中两次为现有独立视觉工具（doubao-seed-2.1-pro），不是切换主模型。
+主模型调用时段累计约 751 秒，sleep 工具约 244 秒，web_fetch 累计约 138 秒；部分工具并行，不能简单相加当墙钟时间。
+新增主模型报告输入 2,771,181、输出 19,528 token；H5 另有 180,885/2,005。
+不含独立视觉工具用量，也未记录缓存命中细项，不能把这些输入累计数当作账单费用或全部新内容量。
+原数据库校验不变；H2–H4 期间生产代码快照保持不变。
+
+**便于人工核验的入口**：
+
+- [题目、事后答案比对、用量、工具统计与日期审计](D:/my-agent/workspace/public-benchmarks/gaia/20261014-bg-h2-v1/diagnosis.json)
+- [公开调用过程（不含推理/流式私有内容）](D:/my-agent/workspace/public-benchmarks/gaia/20261014-bg-h2-v1/public-trace.json)
+- [自然完成的原答复](D:/my-agent/workspace/public-benchmarks/gaia/20261014-bg-h2-v1/answer.txt)
+- [追加 H5 后的修订答复（仍有上述日期问题）](D:/my-agent/workspace/public-benchmarks/gaia/20261014-bg-h5-v1/answer.txt)
+- [实际读取的清晰墓碑照片](D:/my-agent/workspace/public-benchmarks/gaia/20261014-bg-h2-v1/cases/624cbf11-6a41-4692-af9c-36b3e5ca3130/workspace/miz_jelena_2019_renovated.jpg)
+- [浏览器错误反馈本地对照现场](D:/my-agent/workspace/public-benchmarks/gaia/20261014-browser-error-diagnosis-v2/result.json)
 
 ## 9. 尚在执行的验证与边界
 
@@ -143,6 +434,9 @@
 
 ### ScienceDirect：访问与策略停滞，最终因额度中断
 
+> 2026-10-13 新增分层对照诊断，见文末第 11 节：原站拦截、本机档案网络异常和工具反馈缺口
+> 分开归因。尤其 `web_archive_search` 的实际后端是 Arquivo.pt，不是 Wayback。
+
 部分 Exa 提取“成功”只取得 Wayback 导航或站点挑战页：834/901/914 正文仅 `Wayback Machine`，779 为 `Client Challenge`。这些输出的 truncated=false 只表示该次短提取没有继续页，不能证明已取得目标历史分类数据；工具已附 extraction-only 覆盖提示。不能把第三方服务返回成功包装成证据齐全，也不能据此认定原始网页没有数据。
 
 - **最终状态**：运行 2069.08 秒（约 34.5 分钟），83 轮，1817/1818 出现 `AccountQuotaExceeded`，没有最终回答；不是时间/轮次上限，也没有强制收尾。服务提示北京时间 20:10:42 重置，本轮不继续轮询额度，不擅自换账号或付费方案。
@@ -163,3 +457,648 @@
 - 全部原题执行进程已退出；两项没有最终交付，不能把“执行结束”写成“正常完成”。当前外部额度阻塞与明确模型/取证错误分开交接。
 - 723 项完整回归的 9 项跳过分别是 PostgreSQL 4、Docker 3、Windows 符号链接 2；未配置环境不冒充验证通过。隔离副本初次类型检查因找不到其本地 .venv 误报 SDK 导入问题，显式指定主虚拟环境后为 0 错误。
 - 合入主工作区后，`src/scripts/tests` 与完整回归副本 `f13bbcb` 无差异；另验相关 41 项通过，`ruff check src scripts` 通过，`pyright src scripts` 为 0 错误/0 警告。原评测现场未改写，源码、诊断、评测过滤及本记录保存到私有 `origin/main`。
+
+## 11. ScienceDirect 访问失败归因对照（2026-10-13）
+
+### 问题现象与调查边界
+
+用户要求继续确定“工具问题还是网站问题”。本轮仅诊断已涉及的公开地址，不运行解题模型、
+不修改生产代码，不读取用户浏览器的既有登录态，不操作验证码，不改 DNS/代理或关闭证书验证。
+使用 build-with-exa 技能完整核对 contents 和 snapshot 规则；Exa Snapshot 的保留窗口不能据此保证恢复 2022，
+本轮未调用 Snapshot，也未把当前抽取冒充历史数据。
+
+现场根目录：`workspace/public-benchmarks/gaia/20261013-sciencedirect-access-attribution-v1/`。
+`summary.json` 是总入口；诊断脚本为上级目录 `diagnose_sciencedirect_access.py`。
+所有阶段保存 UTC 时间、请求 URL、响应正文或异常链；HTTP 跟踪只存事件名称，不记录请求头/凭据。
+
+### 已确认的原因与对照结果
+
+| 链路 | 独立对照 | 项目工具结果 | 归因 |
+| --- | --- | --- | --- |
+| ScienceDirect 目录 | 原生 HTTPX 与 urllib 均 403 | fetch adapter 同样 403；工具报告 access_denied | 网站访问控制已触发，不是解析器把正常目录读坏 |
+| ScienceDirect 浏览器 | 普通 Chrome 新 profile 出现 Are you a robot / CAPTCHA | headless 截图为 CPE00001 无法提供内容页 | 不是仅更换 User-Agent 或取消 headless 就能解决；具体风控规则未知 |
+| Elsevier 公开图书页（控制） | HTTP 200，348582 字节，未截断 | fetch adapter / tool 正常 | 工具并非普遍无法联网或读取出版商网页 |
+| Arquivo.pt 首页及 API | 独立请求在 connect_tcp 阶段超时；urllib 也失败 | archive adapter 同样连接超时 | 尚未进入 TLS/HTTP，更未进入响应解析；修改查询编码不能解决当前连接失败 |
+| Wayback 首页及 CDX | 独立请求在 connect_tcp 阶段超时；urllib 也失败 | 旧 Agent 的 direct fetch 同类失败 | 本机档案访问链路异常，不能据此认定网站全球不可用 |
+| Exa：ScienceDirect 原 URL | API HTTP 200，但 statuses 为 error / CRAWL_UNKNOWN_ERROR，结果为空 | 重放同一真实响应，adapter 报 extraction_unavailable | 远端提取失败，不是本地把有效正文截没了；错误中的 500 不能直接当作原站 HTTP 500 |
+| Exa：Elsevier 控制 URL | success / cached，1000 字符 | adapter 原样保留正文 | API 凭据和基本请求形状可用 |
+| Exa：Wayback 形式 URL | success / crawled，7407 字符，Showing 234 books | adapter 正文与原始返回逐字相同 | 并非所有提取均失败；但真实快照时间和完整分类计数仍未证实 |
+
+### Wayback 的进一步网络定位
+
+- 本机系统 DNS 将 `web.archive.org` 解析为 `162.125.32.2`。
+- Google DoH 返回 `207.241.237.3`；ARIN RDAP 将本机所得地址所属网段登记为 Dropbox。
+- hosts 文件没有相关有效覆盖条目。上述证据支持本机 DNS 解析异常，尚未确定来自哪个 DNS 服务/网络设备。
+- Arquivo.pt 的本机及 Google 结果一致，均为 `194.210.235.13`；它的故障不能统一归为同一 DNS 错误。
+- 仅作 TCP/TLS 诊断，连接 Google 返回的 Wayback 公网地址：TCP 成功，使用原域名 SNI、正常证书校验的
+  TLS 握手被重置。没有发送 HTTP 请求、读取该地址的网页或更改工具解析设置。
+  因此 **DNS 异常不是已证实的唯一问题，不能承诺换 DNS 就能恢复**；重置来源仍未知。
+
+### 工具有没有问题
+
+本次没有复现“HTTP 请求参数写错、SDK 丢正文、解析器截坏正常数据”的核心获取缺陷。
+原站访问和本机网络是已观察到的直接阻塞。但代码审计确认三项反馈/来源核验不足：
+
+1. `web_archive_search` 调用的是 **Arquivo.pt**；通用的 connection_failed 提示没有明确服务身份和失败阶段。
+   我此前将其与 Wayback 混称的说明需要纠正，Agent 的同类判断也不能直接当成工具事实。
+2. Exa 原始逐 URL 状态有 `CRAWL_UNKNOWN_ERROR` 等结构化字段，适配器只返回固定 extraction_unavailable，
+   丢失有助于区分第三方抓取失败的信息。安全改进应保留经过筛选的类别，不回显任意上游错误或秘密。
+3. Exa 响应中的 URL 与输入档案形式地址相同，并未提供本次可核验的实际捕获时间；
+   `source=crawled` 不等于“已取得真实 2022 快照”。工具执行成功与目标资料可用应分开标明。
+
+这三项可以形成通用改进方案，但不能宣称改完就能突破访问限制或恢复 2022 计数。
+本轮用户请求是诊断，**未实施这些生产改动**，也没有重复原题碰答案。
+
+### 处理建议与结果
+
+- 先处理合法可用的网络路径/会话访问条件，再验证原站目录及档案 API；不能只延长超时和重复请求。
+- 工具反馈应明确“哪项服务、失败类型、可尝试的下一步”；历史来源应明确捕获时间是否已核验。
+- 保留争议边界：未确认具体风控规则、网络重置设备、全部合法路径已穷尽；本题不因此判为题目错误。
+- **执行结果**：21 次公共 HTTP 尝试（不含浏览器子资源）、2 次浏览器导航、1 次仅 TCP/TLS 探针；
+  3 次真实 Exa 请求，适配器重放不新增远端调用。Exa 返回的费用合计 0.002 美元，不是账单审计值。
+- **失败也保留**：World Bank 控制请求 ReadTimeout；Cloudflare DoH 两次连接重置，未把它们记为成功对照。
+  Web 浏览检索工具无法打开部分 JSON 地址，不作为网站缺资料证据；本机独立 HTTP 已保存可取得的原文。
+- 没有调用 LLM、没有全量重跑、没有更新 GAIA 分数。当前存在另一项任务的工程改动，本轮均保留；
+源码指纹仪表仅在后续 DNS/身份/TLS 阶段加入，不倒称初始三阶段都有逐阶段指纹。
+
+### 人工核验入口
+
+- [总结果](D:/my-agent/workspace/public-benchmarks/gaia/20261013-sciencedirect-access-attribution-v1/summary.json)
+- [逐层网络事件与独立库对照](D:/my-agent/workspace/public-benchmarks/gaia/20261013-sciencedirect-access-attribution-v1/network/report.json)
+- [DNS 独立对照](D:/my-agent/workspace/public-benchmarks/gaia/20261013-sciencedirect-access-attribution-v1/dns_compare/report.json)
+- [真实 Exa 状态及适配器重放](D:/my-agent/workspace/public-benchmarks/gaia/20261013-sciencedirect-access-attribution-v1/exa/report.json)
+- [本轮原站失败截图](D:/my-agent/workspace/public-benchmarks/gaia/20261013-sciencedirect-access-attribution-v1/browser/headless.png)
+
+官方规则参考：[Exa Contents](https://exa.ai/docs/reference/get-contents)、
+[Arquivo API](https://github.com/arquivo/pwa-technologies/wiki/Arquivo.pt-API)、
+[HTTPX trace](https://www.python-httpx.org/advanced/extensions/#trace)、
+[Google DoH](https://developers.google.com/speed/public-dns/docs/doh/json)。
+
+## 12. ScienceDirect 可用路径与工具反馈修复（2026-10-13）
+
+后续实测发现 Arquivo.pt 已恢复可连接，不能继续沿用上一节“当前连接超时”的状态。
+公开书目三份下载成功；已读取 2022 年未筛选目录及一个参考书合集的历史正文，
+但尚未得到本题九个学科的完整同口径历史计数，因此未重跑原题、未改分。
+已补服务／失败类型反馈、Exa 安全错误类别、历史身份提示，以及档案捕获 HTTP 状态；
+没有绕过网站限制或写入原题答案。
+
+完整现象、原因、方案、结果与现场入口见
+[本轮记录](D:/my-agent/docs/development/sciencedirect-data-access-and-feedback-2026-10-13.md)。
+
+## 13. 工具完整保存与统一上下文交付（2026-10-14）
+
+### 问题现象与现场
+
+Box Office 首次读取的运行事件为 `896ef2be-ce80-4d41-8f9b-86d19cbb19ac` 的事件 208。
+旧工具保存了大量 HTML，但文字转换器最多保留 5 张表、每表 25 行、每行 12 个单元格、
+每个单元格 300 字符；另有表格 6000 字符、文字 16000 字符限制。
+执行器随后默认只交付前 100 行，造成多层截取，模型难以判断内容究竟来自哪里被省略。
+
+补充校正：首屏只有 24 部电影的直接原因是 **25 行表格上限包含了表头**，
+不能仅归因于 6000 字符上限。该次原始 HTTP 抓取本身也在 200000 字节处被截断，
+所以“保存的完整工具结果”不等于“完整网页”。
+
+历史现场保持不变：
+[原事件](D:/my-agent/workspace/public-benchmarks/gaia/20261014-boxoffice-first-fetch/event-208.json)、
+[当时模型所见](D:/my-agent/workspace/public-benchmarks/gaia/20261014-boxoffice-first-fetch/model-visible.txt)、
+[当时保存的工具结果](D:/my-agent/workspace/public-benchmarks/gaia/20261014-boxoffice-first-fetch/full-capture.json)。
+
+### 原因与解决方案
+
+原因是抓取限制、工具内部文字预览、执行器预览和上下文预算混在了一起。
+新链路为：**工具返回完整结果 → 运行事件保存完整输出 → 模型请求构造时统一限制交付**。
+
+| 部分 | 本轮处理 |
+| --- | --- |
+| HTML 转文字 | 默认不再限制表数、行数、列数、单元格长度或总文字长度；保留完整原 HTML。脚本、样式等仍不作为正文，文字投影不是浏览器视觉结构的无损替代。 |
+| 命令结果 | 取消隐式 4096 字节头尾预览；完整 stdout/stderr 返回框架。仍流式保存原始输出，临时缓冲超过 1MB 转磁盘。 |
+| 执行器 | 不再替换完整输出为首屏；大结果额外保存为不可变 artifact，保存失败记录错误类型，不重跑动作。完整输出仍在运行事件中。 |
+| 上下文交付 | 由同一交付函数控制约 10000 个估算 token 及工具声明的字节预算；没有自动 100 行限制，计算预算包含外部不可信数据提示。普通调用与历史摘要链路共用此规则。 |
+| 续读和搜索 | 使用原事件的 `tool-event://运行ID/调用ID` 引用；视图、游标与恢复工具一致。长单行按字符边界推进，不跳过行尾、不生成嵌套结果引用。 |
+| 显式分页 | `tool_result_read` 的默认 100 行、最大 2000 行仍是主动读取接口语义；其页面使用同一预算规则，不再另包一层自动分页。 |
+| 来源抓取 | HTTP、CDP 渲染和交互式浏览器默认采用 64MiB 宽松硬兜底；调用者显式要求的更小预算仍生效。超过抓取或解析限制是 error，保存可用诊断并引导缩小来源范围，不冒充完整成功结果。下载、PDF 页数等独立保护仍保留。 |
+| 旧记录恢复 | 旧事件仍按原来的外置结果引用恢复；新事件标记 `output_format=complete-v1`，避免把原工具自己的 `truncated` 字段误认为旧的上下文截取信封。 |
+
+两种不完整明确分开：
+
+- **来源未完整取得**：调用失败，提示 `source_response_truncated`；没有取得的部分不能通过本地续读恢复。
+- **已保存但模型暂未全部看到**：`delivery_status=partial`，提供 `ref`、范围、总行数、`has_more`、`next_cursor` 和下一步指引；不是来源/API 分页。
+- 如来源自己声明 `truncated`，交付信封单独标为 `source_truncated`，不与 `delivery_truncated` 混用。
+
+完整输出同时保存在事件和大结果 artifact 中，存储量会增加；本轮优先保证可核验、可恢复，
+未增加复杂的去重或缓存策略。工具遵守预算并不能保证模型会主动读全，仍需由模型判断所需范围。
+
+### 验证过程、结果与边界
+
+1. 新增合成测试：6 张长表、每表 30 行、15 列、长单元格、60 个导航链接；确认末尾数据没有隐式消失。
+2. 400 行小结果原样交付；长结果首屏可超过 100 行；中文、emoji、转义字符和超长单行续读精确拼接。
+3. 验证没有 blob 时也能从完整事件恢复；旧引用权限检查继续有效；抓取截断返回失败而非成功页。
+4. 7 组离线验收全部通过：6 组合成数据，以及 Box Office 历史已捕获 HTML 的重放。
+   每组完整可读视图均逐字符恢复一致、搜索命中一致、响应符合预算、嵌套结果数为 0。
+5. Box Office 旧文字视图 25 行表格，新投影 201 行（表头＋200 部电影），Domestic 排序链接保留。
+   重放首屏为第 1～678 行，共 1971 行，后续可续读；历史来源截断标记没有被隐藏。
+6. 初次全量回归为 860 通过、30 失败、9 跳过。失败包括旧的“执行器返回预览”断言、
+   运行来源字段影响回放一致性，以及新测试参数名过长导致 Windows 临时路径失败。
+   分别迁移断言到模型交付边界、撤回不必要的来源字段变化、缩短测试 ID；不修改业务期望答案。
+   后续定向回归 66 项通过，新增统一交付测试 8 项通过。
+7. 全量回归：**901 通过、9 跳过、0 失败**（308.51 秒）。Ruff 检查通过，Pyright 为 0 错误。
+   此后补充的来源截断诊断、命令退出状态等小改动另外执行定向／单元回归，不依赖之前加载的测试进程。
+   最后单元／评测回归 **796 通过、2 跳过**，最后定向／命令集成回归 **55 通过**；两者与全量套件重叠，不相加。
+   验收脚本在最终代码上另跑 v2，7 组仍全部通过；v1 现场保留。
+
+现场与可复现入口：
+
+- [最终验收报告](D:/my-agent/workspace/public-benchmarks/gaia/20261014-unified-tool-delivery-v2/report.json)：包含输入摘要、源码指纹、逐组结果；同目录保留输入与每次读／搜索响应。[首版验收](D:/my-agent/workspace/public-benchmarks/gaia/20261014-unified-tool-delivery-v1/report.json) 保留。
+- [Box Office 完整重放轨迹](D:/my-agent/workspace/public-benchmarks/gaia/20261014-unified-tool-delivery-v2/captured_html_replay-trace.json)。
+- [最初全量回归](D:/my-agent/workspace/tool-delivery-regression.xml)、[定向回归](D:/my-agent/workspace/tool-delivery-targeted.xml)、[最终全量回归](D:/my-agent/workspace/tool-delivery-final-regression.xml)。
+- [最后单元／评测回归](D:/my-agent/workspace/tool-delivery-final-unit-evals.xml)、[最后定向／命令集成回归](D:/my-agent/workspace/tool-delivery-final-followup.xml)。
+- [验收脚本](D:/my-agent/scripts/verify_tool_result_paging.py)：`--output-directory` 指定新目录，`--captured-result` 可重放上述历史结果。
+- [新增回归测试](D:/my-agent/tests/unit/test_unified_tool_delivery.py)。
+
+本轮没有调用真实 LLM、没有重跑 GAIA 原题、没有修改 GAIA 分数，也未 push。
+并行任务的既有修改均保留；测试迁移只针对完整输出与上下文交付的新边界。
+
+## 14. Box Office 统一交付改造后的真实原题复测（2026-10-14）
+
+### 结果：工具问题改善，原题答案未改善
+
+按用户要求，只重跑本题一次；保持火山引擎 `kimi-k3`、200 轮、18000 秒异常上限，
+关闭强制收尾，使用隔离工作区及既有评测审批白名单。不输入正确答案、候选答案或纠偏提示。
+API 凭证从当前用户环境读取，没有复用过期进程凭证，也没有记录凭证值。
+
+| 项目 | 修改前 | 修改后 |
+| --- | --- | --- |
+| 最终答案 | 3，严格未通过 | 3，严格未通过；标准答案为 6 |
+| 执行状态 | 自然完成 | 自然完成，无审批暂停、配额失败或强制收尾 |
+| 耗时／模型调用 | 91.82 秒／3 次 | 67.92 秒／2 次 |
+| 输入／输出 token | 32592／3341 | 40064／2648 |
+| 世界榜抓取 HTML | 200000 字节，来源截断 | 251043 字节，未触及来源抓取上限 |
+| 世界榜结构化表格 | 25 行，含表头 | 201 行，含表头 |
+
+这只是一次前后对照，不能推断整体速度或 token 成本改善。没有拼分或挑选多次采样的最好结果。
+
+### 实际问题与原因
+
+- 事件 32：模型尚未取得数据，就选择世界榜 `/year/world/2020/` 和国内年度榜 `/year/2020/`。
+- 事件 44／55：两次真实读取成功；原始结果均未截断，文字投影也未截断。
+- 事件 58：实际模型请求包含世界榜首段第 1～654 行、国内年度榜首段第 1～320 行；
+  两者均可见全部 201 行结构化表格，世界榜的 Domestic 排序链接也可见。
+  世界榜 `has_more=true` 指其余正文／原 HTML 的本地交付续读，不表示上述表格前十缺失。
+- 事件 221／224：模型未再调用工具核对统计口径，回答两张已选榜单的交集为 3，并自然结束。
+
+因此，“工具截取导致数据看不到”不是这次失败的原因。问题是先选择了另一统计口径的国内榜，
+拿到完整表格后仍没有核对它与世界榜 Domestic 列的关系。
+可见矛盾：已交付世界榜中《鬼灭之刃》的 Domestic 为 49505008，
+最终解释却因其美国上映年份为 2021 而把“2020 domestic gross”当作约 0，未解释统计范围的变化。
+
+结束后离线对**本次实际保存**的世界榜按 Domestic 列排序，交集仍为 6，与标准答案一致。
+排序记录含全部 200 条、两个前十及覆盖边界；没有把该核验结果发给 Agent。
+本轮验证了工具修复有效，也验证了仅增加完整交付量不足以修复本题。
+尚不能由一次失败断言模型必然无能力，或直接推导出某项 Agent 硬规则必须新增。
+
+### 现场与处理边界
+
+- [简洁人工核验记录](D:/my-agent/workspace/public-benchmarks/gaia/20261014-boxoffice-unified-delivery-retest-v1/review-handoff.md)：问题、步骤、原因、验证结论和全部入口。
+- [实际输入与前后独立审计](D:/my-agent/workspace/public-benchmarks/gaia/20261014-boxoffice-unified-delivery-retest-v1/before-after-audit.json)。
+- [原题与两轮公开执行过程](D:/my-agent/workspace/public-benchmarks/gaia/20261014-boxoffice-unified-delivery-review-v2/2dfc4c37-fec1-4518-84a7-10095d30ad75.md)。复核说明中的文件链接补正后重新导出 v2，v1 留存；原始运行数据库未变。
+- [本轮原始结果](D:/my-agent/workspace/public-benchmarks/gaia/20261014-boxoffice-unified-delivery-retest-v1/results.json)。
+
+本轮没有根据这道题继续修改 Agent、没有重复跑题、没有改原始分。下一步如继续验证，
+应设计通用的同源统计口径核对实验，区分模型理解与 Agent 校验机制；不能写入本题答案或专用榜单规则。
+
+## 15. HTML → text 忠实转换优化（2026-10-14）
+
+### 问题现象、原因和处理
+
+- **现象**：同一张表先输出结构化行，再在全页正文中拆散重复；表头链接与表格分离。
+  下拉框选项被连在一起，无法直接区分当前选中项；普通空格及预格式文本可能失真。
+- **原因**：旧流程将“表格提取”和“整页扁平提取”拼接，两者覆盖相同内容；
+  扁平提取缺少表格位置、控件状态和预格式文本的区别处理。
+- **方案**：按来源顺序转换，每张表只输出一次；表头排序链接就地保留，
+  单元格链接使用标准引用形式，完整地址在文末保留，不删除查询参数。
+  保留原有标题、说明、导航、页脚和控件选中状态，不生成摘要或额外规则模板。
+  合并单元格／嵌套表格保留必要的语义 HTML，避免强行展平造成关系错位。
+  预格式文本保留空格和换行；明确声明的隐藏内容保留状态标记，密码值不输出。
+
+本轮**只修改转换**，不修改工具结果进入模型时的预算、截断提示、游标、恢复引用等规则。
+默认转换不设置内容长度截断。原始 HTML 与历史模型输入现场均保留，未覆盖。
+转换不是浏览器视觉渲染，动态脚本／CSS 布局仍不能仅凭 text 完整表达；原 HTML 仍是核验依据。
+
+### 实际核验与结果
+
+使用第 14 节两份已捕获 HTML 离线重新转换：没有新增网页请求，没有调用 LLM，未更新 GAIA 分数。
+
+| 页面 | 原 text 字符数 | 新 text 字符数 | 表格行数 | 逐行单元格／原链接 |
+| --- | ---: | ---: | ---: | --- |
+| Worldwide | 47136 | 39624 | 201 | 1407 个单元格、231 个不同链接全部保留 |
+| Domestic calendar | 80933 | 72271 | 201 | 2211 个单元格、437 个不同链接全部保留 |
+
+核验同时检查每行列数、空单元格、同列文字片段顺序、选中项和重复执行一致性。
+国内榜明确保留 `Calendar grosses [selected]` 及其原始选项值。
+原始 HTML 哈希及事件数据库哈希与历史证据一致。
+
+开发中校验发现旧断言预期删除导航／隐藏内容和额外转换说明，已按新约定调整；
+补充修复表头空格、相邻链接边界、复杂表格段落边界，并新增 17 项语义回归。
+离线核验脚本初版把相邻源码片段直接拼接，误报带再上映说明的单元格丢失；
+改为在同一行、同一列中按顺序匹配原始文字片段后全部通过，没有修改页面数据来通过核验。
+
+- 单元／评测回归：`pytest tests/unit tests/evals -q --tb=short`，**813 通过、2 跳过**。
+- 相关集成：`pytest tests/integration/test_tool_result_flow.py tests/integration/test_browser_interaction.py -q --tb=short`，**9 通过**。
+- 修改的转换代码及相关测试 Ruff 通过；转换代码 Pyright **0 错误**。
+- [离线核验报告](D:/my-agent/workspace/public-benchmarks/gaia/20261014-html-text-optimization-v1/report.json)；
+  [可复现脚本](D:/my-agent/workspace/public-benchmarks/gaia/20261014-html-text-optimization-v1/replay.py)。
+- [Worldwide 新完整 text](D:/my-agent/workspace/public-benchmarks/gaia/20261014-html-text-optimization-v1/worldwide.readable.txt)。
+- [Domestic calendar 新完整 text](D:/my-agent/workspace/public-benchmarks/gaia/20261014-html-text-optimization-v1/domestic-calendar.readable.txt)。
+
+以上是新转换产物，不是重新运行 Agent 后的实际模型输入；不能据此宣称原题已答对或整页会一次进入模型。
+
+## 16. HTML 转换四类已知缺陷修复（2026-10-14）
+
+### 问题、原因、解决方案
+
+| 问题现象 | 原因 | 修复 |
+| --- | --- | --- |
+| `<a id="note">Footnote</a>` 被凭空补上当前页 URL | 将缺失的 `href` 当成空字符串后解析为当前页 | 区分缺失 `href` 与明确的 `href=""`；前者只输出原文，后者仍保留合法链接。普通正文、简单表格、复杂表格统一处理 |
+| `x²` 变成 `x2`，删除线价格变成 `10080`，编号列表变成普通列表 | 扁平化时删掉了具有含义的标签 | 保留 `sup/sub/del/s/ins`；编号列表保留必要的 `ol/li` 结构，以及起始值、编号类型、倒序和条目重设值，不靠猜测补写编号 |
+| 隐藏的单元格／表头成为普通数据 | 简单表格直接渲染单元格子内容，绕开了状态处理 | 保留隐藏标记；行组状态落实到对应行；带列定义的表格保留语义 HTML，避免丢失列属性。复杂表格的结构节点保留声明的隐藏属性和内联样式 |
+| 深层嵌套出现 `RecursionError` | 节点遍历部分为迭代，但最终渲染及复杂表格仍递归 | 使用显式栈驱动渲染步骤；表格及选项遍历同步去掉递归。不提高递归上限、不截掉深层内容 |
+
+隐藏状态按 HTML 的明确属性和内联样式保留，不声称已计算外部 CSS、脚本或完整浏览器布局。
+本次仍未调整统一交付预算、截断提示、续读游标及恢复引用；没有添加 Agent 专用答题规则。
+
+### 可人工核验的输出示例
+
+输入 `x<sup>2</sup>; price: <del>100</del>80`，现在原样保留有意义的标记，
+不再生成 `x2; price: 10080`。
+
+输入 `<a id="note">Footnote</a>`，输出仅为 `Footnote`，不生成链接。
+
+隐藏表头、单元格示例现在输出：
+
+```text
+## Table 1
+Row 1: Value | [hidden] Internal
+Row 2: 10 | [hidden] 999
+```
+
+起始编号和单项编号重设示例现在输出：
+
+```html
+<ol start="3">
+<li>First step</li>
+<li value="8">Second step</li>
+</ol>
+```
+
+以上必要标记用于保留来源语义，不是额外的摘要、解释或工具交付说明。
+
+### 验证现场与结果
+
+先新增 30 项回归用例，再修复。修复前语义套件 **29 失败、18 通过**：
+原有 17 项通过，新增 30 项中 29 项暴露缺陷，1 项确认显式空链接不应被误删。
+修复后包括相关工具交付测试的定向回归 **74 项全部通过**。
+
+- [修复前缺陷复现](D:/my-agent/workspace/html-text-known-issues-before.xml)。
+- [修复后定向回归](D:/my-agent/workspace/html-text-known-issues-after.xml)。
+- [单元／评测回归](D:/my-agent/workspace/html-text-repair-unit-evals.xml)：**843 通过、2 跳过**，无失败。
+- [相关集成回归](D:/my-agent/workspace/html-text-repair-integration.xml)：**9 通过**，无失败。
+- 新增深度用例包含 1600 层 `div/span/blockquote/sup` 和 500 层嵌套复杂表格，验证深层文字只出现一次，必要语义标签完整保留。
+- 修改代码和测试 Ruff 通过；转换代码 Pyright 为 **0 错误**。
+
+原始两页 HTML 在最终代码上离线重放，仍各有 201 行；全部单元格及链接通过逐行核验。
+两份新 text **与 v1 逐字节相同**，说明这些通用缺陷修复没有改变已核验榜单的转换结果。
+旧产物保留，原始 HTML 和事件库哈希不变；没有新网页请求，没有调用真实 LLM，也没有改 GAIA 分数。
+
+- [v2 离线核验报告及代码指纹](D:/my-agent/workspace/public-benchmarks/gaia/20261014-html-text-optimization-v2/report.json)。
+- [v2 可复现脚本](D:/my-agent/workspace/public-benchmarks/gaia/20261014-html-text-optimization-v2/replay.py)。
+- [v2 世界榜完整 text](D:/my-agent/workspace/public-benchmarks/gaia/20261014-html-text-optimization-v2/worldwide.readable.txt)。
+- [v2 国内榜完整 text](D:/my-agent/workspace/public-benchmarks/gaia/20261014-html-text-optimization-v2/domestic-calendar.readable.txt)。
+
+## 17. 原始 HTML 与 readable text 的必要性复核（2026-10-14）
+
+### 问题及本轮处理边界
+
+用户提出：强制转换会引入额外的信息瓶颈，必须证明收益，而不能因为结果较整洁就默认转换。
+本轮暂停继续修补转换器，仅做真实样本调查、离线交付重放和资料研究；**没有修改生产代码**。
+先前 URL 调查也只新增采集／核验脚本和现场，未修复新发现的 SVG／MathML 问题。
+
+此前“转换测试通过”只说明已覆盖用例通过，并不证明对任意网页无损，更不证明模型任务成功率上升。
+
+### 实际样本与方法
+
+通过本项目 `HttpxWebClient` 实际请求 15 个不同页面，得到 13 个完整 HTML／XHTML；
+Wikipedia 返回 403，Gutenberg 连接中断，单独记录，未算转换成功或绕过限制。
+样本涵盖 MDN 中英文、W3C 复杂表格及 MathML、Python 文档代码块、RFC 长文、NASA 文章、商品和分页表格。
+这是便利取样，不是随机样本，不能推算所有网站的平均收益。
+
+保存的是工具实际取得的解码 HTML（UTF-8 落盘）、请求元信息、哈希及转换 text；不是浏览器渲染后的 DOM。
+核验脚本使用独立 lxml 解析器作辅助，不将其结果当作绝对真值。
+确认并剔除两类核验误报：lxml 对 MDN 的 `<?>` 标记产生多余 `>`；反复反解实体改变代码示例的字面 `&nbsp;`。
+预处理仅针对辅助核验输入，原始现场与生产转换器均未更改。
+
+| 页面 | 原 HTML 字符 | text 字符 | 减少 |
+| --- | ---: | ---: | ---: |
+| MDN table | 247290 | 91607 | 62.96% |
+| W3C 多级表头 | 54362 | 15571 | 71.36% |
+| Python datetime | 429071 | 159667 | 62.79% |
+| RFC 9110 | 1184898 | 808704 | 31.75% |
+| NASA Apollo 11 | 305586 | 42614 | 86.05% |
+
+13 页字符减少中位数 **67.99%**，范围 **31.75%～90.26%**。
+这证明当前投影可以明显缩小表示，但**不是实际 tokenizer 计数、计费 token、延迟或准确率的测量**。
+代码另用项目自身估算器、同一交付上限比较首段交付；长结果仍需本地续读／搜索。
+没有调用真实模型，因此没有生成所谓 raw/text 的答题正确率。
+
+### 已确认的信息风险
+
+1. **SVG 名称丢失**：两张 W3C 表格教程的 `svg/title` 中包含 `W3C homepage`、
+   `Web Accessibility Initiative (WAI) homepage`，转换后相应完整标签不可见。
+   原因是将 SVG 的 `title` 与文档标题一起跳过，说明标签名相同不代表含义相同。
+2. **结构化元数据丢失**：NASA 文章 JSON-LD 中 `datePublished=2015-04-17T18:55:46-04:00`、
+   `dateModified=2026-07-29T11:34:50-04:00` 在 text 中均不存在。
+   原因是统一跳过所有 `script`，但 `application/ld+json` 是结构化资料，不等同于无用执行代码。
+   这里确认的是精确时间值丢失，不声称页面完全没有其他形式的日期。
+3. **公式关系丢失**：W3C 实际 MathML 子树的 `mfrac(mn 1, mn 2)` 被转换为 `1 2`，
+   分子／分母关系消失。完整示例页另有源码代码块可恢复公式，不能据此说整页已完全失去公式；
+   但普通公式并不保证同时附带源码，这个实际子树已经构成非无损的反例。
+
+原文落盘只解决“有条件恢复”，并不保证模型能察觉缺失或一定会主动恢复。
+字面文字片段仍在、链接未丢，也不等于关系和含义保持不变。
+
+### 实际交付链路还有重复问题
+
+使用真实 `WebFetchTool.execute` 对已保存响应离线重放，再调用真实 `project_tool_result`，
+比较当前双份输出、仅 HTML、仅 text 三种交付。没有发起新网页请求或模型请求。
+
+商品页的当前输出符合预算，HTML `body` 与 `readable_text` 两份都会原样进入上下文：
+
+| 交付形式 | 序列化结果字符数 |
+| --- | ---: |
+| 当前 HTML＋text | 13728 |
+| 仅 HTML 候选 | 10687 |
+| 仅 text 候选 | 3891 |
+
+当前形式比仅 HTML **多约 28% 字符**。只在保存层保留两份，与把两份都交付模型，是不同的事情。
+大结果的首段通常先读到 text，所以不能把这个小结果结论泛化为所有调用都增加相同比例。
+长页首段又常受相同交付预算约束；文件体积缩小也不自动等于单次模型输入减少相同比例。
+
+### 外部证据及适用边界
+
+- [Read More, Think More（2026-04，表 1）](https://arxiv.org/html/2604.01535v1)：
+  WorkArena L1 中，Sonnet 4.6 的 HTML 表示为 67.0%，可访问性树为 52.4%；
+  GPT-5.1 high 对应为 73.3% 与 55.8%。部分较小模型则相反。
+  它比较的是浏览器操作观察表示，HTML 含额外布局信息，不是本项目 raw HTTP 对自研 text 的直接 A/B。
+- [Revisiting Observation Reduction（2026-05）](https://arxiv.org/html/2605.29397v1)：
+  优化裁剪程序在 WorkArena L1 中每步快 2.2 倍，但只保留基线成功率的 84%；
+  WebLinx 快 3.1 倍、保留 89%。这些是相对保留率，不是少 16／11 个百分点。
+  研究表明需要同时测成功率与端到端成本，不能将缩减量视为质量收益。
+
+外部研究支持“表示缩减存在取舍”，不证明本项目任一格式必胜，也没有覆盖当前实际使用模型的全部情况。
+
+### 判断及后续验证建议（尚未实施）
+
+**已证明体积收益，已证明存在语义损失；尚未证明默认强制转换的总体收益。**
+不应继续把自研转换器当作必经且默认正确的资料入口。
+
+建议以原始 HTML＋现有统一续读／搜索作为可靠基线，text 只作为可选派生视图；
+若考虑精简 HTML，也必须单独验证，不能预设脚本、样式和属性都可无损删除。
+这是设计建议，本轮没有擅自切换默认行为、移除转换器或修改交付规则。
+
+如果决定正式选型，应固定同一网页快照、同一模型／推理设置和运行预算，
+配对比较原始 HTML、精简 HTML、当前 text；覆盖普通文章、表格／排序、代码、公式、元数据及大页续读。
+同时记录答题正确性、可核对证据、原文恢复、真实输入／输出 usage、工具次数与端到端耗时。
+固定任务与判定规则后再多次采样，不能只挑转换擅长或易丢失的任务；局部正确率不能替代 Agent 全流程验证。
+在质量不退化的前提下，再判断成本／时延改善是否足以承担维护复杂度。
+
+### 现场入口
+
+- [15 次访问及 13 页转换检查](D:/my-agent/workspace/html-text-url-audit-20261014/before-final/report.json)。
+- [体积、首段及语义反例报告](D:/my-agent/workspace/html-text-url-audit-20261014/representation-study/report.json)。
+- [真实交付函数重放报告](D:/my-agent/workspace/html-text-url-audit-20261014/representation-study/delivery-report.json)。
+- [NASA 原 HTML](D:/my-agent/workspace/html-text-url-audit-20261014/captures/nasa-article/body.html)、
+  [转换 text](D:/my-agent/workspace/html-text-url-audit-20261014/before-final/nasa-article.txt)。
+- [W3C 多级表头原 HTML](D:/my-agent/workspace/html-text-url-audit-20261014/captures/wai-multilevel/body.html)、
+  [转换 text](D:/my-agent/workspace/html-text-url-audit-20261014/before-final/wai-multilevel.txt)。
+- [采集核验脚本](D:/my-agent/workspace/html-text-url-audit-20261014/audit.py)、
+  [表示对比脚本](D:/my-agent/workspace/html-text-url-audit-20261014/compare_representations.py)、
+  [交付重放脚本](D:/my-agent/workspace/html-text-url-audit-20261014/compare_delivery.py)。
+
+## 18. 默认取消 HTML 转 text（2026-10-14）
+
+### 用户决定与实现范围
+
+按用户要求，网页资料默认不再经过自研 HTML → text 转换：
+
+- `web_fetch`：`body` 原样保留 HTTP 客户端取得的响应正文，包括 HTML、属性、脚本中的结构化数据等；不再生成 `readable_text/readable_truncated`。
+- `browser_render`：`html` 原样保留浏览器返回的渲染后 HTML，不再生成上述文字字段及 `filter_summary`。
+- 两个工具的输出 schema 和工具说明同步更新，不再要求模型阅读不存在的派生字段。
+- `browser_interact` 本来就保留 HTML，无需增加转换；Exa 服务自身返回格式、搜索摘要、PDF 解析不改。
+- 不删除历史事件和产物，不重新转换旧会话；旧转换函数与测试仅保留用于历史核验，不再由默认网页入口调用。本轮未增加新转换工具、开关或配置层。
+
+工具仍保存完整结果，模型输入仍受同一交付预算控制，超长 HTML 仍由 `tool_result_read/search` 恢复。
+不因为变成原 HTML 就扩大预算，也不自动删除或改写来源内容。默认接口不再同时向模型交付 HTML 与 text 两份资料。
+
+### 验证过程中发现的分页失败及修复
+
+**现象**：对真实 Python datetime 网页快照进行浏览器入口重放时，续读报
+`Pagination output budget invariant failed.`，导致无法完成全文恢复。
+
+**原因**：分页先找到符合预算的字符前缀，再优先回退到完整行；但换行处会把两个部分行标记从
+`true` 改为更长的 `false`，因此“正文短一个字符”可能反而让最终 JSON 多一个字符。
+原代码没有在应用整行回退前重新校验封装，极端边界超过统一预算后报错。
+这不是 HTML 来源缺失，也不是改用原文时主动增加的内容截断。
+
+**处理**：整行对齐前重新校验最终封装；如果对齐会超预算，就保留已经符合预算的字符前缀，
+以部分行游标继续。预算值、引用、恢复语义和原文均不变。
+新增 5 个相邻容量边界回归用例，逐段拼接检查无重复、无遗漏、无游标循环。
+
+- [真实失败现场](D:/my-agent/workspace/raw-html-default-20261014/failure-repro/python-datetime-browser_render/failure.json)：含失败请求和之前全部成功页。
+- [失败现场的完整工具结果](D:/my-agent/workspace/raw-html-default-20261014/failure-repro/python-datetime-browser_render/tool-output.json)。
+- 最小复现为 `"x"*50 + "\n" + "y"*1000`，序列化封装容量 768 字符；旧代码报上述异常，修复后可完整续读。
+
+旧的预览断言也有一处需要迁移：没有文字投影后，单行 HTML 的首段可能只含 JSON 字段路径，
+应依据 `next_cursor` 继续，而不能再假设首段总包含提取后的标题。这是既有行对齐策略；原始正文可恢复，未被静默删除。
+初次定向测试的该旧断言失败已保留在 `workspace/raw-html-default-targeted.xml`；后续改为检查原文字段、游标及完整恢复。
+
+### 真实快照重放与验收
+
+使用第 17 节实际采集的 **13 份 HTML/XHTML 快照**，分别经过两个真实工具实现和交付／续读函数，
+共 **26 组全部通过**。HTTP 和浏览器后端均用保存的快照重放，不冒充重新访问网页或实时浏览器渲染。
+
+每组检查来源 SHA-256、返回原文逐字节一致、无派生副本、输出 schema、预算内分页、
+逐段恢复完全一致，以及大结果的搜索能力；恢复刻意只依赖完整事件，不依赖附加 blob。
+RFC 9110 在每条入口下均用 47 页完整恢复，Python datetime 各 18 页；不是对模型自动续读行为的承诺。
+
+- [26 组完整验收报告](D:/my-agent/workspace/raw-html-default-20261014/final/report.json)。
+- [验收脚本](D:/my-agent/workspace/raw-html-default-20261014/verify_captures.py)，各组目录保留完整输出及每次交付页。
+- [7 组保存／续读／搜索验收](D:/my-agent/workspace/raw-html-default-20261014/paging-acceptance/report.json)：
+  6 组合成边界数据加 Box Office 真实捕获结果，全部通过；重放脚本已取消自动重建文字投影，原 HTML 和 Domestic 排序链接保留。
+- 定向回归 **41 通过**：[结果](D:/my-agent/workspace/raw-html-default-targeted-final.xml)。
+- 修改的代码及测试 Ruff 通过，生产代码及验收脚本 Pyright **0 错误**。
+
+最终全量本地回归 **975 通过、9 跳过、0 失败**（299.81 秒）：
+[完整测试报告](D:/my-agent/workspace/raw-html-default-full-regression.xml)。
+该全量回归在分页边界修复后执行，包含上述默认原文及 5 个新边界用例；与定向集合有重叠，不相加。
+此前取消转换后的单元／评测为 862 通过、2 跳过，定向集成为 13 通过；最终状态以修复后的全量结果为准。
+本轮没有调用真实 LLM、没有重跑 GAIA、没有改变分数，也未 push。
+本次证实默认接口切换和恢复机制有效，不据此宣称原始 HTML 已提高模型任务正确率。
+
+## 19. Box Office 原始 HTML＋deepseek-v4.1-flash 单次复测（2026-10-14）
+
+### 配置、结果和边界
+
+用户要求更换本轮火山引擎凭证，并改用 `deepseek-v4.1-flash`，重跑此前讨论的 Box Office 两榜交集题。
+任务 ID：`2dfc4c37-fec1-4518-84a7-10095d30ad75`。
+凭证更新到当前用户环境变量 `MY_AGENT_VOLCENGINE_API_KEY`，新评测进程显式读取最新值；
+不在代码、启动参数、报告或运行现场记录凭证值。运行现场另做明文凭证排查，通过。
+
+使用火山引擎 Agent Plan、Exa 搜索、200 轮／18000 秒异常上限、关闭强制收尾、
+隔离 WSL Bubblewrap 工作区及此前相同的窄审批白名单。没有注入前次答案、标准答案、纠偏提示或排序方案。
+项目全局默认 Provider 仍未切换；本轮真实 Provider／模型由评测启动参数显式指定。
+
+| 项目 | 前次真实复测 | 本次 |
+| --- | --- | --- |
+| Provider／模型 | volcengine／kimi-k3 | volcengine／deepseek-v4.1-flash |
+| 网页表示 | readable text＋原 HTML | 仅原始 HTML |
+| 最终答案／标准答案 | 3／6，未通过 | **3／6，未通过** |
+| 结束方式 | 自然完成 | 自然完成，无配额错误、无审批待处理、无强制收尾 |
+| 运行耗时 | 67.92 秒 | 59.82 秒 |
+| 模型调用次数 | 2 | 11 |
+| Provider 返回 input／output token | 40064／2648 | 430841／5509 |
+
+只重跑一次，没有挑选多次采样最佳答案。模型和页面表示同时改变，因此这**不是**可归因的格式 A/B，
+不能据此认定原始 HTML 单独造成耗时、token 或正确率变化；没有计算费用或改写原始分数。
+
+### 执行步骤与可见问题
+
+1. 模型先请求世界榜 `/year/world/2020/`，再请求国内年度榜 `/year/2020/`。
+2. 事件 21／32：两次 HTTP 读取均成功、来源未截断；各含 201 行（表头＋200 条）。
+   工具输出无 `readable_text`，世界榜原 HTML 中保留 `sort=domesticGrossToDate` 排序链接。
+3. 模型实际使用工具结果续读及搜索，搜索影片名称、`/release/`、榜单行类名等。
+   共 14 次成功工具调用：2 次网页读取、3 次续读、9 次搜索。
+4. 事件 56：一次搜索请求 `max_matches=40`，超过 schema 上限 20，被明确拒绝；
+   事件 67 重新发起后成功。该参数错误已经自行恢复，没有导致来源缺失或运行中断。
+5. 事件 247：模型自然结束，明确列出两张所选榜单的前十及交集，回答 3。
+
+**当前可核验的主要问题仍是统计口径选择，而非 HTML 被转换或保存截断。**
+它继续把另一个日历年国内榜作为第二张榜单，没有核对世界榜自身 Domestic 列的同群体排序口径。
+这次确实做了续读／搜索，不能再把失败描述成“没有继续读取”；但继续读取并没有纠正选榜依据。
+没有证据表明增加模型运行时间就必然能纠正该问题，它是在自主判断完成后结束。
+
+运行结束后，对本次新抓取的世界榜按 Domestic 列独立排序，交集仍为 6：
+Bad Boys for Life、Demon Slayer、Dolittle、Sonic the Hedgehog、Tenet、The Croods: A New Age。
+原表末尾 Worldwide 值低于所算 Domestic 前十门槛，已记录覆盖边界核验。
+独立计算在 Agent 结束后进行，没有发送给模型；本轮未根据错误继续修改 Agent 或重跑。
+
+### 完整现场
+
+- [本轮运行配置](D:/my-agent/workspace/public-benchmarks/gaia/20261014-boxoffice-raw-html-flash-v1/manifest.json)。
+- [原始评分、耗时与用量](D:/my-agent/workspace/public-benchmarks/gaia/20261014-boxoffice-raw-html-flash-v1/results.json)。
+- [题面与本轮执行过程人工核验版](D:/my-agent/workspace/public-benchmarks/gaia/20261014-boxoffice-raw-html-flash-review-v1/2dfc4c37-fec1-4518-84a7-10095d30ad75.md)：不导出模型私有推理，完整原始事件库仍保留。
+- [原样最终回答](D:/my-agent/workspace/public-benchmarks/gaia/20261014-boxoffice-raw-html-flash-v1/final-answer.txt)。
+- [新抓取表格独立排序核验](D:/my-agent/workspace/public-benchmarks/gaia/20261014-boxoffice-raw-html-flash-v1/audit.json)：含源事件、HTML 哈希、前十列表、交集、失败调用与来源库不变校验。
+- [世界榜完整 HTML](D:/my-agent/workspace/public-benchmarks/gaia/20261014-boxoffice-raw-html-flash-v1/tool-evidence/worldwide.html.txt)、
+  [国内日历榜完整 HTML](D:/my-agent/workspace/public-benchmarks/gaia/20261014-boxoffice-raw-html-flash-v1/tool-evidence/domestic-calendar.html.txt)。
+- [世界榜实际首轮模型输入](D:/my-agent/workspace/public-benchmarks/gaia/20261014-boxoffice-raw-html-flash-v1/tool-evidence/worldwide.model-visible.txt)、
+  [国内榜实际首轮模型输入](D:/my-agent/workspace/public-benchmarks/gaia/20261014-boxoffice-raw-html-flash-v1/tool-evidence/domestic-calendar.model-visible.txt)。这些包含真实数据边界及分页封装，不是重新转换的正文。
+
+复核资料仅保存在本地工作区，不公开上传 GAIA 题面、标准答案或完整数据集。
+
+## 20. 原始 HTML 切换后是否引入新问题：Box Office 实际输入审计（2026-10-14）
+
+### 结论与审计边界
+
+**没有发现本次来源保存或续读丢字，但发现新的阅读摩擦；不能把最终答错全部归因于切换 HTML。**
+逐一对照本轮 11 次实际模型请求、两份原始响应、3 次续读、9 次成功搜索，以及事件引用／字符游标。
+核对的是模型实际收到的内容，不是仅检查磁盘文件里“有没有数据”；工具返回的页和搜索结果均核对已原样进入后续模型请求。
+不查看或导出私有推理，不给 Agent 发送追问，没有新模型调用，也没有修改生产代码。
+
+### 发现 1：首次交付几乎都是脚本／样式，没有表格
+
+| 本轮首次交付 | 世界榜 | 国内日历榜 |
+| --- | ---: | ---: |
+| 实际进入正文的 HTML 字符 | 25170 | 25318 |
+| 脚本／样式所占比例 | 92.02% | 92.09% |
+| 表格 | 未进入 | 未进入 |
+| 世界榜 Domestic 排序链接 | 未进入 | 不适用 |
+
+来源没有截断，只是默认交付按文件开头和预算分页；完整 HTML 开头大量为站点脚本。
+切换前后的交付预算相同，但“原文开头”不等于“任务数据开头”。
+
+离线保持**同一份本轮快照、同一调用 ID、同一交付预算**，重建旧转换表示作对照：
+世界榜首段可包含 201 行文字表格及 Domestic 排序链接；国内榜可包含 171 行文字表格及
+`Calendar grosses [selected]`。这证明表示切换改变了首段证据覆盖，不是网页更新造成的差异。
+这只是交付范围对比，未调用模型；不证明旧转换在所有任务上更好，也不代表恢复默认转换。
+
+### 发现 2：整行优先策略在长 HTML 行前退回过多
+
+- 事件 86：请求 `start_line=200, limit=60`，实际只返回第 200～216 行，共 **1099 字符**，并提供下一游标。
+- 事件 97：使用该游标续读，返回第 217 行的一部分，共 **26386 字符**。
+
+第 217 行包含压在一长行中的表格。当前分页先算预算内前缀，再尽量退回完整行；
+因此表格前的短内容先被单独返回，下一次才开始分片长行。游标连续、无数据丢失，但增加读取步骤。
+这是现有分页规则与原始长行 HTML 的适配问题，不是又增加了隐藏字符上限。
+
+额外离线检查直接搜索 `<table` 再读取：世界榜当前也会先只返回 **611 字符**、尚未完成表头；
+国内榜同样操作能返回 **26369 字符**并覆盖表头及前十行，说明不同网页换行布局影响交付效率。
+这里的“行”都是原始结果视图的物理行，不是网页表格的数据行。
+
+### 发现 3：短搜索片段可能只显示影片名，缺少解释口径
+
+实际搜索 `bo_yld_table_` 时申请 20 个命中、`context_chars=90`；为了同页容纳密集命中，
+现有搜索会将每侧上下文再缩至约 51 字符，因此多数片段只有链接、追踪序号、影片名及部分标签。
+这是已声明的“上下文最大值”，不是承诺每个命中都返回 90 字符，更不是 HTML 表格行提取。
+
+累计检查本轮所有实际交付区域后确认：
+
+- 世界榜表头及前十完整行后来都已进入请求；其中包含 Domestic 数值，排序链接也已可见。
+- 国内榜主要交付了影片名附近的短片段和部分行；完整表头、年份／统计方式的选中项没有进入模型可见范围。
+- 不把“未见完整表格行”误报为“影片名或排名一定不可得”；部分链接序号和邻近文字仍提供线索。
+- 可见范围不等于模型注意到／理解了内容；选中项未入请求也不证明模型完全不知道日历年口径。
+
+因此，“已经看过两个网页”或“已经读到前十影片”不等于“已经核对表头和统计范围”。
+原文保真解决了转换失真，却没有自动保证模型主动读齐解释数据所需的上下文。
+
+### 发现 4：把显示转义当成搜索字面值
+
+事件 112 的查询包含反斜杠与转义引号，完整扫描国内榜仍为零命中。
+离线只去掉这些反斜杠、保持其他字符不变，来源视图恰有 **1 个命中**。
+这是确定的字面查询不匹配；工具按原文搜索没有出错。反斜杠来自模型构造的查询，
+不能简单归因于网络数据错误，或通过工具擅自反转义所有查询来“纠正”。
+但 raw HTML 含大量引号，外层又以 JSON 交付，这类表示层混淆值得列为新增阅读风险。
+
+另外，`max_matches=40` 超过 schema 上限 20 的失败已经恢复；这是模型参数调用错误，
+不是证据表明 HTML 改造破坏了搜索工具。世界榜搜索不存在的 `mojo-title-name`、
+`/release/` 得到零命中也符合来源原文，不能将这些空结果算成检索引擎故障。
+
+### 成本与旧错误的区分
+
+两份含大量脚本的初始结果在后续 **10 次请求**中都作为历史保留，正常的历史重传放大了低价值首段的成本。
+本轮累计 input token 为 **430841**，包含多次历史输入，不是单轮输入量，也不是独立网页内容量；
+没有取得缓存计费细分，不能据此计算实际费用。
+
+这是同一份历史跨轮保留，**不是**仍在同一结果里自动生成 HTML＋text 两份副本。
+前次 kimi-k3 是 2 次模型调用、本轮 flash 是 11 次；模型也变了，不能把调用次数或用量差值全部归因于格式。
+
+最终仍为 3 的直接可见依据是沿用了不同口径的国内日历榜。
+尤其世界榜 Domestic 列及排序链接后来已进入模型，所以无法认定只要改善首段就必然答对。
+当前应区分：来源／游标保真已经通过；页面定位、片段上下文与模型的口径核对仍有问题。
+
+### 建议（本轮未实施）
+
+保留默认原始 HTML，不因本题失败恢复强制转换，也不默认删除脚本和属性。
+优先考虑最小范围改进：
+
+1. 分页尽量交付已算出的预算内原文字串，不为整行对齐退回极少内容；仍用部分行标记和精确游标继续。
+2. 用已有搜索／续读定位表格、正文，并明确读取表头、单位及控制项；不替模型裁剪或解释来源。
+3. 工具说明明确字面搜索针对解码后的原始内容，不是外层 JSON 的转义表示；不暗改用户查询。
+
+这些是审计后的建议，不是本轮已经上线的改动；也没有为 Box Office 增加特殊榜单规则。
+
+### 现场及复现
+
+- [逐轮数据范围、搜索参数、用量账本及同快照交付对照](D:/my-agent/workspace/public-benchmarks/gaia/20261014-boxoffice-raw-html-flash-v1/delivery-audit/report.json)。
+- [只读审计脚本](D:/my-agent/workspace/public-benchmarks/gaia/20261014-boxoffice-raw-html-flash-v1/inspect_delivery.py)。
+- [实际世界榜首段](D:/my-agent/workspace/public-benchmarks/gaia/20261014-boxoffice-raw-html-flash-v1/tool-evidence/worldwide.model-visible.txt)、
+  [实际国内榜首段](D:/my-agent/workspace/public-benchmarks/gaia/20261014-boxoffice-raw-html-flash-v1/tool-evidence/domestic-calendar.model-visible.txt)。
+- 原事件库指纹与第 19 节一致，审计没有覆盖或修改原始运行。

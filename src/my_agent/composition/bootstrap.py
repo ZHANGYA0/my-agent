@@ -314,8 +314,18 @@ async def build_container(
         ReadTextFileTool(),
         SearchWorkspaceTextTool(),
         WriteTextFileTool(),
-        RunCommandTool(sandbox),
-        RunHighRiskCommandTool(sandbox),
+        RunCommandTool(
+            sandbox, network_access=(
+                "disabled" if resolved.sandbox_backend in {"container", "wsl_bubblewrap"}
+                else "unknown"
+            ),
+        ),
+        RunHighRiskCommandTool(
+            sandbox, network_access=(
+                "disabled" if resolved.sandbox_backend in {"container", "wsl_bubblewrap"}
+                else "unknown"
+            ),
+        ),
         ReadToolResultTool(tool_result_store, source_event_store),
         SearchToolResultTool(tool_result_store, source_event_store),
         WebFetchTool(web_client, secret_resolver),
@@ -465,7 +475,8 @@ async def build_container(
     input_limit = resolved.model_max_input_tokens
     runtime = AgentLoop(
         provider=provider,
-        context_builder=DefaultContextBuilder(max_output_tokens=output_reservation),
+        context_builder=DefaultContextBuilder(max_output_tokens=output_reservation,
+                                              token_estimator=token_estimator),
         registry=registry,
         executor=executor,
         policy=DefaultPolicyEngine(

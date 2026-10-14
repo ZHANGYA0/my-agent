@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from my_agent.domain.models import RiskLevel, ToolSideEffect, ToolSpec
 from my_agent.sandbox.protocol import CommandRequest, SandboxBackend
@@ -13,8 +13,12 @@ from my_agent.tools.protocol import ToolExecutionContext, ToolProgress
 class RunCommandTool:
     """模型只能提供 executable 和参数数组, 不能直接提供 shell 字符串."""
 
-    def __init__(self, sandbox: SandboxBackend) -> None:
+    def __init__(
+        self, sandbox: SandboxBackend, *,
+        network_access: Literal["disabled", "unknown"] = "unknown",
+    ) -> None:
         self._sandbox = sandbox
+        self._network_guidance = _network_guidance(network_access)
 
     @property
     def spec(self) -> ToolSpec:
@@ -25,6 +29,7 @@ class RunCommandTool:
                 "can have side effects. Shells (bash/sh/PowerShell) and recognized "
                 "high-risk commands require run_high_risk_command instead; for bounded "
                 "calculation, use python3 with a -c argument or calculate."
+                + self._network_guidance
             ),
             input_schema={
                 "type": "object",
@@ -79,8 +84,12 @@ class RunCommandTool:
 class RunHighRiskCommandTool:
     """显式 R3 命令入口, Runtime 会强制两次审批。"""
 
-    def __init__(self, sandbox: SandboxBackend) -> None:
+    def __init__(
+        self, sandbox: SandboxBackend, *,
+        network_access: Literal["disabled", "unknown"] = "unknown",
+    ) -> None:
         self._sandbox = sandbox
+        self._network_guidance = _network_guidance(network_access)
 
     @property
     def spec(self) -> ToolSpec:
@@ -89,6 +98,7 @@ class RunHighRiskCommandTool:
             description=(
                 "Run a command that commits, pushes, installs, deletes, or otherwise makes "
                 "high-impact local/external changes. Always requires two confirmations."
+                + self._network_guidance
             ),
             input_schema={
                 "type": "object",
@@ -115,6 +125,22 @@ class RunHighRiskCommandTool:
         self, arguments: dict[str, Any], context: ToolExecutionContext
     ) -> dict[str, Any]:
         return await _execute_command(self._sandbox, arguments, context)
+
+
+def _network_guidance(network_access: Literal["disabled", "unknown"]) -> str:
+    if network_access == "disabled":
+        return (
+            " This command sandbox has no network access, including DNS, HTTP and package "
+            "downloads. Do not fetch URLs using Python, curl or other commands. Use approved "
+            "web_fetch/web_download tools, then process the saved workspace files locally. "
+            "Command exit code 0 alone does not prove that the script's data task succeeded."
+        )
+    if network_access != "unknown":
+        raise ValueError("Unknown command network capability.")
+    return (
+        " Command network availability depends on the execution environment; it is not "
+        "guaranteed. Prefer approved web tools for retrieval and commands for local processing."
+    )
 
 
 async def _execute_command(

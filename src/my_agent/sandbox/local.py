@@ -103,11 +103,7 @@ class LocalProcessSandbox:
             stdout=stdout.decode(errors="replace"),
             stderr=stderr.decode(errors="replace"),
             timed_out=timed_out,
-            truncated=(
-                stdout_writer is not None
-                and stderr_writer is not None
-                and (stdout_writer.total_bytes > 4_096 or stderr_writer.total_bytes > 4_096)
-            ),
+            truncated=False,
             stdout_ref=saved_stdout.ref if saved_stdout is not None else None,
             stderr_ref=saved_stderr.ref if saved_stderr is not None else None,
             stdout_total_bytes=(stdout_writer.total_bytes if stdout_writer is not None else None),

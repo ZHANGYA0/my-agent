@@ -13,6 +13,8 @@ from pypdf import PdfWriter
 
 from my_agent.context.builder import DefaultContextBuilder
 from my_agent.context.tokens import HeuristicTokenEstimator
+from my_agent.context.tool_delivery import project_tool_result
+from my_agent.context.tool_text import decode_tool_result
 from my_agent.domain.models import ModelInputItem, RunState, ToolCall
 from my_agent.models.providers.openai import OpenAIResponsesProvider
 from my_agent.sandbox.protocol import CommandRequest, CommandResult
@@ -100,8 +102,11 @@ async def test_large_result_spooling_keeps_document_pixels_for_next_request(tmp_
         ToolCall(call_id="doc", name="read_document", arguments={"path": "pages.pdf"}),
         ToolExecutionContext(run_id=uuid4(), workspace=tmp_path),
     )
-    result = json.loads(text)
-    assert result["truncated"] is True
+    text = project_tool_result(ModelInputItem.tool_result(
+        "document", "read_document" if "document_images" in json.loads(text) else "inspect_file",
+        text), uuid4(), None).content or "{}"
+    result = decode_tool_result(text)
+    assert result["delivery_status"] == "partial"
     assert result["recoverable"] is True
     assert len(result["document_images"]) == 1
     output = OpenAIResponsesProvider._to_openai_item(
@@ -162,11 +167,12 @@ def test_document_pixels_remain_without_builder_page_budget() -> None:
     })) for index in range(3)]
     state = RunState(run_id=uuid4(), model="test", instructions="test", items=items)
     request = DefaultContextBuilder().build(state, [])
-    results = [json.loads(item.content or "{}") for item in request.items]
+    results = [decode_tool_result(item.content or "{}") for item in request.items]
     assert [len(result["document_images"]) for result in results] == [3, 3, 3]
     assert "omitted_image_pages" not in results[0]
     assert results[0]["content"] == "preserved text"
-    assert all(len(json.loads(item.content or "{}")["document_images"]) == 3 for item in items)
+    assert all(len(decode_tool_result(item.content or "{}")["document_images"]) == 3
+               for item in items)
 
 
 def test_text_inspection_leaves_image_choice_to_model_without_attaching_pixels() -> None:
@@ -241,8 +247,11 @@ async def test_spooled_text_keeps_structure_warning_but_does_not_attach_images(
         ToolCall(call_id="inspect", name="inspect_file", arguments={"path": "source.pdf"}),
         ToolExecutionContext(run_id=uuid4(), workspace=tmp_path),
     )
-    result = json.loads(text)
-    assert result["truncated"] is True
+    text = project_tool_result(ModelInputItem.tool_result(
+        "document", "read_document" if "document_images" in json.loads(text) else "inspect_file",
+        text), uuid4(), None).content or "{}"
+    result = decode_tool_result(text)
+    assert result["delivery_status"] == "partial"
     assert result["structure_warning"] == STRUCTURE_LOSS_WARNING
     wire = OpenAIResponsesProvider._to_openai_item(
         ModelInputItem.tool_result("inspect", "inspect_file", text)

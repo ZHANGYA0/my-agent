@@ -21,6 +21,7 @@ from my_agent.tools.builtin.mcp import McpCallTool
 from my_agent.tools.builtin.web import WebFetchTool
 from my_agent.tools.executor import DefaultToolExecutor
 from my_agent.tools.external_protocol import BrowserPage, McpServerDefinition
+from my_agent.tools.failures import PublicToolError, ToolFailureCode
 from my_agent.tools.network import validate_network_target
 from my_agent.tools.protocol import ToolExecutionContext
 from my_agent.tools.registry import ToolRegistry
@@ -227,10 +228,11 @@ async def test_versioned_external_tool_cases(tmp_path: Path) -> None:
             transport=httpx.MockTransport(response),
         )
     )
-    bounded = await web.execute(
-        {"url": "https://example.test", "max_bytes": 1_024},
-        ToolExecutionContext(run_id=uuid4(), workspace=tmp_path),
-    )
+    with pytest.raises(PublicToolError) as bounded:
+        await web.execute(
+            {"url": "https://example.test", "max_bytes": 1_024},
+            ToolExecutionContext(run_id=uuid4(), workspace=tmp_path),
+        )
     private_denied = False
     try:
         await validate_network_target(
@@ -316,8 +318,8 @@ async def test_versioned_external_tool_cases(tmp_path: Path) -> None:
         "web_boundary": web.spec.risk_level == RiskLevel.R2_EXTERNAL_OR_COMMAND
         and "network:http:read" in web.spec.resource_scopes
         and private_denied
-        and bounded["body"] == "x" * 1_024
-        and bounded["truncated"] is True,
+        and bounded.value.code == ToolFailureCode.SOURCE_RESPONSE_TRUNCATED
+        and "reduce" in bounded.value.public_summary,
         "browser_boundary": browser.spec.risk_level == RiskLevel.R2_EXTERNAL_OR_COMMAND
         and browser.spec.side_effect_type.value == "browser"
         and "network:http:read" in browser.spec.resource_scopes,

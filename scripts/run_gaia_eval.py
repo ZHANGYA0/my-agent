@@ -37,11 +37,17 @@ from my_agent.tools.builtin.download import MAX_DOWNLOAD_BYTES
 from my_agent.tools.builtin.files import resolve_workspace_path
 from my_agent.tools.builtin.search import search_query
 from my_agent.tools.external_protocol import WebSearchHit, WebSearchResult
+from my_agent.tools.failures import PublicFileExistsError, ToolFailureCode
 from my_agent.tools.network import validate_http_url
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 PROVIDER = Literal["demo", "openai", "deepseek", "volcengine", "anthropic", "compatible"]
 SEARCH_BACKEND = Literal["exa", "searxng", "ddgs_bing"]
+BENCHMARK_SOURCE_DENIAL_REASON = (
+    "Benchmark source review did not approve this source. Answer keys, dataset copies "
+    "and evaluation logs are not permitted evidence. Use independent primary sources; "
+    "do not retry the same prohibited source."
+)
 _SAFE_SQLITE_ERROR_DETAILS = frozenset({
     "database is locked",
     "database is busy",
@@ -448,6 +454,25 @@ def reviewed_unreviewed_denial_digest(view: RunView) -> str | None:
     return preview.action_digest
 
 
+def reviewed_unreviewed_denial_reason(view: RunView, workspace: Path) -> str:
+    """Explain a verified local guard without broadening approval or echoing inputs."""
+    prefix = "Benchmark reviewer did not auto-approve this action. "
+    call = view.state.pending_tool_call
+    if call is not None and call.name == "web_download":
+        destination = call.arguments.get("path")
+        if isinstance(destination, str):
+            try:
+                target = resolve_workspace_path(workspace, destination)
+                if target.exists() or target.is_symlink():
+                    return prefix + PublicFileExistsError(
+                        ToolFailureCode.DESTINATION_ALREADY_EXISTS,
+                    ).public_summary
+            except (OSError, ValueError, PermissionError):
+                pass
+    return (prefix + "Use an allowed tool and a workspace-scoped, authorized action. "
+            "No additional privileges were granted. Do not retry unchanged.")
+
+
 def reviewed_web_download_digest(view: RunView, workspace: Path) -> str | None:
     """Approve only a bounded HTTPS download to a new file in this case's workspace."""
 
@@ -656,6 +681,22 @@ def safe_harness_error_detail(error: Exception) -> str | None:
     return detail if detail in _SAFE_SQLITE_ERROR_DETAILS else None
 
 
+def safe_harness_error_sites(error: Exception) -> list[dict[str, object]]:
+    """Keep repository stack locations, never exception text, locals or source."""
+    sites: list[dict[str, object]] = []
+    current = error.__traceback__
+    while current is not None:
+        path = Path(current.tb_frame.f_code.co_filename).resolve()
+        if path.is_relative_to(PROJECT_ROOT):
+            relative = path.relative_to(PROJECT_ROOT).as_posix()
+            if relative.startswith(("src/my_agent/", "scripts/")):
+                sites.append({"file": relative, "line": current.tb_lineno})
+                if len(sites) > 12:
+                    del sites[0]
+        current = current.tb_next
+    return sites
+
+
 def reviewed_sandboxed_command_digest(view: RunView, sandbox_backend: str) -> str | None:
     state = view.state
     call = state.pending_tool_call
@@ -745,6 +786,7 @@ async def _run_case(
                 reviewed_benchmark_source_denials += 1
                 view = await components.service.resume(
                     view.state.run_id, ApprovalDecision.DENY, action_digest=integrity_digest,
+                    denial_reason=BENCHMARK_SOURCE_DENIAL_REASON,
                 )
                 continue
             denial_digest = reviewed_web_denial_digest(view) if deny_web_reads else None
@@ -754,6 +796,9 @@ async def _run_case(
                     view.state.run_id,
                     ApprovalDecision.DENY,
                     action_digest=denial_digest,
+                    denial_reason=(
+                        "Benchmark policy disables web reads in this run; use local evidence."
+                    ),
                 )
                 continue
             web_digest = (
@@ -814,6 +859,7 @@ async def _run_case(
                         view.state.run_id,
                         ApprovalDecision.DENY,
                         action_digest=unreviewed_digest,
+                        denial_reason=reviewed_unreviewed_denial_reason(view, workspace),
                     )
                     continue
                 break
@@ -1106,6 +1152,7 @@ async def run(arguments: argparse.Namespace) -> int:
             safe_detail = safe_harness_error_detail(exc)
             if safe_detail is not None:
                 result["error_detail"] = safe_detail
+            result["error_sites"] = safe_harness_error_sites(exc)
             prediction = {"task_id": case.task_id, "model_answer": ""}
         results.append(result)
         predictions.append(prediction)

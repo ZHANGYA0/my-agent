@@ -106,10 +106,12 @@ async def test_harness_denies_before_autoapproval_even_when_general_denial_is_of
 
         async def resume(
             self, run_id: object, decision: ApprovalDecision, *, action_digest: str,
+            denial_reason: str | None = None,
         ) -> RunView:
             assert run_id == raw.state.run_id
             assert action_digest == "a" * 64
             assert decision == ApprovalDecision.DENY
+            assert denial_reason and "independent primary sources" in denial_reason
             decisions.append(decision)
             raw.state.status.value = "completed"
             raw.state.output = "FINAL ANSWER: 42"
