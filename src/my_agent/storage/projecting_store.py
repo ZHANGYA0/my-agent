@@ -34,7 +34,11 @@ from my_agent.observability.semantics import (
     STORAGE_OPERATION,
     STORAGE_SPAN,
 )
-from my_agent.storage.projection_protocol import ProjectionStatus, ProjectionStore
+from my_agent.storage.projection_protocol import (
+    IncrementalProjectionReader,
+    ProjectionStatus,
+    ProjectionStore,
+)
 from my_agent.storage.protocol import EventStore
 from my_agent.storage.state_view import read_conversation_state_events, read_run_state_events
 
@@ -122,8 +126,8 @@ class ProjectingEventStore:
     async def rebuild_projections(self) -> None:
         """从全部事实事件清空并重建查询投影。
 
-        组合根在每次启动时调用该方法, 因此上次进程中断、Schema 升级或单事件投影失败都能
-        被统一修复。重建失败会向上抛出, 避免应用带着已知错误的查询视图启动。
+        显式维修或验证时调用。正常启动使用增量同步。重建失败会向上抛出, 避免应用带着
+        已知错误的查询视图启动。
         """
 
         with self._observability.start_span(
@@ -151,9 +155,12 @@ class ProjectingEventStore:
         """
 
         with self._observability.start_span(
-            STORAGE_SPAN, {STORAGE_OPERATION: "load_all_for_synchronize"}
+            STORAGE_SPAN, {STORAGE_OPERATION: "load_pending_for_synchronize"}
         ) as storage_span:
-            events = await self._source.load_all()
+            if isinstance(self._projections, IncrementalProjectionReader):
+                events = await self._projections.load_pending_events()
+            else:
+                events = await self._source.load_all()
             storage_span.set_attribute(STORAGE_EVENT_COUNT, len(events))
         with self._observability.start_span(
             PROJECTION_REBUILD_SPAN, {PROJECTION_EVENT_COUNT: len(events)}

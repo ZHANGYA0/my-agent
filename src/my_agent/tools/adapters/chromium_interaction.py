@@ -5,13 +5,22 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import json
 import shutil
 from pathlib import Path
+from time import monotonic
 from typing import Any, cast
 from uuid import uuid4
 
 from my_agent.sandbox.protocol import CommandRequest, SandboxBackend
+from my_agent.tools.adapters.media_recovery import (
+    MEDIA_AUDIT_PREFIX,
+    MEDIA_RECOVERY_VERSION,
+    RECOVERABLE_MEDIA_CODES,
+    safe_media_state,
+    target_initialization_url,
+)
 from my_agent.tools.external_protocol import (
     BrowserInteractionResult,
     BrowserInteractionStep,
@@ -23,7 +32,7 @@ from my_agent.tools.failures import (
     browser_error_evidence,
 )
 from my_agent.tools.network import validate_network_target
-from my_agent.tools.protocol import ToolExecutionContext
+from my_agent.tools.protocol import ToolExecutionContext, ToolProgress
 
 
 class SandboxedChromiumInteraction:
@@ -50,12 +59,92 @@ class SandboxedChromiumInteraction:
         timeout_seconds: float,
         max_bytes: int,
         context: ToolExecutionContext,
+        session: dict[str, Any] | None = None,
     ) -> BrowserInteractionResult:
-        await validate_network_target(
-            url,
-            allow_private_networks=self._allow_private_networks,
-            allowed_domains=self._allowed_domains,
-        )
+        started = monotonic()
+        deadline = started + timeout_seconds
+        source_hash = hashlib.sha256(await asyncio.to_thread(Path(__file__).read_bytes)).hexdigest()
+        has_seek = any(step.action == "seek" for step in steps)
+        current_url = url
+        for attempt in range(2):
+            strategy = "initial" if attempt == 0 else "fresh_player"
+            remaining = deadline - monotonic()
+            if has_seek:
+                await self._media_audit(context, attempt, strategy, "attempt", "started", started,
+                                        source_hash=source_hash, remaining_seconds=max(0, remaining))
+            try:
+                result = await self._interact_once(
+                    current_url, steps, timeout_seconds=max(0.001, remaining),
+                    max_bytes=max_bytes, context=context, fresh_player=attempt == 1,
+                    attempt=attempt, started=started,
+                    session=session,
+                )
+            except PublicToolError as error:
+                if has_seek:
+                    artifact_path: str | None = None
+                    for step in steps:
+                        if step.action != "screenshot" or step.destination is None:
+                            continue
+                        candidate = (context.workspace / step.destination).resolve()
+                        if candidate.is_relative_to(context.workspace.resolve()) \
+                                and await asyncio.to_thread(candidate.is_file):
+                            artifact_path = candidate.relative_to(context.workspace.resolve()).as_posix()
+                    await self._media_audit(
+                        context, attempt, strategy, "attempt", "failed", started,
+                        error_code=error.code.value,
+                        state=error.media_state if isinstance(error, PublicMediaToolError) else {},
+                        artifact_status=("file_present_not_delivered" if artifact_path
+                                         else "no_verified_delivery"),
+                        artifact_path=artifact_path,
+                    )
+                alternate = target_initialization_url(url, steps)
+                remaining = deadline - monotonic()
+                if attempt or error.code.value not in RECOVERABLE_MEDIA_CODES \
+                        or alternate is None or remaining < 20:
+                    raise
+                await self._media_audit(context, attempt, strategy, "rebuild", "started", started,
+                                        remaining_seconds=remaining, reason_code=error.code.value)
+                current_url = alternate
+            else:
+                if has_seek:
+                    await self._media_audit(
+                        context, attempt, strategy, "attempt", "completed", started,
+                        artifact_path=result.path,
+                        capture_verification=result.capture_verification,
+                        state=(result.media_observations[0].model_dump()
+                               if result.media_observations else {}),
+                    )
+                return result
+        raise AssertionError("Unreachable bounded media recovery state")
+
+    @staticmethod
+    async def _media_audit(
+        context: ToolExecutionContext, attempt: int, strategy: str, stage: str,
+        outcome: str, started: float, *, state: object = None, **facts: Any,
+    ) -> None:
+        await context.report_progress(ToolProgress(
+            completed=attempt, total=2, unit="browser_media_attempt",
+            message=f"Media {strategy}: {stage} {outcome}",
+            diagnostics={
+                "version": MEDIA_RECOVERY_VERSION, "attempt": attempt + 1,
+                "strategy": strategy, "stage": stage, "outcome": outcome,
+                "elapsed_ms": round((monotonic()-started)*1000, 3),
+                "state": safe_media_state(state), **facts,
+            },
+        ))
+
+    async def _interact_once(
+        self, url: str, steps: list[BrowserInteractionStep], *, timeout_seconds: float,
+        max_bytes: int, context: ToolExecutionContext, fresh_player: bool = False,
+        attempt: int = 0, started: float | None = None,
+        session: dict[str, Any] | None = None,
+    ) -> BrowserInteractionResult:
+        if url:
+            await validate_network_target(
+                url,
+                allow_private_networks=self._allow_private_networks,
+                allowed_domains=self._allowed_domains,
+            )
         profile = context.workspace / ".my-agent" / "browser-actions" / str(uuid4())
         output_step = next(
             (step for step in steps if step.action in {"download", "screenshot"}), None
@@ -78,6 +167,8 @@ class SandboxedChromiumInteraction:
             "allowPrivate": self._allow_private_networks,
             "resolverRule": self._host_resolver_rule(),
             "maxBytes": max_bytes,
+            "mediaTimeoutMs": max(1, timeout_seconds * 1000 - 2000),
+            "freshPlayer": fresh_player,
             "downloadDirectory": (
                 self._sandbox.workspace_path(destination.parent)
                 if destination is not None
@@ -100,6 +191,10 @@ class SandboxedChromiumInteraction:
                 else None
             ),
         }
+        if session is not None:
+            configuration.update({"port": session["port"], "endpoint": session["endpoint"],
+                                  "targetId": session["target_id"], "persistent": True,
+                                  "navigate": bool(url)})
         encoded = base64.b64encode(
             json.dumps(configuration, ensure_ascii=False).encode("utf-8")
         ).decode("ascii")
@@ -119,6 +214,9 @@ class SandboxedChromiumInteraction:
         # Node syntax/startup errors may echo the source line containing the encoded
         # configuration. Mask that representation too, not just the literal token.
         diagnostic_secrets = (*sensitive_values, encoded) if sensitive_values else ()
+        if session is not None:
+            diagnostic_secrets = (*diagnostic_secrets, encoded, session["endpoint"],
+                                  session["page_endpoint"])
 
         def failure_error(
             diagnostics: dict[str, object], *, code: str | None = None,
@@ -136,7 +234,8 @@ class SandboxedChromiumInteraction:
             )
             return error
 
-        profile.mkdir(parents=True, exist_ok=False)
+        if session is None:
+            profile.mkdir(parents=True, exist_ok=False)
         try:
             try:
                 result = await self._sandbox.execute(
@@ -154,6 +253,32 @@ class SandboxedChromiumInteraction:
                     "phase": "sandbox_execute", "exception_type": type(error).__name__,
                     "message": str(error),
                 }) from error
+            # Persist bounded facts even when the process fails or a later attempt succeeds.
+            for line in result.stderr.splitlines()[:256]:
+                if not line.startswith(MEDIA_AUDIT_PREFIX) or len(line) > 8192:
+                    continue
+                try:
+                    raw_record: object = json.loads(line[len(MEDIA_AUDIT_PREFIX):])
+                except ValueError:
+                    continue
+                if not isinstance(raw_record, dict):
+                    continue
+                record = cast(dict[str, Any], raw_record)
+                if not isinstance(record.get("stage"), str) or record.get("stage") not in {
+                    "seek", "normal_play", "target_ready", "capture",
+                } or not isinstance(record.get("outcome"), str) \
+                        or record.get("outcome") not in {"started", "completed", "failed"}:
+                    continue
+                code = record.get("error_code")
+                process_elapsed = record.get("process_elapsed_ms")
+                await self._media_audit(
+                    context, attempt, "fresh_player" if fresh_player else "initial",
+                    record["stage"], record["outcome"], started or monotonic(),
+                    state=record.get("state"),
+                    error_code=code if isinstance(code, str) and code in _MEDIA_ERROR_CODES else None,
+                    process_elapsed_ms=(process_elapsed if isinstance(process_elapsed, (int, float))
+                                        and 0 <= process_elapsed <= 600000 else None),
+                )
             if result.timed_out or result.exit_code != 0:
                 try:
                     failure = json.loads(result.stdout)
@@ -219,7 +344,8 @@ class SandboxedChromiumInteraction:
                     "message": str(error), "stdout": result.stdout, "stderr": result.stderr,
                 }) from error
         finally:
-            await asyncio.to_thread(shutil.rmtree, profile, True)
+            if session is None:
+                await asyncio.to_thread(shutil.rmtree, profile, True)
 
     def _host_resolver_rule(self) -> str:
         if "*" in self._allowed_domains:
@@ -233,7 +359,7 @@ class SandboxedChromiumInteraction:
 _MEDIA_ERROR_CODES = frozenset({
     "MEDIA_NOT_FOUND", "MEDIA_METADATA_TIMEOUT", "MEDIA_UNAVAILABLE", "MEDIA_PLAY_FAILED",
     "MEDIA_TIME_OUT_OF_RANGE", "MEDIA_SEEK_TIMEOUT", "MEDIA_FRAME_TIMEOUT",
-    "MEDIA_POSITION_MISMATCH",
+    "MEDIA_POSITION_MISMATCH", "MEDIA_FRAME_OBSCURED",
 })
 
 _NODE_SCRIPT = r"""
@@ -248,6 +374,10 @@ function progress(phase, step = null, index = null) {
   // Persist progress before blocking operations so a sandbox timeout still has a site.
   // Never include a fill value or the whole configuration in progress records.
   process.stderr.write('MY_AGENT_BROWSER_PROGRESS '+JSON.stringify(executionState)+'\n');
+}
+const mediaAuditStarted=performance.now();
+function mediaAudit(stage,outcome,state={},error_code=null){
+  process.stderr.write('MY_AGENT_MEDIA_AUDIT '+JSON.stringify({stage,outcome,state,error_code,process_elapsed_ms:performance.now()-mediaAuditStarted})+'\n');
 }
 function describeError(error) {
   if (!(error instanceof Error)) return {thrown_value:error};
@@ -358,10 +488,30 @@ async function waitForDownload(directory, before, timeoutMs) {
   throw new Error('Browser download timed out');
 }
 
+async function handleRequestPaused(message, client, config) {
+  if (message.method !== 'Fetch.requestPaused') return;
+  const requestUrl = message.params.request.url;
+  try {
+    if (urlAllowed(requestUrl, config)) {
+      await client.send('Fetch.continueRequest', { requestId: message.params.requestId });
+    } else {
+      await client.send('Fetch.failRequest', { requestId: message.params.requestId, errorReason: 'BlockedByClient' });
+    }
+  } catch (error) {
+    // A page can cancel an intercepted request before Chrome processes our reply.
+    // Its vanished interception is harmless; all other protocol errors stay fatal.
+    if (error?.protocolError?.code === -32602
+        && /^Invalid InterceptionId\.?$/.test(error.protocolError.message)
+        && ['Fetch.continueRequest','Fetch.failRequest'].includes(error.protocolMethod)) return;
+    throw error;
+  }
+}
+
 async function main(config) {
+  const mediaDeadline=performance.now()+(config.mediaTimeoutMs??88000);
   progress('browser_launch');
   await mkdir(config.profile, { recursive: true });
-  const chrome = spawn(config.browser, [
+  const chrome = config.persistent ? null : spawn(config.browser, [
     '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
     '--disable-background-networking', '--disable-component-update', '--disable-sync',
     '--autoplay-policy=no-user-gesture-required',
@@ -370,13 +520,13 @@ async function main(config) {
     `--user-data-dir=${config.profile}`, 'about:blank'
   ], { stdio: ['ignore','ignore','pipe'] });
   let launchError;
-  chrome.on('error', error => {launchError=error;});
-  chrome.stderr.on('data', chunk => process.stderr.write(chunk));
+  chrome?.on('error', error => {launchError=error;});
+  chrome?.stderr.on('data', chunk => process.stderr.write(chunk));
   let page;
   let browser;
   try {
-    let active;
-    for (let attempt = 0; attempt < 100; attempt++) {
+    let active = config.persistent ? `${config.port}\n${new URL(config.endpoint).pathname}` : null;
+    for (let attempt = 0; !active && attempt < 100; attempt++) {
       if (launchError) throw launchError;
       try { active = await readFile(`${config.profile}/DevToolsActivePort`, 'utf8'); break; }
       catch { await sleep(100); }
@@ -387,30 +537,32 @@ async function main(config) {
     browser = new CdpClient(`ws://127.0.0.1:${port}${browserPath}`);
     await browser.connect();
     const targets = await fetch(`http://127.0.0.1:${port}/json/list`).then((response) => response.json());
-    const target = targets.find((item) => item.type === 'page');
+    const target = targets.find((item) => item.type === 'page' && (!config.targetId || item.id === config.targetId));
     if (!target) throw new Error('Chrome page target was not found');
-    page = new CdpClient(target.webSocketDebuggerUrl, async (message, client) => {
-      if (message.method !== 'Fetch.requestPaused') return;
-      const requestUrl = message.params.request.url;
-      if (urlAllowed(requestUrl, config)) {
-        await client.send('Fetch.continueRequest', { requestId: message.params.requestId });
-      } else {
-        await client.send('Fetch.failRequest', { requestId: message.params.requestId, errorReason: 'BlockedByClient' });
-      }
+    let documentStatus = null;
+    let mainFrame = null;
+    page = new CdpClient(target.webSocketDebuggerUrl, (message, client) => {
+      if(message.method==='Network.responseReceived' && message.params.type==='Document'
+         && message.params.frameId===mainFrame) documentStatus=message.params.response.status;
+      return handleRequestPaused(message, client, config);
     });
     await page.connect();
     await page.send('Page.enable');
     await page.send('Runtime.enable');
+    mainFrame=(await page.send('Page.getFrameTree')).frameTree.frame.id;
+    await page.send('Network.enable');
     await page.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false });
     await page.send('Fetch.enable', { patterns: [{ urlPattern: '*' }] });
-    progress('navigation');
-    const navigation = await page.send('Page.navigate', { url: config.url });
-    if (navigation.errorText) {
-      const error = new Error(navigation.errorText);
-      error.navigationResult = navigation;
-      throw error;
+    if (!config.persistent || config.navigate) {
+      progress('navigation');
+      const navigation = await page.send('Page.navigate', { url: config.url });
+      if (navigation.errorText) {
+        const error = new Error(navigation.errorText);
+        error.navigationResult = navigation;
+        throw error;
+      }
+      await sleep(800);
     }
-    await sleep(800);
     const mediaObservations = [];
     for (const [index, step] of config.steps.entries()) {
       progress('step',step,index+1);
@@ -440,11 +592,12 @@ async function main(config) {
         if (source !== config.downloadDestination) await rename(source, config.downloadDestination);
       } else if (step.action === 'seek') {
         const seconds = Number(step.time_seconds);
-        const observation = await evaluate(page, `(async () => {
+        const preciseSeek = async()=>await evaluate(page, `(async () => {
+          const overallDeadline=performance.now()+${Math.max(1,mediaDeadline-performance.now())};
           // Client-rendered players may create their media element after navigation.
           // Bound the locator wait; the sandbox still owns the overall deadline.
           let el=document.querySelector(${selector});
-          const locatorDeadline=performance.now()+10000;
+          const locatorDeadline=Math.min(performance.now()+10000,overallDeadline);
           while (!(el instanceof HTMLMediaElement)) {
             if (performance.now()>locatorDeadline) throw new Error('MEDIA_NOT_FOUND');
             await new Promise(resolve=>setTimeout(resolve,50));
@@ -452,7 +605,7 @@ async function main(config) {
           }
           try {
           const waitFor = async (predicate, milliseconds, code) => {
-            const deadline=performance.now()+milliseconds;
+            const deadline=Math.min(performance.now()+milliseconds,overallDeadline);
             while (!predicate()) {
               if (el.error) throw new Error('MEDIA_UNAVAILABLE');
               if (performance.now()>deadline) throw new Error(code);
@@ -532,9 +685,45 @@ async function main(config) {
             return {error_code:error.message,media_state:{requested_seconds:${seconds},
               actual_seconds:el.currentTime,duration_seconds:Number.isFinite(el.duration)?el.duration:null,
               ready_state:el.readyState,network_state:el.networkState,media_error:el.error?.code ?? 0,
+              paused:el.paused,seeking:el.seeking,buffered_ranges:Array.from({length:Math.min(el.buffered.length,8)},(_,i)=>[el.buffered.start(i),el.buffered.end(i)]),
               seekable_end:el.seekable.length?el.seekable.end(el.seekable.length-1):0}};
           }
         })()`);
+        if(config.freshPlayer){
+          const budget=Math.min(12000,mediaDeadline-performance.now()-3000);
+          const ready=await evaluate(page,`(async()=>{
+            const end=performance.now()+${Math.max(1,budget)};
+            while(performance.now()<end){
+              const v=document.querySelector(${selector});
+              if(v instanceof HTMLMediaElement && v.readyState>=2 && !v.seeking){
+                for(let i=0;i<v.buffered.length;i++)if(v.buffered.start(i)<=${seconds}&&${seconds}<v.buffered.end(i))return true;
+              }
+              await new Promise(r=>setTimeout(r,50));
+            }return false;
+          })()`);
+          mediaAudit('target_ready',ready?'completed':'failed');
+        }
+        let observation=await preciseSeek();
+        mediaAudit('seek',observation.error_code?'failed':'completed',observation.media_state??observation,observation.error_code??null);
+        if(!config.freshPlayer && ['MEDIA_SEEK_TIMEOUT','MEDIA_METADATA_TIMEOUT','MEDIA_POSITION_MISMATCH'].includes(observation.error_code)
+           && mediaDeadline-performance.now()>12000){
+          mediaAudit('normal_play','started');
+          const budget=Math.min(8000,mediaDeadline-performance.now()-3000);
+          const loaded=await evaluate(page,`(async()=>{
+            const v=document.querySelector(${selector});if(!(v instanceof HTMLMediaElement))return false;
+            v.muted=true;let timer;const end=performance.now()+${budget};
+            try{
+              await Promise.race([v.play(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('play_timeout')),${budget});})]);
+              while(performance.now()<end && (v.readyState<2 || v.seeking))await new Promise(r=>setTimeout(r,50));
+              return v.readyState>=2&&!v.seeking;
+            }catch{return false;}finally{clearTimeout(timer);v.pause();}
+          })()`);
+          mediaAudit('normal_play',loaded?'completed':'failed');
+          if(loaded){
+            observation=await preciseSeek();
+            mediaAudit('seek',observation.error_code?'failed':'completed',observation.media_state??observation,observation.error_code??null);
+          }
+        }
         if (observation.error_code) {
           const error = new Error(observation.error_code);
           error.mediaState = observation.media_state;
@@ -549,35 +738,77 @@ async function main(config) {
             const state = await evaluate(page, `(() => {
               const el=document.querySelector(${JSON.stringify(observation.selector)});
               const binding=globalThis.__myAgentMediaFrames?.get(${JSON.stringify(observation.selector)});
-              return el instanceof HTMLMediaElement && binding?.element===el && binding.source===el.currentSrc
-                ? {time:el.currentTime,ready:el.readyState,paused:el.paused,seeking:el.seeking,frameTime:binding.frameTime} : null;
+              if (!(el instanceof HTMLMediaElement) || binding?.element!==el || binding.source!==el.currentSrc) return null;
+              const rect=el.getBoundingClientRect();
+              let shown=rect.width>0 && rect.height>0;
+              for(let node=el;node && shown;node=node.parentElement){
+                const style=getComputedStyle(node);
+                if(style.display==='none' || style.visibility!=='visible' || Number(style.opacity)===0) shown=false;
+              }
+              // Conservative DOM hit tests prevent a full-player poster from being
+              // certified just because the video underneath decoded the right frame.
+              // Small controls may cover some points; this is not a pixel identity proof.
+              let visibleSamples=0;
+              if(shown)for(const y of [.2,.5,.8])for(const x of [.2,.5,.8]){
+                if(document.elementFromPoint(rect.left+rect.width*x,rect.top+rect.height*y)===el) visibleSamples++;
+              }
+              return {time:el.currentTime,ready:el.readyState,paused:el.paused,seeking:el.seeking,
+                frameTime:binding.frameTime,visibleSamples};
             })()`);
             if (!state || !state.paused || state.seeking || state.ready<2 || !(observation.frame_time_seconds<=state.time && state.time<observation.frame_end_seconds) || state.frameTime!==observation.frame_time_seconds || !(observation.frame_time_seconds<=observation.requested_seconds && observation.requested_seconds<observation.frame_end_seconds)) throw new Error('MEDIA_POSITION_MISMATCH');
+            if (state.visibleSamples<5) throw new Error('MEDIA_FRAME_OBSCURED');
             observation.actual_seconds=state.time;
             observation.ready_state=state.ready;
           }
         };
+        try {
         await verifyCapture();
         const shot = await page.send('Page.captureScreenshot', { format: 'png', fromSurface: true, captureBeyondViewport: false });
         await verifyCapture();
         await writeFile(config.screenshotDestination, Buffer.from(shot.data, 'base64'));
         for(const observation of mediaObservations) observation.screenshot_verified=true;
+        mediaAudit('capture','completed');
+        } catch(error) {
+          mediaAudit('capture','failed',{},error.failureCode??error.message);
+          throw error;
+        }
       }
       await sleep(step.wait_ms);
       executionState.completed_steps++;
       progress('step_completed',step,index+1);
+    }
+    if (config.persistent && !config.steps.length) {
+      const settleStarted=performance.now();
+      const minimumMs=config.navigate?5000:1500;
+      let previous=null,stable=0;
+      while(performance.now()<mediaDeadline) {
+        const state=await evaluate(page,
+          "({ready:document.readyState,length:document.documentElement?.outerHTML.length??0})");
+        stable=state.length===previous?stable+1:0;previous=state.length;
+        if(performance.now()-settleStarted>=minimumMs && state.ready==='complete' && stable>=2) break;
+        await sleep(250);
+      }
     }
     progress('final_snapshot');
     const finalUrl = await evaluate(page, 'location.href');
     const title = await evaluate(page, 'document.title');
     const html = await evaluate(page, 'document.documentElement.outerHTML');
     if (Buffer.byteLength(String(html), 'utf8') > config.maxBytes) throw new Error('SOURCE_RESPONSE_TRUNCATED');
-    process.stdout.write(JSON.stringify({ url: finalUrl, title, html: String(html), truncated: false, media_observations:mediaObservations }));
+    const hasScreenshot=config.steps.some(step=>step.action==='screenshot');
+    const captureVerification=!hasScreenshot?'not_requested':mediaObservations.length?'media_frame_verified':'page_screenshot_unverified';
+    process.stdout.write(JSON.stringify({ url: finalUrl, title, html: String(html), status_code:documentStatus, truncated: false,capture_verification:captureVerification, media_observations:mediaObservations }));
   } finally {
+    if (page && config.persistent) {
+      await page.send('Fetch.disable').catch(()=>{});
+      await page.send('Emulation.clearDeviceMetricsOverride').catch(()=>{});
+    }
+    if (browser && config.persistent && config.downloadDirectory) {
+      await browser.send('Browser.setDownloadBehavior',{behavior:'default'}).catch(()=>{});
+    }
     if (page) page.close();
     if (browser) browser.close();
-    chrome.kill('SIGKILL');
-    await rm(config.profile, { recursive: true, force: true }).catch(() => {});
+    if (chrome) chrome.kill('SIGKILL');
+    if (!config.persistent) await rm(config.profile, { recursive: true, force: true }).catch(() => {});
   }
 }
 """

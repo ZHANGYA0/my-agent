@@ -41,9 +41,9 @@ async def test_capture_completeness_is_not_dataset_completeness(
         }), ToolExecutionContext(run_id=uuid4(), workspace=tmp_path),
     ))
     assert result["source_coverage"] == "not_verified_by_tool"
-    assert "ranked" in result["coverage_guidance"]
-    assert "README" in result["coverage_guidance"]
-    assert "complete response" in result["coverage_guidance"]
+    assert "saved response only" in result["coverage_guidance"]
+    assert "not additional source pages" in result["coverage_guidance"]
+    assert "README" not in result["coverage_guidance"]
     if long_body:
         assert result["body"] == body and result["truncated"] is False
         result = decode_tool_result(project_tool_result(ModelInputItem.tool_result(
@@ -73,4 +73,4 @@ async def test_download_keeps_bytes_and_does_not_claim_collection_coverage(tmp_p
     )
     assert (tmp_path / "records.json").read_bytes() == raw
     assert result["source_coverage"] == "not_verified_by_tool"
-    assert "complete response" in result["coverage_guidance"]
+    assert "saved response only" in result["coverage_guidance"]

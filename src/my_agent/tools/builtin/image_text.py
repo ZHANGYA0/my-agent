@@ -158,5 +158,5 @@ class ReadImageTextTool:
             "total_lines": len(texts),
             "offset": offset,
             "next_offset": next_offset,
-            "warning": "OCR may misread mathematical layout; verify ambiguous text in the image.",
+            "warning": "OCR transcription; layout and recognition errors are possible.",
         }

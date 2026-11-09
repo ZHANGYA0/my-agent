@@ -12,10 +12,8 @@ import io
 import json
 from collections.abc import AsyncIterator
 from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
-from openai import AsyncOpenAI
-from openai.types.responses import ResponseInputParam
 from PIL import Image, UnidentifiedImageError
 
 from my_agent.context.tool_text import decode_tool_result
@@ -29,7 +27,15 @@ from my_agent.domain.models import (
     ToolCall,
 )
 from my_agent.models.errors import ModelResponseIncompleteError
+from my_agent.models.lazy_client import LazyClient
+from my_agent.models.stream_activity import record_response_frame
 from my_agent.models.tool_arguments import decode_tool_arguments
+from my_agent.observability.api_capture import ApiCaptureStore
+from my_agent.observability.http_capture import capture_async_client
+
+if TYPE_CHECKING:
+    from openai import AsyncOpenAI
+    from openai.types.responses import ResponseInputParam
 
 
 class OpenAIResponsesProvider:
@@ -45,9 +51,29 @@ class OpenAIResponsesProvider:
         *,
         provider_name: str = "openai",
         api_key: str | None = None,
+        api_capture: ApiCaptureStore | None = None,
+        base_url: str | None = None,
+        model_aliases: dict[str, str] | None = None,
+        max_retries: int | None = None,
     ) -> None:
-        self._client = client or AsyncOpenAI(api_key=api_key)
+        def create_client() -> AsyncOpenAI:
+            from openai import AsyncOpenAI
+
+            options: dict[str, Any] = {}
+            if max_retries is not None:
+                options["max_retries"] = max_retries
+            return AsyncOpenAI(
+                api_key=api_key, base_url=base_url, **options,
+                http_client=(capture_async_client(api_capture, provider=provider_name,
+                                                 timeout=600, follow_redirects=True)
+                             if api_capture is not None else None),
+            )
+
+        self._client = (
+            client if client is not None else cast("AsyncOpenAI", LazyClient(create_client))
+        )
         self._provider_name = provider_name
+        self._model_aliases = dict(model_aliases or {})
 
     @property
     def name(self) -> str:
@@ -68,41 +94,53 @@ class OpenAIResponsesProvider:
     async def stream(self, request: ModelRequest) -> AsyncIterator[ModelStreamEvent]:
         """把 SDK 推理/文本 delta 和最终 Response 转成稳定领域事件."""
 
+        terminal_response: Any = None
+        text_parts: list[str] = []
+        reasoning_parts: list[str] = []
         async with self._client.responses.stream(**self._request_arguments(request)) as stream:
             async for event in stream:
                 event_type = getattr(event, "type", None)
+                # Observe SDK frames, retaining only fixed categories and timings.
+                # Never log model text or SDK payloads.
+                delta = getattr(event, "delta", "")
+                record_response_frame(event_type, delta)
                 if event_type == "response.incomplete":
-                    terminal = getattr(event, "response", None)
-                    details = getattr(terminal, "incomplete_details", None)
-                    reason = getattr(details, "reason", None) or "unknown reason"
-                    raise ModelResponseIncompleteError(str(reason))
+                    terminal_response = getattr(event, "response", None)
+                    break
                 if event_type == "response.failed":
                     terminal = getattr(event, "response", None)
                     error = getattr(terminal, "error", None)
                     message = getattr(error, "message", None) or "unknown provider error"
                     raise RuntimeError(f"Model response failed: {message}")
-                delta = getattr(event, "delta", "")
                 if not delta:
                     continue
                 if event_type in {
                     "response.reasoning_text.delta",
                     "response.reasoning_summary_text.delta",
                 }:
+                    reasoning_parts.append(str(delta))
                     yield ModelStreamEvent.reasoning_delta(str(delta))
                 elif event_type == "response.output_text.delta":
+                    text_parts.append(str(delta))
                     yield ModelStreamEvent.text_delta(str(delta))
-            response = cast(Any, await stream.get_final_response())
-        yield ModelStreamEvent.completed(self._normalize(response))
+            response = terminal_response or cast(Any, await stream.get_final_response())
+        normalized = self._normalize(response)
+        # Some compatible endpoints omit terminal content but send all its deltas.
+        normalized = normalized.model_copy(update={
+            "final_text": normalized.final_text or "".join(text_parts) or None,
+            "reasoning": normalized.reasoning or "".join(reasoning_parts) or None,
+        })
+        yield ModelStreamEvent.completed(normalized)
 
     def _request_arguments(self, request: ModelRequest) -> dict[str, Any]:
         """构造 Responses API 参数, 流式和非流式路径保持完全一致."""
 
         # Responses API 接受 message、function_call 和 function_call_output 的混合输入.
         arguments: dict[str, Any] = {
-            "model": request.model,
+            "model": self._model_aliases.get(request.model, request.model),
             "instructions": request.instructions,
             "input": cast(
-                ResponseInputParam,
+                "ResponseInputParam",
                 [self._to_openai_item(item) for item in request.items],
             ),
             "tools": [
@@ -134,10 +172,13 @@ class OpenAIResponsesProvider:
     def _normalize(self, response: Any) -> ModelResponse:
         """从最终 SDK Response 提取领域结果."""
 
+        output_limit = False
         if getattr(response, "status", None) == "incomplete":
             details = getattr(response, "incomplete_details", None)
             reason = getattr(details, "reason", None) or "unknown reason"
-            raise ModelResponseIncompleteError(str(reason))
+            if reason != "max_output_tokens":
+                raise ModelResponseIncompleteError(str(reason))
+            output_limit = True
         if getattr(response, "status", None) == "failed":
             error = getattr(response, "error", None)
             message = getattr(error, "message", None) or "unknown provider error"
@@ -148,6 +189,7 @@ class OpenAIResponsesProvider:
         calls: list[ToolCall] = []
         reasoning_parts: list[str] = []
         reasoning_id: str | None = None
+        truncated_calls = False
         for item in raw.get("output", []):
             item_type = item.get("type")
             if item_type == "reasoning":
@@ -158,6 +200,10 @@ class OpenAIResponsesProvider:
                 reasoning_parts.extend(_reasoning_texts(item))
                 continue
             if item_type != "function_call":
+                continue
+            if output_limit:
+                # Even syntactically valid arguments may be semantically incomplete.
+                truncated_calls = True
                 continue
             arguments = item.get("arguments", "{}")
             calls.append(
@@ -171,6 +217,7 @@ class OpenAIResponsesProvider:
         usage = cast(dict[str, int], raw.get("usage") or {})
         return ModelResponse(
             response_id=raw.get("id"),
+            stop_reason="output_limit" if output_limit else "stop",
             final_text=getattr(response, "output_text", None) or _output_texts(raw) or None,
             reasoning="".join(reasoning_parts) or None,
             reasoning_id=reasoning_id,
@@ -180,7 +227,8 @@ class OpenAIResponsesProvider:
                 output_tokens=usage.get("output_tokens", 0),
                 total_tokens=usage.get("total_tokens", 0),
             ),
-            provider_metadata={"provider": self.name},
+            provider_metadata={"provider": self.name,
+                               **({"truncated_tool_calls": True} if truncated_calls else {})},
         )
 
     @staticmethod
@@ -208,33 +256,29 @@ class OpenAIResponsesProvider:
                 "name": item.name,
                 "arguments": json.dumps(item.arguments or {}, ensure_ascii=False),
             }
-        if (
-            item.kind == "tool_result"
-            and item.name == "read_document"
-            and not item.is_error
-        ):
+        if image_output := tool_result_image_parts(item):
             return {
-                "type": "function_call_output", "call_id": item.call_id,
-                "output": _document_output(item.content or ""),
+                "type": "function_call_output",
+                "call_id": item.call_id,
+                "output": image_output,
             }
-        if (
-            item.kind == "tool_result"
-            and item.name in {"view_image", "view_pdf_page"}
-            and not item.is_error
-        ):
-            image_output = _view_image_output(item.content or "", tool_name=item.name)
-            if image_output is not None:
-                return {
-                    "type": "function_call_output",
-                    "call_id": item.call_id,
-                    "output": image_output,
-                }
         # tool_result 必须携带同一个 call_id, 模型才能关联原始调用.
         return {
             "type": "function_call_output",
             "call_id": item.call_id,
             "output": item.content or "",
         }
+
+
+def tool_result_image_parts(item: ModelInputItem) -> list[dict[str, Any]] | None:
+    """Materialize verified local images for either Responses or Chat Completions."""
+    if item.kind != "tool_result" or item.is_error:
+        return None
+    if item.name == "read_document":
+        return _document_output(item.content or "")
+    if item.name in {"view_image", "view_pdf_page"}:
+        return _view_image_output(item.content or "", tool_name=item.name)
+    return None
 
 
 def _document_output(content: str) -> list[dict[str, Any]]:
@@ -244,17 +288,28 @@ def _document_output(content: str) -> list[dict[str, Any]]:
     except ValueError:
         parsed = None
     if not isinstance(parsed, dict):
-        return [{"type": "input_text", "text": (
-            "Visual verification incomplete: invalid document result. Read the document again."
-        )}]
+        return [
+            {
+                "type": "input_text",
+                "text": (
+                    "Visual verification incomplete: invalid document result. "
+                    "Read the document again."
+                ),
+            }
+        ]
     result = cast(dict[str, Any], parsed)
     pages = result.get("document_images")
     output: list[dict[str, Any]] = [{"type": "input_text", "text": content}]
     if not isinstance(pages, list) or not 1 <= len(cast(list[object], pages)) <= 3:
-        output.append({"type": "input_text", "text": (
-            "Visual verification incomplete: page images missing or omitted. "
-            "Use read_document again for the relevant pages; do not rely on text alone."
-        )})
+        output.append(
+            {
+                "type": "input_text",
+                "text": (
+                    "Visual verification incomplete: page images missing or omitted. "
+                    "Use read_document again for the relevant pages; do not rely on text alone."
+                ),
+            }
+        )
         return output
     page_items = cast(list[object], pages)
     attached = 0
@@ -265,14 +320,21 @@ def _document_output(content: str) -> list[dict[str, Any]]:
         rendered = _view_image_output(json.dumps(payload), tool_name="view_pdf_page") or []
         attached += sum(part.get("type") == "input_image" for part in rendered)
         output.extend(rendered)
-    output.append({"type": "input_text", "text": (
-        f"Document pixel inputs attached: {attached}/{len(page_items)}. "
-        + ("Inspect these images before relying on extracted content; rendering alone "
-           "does not verify a transcription."
-           if attached == len(page_items) else
-           "Visual verification incomplete: a page image is unavailable or changed. "
-           "Read the document again; do not present text-only findings as verified.")
-    )})
+    output.append(
+        {
+            "type": "input_text",
+            "text": (
+                f"Document pixel inputs attached: {attached}/{len(page_items)}. "
+                + (
+                    "Inspect these images before relying on extracted content; rendering alone "
+                    "does not verify a transcription."
+                    if attached == len(page_items)
+                    else "Visual verification incomplete: a page image is unavailable or changed. "
+                    "Read the document again; do not present text-only findings as verified."
+                )
+            ),
+        }
+    )
     return output
 
 
@@ -328,15 +390,18 @@ def _view_image_output(
                 raw = output.getvalue()
                 media_type = "image/png"
     except (KeyError, OSError, TypeError, ValueError, json.JSONDecodeError, UnidentifiedImageError):
-        return [{
-            "type": "input_text",
-            "text": f"Image unavailable or changed; call {tool_name} again.",
-        }]
+        return [
+            {
+                "type": "input_text",
+                "text": f"Image unavailable or changed; call {tool_name} again.",
+            }
+        ]
     dimensions = f"{int(image['width'])} x {int(image['height'])} pixels"
     region_description = (
         f" Crop: x={region['x']}, y={region['y']}, "
         f"width={region['width']}, height={region['height']}."
-        if region is not None else ""
+        if region is not None
+        else ""
     )
     if tool_name == "view_pdf_page":
         source_description = (
@@ -353,8 +418,7 @@ def _view_image_output(
         {
             "type": "input_text",
             "text": (
-                f"{source_description} Original dimensions: {dimensions}."
-                f"{region_description}"
+                f"{source_description} Original dimensions: {dimensions}.{region_description}"
             ),
         },
         {

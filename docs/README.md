@@ -18,6 +18,7 @@
 
 扩展项目时阅读：
 
+- [本地 Skill：安装、编写与按需加载](guides/skills.md)
 - [模块职责与依赖规则](architecture/modules.md)
 - [领域词汇与命名约定](architecture/domain-language.md)
 - [`run()` 调用时序图](architecture/run-sequence.md)
@@ -25,9 +26,15 @@
 - [大型工具结果管理](architecture/large-tool-result-management.md)
 - [增加模型 Provider](guides/add-model-provider.md)
 - [增加工具](guides/add-tool.md)
+- [Coding Agent 工具设计：以 pi 的四个工具为例](research/coding-agent-tools-pi.md)
 - [沙箱与权限](guides/sandbox-and-permissions.md)
 - [测试策略](development/testing.md)
 - [调试指南](development/debugging.md)
+- [Web 网络访问与拒绝反馈修复](development/web-fetch-network-policy-2026-10-18.md)
+- [ScienceDirect 当前访问复测](development/sciencedirect-current-access-2026-10-18.md)
+- [ScienceDirect 浏览器会话差异对照](development/sciencedirect-browser-comparison-2026-10-18.md)
+- [浏览器会话连续性与人工接管改造](development/browser-session-handoff-2026-10-18.md)
+- [工具分页字符统计与保守简化](development/tool-paging-metadata-2026-10-18.md)
 - [代码阅读指南](development/code-reading-guide.md)
 - [项目路线图](development/roadmap.md)
 - [Phase 0A 核心内核完成记录](development/phase-0a-completion.md)

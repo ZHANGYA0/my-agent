@@ -30,6 +30,8 @@ Agents SDK 只作为对照组，不进入主 Runtime。
 - 工具参数 JSON Schema 运行时校验，以及副作用工具幂等键和恢复防重。
 - Alembic 数据库迁移和 PostgreSQL 同 run 事务锁。
 - 持久 Conversation/Session：向已有会话追加消息时创建独立 Run，并从原始事件恢复有限对话历史。
+- 本地 Skill：发现用户级和工作区 `SKILL.md`，按需读取正文与参考文件，保留运行快照；
+  使用方式见 [Skill 指南](docs/guides/skills.md)。
 
 ## 三分钟运行
 

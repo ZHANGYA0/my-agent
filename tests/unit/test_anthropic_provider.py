@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import asyncio
+from collections.abc import AsyncIterator
+from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
@@ -8,6 +11,7 @@ from pydantic import SecretStr
 
 from my_agent.composition.settings import Settings
 from my_agent.domain.models import ModelInputItem, ModelRequest, ToolCall, ToolSpec
+from my_agent.models.gateway import ModelGateway, ModelGatewayOptions
 from my_agent.models.providers.anthropic import (
     ANTHROPIC_DEFAULT_MODEL,
     AnthropicMessagesProvider,
@@ -25,6 +29,21 @@ class FakeResponse:
             "usage": {"input_tokens": 11, "output_tokens": 4},
             "stop_reason": "tool_use",
         }
+
+
+def test_anthropic_output_limit_does_not_execute_partial_tool_calls() -> None:
+    class LimitedResponse(FakeResponse):
+        def model_dump(self) -> dict[str, Any]:
+            result = super().model_dump()
+            result["stop_reason"] = "max_tokens"
+            return result
+
+    response = AnthropicMessagesProvider()._normalize(LimitedResponse())
+    assert response.stop_reason == "output_limit"
+    assert response.final_text == "working"
+    assert response.tool_calls == []
+    assert response.usage.total_tokens == 15
+    assert response.provider_metadata["truncated_tool_calls"] is True
 
 
 class FakeMessages:
@@ -60,6 +79,11 @@ class FakeMessageStream:
 
     async def __aexit__(self, *args: object) -> None:
         del args
+
+    async def __aiter__(self) -> AsyncIterator[Any]:
+        async for text in self.text_stream:
+            yield SimpleNamespace(type="content_block_delta",
+                                  delta=SimpleNamespace(type="text_delta", text=text))
 
     async def get_final_message(self) -> FakeResponse:
         return FakeResponse()
@@ -131,3 +155,24 @@ async def test_anthropic_adapter_normalizes_text_stream() -> None:
     assert [event.delta for event in events[:-1]] == ["work", "ing"]
     assert events[-1].response is not None
     assert events[-1].response.final_text == "working"
+
+
+@pytest.mark.asyncio
+async def test_anthropic_buffered_tool_arguments_extend_idle_watchdog(monkeypatch) -> None:
+    class SlowToolStream(FakeMessageStream):
+        async def __aiter__(self) -> AsyncIterator[Any]:
+            for _ in range(16):
+                await asyncio.sleep(0.01)
+                yield SimpleNamespace(type="content_block_delta", delta=SimpleNamespace(
+                    type="input_json_delta", partial_json="{"))
+
+    client = FakeClient()
+    monkeypatch.setattr(client.messages, "stream", lambda **_kwargs: SlowToolStream())
+    provider = AnthropicMessagesProvider(client=cast(AsyncAnthropic, cast(object, client)))
+    gateway = ModelGateway(provider, ModelGatewayOptions(timeout_seconds=0.08, max_attempts=1))
+    events = [event async for event in gateway.stream(
+        ModelRequest(model="test", instructions="safe", items=[]))]
+    assert events[-1].response is not None
+    assert events[-1].response.tool_calls[0].arguments == {"text": "hi"}
+    assert events[-1].response.provider_metadata["gateway_attempts"][0][
+        "adapter_frame_counts"]["tool"] == 16

@@ -30,17 +30,15 @@ class ExaContentsTool:
                 "not proof of a live visit. Return the entire received extraction without "
                 "local slicing. Large results are saved once and displayed in local pages; "
                 "continue with tool_result_read(ref, cursor=next_cursor) or tool_result_search, "
-                "not another Exa request. Local EOF does not prove complete source coverage. "
-                "A dated/archive-shaped URL or cached/crawled status does not verify a "
-                "historical capture; independently verify capture time and requested coverage. "
+                "not another Exa request. "
                 "Text extraction may omit navigation and next-page/filter URLs. A listing "
-                "page is not the entire catalog; use verified source links, not guessed URLs. "
+                "extraction covers the returned page content only. "
                 "Set include_links=true to discover up to 40 source-declared page links. "
                 "Set max_age_hours=0 only when a fresh crawl is needed, -1 for cache only, "
                 "or a positive number for maximum cache age; omit for normal fallback behavior. "
                 "For visual evidence, set include_images=true to return "
                 "up to 40 page image URLs with alt text in page order. These are discovery "
-                "links, not visual observations or proof of historical page state."
+                "links; no images are attached."
             ),
             input_schema={
                 "type": "object",
@@ -93,6 +91,7 @@ class ExaContentsTool:
             has_side_effects=True,
             side_effect_type=ToolSideEffect.NETWORK_READ,
             resource_scopes=["network:http:read"],
+            record_page_url_fields=["url"],
             timeout_seconds=65,
             max_concurrency=4,
             max_result_bytes=262_144,
@@ -129,24 +128,14 @@ class ExaContentsTool:
             "extraction_may_be_truncated": result["extraction_may_be_truncated"],
             "coverage_guidance": (
                 "The entire received extraction is returned without local slicing. "
-                "total_characters counts this extraction, not verified full source coverage. "
+                "total_characters counts this extraction. "
                 "Any display pagination covers the saved tool result only; continue with "
                 "tool_result_read/ref/cursor or tool_result_search without refetching Exa. "
-                "Local EOF does not prove the source ends there. Exa may omit content even "
-                "when no character limit was requested; use an accessible authorized original "
-                "for completeness checks. Highlights are excerpts, not complete source coverage. "
-                "Exa text can omit navigation, next-page links and filters. When a listing's "
-                "total exceeds its visible items, seek source pagination via authorized HTML "
-                "or browser reads; local tool_result_read cannot recover unfetched source pages. "
-                "Do not invent pagination URLs or archive timestamps. "
+                "Highlights are excerpts. Exa text may omit source content, navigation, "
+                "next-page links and filters even without a requested character limit. "
                 "page_links preserve returned hrefs (possibly relative), limited to 40, "
-                "not all site links or guaranteed pagination. Verify the document base/capture "
-                "before resolving relative links. Freshness controls cannot guarantee coverage. "
-                "Historical capture time is unverified: cached/crawled status and a dated or "
-                "archive-shaped URL alone do not establish the page's historical identity. "
-                "Verify the actual capture timestamp and relevant content before using it "
-                "as historical evidence; do not substitute current catalog publication years "
-                "for historical availability or classification."
+                "and may be incomplete. Cached/crawled status describes Exa retrieval; "
+                "this tool does not verify historical capture time."
             ),
         }
 

@@ -68,4 +68,4 @@ async def test_failure_event_replay_and_next_request_share_only_safe_diagnostics
     assert any(item.content == result.content for item in provider.requests[1].items)
     if known:
         assert "extraction_unavailable" in (result.content or "")
-        assert "direct" in (result.content or "")
+        assert "web_fetch/web_download" in (result.content or "")

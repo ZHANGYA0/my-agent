@@ -17,7 +17,7 @@ def test_command_hints_do_not_change_approval_or_network_boundary(
     isolated = tool_class(sandbox, network_access="disabled").spec
     assert "no network access" in isolated.description
     assert "web_fetch/web_download" in isolated.description
-    assert "exit code 0 alone" in isolated.description
+    assert "exit code 0 alone" not in isolated.description
     assert "no network access" not in default.description
     assert "not guaranteed" in default.description
     assert isolated.risk_level == default.risk_level

@@ -319,14 +319,17 @@ async def test_agent_plan_stream_requires_completed_event() -> None:
 
 
 @pytest.mark.asyncio
-async def test_agent_plan_stream_rejects_incomplete_response() -> None:
+@pytest.mark.parametrize("reason", ["max_output_tokens", "content_filter"])
+async def test_agent_plan_stream_recovers_only_output_limit(reason: str) -> None:
+    class IncompleteResponse(_Response):
+        status = "incomplete"
+        incomplete_details = SimpleNamespace(reason=reason)
+
     client = _Client(
         [
             SimpleNamespace(
                 type="response.incomplete",
-                response=SimpleNamespace(
-                    incomplete_details=SimpleNamespace(reason="max_output_tokens")
-                ),
+                response=IncompleteResponse(),
             )
         ]
     )
@@ -334,12 +337,16 @@ async def test_agent_plan_stream_rejects_incomplete_response() -> None:
         "unused", client=cast(AsyncOpenAI, cast(object, client))
     )
 
-    with pytest.raises(ModelResponseIncompleteError, match="max_output_tokens"):
-        _ = [
-            event async for event in provider.stream(
-                ModelRequest(model="deepseek-v4.1-flash", instructions="test", items=[])
-            )
-        ]
+    request = ModelRequest(model="deepseek-v4.1-flash", instructions="test", items=[])
+    if reason == "max_output_tokens":
+        events = [event async for event in provider.stream(request)]
+        response = events[-1].response
+        assert response is not None and response.stop_reason == "output_limit"
+        assert response.tool_calls == []
+        assert response.usage.output_tokens == 4
+    else:
+        with pytest.raises(ModelResponseIncompleteError, match=reason):
+            _ = [event async for event in provider.stream(request)]
 
 
 @pytest.mark.asyncio

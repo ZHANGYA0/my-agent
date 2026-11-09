@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, JsonValue
 
 from my_agent.domain.models import ConversationToolGrant, SourceReference, ToolSpec
 
@@ -19,13 +19,17 @@ class ToolProgress(BaseModel):
     total: int | None = Field(default=None, ge=0)
     unit: str = "items"
     message: str | None = None
+    diagnostics: dict[str, JsonValue] = Field(default_factory=dict)
 
 
 class ToolExecutionContext(BaseModel):
     """Runtime 传给工具的可信上下文, 不由模型提供."""
 
     run_id: UUID
+    conversation_id: UUID | None = None
     workspace: Path
+    # Trusted Run-start catalog, never populated from model arguments or rediscovered mid-run.
+    skill_snapshot: dict[str, Any] = Field(default_factory=dict[str, Any])
     idempotency_key: str | None = None
     is_recovery: bool = False
     preconditions: dict[str, str] = Field(default_factory=dict[str, str])
@@ -71,3 +75,13 @@ class BoundedResultTool(Protocol):
 
     @property
     def bounded_output(self) -> bool: ...
+
+
+@runtime_checkable
+class HumanInputTool(Protocol):
+    """Trusted control port; external page text cannot request runtime suspension."""
+
+    def human_input_request(self, result: Any) -> dict[str, Any]: ...
+
+    async def resume_human(self, request: dict[str, Any],
+                           context: ToolExecutionContext) -> dict[str, Any]: ...

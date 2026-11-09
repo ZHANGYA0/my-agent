@@ -55,6 +55,10 @@ class _CdpClient:
             return cast(dict[str, Any], result) if isinstance(result, dict) else {}
 
 
+# Shared public connection helper; retain the private name for existing adapters/tests.
+CdpClient = _CdpClient
+
+
 class CdpChromiumBrowser:
     """在临时 Profile 中启动普通 Chromium, 并在页面稳定后读取 DOM。
 

@@ -30,11 +30,12 @@ from my_agent.domain.models import (
     ApprovalDecision,
     ApprovalScope,
     ConversationProjection,
+    ConversationToolGrant,
     RunBudget,
     RunState,
 )
 from my_agent.runtime.protocol import AgentRuntime
-from my_agent.runtime.reducer import reduce_conversation, reduce_run
+from my_agent.runtime.reducer import reduce_authorizations, reduce_conversation, reduce_run
 from my_agent.storage.protocol import EventStore
 
 
@@ -174,6 +175,11 @@ class AgentService:
             action_digest=action_digest,
             scope=scope,
         )
+
+    async def continue_human(self, run_id: UUID) -> RunView:
+        async for _ in self._runtime.continue_human(run_id):
+            pass
+        return await self.get(run_id)
 
     async def recover(self, run_id: UUID) -> RunView:
         """从事件事实源继续一个非终态 run."""
@@ -355,6 +361,12 @@ class AgentService:
                 continue
             summaries.append((latest_event.occurred_at, summary))
         return [item for _, item in sorted(summaries, key=lambda pair: pair[0], reverse=True)]
+
+    async def list_authorizations(self, conversation_id: UUID) -> list[ConversationToolGrant]:
+        """从会话事实重建有效授权, 与 Runtime 的权限判断使用相同投影。"""
+
+        view = await self.get_conversation(conversation_id)
+        return reduce_authorizations(view.events)
 
     async def get(self, run_id: UUID) -> RunView:
         """读取事件并现场重放状态, 不读取另一份可能过期的状态记录。

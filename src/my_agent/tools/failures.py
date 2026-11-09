@@ -1,4 +1,4 @@
-"""Fixed, actionable failure messages; never forward remote exception text."""
+"""Trusted failure facts and recovery contracts, separate from source diagnostics."""
 
 from __future__ import annotations
 
@@ -18,9 +18,14 @@ class ToolFailureCode(StrEnum):
     INVALID_TEXT_ENCODING = "invalid_text_encoding"
     AUTHENTICATION_FAILED = "authentication_failed"
     ACCESS_DENIED = "access_denied"
+    NETWORK_DOMAIN_DENIED = "network_domain_denied"
+    NETWORK_ADDRESS_DENIED = "network_address_denied"
+    AUTHENTICATED_REDIRECT_DENIED = "authenticated_redirect_denied"
     RATE_LIMITED = "rate_limited"
     SERVICE_UNAVAILABLE = "service_unavailable"
     REQUEST_REJECTED = "request_rejected"
+    SKILL_UNAVAILABLE = "skill_unavailable"
+    SKILL_RESOURCE_REJECTED = "skill_resource_rejected"
     CONNECTION_FAILED = "connection_failed"
     INVALID_RESPONSE = "invalid_response"
     RESPONSE_TOO_LARGE = "response_too_large"
@@ -39,70 +44,91 @@ class ToolFailureCode(StrEnum):
     MEDIA_SEEK_TIMEOUT = "MEDIA_SEEK_TIMEOUT"
     MEDIA_FRAME_TIMEOUT = "MEDIA_FRAME_TIMEOUT"
     MEDIA_POSITION_MISMATCH = "MEDIA_POSITION_MISMATCH"
+    MEDIA_FRAME_OBSCURED = "MEDIA_FRAME_OBSCURED"
 
 
 _GUIDANCE = {
+    ToolFailureCode.SKILL_UNAVAILABLE: (
+        "The requested skill is not in this run's catalog. Use skill_list to find available "
+        "names. Newly installed skills become available on a new run or follow-up."
+    ),
+    ToolFailureCode.SKILL_RESOURCE_REJECTED: (
+        "The skill resource is missing, unsafe, too large, or not UTF-8 text. Use a relative "
+        "path inside the skill directory without '..'; sensitive files and escaping links "
+        "are denied. Text files must be at most 64 KiB. No code was executed."
+    ),
+    ToolFailureCode.NETWORK_DOMAIN_DENIED: (
+        "The target domain is not allowlisted by local network_allowed_domains. "
+        "No request was sent to the denied target. See target and rule in diagnostics; "
+        "use an allowed target or ask the user to change the network configuration."
+    ),
+    ToolFailureCode.NETWORK_ADDRESS_DENIED: (
+        "The target resolves to a non-public network address, denied by local "
+        "allow_private_network_tools=false. No request was sent to the denied target. "
+        "See target, addresses and rule in diagnostics; use an allowed target or ask "
+        "the user to change the network configuration."
+    ),
+    ToolFailureCode.AUTHENTICATED_REDIRECT_DENIED: (
+        "Authenticated Web requests cannot follow redirects: forwarding secret headers "
+        "to a new target is not permitted. The initial request received a redirect, "
+        "but no request was sent to the redirect target. See target and rule in diagnostics. "
+        "Use an explicitly authorized final URL with the appropriate secret scope."
+    ),
+    ToolFailureCode.MEDIA_FRAME_OBSCURED: (
+        "The selected video frame is hidden, offscreen, or substantially covered in the "
+        "viewport. No screenshot was verified. Use normal player controls to reveal the "
+        "video, then re-seek and capture; do not treat a poster or overlay as the target frame."
+    ),
     ToolFailureCode.BROWSER_ACTION_FAILED: (
-        "Browser execution failed. Read the separately labelled original diagnostics and "
-        "failure phase/step before choosing the next action. Inspect the current page and "
-        "verify selectors, loading state or output paths as appropriate; do not retry "
-        "unchanged blindly. Earlier steps, or the failing action before its verification, "
-        "may already have taken effect. No conclusion about source content follows from "
-        "this failure. A new browser_interact call uses a new temporary browser profile."
+        "Browser execution failed; original diagnostics identify the failure phase/step. "
+        "Earlier steps, or the failing action before its verification, may already have "
+        "taken effect. A new browser_interact call uses a new temporary browser profile."
     ),
     ToolFailureCode.DESTINATION_ALREADY_EXISTS: (
-        "The local destination already exists. Inspect the existing path/file and verify "
-        "format, completeness and checksum before reusing it. A previous timed-out call "
-        "may already have saved the file. Do not overwrite it or repeat the download "
-        "without checking local state; choose a new destination only if another copy is needed."
+        "The local destination already exists; this create-only operation did not overwrite "
+        "it. A previous timed-out call may already have saved the file. Inspect the existing "
+        "path before retrying, or choose a different destination."
     ),
     ToolFailureCode.UNSUPPORTED_FILE_FORMAT: (
         "Unsupported file format for inspect_file. Supported formats are UTF-8 "
         "text, Markdown, JSON/JSON-LD, CSV, PDF, DOCX, XLSX and PPTX. For legacy Office "
         "files such as XLS/DOC/PPT, use read_document for selected rendered pages when "
         "an authorized renderer is available, or an appropriate sandboxed parser. "
-        "For images/audio use the dedicated tools. Do not rename an extension to force "
-        "parsing, retry unchanged, or interpret this failure as empty content."
+        "For images/audio use the dedicated tools."
     ),
     ToolFailureCode.BINARY_TEXT_READ: (
         "The file contains binary data, not raw UTF-8 text. Use inspect_file for "
         "supported PDF/Office files, read_document for selected page images, or an "
-        "appropriate format-specific reader. No bytes were replaced or ignored. "
-        "Do not retry the same raw-text read or infer that the file is empty."
+        "appropriate format-specific reader. No bytes were replaced or ignored."
     ),
     ToolFailureCode.INVALID_TEXT_ENCODING: (
         "The file cannot be decoded as UTF-8 text. Confirm the actual format; for "
         "PDF/Office use inspect_file/read_document rather than a text decoder. For "
         "text, identify the source encoding and use an authorized conversion to UTF-8. "
-        "No bytes were replaced or ignored; do not silently discard undecodable bytes."
+        "No bytes were replaced or ignored."
     ),
     ToolFailureCode.AUTHENTICATION_FAILED: (
         "The external service rejected authentication. Check configuration; "
-        "do not retry unchanged requests or request secrets in conversation."
+        "do not request secrets in conversation."
     ),
     ToolFailureCode.ACCESS_DENIED: (
         "The external service denied access. Use an accessible authorized source; "
         "do not bypass access controls."
     ),
     ToolFailureCode.RATE_LIMITED: (
-        "The external service rate-limited this request. Wait or report the limit; "
-        "avoid immediate unchanged retries."
+        "The external service rate-limited this request."
     ),
     ToolFailureCode.SERVICE_UNAVAILABLE: (
-        "The external service is temporarily unavailable. Retry later or use another "
-        "authorized retrieval method; this is not evidence about source content."
+        "The external service returned a server error."
     ),
     ToolFailureCode.REQUEST_REJECTED: (
-        "The external service rejected the request. Check supported parameters before retrying."
+        "The external service returned a non-success HTTP status."
     ),
     ToolFailureCode.CONNECTION_FAILED: (
-        "The external service request failed at the transport layer. Check connectivity or use "
-        "another authorized retrieval method; this does not prove that the source does not exist."
+        "The external service request failed at the transport layer."
     ),
     ToolFailureCode.INVALID_RESPONSE: (
-        "The external service did not return a valid expected response. "
-        "Check the requested format or use another authorized retrieval method; "
-        "do not interpret this as empty source content."
+        "The external service did not return a valid expected response."
     ),
     ToolFailureCode.RESPONSE_TOO_LARGE: (
         "The request or external response exceeded a size limit. For paginated data, reduce "
@@ -129,12 +155,11 @@ _GUIDANCE = {
         "data reduce the source page size (normally 500 records, at most 2000 and subject "
         "to smaller service limits) or narrow the query, then follow source continuation "
         "metadata. For a non-paginated file, request a higher max_bytes only within the "
-        "tool's declared limit or use a smaller authorized source. Do not retry unchanged."
+        "tool's declared limit or use a smaller authorized source."
     ),
     ToolFailureCode.EXTRACTION_UNAVAILABLE: (
-        "Exa could not extract the requested URL. This does not prove the source is "
-        "unavailable or empty. Try an authorized direct fetch/download or browser read; "
-        "avoid unchanged extraction retries."
+        "Exa could not extract the requested URL. Direct retrieval is available through "
+        "web_fetch/web_download or browser tools."
     ),
     ToolFailureCode.PDF_BYTE_LIMIT: (
         "PDF exceeds max_bytes; retry with a higher bound if allowed, or use "
@@ -143,36 +168,30 @@ _GUIDANCE = {
     ),
     ToolFailureCode.PDF_PAGE_LIMIT: (
         "Web PDF reading is limited to 100 pages. Use web_download to save the approved "
-        "public PDF, then inspect_file or search_workspace_text for bounded, paginated reads. "
-        "This is a reading limit, not evidence that the source is unavailable."
+        "public PDF, then inspect_file or search_workspace_text for bounded, paginated reads."
     ),
     ToolFailureCode.PDF_ENCRYPTED: (
         "Encrypted Web PDFs are not supported. Use an authorized unencrypted copy or report "
         "the limitation; do not bypass document access controls."
     ),
     ToolFailureCode.MEDIA_NOT_FOUND: (
-        "No media element matched the selector within the bounded wait. "
-        "Check the selector and whether the player loaded before retrying."
+        "No media element matched the selector within the bounded wait."
     ),
     ToolFailureCode.MEDIA_METADATA_TIMEOUT: (
-        "Media metadata did not load in time. Check player availability; "
-        "no requested frame was verified."
+        "Media metadata did not load in time; no requested frame was verified."
     ),
     ToolFailureCode.MEDIA_UNAVAILABLE: (
-        "The player reported a media error. Check whether the media is accessible; "
-        "do not bypass access controls or treat this as evidence about its content."
+        "The player reported a media error; do not bypass access controls."
     ),
     ToolFailureCode.MEDIA_PLAY_FAILED: (
-        "The player could not start playback. Inspect player state or use another "
-        "authorized retrieval method; no requested frame was verified."
+        "The player could not start playback; no requested frame was verified."
     ),
     ToolFailureCode.MEDIA_TIME_OUT_OF_RANGE: (
-        "The requested position is outside the loaded media interval [0, duration). "
-        "Check the media identity and time before retrying."
+        "The requested position is outside the loaded media interval [0, duration)."
     ),
     ToolFailureCode.MEDIA_SEEK_TIMEOUT: (
-        "The player did not finish seeking within the bounded wait. "
-        "Check loading state or retry later; no requested frame was verified."
+        "The player did not finish seeking within the bounded wait; "
+        "no requested frame was verified."
     ),
     ToolFailureCode.MEDIA_FRAME_TIMEOUT: (
         "The frame covering the exact requested time and its end boundary could not be "
@@ -248,6 +267,19 @@ class PublicHttpToolError(PublicToolError):
     def __init__(self, code: ToolFailureCode, status: int, evidence: HttpErrorEvidence) -> None:
         self.source_response = evidence
         super().__init__(code, http_status=status)
+
+
+class PublicNetworkPermissionError(PublicToolError, PermissionError):
+    """Keep trusted network rules separate from variable URL/DNS diagnostics."""
+
+    def __init__(
+        self, code: ToolFailureCode, diagnostics: dict[str, object], *,
+        secret_values: tuple[str, ...] = (),
+    ) -> None:
+        self.source_response = browser_error_evidence(
+            diagnostics, secret_values=secret_values,
+        )
+        super().__init__(code)
 
 
 def external_error_evidence(

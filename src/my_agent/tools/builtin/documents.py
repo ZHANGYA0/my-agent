@@ -11,8 +11,6 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from pypdf import PdfReader
-
 from my_agent.domain.models import RiskLevel, ToolSideEffect, ToolSpec
 from my_agent.sandbox.protocol import CommandRequest, SandboxBackend
 from my_agent.tools.builtin.files import (
@@ -43,12 +41,13 @@ class ReadDocumentTool:
                 "when you choose image verification for relevant PDF/Office pages. "
                 "This is an image-viewing action, not the default text reader. "
                 "start/limit are physical PDF pages, or converted PDF pages for Office (NOT "
-                "paragraphs, sheet rows, or necessarily slides). Read at most 3 pages per call. "
+                "paragraphs, sheet rows, or necessarily slides). Physical PDF pages include "
+                "covers and may differ from printed body pagination; converted Office "
+                "pagination may differ from the author's layout. Read at most 3 pages per call. "
                 "Include table-header pages and footnotes; use next_start to continue. "
                 "For dense details use view_image crops of rendered_path. Office conversion "
                 "requires LibreOffice in the configured networkless sandbox; missing/failed "
-                "rendering is an error, never a silent text-only fallback. Rendering proves "
-                "pixels are available, not that their contents were understood correctly."
+                "rendering is an error, never a silent text-only fallback."
             ),
             input_schema={
                 "type": "object",
@@ -127,6 +126,8 @@ class ReadDocumentTool:
             read_bytes_bounded, pdf_path, InspectFileTool.MAX_PDF_SOURCE_BYTES,
             "Converted PDF exceeds 64 MiB limit.",
         )
+        from pypdf import PdfReader
+
         reader = PdfReader(io.BytesIO(pdf_raw))
         if reader.is_encrypted:
             raise ValueError("Encrypted PDFs are not supported.")

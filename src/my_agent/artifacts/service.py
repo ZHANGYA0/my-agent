@@ -5,8 +5,6 @@ from __future__ import annotations
 from io import BytesIO
 from uuid import UUID
 
-from pypdf import PdfReader
-
 from my_agent.artifacts.models import ArtifactLineage, ArtifactMetadata, ArtifactPreview
 from my_agent.artifacts.protocol import ArtifactBlobStore
 from my_agent.domain.events import AgentEvent, EventType, SensitivityLevel
@@ -189,6 +187,8 @@ def _is_text(media_type: str) -> bool:
 def _pdf_text_preview(content: bytes, *, limit_bytes: int) -> tuple[str, bool]:
     if len(content) > 10 * 1024 * 1024:
         raise ValueError("PDF preview is limited to 10 MiB source files.")
+    from pypdf import PdfReader
+
     reader = PdfReader(BytesIO(content))
     if reader.is_encrypted:
         raise ValueError("Encrypted PDFs cannot be previewed.")

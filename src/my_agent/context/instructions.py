@@ -8,9 +8,11 @@ from dataclasses import dataclass
 from datetime import datetime
 from importlib.resources import files
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
-CORE_PROMPT_VERSION = "system-v10"
+from my_agent.skills.catalog import discover_skills
+
+CORE_PROMPT_VERSION = "system-v23"
 _MAX_CONTEXT_FILE_BYTES = 64 * 1024
 
 
@@ -20,9 +22,10 @@ class InstructionLoadError(RuntimeError):
 
 @dataclass(frozen=True, slots=True)
 class InstructionSource:
-    kind: Literal["core", "global", "workspace", "run", "runtime"]
+    kind: Literal["core", "global", "workspace", "run", "runtime", "skills"]
     path: str | None
     sha256: str
+
     bytes: int
     version: str | None = None
 
@@ -41,11 +44,13 @@ class InstructionSnapshot:
     text: str
     sources: tuple[InstructionSource, ...]
     sha256: str
+    skills: dict[str, Any] | None = None
 
     def event_payload(self) -> dict[str, object]:
         return {
             "sha256": self.sha256,
             "sources": [source.event_payload() for source in self.sources],
+            **({"skills": self.skills} if self.skills is not None else {}),
         }
 
 
@@ -53,9 +58,12 @@ class InstructionAssembler:
     """Keep the core prompt stable; reread optional context files once per new Run."""
 
     def __init__(
-        self, *, global_file: Path | None = None, now: Callable[[], datetime] | None = None
+        self, *, global_file: Path | None = None, now: Callable[[], datetime] | None = None,
+        skill_user_root: Path | None = None, skills_enabled: bool = True,
     ) -> None:
         self._global_file = global_file
+        self._skill_user_root = skill_user_root
+        self._skills_enabled = skills_enabled
         self._now = now or (lambda: datetime.now().astimezone())
         resource = files("my_agent.prompts").joinpath("system.md")
         core_bytes = resource.read_bytes()
@@ -91,6 +99,14 @@ class InstructionAssembler:
                 + content
             )
             sources.append(self._source("workspace", raw, path=str(workspace_file)))
+        skills = None
+        if self._skills_enabled:
+            catalog = discover_skills(root, user_root=self._skill_user_root)
+            skills = catalog.event_payload()
+            if skill_prompt := catalog.prompt():
+                sections.append(skill_prompt)
+                sources.append(self._source("skills", skill_prompt.encode("utf-8"),
+                                            path=None, version="skills-v1"))
         if run_instructions.strip():
             content = run_instructions.strip()
             sections.append("Instructions for this run:\n" + content)
@@ -110,6 +126,7 @@ class InstructionAssembler:
             text=text,
             sources=tuple(sources),
             sha256=hashlib.sha256(text.encode("utf-8")).hexdigest(),
+            skills=skills,
         )
 
     @staticmethod
@@ -127,7 +144,7 @@ class InstructionAssembler:
 
     @staticmethod
     def _source(
-        kind: Literal["core", "global", "workspace", "run", "runtime"],
+        kind: Literal["core", "global", "workspace", "run", "runtime", "skills"],
         raw: bytes,
         *,
         path: str | None,

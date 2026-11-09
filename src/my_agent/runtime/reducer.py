@@ -26,8 +26,10 @@ from my_agent.domain.models import (
     ConversationMessage,
     ConversationProjection,
     ConversationRunProjection,
+    ConversationToolGrant,
     ModelInputItem,
     ModelProviderCapabilities,
+    RiskLevel,
     RunBudget,
     RunState,
     RunStatus,
@@ -36,6 +38,27 @@ from my_agent.domain.models import (
     ToolCall,
 )
 from my_agent.runtime.invariants import validate_conversation_events, validate_run_events
+from my_agent.runtime.output_recovery import join_continuation
+
+
+def reduce_authorizations(events: Iterable[AgentEvent]) -> list[ConversationToolGrant]:
+    """按会话事件顺序重建尚未撤销的工具授权。"""
+
+    active: dict[UUID, ConversationToolGrant] = {}
+    for event in events:
+        if event.type == EventType.AUTHORIZATION_GRANTED:
+            active[event.id] = ConversationToolGrant(
+                grant_event_id=event.id,
+                tool_name=str(event.payload["tool_name"]),
+                tool_version=str(event.payload["tool_version"]),
+                risk_level=RiskLevel(str(event.payload["risk_level"])),
+                resource_scopes=sorted(
+                    str(value) for value in event.payload.get("resource_scopes", [])
+                ),
+            )
+        elif event.type == EventType.AUTHORIZATION_REVOKED:
+            active.pop(UUID(str(event.payload["grant_event_id"])), None)
+    return list(active.values())
 
 
 def reduce_run(events: Iterable[AgentEvent], *, run_id: UUID | None = None) -> RunState:
@@ -124,8 +147,9 @@ def apply_run_event(state: RunState, event: AgentEvent) -> None:
         # 模型响应里的推理内容和工具调用先进入 items, 下一轮 Runtime 会把尚无
         # tool_result 的调用识别为 unresolved; Token 与费用则累计到整个 Run 的预算视图。
         # DeepSeek 等 thinking 模式要求后续请求原样回传 reasoning, 因此必须排在 tool_call 之前.
+        output_limit = payload.get("stop_reason") == "output_limit"
         reasoning = payload.get("reasoning")
-        if isinstance(reasoning, str) and reasoning:
+        if not output_limit and isinstance(reasoning, str) and reasoning:
             raw_reasoning_id = payload.get("reasoning_id")
             state.items.append(
                 ModelInputItem.reasoning(
@@ -133,8 +157,34 @@ def apply_run_event(state: RunState, event: AgentEvent) -> None:
                     item_id=(raw_reasoning_id if isinstance(raw_reasoning_id, str) else None),
                 )
             )
-        raw_calls = payload.get("tool_calls", [])
+        raw_calls = cast(list[Any], payload.get("tool_calls", []))
         public_text = payload.get("final_text")
+        if output_limit:
+            previous = state.output_continuation_text
+            state.output_continuation_text = join_continuation(
+                previous, public_text if isinstance(public_text, str) else ""
+            )
+            progressed = bool(state.output_continuation_text[len(previous):].strip())
+            state.output_limit_no_progress = 0 if progressed else state.output_limit_no_progress + 1
+            state.output_limit_calls += 1
+            state.output_continuation_pending = True
+            # Keep one accumulated fragment and one nudge, rather than an ever-growing
+            # trail of synthetic user turns. Both are reconstructed from this event.
+            state.items = [item for item in state.items if not item.output_continuation]
+            if state.output_continuation_text:
+                state.items.append(ModelInputItem.message(
+                    "assistant", state.output_continuation_text, phase="commentary",
+                ).model_copy(update={"output_continuation": True}))
+            state.items.append(ModelInputItem.message(
+                "user", str(payload["continuation_prompt"]),
+            ).model_copy(update={"output_continuation": True}))
+            raw_calls = []  # Never project incomplete calls as executable work.
+        else:
+            state.output_continuation_pending = False
+            state.output_limit_no_progress = 0
+            if raw_calls and state.output_continuation_text:
+                state.items = [item for item in state.items if not item.output_continuation]
+                state.output_continuation_text = ""
         if raw_calls and isinstance(public_text, str) and public_text.strip():
             # A tool-using response may also contain a public observation or plan.
             # Keep it for subsequent turns/recovery, without marking the run done
@@ -159,6 +209,9 @@ def apply_run_event(state: RunState, event: AgentEvent) -> None:
     elif event.type == EventType.MESSAGE_COMPLETED:
         # MESSAGE_DELTA 只用于流式展示和校验; 真正进入后续上下文的是完成后的整条消息。
         content = str(payload["content"])
+        state.items = [item for item in state.items if not item.output_continuation]
+        state.output_continuation_text = ""
+        state.output_continuation_pending = False
         state.items.append(ModelInputItem.message("assistant", content))
         state.output = content
     elif event.type == EventType.MESSAGE_DELTA:
@@ -238,6 +291,18 @@ def apply_run_event(state: RunState, event: AgentEvent) -> None:
         )
         if state.pending_tool_call and state.pending_tool_call.call_id == call.call_id:
             state.pending_tool_call = None
+        if event.type == EventType.TOOL_COMPLETED and payload.get("human_input_request"):
+            state.pending_human_input = {**payload["human_input_request"],
+                                         "event_id": str(event.id)}
+            state.status = RunStatus.WAITING_USER
+    elif event.type == EventType.HUMAN_INPUT_RESUMED:
+        call = ToolCall.model_validate(payload["call"])
+        state.items.append(ModelInputItem.tool_call(call))
+        state.items.append(ModelInputItem.tool_result(
+            call.call_id, call.name, str(payload["output"]),
+            is_error=bool(payload.get("is_error")), context_trust="untrusted_external"))
+        state.pending_human_input = None
+        state.status = RunStatus.RUNNING
     elif event.type == EventType.CONTEXT_COMPACTED:
         # 压缩事件必须明确声明替换范围和替代项; Reducer 不调用模型, 只按已验证事件执行
         # 切片替换, 因此重放时不会再次压缩, 也不会产生摘要嵌套。
@@ -263,6 +328,7 @@ def apply_run_event(state: RunState, event: AgentEvent) -> None:
         state.status = RunStatus.FAILED
         state.error = str(payload.get("error", "Unknown runtime error."))
     elif event.type == EventType.RUN_BUDGET_EXHAUSTED:
+        state.pending_human_input = None
         # 预算耗尽是明确失败终态, 同时清空所有瞬时“待处理”引用, 避免恢复逻辑误以为仍可
         # 继续模型调用或工具审批。
         state.status = RunStatus.FAILED
@@ -273,6 +339,7 @@ def apply_run_event(state: RunState, event: AgentEvent) -> None:
         state.pending_approval_stage = None
         state.pending_action_preview = None
     elif event.type == EventType.RUN_CANCELLED:
+        state.pending_human_input = None
         state.status = RunStatus.CANCELLED
         state.pending_model_call_id = None
         state.pending_tool_call = None

@@ -1,0 +1,2 @@
+# Archived benchmark runners verify byte hashes; keep Python sources reproducible.
+*.py text eol=lf

@@ -118,7 +118,8 @@ class _ResultAccessor:
         event = next(
             (
                 item for item in source_events
-                if item.type in {EventType.TOOL_COMPLETED, EventType.TOOL_FAILED}
+                if item.type in {EventType.TOOL_COMPLETED, EventType.TOOL_FAILED,
+                                 EventType.HUMAN_INPUT_RESUMED}
                 and isinstance(item.payload.get("call"), dict)
                 and item.payload["call"].get("call_id") == event_match.group("call")
             ),
@@ -182,8 +183,10 @@ class ReadToolResultTool:
                 "Read the readable text of a saved tool result by start_line (1-based) and "
                 "limit (maximum lines, default 100). Output budget may return fewer lines "
                 "or part of a long line. Continue with the SAME ref and returned cursor; "
-                "never calculate offsets yourself. EOF does not prove earlier ranges were read. "
+                "never calculate offsets yourself. "
                 "Search this ref to narrow the range. Byte parameters are legacy raw-result access."
+                " total_chars/total_lines describe the saved readable view, not all source pages; "
+                "returned_chars counts this page's content in Unicode characters, not bytes."
                 " Use cursor OR start_line, never both; when continuing with a received "
                 "cursor, omit start_line and change only limit if needed."
             ),
@@ -215,6 +218,8 @@ class ReadToolResultTool:
                     "start_line": {"type": ["integer", "null"]},
                     "end_line": {"type": ["integer", "null"]},
                     "total_lines": {"type": "integer"},
+                    "total_chars": {"type": "integer", "minimum": 0},
+                    "returned_chars": {"type": "integer", "minimum": 0},
                     "partial_start_line": {"type": "boolean"},
                     "partial_end_line": {"type": "boolean"},
                     "partial_line": {"type": "boolean"},

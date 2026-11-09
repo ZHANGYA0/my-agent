@@ -17,6 +17,7 @@ from my_agent.context.tool_text import render_tool_result
 from my_agent.domain.models import ModelInputItem, ModelRequest
 from my_agent.models.errors import ModelResponseIncompleteError
 from my_agent.models.protocol import ModelProvider
+from my_agent.observability.api_capture import api_capture_scope
 
 
 class ContextSummary(BaseModel):
@@ -129,9 +130,13 @@ Do not invent facts."""
         while True:
             attempted_caps.append(cap)
             try:
-                response = await self._provider.generate(
-                    transport.model_copy(update={"max_output_tokens": cap})
-                )
+                with api_capture_scope(summary_attempt=len(attempted_caps),
+                                       summary_output_cap=cap):
+                    response = await self._provider.generate(
+                        transport.model_copy(update={"max_output_tokens": cap})
+                    )
+                    if response.stop_reason == "output_limit":
+                        raise ModelResponseIncompleteError("max_output_tokens")
             except Exception as error:
                 if _hit_output_limit(error) and cap < self._max_retry_output_tokens:
                     cap = min(cap * 2, self._max_retry_output_tokens)

@@ -55,7 +55,9 @@ def test_empty_result_and_jump_to_end_do_not_claim_complete_coverage() -> None:
     assert empty["start_line"] is None and empty["total_lines"] == 0
     last = read_page(ResultView.from_text("first\nlast"), "ref", fits, start_line=2)
     assert last["content"] == "last" and not last["has_more"]
-    assert "does not prove" in last["guidance"]
+    assert "End of the saved result view" in last["guidance"]
+    assert "Partial view" not in last["guidance"]
+    assert "does not prove" not in last["guidance"]
     with pytest.raises(ValueError):
         read_page(ResultView.from_text("first\nlast"), "ref", fits, start_line=99)
 

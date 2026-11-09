@@ -111,7 +111,8 @@ async def test_existing_download_guard_has_safe_actionable_error_and_preserves_f
             arguments={"url": "https://example.org/file.gz", "path": "existing.gz"},
         ), ToolExecutionContext(run_id=uuid4(), workspace=tmp_path))
     assert "destination_already_exists" in caught.value.public_summary
-    assert "checksum" in caught.value.public_summary and "Inspect" in caught.value.public_summary
+    assert "did not overwrite" in caught.value.public_summary
+    assert "Inspect" in caught.value.public_summary
     assert str(tmp_path) not in caught.value.public_summary
     assert backend.calls == 0 and (tmp_path / "existing.gz").read_bytes() == b"preserve"
 

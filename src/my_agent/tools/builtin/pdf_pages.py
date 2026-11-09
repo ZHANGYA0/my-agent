@@ -31,8 +31,9 @@ class ViewPdfPageTool:
             name="view_pdf_page",
             description=(
                 "Render one page of a workspace PDF and show its pixels to the active vision "
-                "model. Image verification is required for PDF evidence, even when text "
-                "extraction looks readable. Text search/inspection may narrow the pages. "
+                "model. Use text search/inspection to screen candidates; choose source "
+                "images when a conclusion depends on layout or structure. Page numbers "
+                "are physical PDF pages including covers, not printed body pagination; "
                 "Inspect all relevant pages and retain applicable table headers and "
                 "footnotes, including headers on preceding pages. Pages are 1-based. "
                 "Only a bounded PNG is written inside the workspace. For dense tables use "

@@ -53,7 +53,8 @@ async def test_archive_transport_attribution_reaches_executor(
     summary = caught.value.public_summary
     assert "Service=Arquivo.pt" in summary and stage in summary
     assert "SECRET" not in summary
-    assert "Avoid unchanged retries" in summary
+    assert "Do not infer" not in summary
+    assert "Avoid unchanged retries" not in summary
     assert "not Wayback" in tool.spec.description
 
 
@@ -95,12 +96,14 @@ async def test_exa_nested_status_details_are_safe_and_not_origin_status(
         assert f"httpStatusCode={status}" in summary
         assert "not a verified origin HTTP status" in summary
     if tag == "CRAWL_NOT_FOUND":
-        assert "Verify the URL and actual capture metadata" in summary
-        assert "does not prove all snapshots" in summary
+        assert "does not prove" not in summary
+        assert "invent timestamps" not in summary
+    assert caught.value.source_response is not None
+    assert "[REDACTED]" in caught.value.source_response.excerpt
 
 
 @pytest.mark.asyncio
-async def test_historical_warning_survives_large_result_preview(
+async def test_extraction_facts_and_recovery_survive_large_result_preview(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
 ) -> None:
     async def allow(*args: object, **kwargs: object) -> None:
@@ -127,9 +130,11 @@ async def test_historical_warning_survives_large_result_preview(
     preview = decode_tool_result(project_tool_result(ModelInputItem.tool_result(
         "history", "exa_contents", output), uuid4(), tool.spec).content or "{}")
     assert preview["total_characters"] == len(content)
-    assert "Historical capture time is unverified" in preview["coverage_guidance"]
-    assert "cannot recover unfetched source pages" in preview["coverage_guidance"]
-    assert "omit navigation" in preview["coverage_guidance"]
+    assert "does not verify historical capture time" in preview["coverage_guidance"]
+    assert "tool_result_read/ref/cursor" in preview["coverage_guidance"]
+    assert "may omit source content, navigation" in preview["coverage_guidance"]
+    assert preview["source"] == "crawled"
+    assert "do not substitute" not in preview["coverage_guidance"]
     assert preview["next_cursor"]
 
 
@@ -137,7 +142,8 @@ def test_connect_timeout_does_not_claim_specific_network_cause() -> None:
     error = PublicRetrievalError(RetrievalService.ARQUIVO, RetrievalStage.CONNECT_TIMEOUT)
     summary = _public_error_summary(error)
     assert "no HTTP response" in summary
-    assert "does not identify DNS, TCP, TLS" in summary
+    assert "stage=connection_setup_timeout" in summary
+    assert "query encoding" not in summary
 
 
 @pytest.mark.asyncio
@@ -166,4 +172,4 @@ async def test_archive_capture_status_is_preserved_not_conflated_with_api_succes
         ToolExecutionContext(run_id=uuid4(), workspace=tmp_path),
     )
     assert decode_tool_result(output)["results"][0]["archived_http_status"] == expected
-    assert "even a 200 capture" in tool.spec.description
+    assert "not the current archive API status" in tool.spec.description

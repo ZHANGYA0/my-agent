@@ -290,7 +290,7 @@ class SqlAlchemyEventStore:
         )
         async with self.engine.connect() as connection:
             rows = (await connection.execute(statement)).mappings().all()
-        return [_row_to_event(row) for row in rows]
+        return [row_to_event(row) for row in rows]
 
     async def load_after(self, run_id: UUID, sequence: int) -> list[AgentEvent]:
         """按 sequence 增量读取事件, 投影丢失时仍可回退到 load 全量重建."""
@@ -305,7 +305,7 @@ class SqlAlchemyEventStore:
         )
         async with self.engine.connect() as connection:
             rows = (await connection.execute(statement)).mappings().all()
-        return [_row_to_event(row) for row in rows]
+        return [row_to_event(row) for row in rows]
 
     async def load_latest(self, run_id: UUID) -> AgentEvent | None:
         """只读取 Run 末事件, 用于存在性、终态和乐观并发检查."""
@@ -318,7 +318,7 @@ class SqlAlchemyEventStore:
         )
         async with self.engine.connect() as connection:
             row = (await connection.execute(statement)).mappings().one_or_none()
-        return _row_to_event(row) if row is not None else None
+        return row_to_event(row) if row is not None else None
 
     async def load_for_state(
         self, run_id: UUID, *, after_sequence: int = 0,
@@ -332,7 +332,7 @@ class SqlAlchemyEventStore:
         )
         async with self.engine.connect() as connection:
             rows = (await connection.execute(statement)).mappings().all()
-        return [_row_to_event(row) for row in rows]
+        return [row_to_event(row) for row in rows]
 
     async def load_conversation(self, conversation_id: UUID) -> list[AgentEvent]:
         """读取会话内全部 Run 事件, 具体语义顺序由 parent_run_id 投影。
@@ -348,7 +348,7 @@ class SqlAlchemyEventStore:
         )
         async with self.engine.connect() as connection:
             rows = (await connection.execute(statement)).mappings().all()
-        return [_row_to_event(row) for row in rows]
+        return [row_to_event(row) for row in rows]
 
     async def load_all(self) -> list[AgentEvent]:
         """读取全部事实供可丢弃投影显式重建。"""
@@ -356,7 +356,7 @@ class SqlAlchemyEventStore:
         statement = select(agent_events).order_by(agent_events.c.run_id, agent_events.c.sequence)
         async with self.engine.connect() as connection:
             rows = (await connection.execute(statement)).mappings().all()
-        return [_row_to_event(row) for row in rows]
+        return [row_to_event(row) for row in rows]
 
     async def load_conversation_for_state(self, conversation_id: UUID) -> list[AgentEvent]:
         statement = (
@@ -366,7 +366,7 @@ class SqlAlchemyEventStore:
         )
         async with self.engine.connect() as connection:
             rows = (await connection.execute(statement)).mappings().all()
-        return [_row_to_event(row) for row in rows]
+        return [row_to_event(row) for row in rows]
 
     async def close(self) -> None:
         await self.engine.dispose()
@@ -394,7 +394,7 @@ def _as_datetime(value: datetime | str) -> datetime:
     return datetime.fromisoformat(value)
 
 
-def _row_to_event(row: Any) -> AgentEvent:
+def row_to_event(row: Any) -> AgentEvent:
     return AgentEvent(
         id=row["id"],
         run_id=row["run_id"],

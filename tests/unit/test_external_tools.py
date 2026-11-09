@@ -189,16 +189,21 @@ async def test_long_web_pdf_suggests_existing_paginated_local_workflow() -> None
 
 
 @pytest.mark.asyncio
-async def test_web_fetch_suggests_safe_independent_read_after_dns_block(tmp_path: Path) -> None:
+async def test_web_fetch_preserves_network_denial_diagnostics(tmp_path: Path) -> None:
     class BlockedWeb:
         async def fetch(self, *args: object, **kwargs: object) -> WebFetchResult:
             del args, kwargs
-            raise PermissionError("Web target resolves to a non-public network address.")
+            await validate_network_target(
+                "http://127.0.0.1/document.pdf", allow_private_networks=False,
+                allowed_domains=("*",),
+            )
+            raise AssertionError("Expected local policy denial")
 
     tool = WebFetchTool(BlockedWeb())
     context = ToolExecutionContext(run_id=uuid4(), workspace=tmp_path)
-    with pytest.raises(PermissionError, match="exa_contents"):
+    with pytest.raises(PermissionError, match="allow_private_network_tools=false") as caught:
         await tool.execute({"url": "https://example.org/document.pdf"}, context)
+    assert "127.0.0.1/document.pdf" in caught.value.source_response.excerpt
 
 
 @pytest.mark.asyncio

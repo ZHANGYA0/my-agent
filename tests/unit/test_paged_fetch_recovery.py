@@ -8,7 +8,9 @@ import httpx
 import pytest
 
 from my_agent.context.instructions import InstructionAssembler
-from my_agent.domain.models import ToolCall
+from my_agent.context.tool_delivery import project_tool_result
+from my_agent.context.tool_text import decode_tool_result
+from my_agent.domain.models import ModelInputItem, ToolCall
 from my_agent.tools.adapters.httpx_web import HttpxWebClient
 from my_agent.tools.builtin.web import WebFetchTool
 from my_agent.tools.builtin.web_batch import WebBatchCheckTool
@@ -22,10 +24,12 @@ from my_agent.tools.registry import ToolRegistry
 def test_core_prompt_has_bounded_page_policy_and_two_recovery_paths(tmp_path: Path) -> None:
     text = InstructionAssembler().assemble(tmp_path).text
     assert "normally request 500 records per page" in text
-    assert "never request more than 2000 records per page" in text
+    assert "never request more than 2000" in text
+    assert "These are source record counts" in text
     assert "honor a smaller service limit" in text
-    assert "Local display pagination is not source truncation" in text
-    assert "reduce the source page size" in text
+    assert "Distinguish source truncation from model-context delivery pagination" in text
+    assert "reduce its page size" in text
+    assert "read or search that saved result" in text
 
 
 @pytest.mark.asyncio
@@ -101,10 +105,14 @@ async def test_web_fetch_413_surfaces_actionable_failure(tmp_path: Path) -> None
     PermissionError("PRIVATE"), IsADirectoryError("PRIVATE"), NotADirectoryError("PRIVATE"),
     OSError("PRIVATE"),
 ])
-def test_fallback_errors_have_safe_recovery_guidance(error: Exception) -> None:
+def test_fallback_errors_have_safe_failure_facts(error: Exception) -> None:
     summary = _public_error_summary(error)
     assert "PRIVATE" not in summary
-    assert any(word in summary.lower() for word in ["check", "inspect", "use", "report"])
+    assert summary
+    assert "Do not infer" not in summary
+    assert "avoid unchanged retries" not in summary
+    if isinstance(error, (TimeoutError, RuntimeError)):
+        assert "Side effects may already have occurred" in summary
 
 
 @pytest.mark.asyncio
@@ -130,7 +138,90 @@ async def test_batch_failed_capture_is_not_negative_evidence(tmp_path: Path, mod
     assert result["summary"]["failed"] == 1
     assert result["summary"]["successful"] == 0
     assert result["summary"]["unmatched"] == 0
+    assert result["request_coverage"] == "unavailable"
+    assert "excluded from match and unmatched counts" in result["guidance"]
+    assert "unknown" not in result["guidance"]
+    assert result["summary"]["failures_by_error"]
+    if mode != "exception":
+        assert result["summary"]["status_codes"] == {"413" if mode == "rejected" else "200": 1}
     row = result["results"][0]
     assert row["error"] is not None
     assert "PRIVATE" not in row["guidance"]
-    assert any(word in row["guidance"].lower() for word in ["reduce", "smaller"])
+    if mode != "exception":
+        assert "reduce" in row["guidance"].lower()
+    else:
+        assert row["error"] == "RuntimeError"
+
+
+@pytest.mark.asyncio
+async def test_mixed_batch_preserves_unknowns_without_hiding_error_statuses(tmp_path: Path) -> None:
+    class Client:
+        async def fetch(
+            self, url: str, *, timeout_seconds: float, max_bytes: int,
+            headers: dict[str, str] | None = None,
+        ) -> WebFetchResult:
+            return WebFetchResult(url=url, status_code=404 if url.endswith("failed") else 200,
+                                  content_type="text/plain", body="matched")
+
+    result = await WebBatchCheckTool(Client()).execute({
+        "urls": ["https://test.local/matched", "https://test.local/failed"],
+        "needles": ["matched"],
+    }, ToolExecutionContext(run_id=uuid4(), workspace=tmp_path))
+    assert result["request_coverage"] == "partial"
+    assert result["summary"]["matched_any"] == 1
+    assert result["summary"]["unmatched"] == 0
+    assert result["summary"]["status_codes"] == {"200": 1, "404": 1}
+    assert result["summary"]["failures_by_error"] == {"request_rejected": 1}
+    assert "excluded from match and unmatched counts" in result["guidance"]
+    assert result["results"][1]["source_response"]["excerpt"] == "matched"
+
+
+@pytest.mark.asyncio
+async def test_successful_empty_literal_check_is_not_promoted_to_semantic_absence(
+    tmp_path: Path,
+) -> None:
+    class Client:
+        async def fetch(
+            self, url: str, *, timeout_seconds: float, max_bytes: int,
+            headers: dict[str, str] | None = None,
+        ) -> WebFetchResult:
+            return WebFetchResult(url=url, status_code=200, content_type="text/html",
+                                  body="No selected string on this particular page")
+
+    result = await WebBatchCheckTool(Client()).execute({
+        "urls": ["https://test.local/page"], "needles": ["scarlet"],
+    }, ToolExecutionContext(run_id=uuid4(), workspace=tmp_path))
+    assert result["request_coverage"] == "complete"
+    assert result["summary"]["unmatched"] == 1
+    assert result["summary"]["failures_by_error"] == {}
+    assert "literal strings" in result["guidance"]
+    assert "semantic availability" not in result["guidance"]
+
+
+@pytest.mark.asyncio
+async def test_large_batch_keeps_failure_guidance_in_first_model_delivery(tmp_path: Path) -> None:
+    class Client:
+        async def fetch(
+            self, url: str, *, timeout_seconds: float, max_bytes: int,
+            headers: dict[str, str] | None = None,
+        ) -> WebFetchResult:
+            return WebFetchResult(url=url, status_code=404, content_type="text/plain",
+                                  body="not found")
+
+    tool = WebBatchCheckTool(Client())
+    run_id = uuid4()
+    output = await DefaultToolExecutor(ToolRegistry([tool])).execute(ToolCall(
+        call_id="many-failures", name=tool.spec.name,
+        arguments={"urls": [f"https://test.local/document/{number}" for number in range(100)],
+                   "needles": ["riverstone"]},
+    ), ToolExecutionContext(run_id=run_id, workspace=tmp_path))
+    assert len(json.loads(output)["results"]) == 100
+    projected = project_tool_result(ModelInputItem.tool_result(
+        "many-failures", tool.spec.name, output), run_id, tool.spec)
+    first = decode_tool_result(projected.content or "{}")
+    assert first["delivery_status"] == "partial"
+    assert first["recoverable"] is True
+    assert first["has_more"] is True and first["next_cursor"]
+    assert "excluded from match and unmatched counts" in first["content"]
+    assert "failures_by_error" in first["content"]
+    assert "request_coverage" in first["content"]

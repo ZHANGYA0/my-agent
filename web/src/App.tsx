@@ -1,6 +1,12 @@
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 
 import { AgentApi, ApiFailure } from "./api";
+import { ApiExchanges } from "./ApiExchanges";
+import { ConversationBrowser } from "./ConversationBrowser";
+import { ExecutionExplorer } from "./ExecutionExplorer";
+import { GaiaBrowser } from "./GaiaBrowser";
+import { GaiaStageDetail } from "./GaiaStageDetail";
+import type { GaiaDetail } from "./gaiaRecords";
 import type {
   AgentEvent,
   ArtifactMetadata,
@@ -31,7 +37,6 @@ import {
   type LlmRequestTool,
   type PipelineBody,
   type PipelineStage,
-  type RunPipeline,
 } from "./executionPipeline";
 import { JsonView, ValueView } from "./JsonView";
 import {
@@ -44,6 +49,7 @@ import {
 
 function App() {
   const [token, setToken] = useState("");
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => window.innerWidth <= 760);
   const api = useMemo(() => new AgentApi(token), [token]);
   const [protocol, setProtocol] = useState<ProtocolView | null>(null);
   const [conversation, setConversation] = useState<string | null>(null);
@@ -61,16 +67,21 @@ function App() {
   const [includeRestricted, setIncludeRestricted] = useState(false);
   const [notice, setNotice] = useState("正在读取系统数据库中的会话。");
   const [toolContracts, setToolContracts] = useState<LlmRequestTool[]>([]);
+  const [activeView, setActiveView] = useState("execution");
+  const [showSessions, setShowSessions] = useState(true);
+  const [recordKind, setRecordKind] = useState("ordinary");
+  const [gaia, setGaia] = useState<GaiaDetail | null>(null);
+  const loadSequence = useRef(0);
 
-  const turns = buildConversationTurns(events, projection);
-  const sessionOverview = buildSessionOverview(events, projection);
-  const pipelines = buildExecutionPipeline(events, toolContracts);
+  const turns = useMemo(() => buildConversationTurns(events, projection), [events, projection]);
+  const sessionOverview = useMemo(() => buildSessionOverview(events, projection), [events, projection]);
+  const pipelines = useMemo(() => buildExecutionPipeline(events, gaia ? [] : toolContracts), [events, toolContracts, gaia]);
   const pipelineStageCount = pipelines.reduce((sum, run) => sum + countPipelineStages(run), 0);
   const gitChanges = latestGitChanges(events);
   const stats = summarize(events, pipelines.length, pipelineStageCount, sessionOverview);
   const latencyRows = selectKeyLatencies(traceSnapshot?.latency ?? []);
   const traceErrors = countTraceErrors(traceSnapshot?.spans ?? []);
-  const traceForest = buildSpanForest(traceSnapshot?.spans ?? []);
+  const traceForest = useMemo(() => buildSpanForest(traceSnapshot?.spans ?? []), [traceSnapshot]);
 
   async function connect() {
     await perform(async () => {
@@ -100,35 +111,56 @@ function App() {
   }
 
   async function loadConversation(id: string) {
+    const sequence = ++loadSequence.current;
     await perform(async () => {
-      const view = await api.conversation(id);
-      const timeline = await api.timeline(id, includeRestricted);
+      const [view, timeline, nextArtifacts, nextSources, nextTrace] = await Promise.all([
+        api.conversation(id), api.timeline(id, includeRestricted), api.artifacts(id),
+        api.sources(id, includeRestricted), api.observability(id),
+      ]);
+      if (sequence !== loadSequence.current) return;
       setConversation(id);
+      setGaia(null);
+      setShowSessions(false);
+      setActiveView("execution");
       setConversationInput(id);
       setProjection(view.conversation);
       setEvents(timeline.length > 0 ? timeline : view.events);
       setRunId(view.conversation.runs.at(-1)?.run_id ?? timeline.at(-1)?.run_id ?? null);
       setSelectedArtifact(null);
-      await Promise.all([refreshArtifacts(id), refreshSources(id), refreshObservability(id)]);
+      setArtifacts(nextArtifacts); setSources(nextSources); setTraceSnapshot(nextTrace);
       setNotice(`已加载 ${timeline.length} 条 AgentEvent，按执行链路结构化展示。`);
     });
   }
 
-  async function refreshArtifacts(id = conversation) {
-    if (!id) return;
-    setArtifacts(await api.artifacts(id));
-  }
-
-  async function refreshSources(id = conversation) {
-    if (!id) return;
-    setSources(await api.sources(id, includeRestricted));
-  }
-
   async function refreshObservability(id = conversation) {
+    if (gaia) {
+      setNotice("历史 GAIA Span 不保证持久化；API 原始收发可在对应标签查看，未采集的数据不能补造。");
+      return;
+    }
     setTraceSnapshot(await api.observability(id ?? undefined));
   }
 
+  async function loadGaia(id: string) {
+    const sequence = ++loadSequence.current;
+    setNotice("正在读取 GAIA 历史现场，不会重新执行任务。");
+    await perform(async () => {
+      const detail = await api.gaiaAttempt(id, includeRestricted);
+      const [files, references] = await Promise.allSettled([
+        api.gaiaArtifacts(id, includeRestricted), api.gaiaSources(id, includeRestricted),
+      ]);
+      if (sequence !== loadSequence.current) return;
+      setGaia(detail); setConversation(detail.attempt.conversation_id); setRunId(detail.attempt.run_id);
+      setEvents(detail.events); setProjection(null); setSelectedArtifact(null); setTraceSnapshot(null);
+      setArtifacts(files.status === "fulfilled" ? files.value : []);
+      setSources(references.status === "fulfilled" ? references.value : []);
+      setShowSessions(false); setActiveView("execution");
+      setNotice(`已加载 GAIA ${detail.events.length} 条可见事件，${detail.deferred_count} 条大正文按步骤读取。`
+        + (files.status === "rejected" || references.status === "rejected" ? " 来源或文件索引读取失败；执行记录仍可核验。" : ""));
+    });
+  }
+
   async function refreshConversation() {
+    if (gaia) { await loadGaia(gaia.attempt.attempt_id); return; }
     if (!conversation) return;
     await loadConversation(conversation);
   }
@@ -151,7 +183,9 @@ function App() {
 
   async function inspectArtifact(artifact: ArtifactMetadata) {
     if (!conversation) return;
-    await perform(async () => setSelectedArtifact(await api.preview(conversation, artifact.artifact_id)));
+    await perform(async () => setSelectedArtifact(gaia
+      ? await api.gaiaPreview(gaia.attempt.attempt_id, artifact.artifact_id, includeRestricted)
+      : await api.preview(conversation, artifact.artifact_id)));
   }
 
   async function perform(action: () => Promise<void>) {
@@ -171,6 +205,40 @@ function App() {
     } else setNotice("操作失败，请查看 Runtime 事件和服务日志。");
   }
 
+  const recordNavigation = <>
+    <button aria-pressed={recordKind === "ordinary"} className={recordKind === "ordinary" ? "active" : ""} onClick={() => setRecordKind("ordinary")}>普通会话</button>
+    <button aria-pressed={recordKind === "gaia"} className={recordKind === "gaia" ? "active" : ""} onClick={() => setRecordKind("gaia")}>GAIA 评测</button>
+  </>;
+  const recordUtilities = <div className="record-utilities">
+    <details className="connection-settings"><summary>连接设置</summary><section>
+      <label htmlFor="token">访问令牌</label>
+      <input id="token" type="password" autoComplete="off" value={token} onChange={event => setToken(event.target.value)} placeholder="本机可留空" />
+      <p className="hint">页面打开后直接读取本机服务。只有配置了访问令牌时才填写，令牌只留在当前页面内存。</p>
+    </section></details>
+    <details className="sidebar-options"><summary>按 ID 加载 / 全文搜索</summary>
+      <section><label htmlFor="conversation-id">会话 ID</label>
+        <form className="row" onSubmit={loadConversationById}>
+          <input id="conversation-id" value={conversationInput} onChange={event => setConversationInput(event.target.value)} placeholder="conversation-uuid" />
+          <button type="submit" className="secondary">加载</button>
+        </form>
+      </section>
+      <section><label htmlFor="search">按内容搜索</label>
+        <form className="row" onSubmit={search}>
+          <input id="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="消息关键词" />
+          <button type="submit" className="secondary">搜索</button>
+        </form>
+        <div className="search-results">{hits.map(hit => <button key={hit.event_id} className="search-hit" onClick={() => loadConversation(hit.conversation_id)}>
+          <strong>{hit.role === "user" ? "你" : "Agent"}</strong><span>{hit.snippet}</span>
+        </button>)}</div>
+      </section>
+    </details>
+    <section className="identity"><label className="restricted-toggle">
+      <input type="checkbox" checked={includeRestricted} onChange={event => setIncludeRestricted(event.target.checked)} />刷新时显示 restricted 事件
+    </label></section>
+  </div>;
+  const browserChrome = { navigation: recordNavigation, utilities: recordUtilities, sidebarCollapsed,
+    onSidebarToggle: () => setSidebarCollapsed(current => !current) };
+
   return (
     <div className="shell">
       <header className="topbar">
@@ -178,110 +246,56 @@ function App() {
           <span className="eyebrow">MY AGENT / OBSERVABILITY</span>
           <h1>可观测工作台</h1>
         </div>
+        <div className="topbar-navigation">
+          <button className={showSessions ? "active" : ""} onClick={() => setShowSessions(true)}>记录列表</button>
+          {conversation && <button className={!showSessions ? "active" : ""} onClick={() => setShowSessions(false)}>当前执行详情</button>}
+        </div>
         <div className={`connection ${protocol ? "online" : ""}`}>
           <span /> {protocol ? `API ${protocol.api_version} · Event ${protocol.event_schema_version}` : "正在读取"}
         </div>
       </header>
 
-      <main className="layout">
-        <aside className="sidebar panel">
-          <section>
-            <label htmlFor="token">访问令牌</label>
-            <input
-              id="token"
-              type="password"
-              autoComplete="off"
-              value={token}
-              onChange={(event) => setToken(event.target.value)}
-              placeholder="本机可留空"
-            />
-            <p className="hint">页面打开后直接读取本机服务。只有配置了访问令牌时才填写，令牌只留在当前页面内存。</p>
-          </section>
-
-          <section>
-            <div className="section-heading">
-              <label htmlFor="recent">全部会话</label>
-              <button type="button" className="ghost" onClick={() => perform(refreshRecent)} disabled={!protocol}>
-                刷新
-              </button>
-            </div>
-            <p className="hint">系统数据库中的全部会话，每条标出所属目录。</p>
-            <div className="search-results" id="recent">
-              {!protocol && <p className="hint">正在读取会话。</p>}
-              {protocol && recent.length === 0 && (
-                <p className="hint">系统数据库里还没有会话。在任意目录运行 <code>my-agent tui</code> 后会出现在这里。</p>
-              )}
-              {recent.map((item) => (
-                <button
-                  key={item.conversation_id}
-                  className={`search-hit ${conversation === item.conversation_id ? "selected" : ""}`}
-                  onClick={() => loadConversation(item.conversation_id)}
-                >
-                  <strong>{conversationLocation(item)}</strong>
-                  <span>{item.preview || item.conversation_id.slice(0, 8)}</span>
-                  <small>{item.status} · {item.model} · {item.message_count} 条消息</small>
-                </button>
-              ))}
-            </div>
-          </section>
-
-          <section>
-            <label htmlFor="conversation-id">会话 ID</label>
-            <form className="row" onSubmit={loadConversationById}>
-              <input
-                id="conversation-id"
-                value={conversationInput}
-                onChange={(event) => setConversationInput(event.target.value)}
-                placeholder="conversation-uuid"
-              />
-              <button type="submit" className="secondary">加载</button>
-            </form>
-          </section>
-
-          <section>
-            <label htmlFor="search">按内容搜索</label>
-            <form className="row" onSubmit={search}>
-              <input id="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="消息关键词" />
-              <button type="submit" className="secondary">搜索</button>
-            </form>
-            <div className="search-results">
-              {hits.map((hit) => (
-                <button key={hit.event_id} className="search-hit" onClick={() => loadConversation(hit.conversation_id)}>
-                  <strong>{hit.role === "user" ? "你" : "Agent"}</strong>
-                  <span>{hit.snippet}</span>
-                </button>
-              ))}
-            </div>
-          </section>
-
-          <section className="identity">
-            <span>Conversation</span>
-            <code>{conversation ?? "—"}</code>
-            <span>Latest run</span>
-            <code>{runId ?? "—"}</code>
-            <label className="restricted-toggle">
-              <input
-                type="checkbox"
-                checked={includeRestricted}
-                onChange={(event) => setIncludeRestricted(event.target.checked)}
-              />
-              刷新时显示 restricted 事件
-            </label>
-          </section>
+      <main className={`workbench ${showSessions ? "records-mode" : "detail-mode"}`}>
+        <aside className="records-page" aria-label="观测记录列表" hidden={!showSessions}>
+          {recordKind === "ordinary" ? <ConversationBrowser {...browserChrome} items={recent} selected={gaia ? null : conversation} onSelect={loadConversation}
+            scopeHint="最近 100 个系统会话；筛选仅作用于已加载列表。" onRefresh={() => perform(refreshRecent)} refreshDisabled={!protocol} />
+            : <GaiaBrowser {...browserChrome} api={api} selected={gaia?.attempt.attempt_id} onSelect={loadGaia} />}
         </aside>
 
-        <section className="workspace">
+        <section className="workspace" aria-label="执行记录详情" hidden={showSessions}>
+          <header className="detail-page-heading">
+            <button className="ghost back-to-records" onClick={() => setShowSessions(true)}>← 返回记录列表</button>
+            <h2 title={gaia?.attempt.question || pipelines.at(-1)?.input}>{gaia?.attempt.question || pipelines.at(-1)?.input || "执行详情"}</h2>
+            <details className="detail-identifiers"><summary>标识与可见范围</summary>
+              <dl><dt>Conversation</dt><dd><code>{conversation ?? "—"}</code></dd><dt>Run</dt><dd><code>{runId ?? "—"}</code></dd></dl>
+              <label><input type="checkbox" checked={includeRestricted} onChange={event => setIncludeRestricted(event.target.checked)} />包含 restricted 事件（刷新后生效）</label>
+              <button className="ghost" onClick={refreshConversation}>刷新当前记录</button>
+            </details>
+          </header>
           <div className="metrics">
             <Metric label="状态" value={stats.status} />
             <Metric label="Run" value={String(pipelines.length)} />
             <Metric label="链路阶段" value={String(pipelineStageCount)} />
-            <Metric label="Token" value={String(stats.tokens)} />
+            <Metric label="Token" value={stats.tokens.toLocaleString()} />
             <Metric label="估算成本" value={`$${stats.cost.toFixed(6)}`} />
             <Metric label="会话延迟" value={stats.duration} />
-            <Metric label="Trace 错误" value={String(traceErrors)} />
+            <Metric label="Trace 错误" value={gaia ? "未采集" : String(traceErrors)} />
           </div>
 
-          {latencyRows.length > 0 && (
+          <nav className="view-tabs" aria-label="观测视图">
+            {[["execution", "执行过程"], ["api", "API 收发"], ["trace", "耗时与 Trace"], ["resources", "来源与文件"], ["raw", "原始记录"]].map(([id, label]) => (
+              <button key={id} aria-current={activeView === id ? "page" : undefined}
+                className={activeView === id ? "active" : ""} onClick={() => setActiveView(id)}>{label}</button>
+            ))}
+          </nav>
+          <div className="view-content">
+          {gaia && <section className="archive-notice">
+            <strong>GAIA {gaia.attempt.level ? `L${gaia.attempt.level}` : ""} · 只读历史现场</strong>
+            <span title={gaia.attempt.batch}>{gaia.attempt.batch}</span>
+            <small>原始判分：{gaia.attempt.original_score === true ? "通过" : gaia.attempt.original_score === false ? "未通过" : "未记录"}。
+              含复测 / 改写 / 诊断记录，以实际输入为准，不合并计分。</small>
+          </section>}
+          {activeView === "trace" && latencyRows.length > 0 && (
             <section className="latency panel" aria-label="阶段延迟">
               <div className="section-title">
                 <div><span className="eyebrow">LOCAL OTEL</span><h2>阶段延迟</h2></div>
@@ -307,21 +321,31 @@ function App() {
             </section>
           )}
 
-          <section className="pipeline panel" aria-label="执行链路">
+          <div hidden={activeView !== "api"}><ApiExchanges api={api} conversation={conversation} /></div>
+
+          <section className="pipeline panel" aria-label="执行链路" hidden={activeView !== "execution"}>
             <div className="section-title">
               <div><span className="eyebrow">EXECUTION TRACE</span><h2>执行链路</h2></div>
               {conversation && <button className="ghost" onClick={refreshConversation}>从事实源刷新</button>}
             </div>
             <p className="hint pipeline-hint">
-              按 AgentEvent 事实重建：用户输入 → 上下文组装 → 发给 LLM 的指令/消息/工具 → LLM 响应 → 工具调用/结果。每个阶段展示完整 payload，而非 TUI 摘要。
+              先选运行，再选步骤查看完整内容。步骤列表与详情分别滚动；记录未被删减。
             </p>
+            <ExecutionExplorer key={gaia?.attempt.attempt_id ?? conversation} runs={pipelines} renderStage={stage => gaia
+              ? <GaiaStageDetail key={stage.id} api={api} attempt={gaia.attempt.attempt_id} events={events}
+                  stage={stage} restricted={includeRestricted} render={full => <PipelineStageView stage={full} />} />
+              : <PipelineStageView stage={stage} />} />
+          </section>
+
+          {activeView === "raw" && <section className="panel raw-records">
+            <h2>原始记录</h2>
+            {gaia && <>
+              <p className="hint">当前索引有 {gaia.deferred_count} 条大正文按需加载。下载包含完整正文；restricted 事件遵循可见范围开关及刷新时的范围。</p>
+              <button onClick={() => perform(() => api.gaiaDownload(gaia.attempt.attempt_id, includeRestricted))}>下载完整原始事件</button>
+              <details><summary>批次配置与原始判分</summary><JsonView value={{ manifest: gaia.manifest, result: gaia.result,
+                task_id: gaia.attempt.task_id, events_path: gaia.attempt.database, warnings: gaia.warnings }} /></details>
+            </>}
             {sessionOverview && <SessionHeader overview={sessionOverview} />}
-            <div className="pipeline-list">
-              {pipelines.length === 0 && (
-                <div className="empty">选择会话后，完整执行链路会按 Run / Turn 出现在这里。</div>
-              )}
-              {pipelines.map((run) => <RunPipelineCard key={run.runId} run={run} />)}
-            </div>
             {turns.length > 0 && (
               <details className="raw-events">
                 <summary>对话摘要（{turns.length} 轮）</summary>
@@ -338,8 +362,9 @@ function App() {
                 </div>
               </details>
             )}
-          </section>
+          </section>}
 
+          {activeView === "trace" && (
           <section className="traces panel" aria-label="Trace 时间线">
             <div className="section-title">
               <div><span className="eyebrow">REDACTED OTEL</span><h2>Trace 树</h2></div>
@@ -348,14 +373,14 @@ function App() {
               </button>
             </div>
             <div className="trace-tree">
-              {!traceForest.length && <div className="empty">加载会话后，安全 Span 会出现在这里。</div>}
+              {!traceForest.length && <div className="empty">{gaia ? "历史 Span 未保存在当前进程中；事件时间戳与已采集的 API 收发仍可核验。" : "加载会话后，安全 Span 会出现在这里。"}</div>}
               {traceForest.map((node) => (
                 <TraceTreeNodeView key={node.span.span_id} node={node} />
               ))}
             </div>
-          </section>
+          </section>)}
 
-          {gitChanges && (
+          {activeView === "resources" && gitChanges && (
             <section className="changes panel" aria-label="代码变更">
               <div className="section-title">
                 <div><span className="eyebrow">GIT / READ ONLY</span><h2>代码变更</h2></div>
@@ -366,15 +391,14 @@ function App() {
             </section>
           )}
 
-          <footer className="status panel">
-            <p>{notice}</p>
-          </footer>
-        </section>
-
+          {activeView === "resources" && (
         <aside className="artifacts panel">
+          <div className="resource-catalog">
+          <section className="resource-group" aria-label="外部来源">
           <div className="section-title">
-            <div><span className="eyebrow">TRACEABLE WEB</span><h2>来源</h2></div>
+            <h2>来源 <small>{sources.length}</small></h2>
           </div>
+          <div className="resource-items">
           {sources.length === 0 && <div className="empty">当前会话还没有外部来源。</div>}
           {sources.map((source) => (
             <article className={`source source-${source.status}`} key={source.source_id}>
@@ -386,22 +410,29 @@ function App() {
               {source.failure_type && <p className="source-error">读取失败：{source.failure_type}</p>}
             </article>
           ))}
-          <div className="artifact-divider" />
-          <div className="section-title"><div><span className="eyebrow">CONTENT-ADDRESSED</span><h2>Artifacts</h2></div></div>
+          </div>
+          </section>
+          <section className="resource-group" aria-label="归档文件">
+          <div className="section-title"><h2>Artifacts <small>{artifacts.length}</small></h2></div>
+          <div className="resource-items">
           {artifacts.length === 0 && <div className="empty">当前会话还没有产物。</div>}
           {artifacts.map((artifact) => (
             <article className="artifact" key={`${artifact.event_id}-${artifact.artifact_id}`}>
               <strong>{artifact.filename}</strong>
               <span>{artifact.media_type} · {formatBytes(artifact.total_bytes)}</span>
-              <code>{artifact.artifact_id.slice(0, 22)}…</code>
+              <code title={artifact.artifact_id}>{artifact.artifact_id.slice(0, 22)}…</code>
               <div className="row">
                 <button className="secondary" onClick={() => inspectArtifact(artifact)}>预览</button>
                 <button className="ghost" onClick={() => perform(async () => {
-                  if (conversation) await api.download(conversation, artifact);
+                  if (gaia) await api.gaiaDownload(gaia.attempt.attempt_id, includeRestricted, artifact);
+                  else if (conversation) await api.download(conversation, artifact);
                 })}>下载</button>
               </div>
             </article>
           ))}
+          </div>
+          </section>
+          </div>
           {selectedArtifact && (
             <section className="preview">
               <div className="section-title"><strong>{selectedArtifact.metadata.filename}</strong><button className="ghost" onClick={() => setSelectedArtifact(null)}>关闭</button></div>
@@ -426,14 +457,17 @@ function App() {
               {selectedArtifact.truncated && <p className="hint">仅展示前 {selectedArtifact.returned_bytes} 字节。</p>}
             </section>
           )}
-        </aside>
+        </aside>)}
+          </div>
+        </section>
       </main>
+      <footer className="status workbench-status" role="status"><p>{notice}</p></footer>
     </div>
   );
 }
 
 function Metric({ label, value }: { label: string; value: string }) {
-  return <div className="metric"><span>{label}</span><strong>{value}</strong></div>;
+  return <div className="metric"><span>{label}</span><strong title={value}>{value}</strong></div>;
 }
 
 function TraceTreeNodeView({ node }: { node: SpanTreeNode }) {
@@ -441,7 +475,6 @@ function TraceTreeNodeView({ node }: { node: SpanTreeNode }) {
   return (
     <article
       className={`trace-node trace-${node.span.status}`}
-      style={{ marginLeft: `${node.depth * 18}px` }}
     >
       <div className="trace-node-head">
         <div>
@@ -474,47 +507,8 @@ function TraceTreeNodeView({ node }: { node: SpanTreeNode }) {
   );
 }
 
-function RunPipelineCard({ run }: { run: RunPipeline }) {
-  return (
-    <article className={`pipeline-run pipeline-${run.status}`}>
-      <header className="pipeline-run-head">
-        <div>
-          <strong>Run {run.index}</strong>
-          <span className={`turn-status status-${run.status}`}>{run.status}</span>
-        </div>
-        <div className="turn-meta">
-          {run.model && <span>{run.model}</span>}
-          <span>{run.workspacePath}</span>
-          {run.startedAt && <span>{new Date(run.startedAt).toLocaleTimeString()}</span>}
-        </div>
-      </header>
-      <p className="pipeline-run-input"><span className="turn-label">用户输入</span>{run.input}</p>
-      <div className="pipeline-stages">
-        {run.preTurnStages.map((stage) => <PipelineStageView key={stage.id} stage={stage} />)}
-        {run.turns.map((turn) => (
-          <section className="pipeline-turn" key={`${run.runId}-${turn.turnNumber}`}>
-            <header className="pipeline-turn-head">
-              <strong>Model Turn {turn.turnNumber}</strong>
-              {turn.turnId && <code>{turn.turnId.slice(0, 8)}</code>}
-            </header>
-            {turn.stages.map((stage) => <PipelineStageView key={stage.id} stage={stage} />)}
-          </section>
-        ))}
-        {run.orphanStages.map((stage) => <PipelineStageView key={stage.id} stage={stage} />)}
-        {run.terminalStages.map((stage) => <PipelineStageView key={stage.id} stage={stage} />)}
-      </div>
-      {run.output && (
-        <footer className="pipeline-run-output">
-          <span className="turn-label">Run 输出</span>
-          <ValueView value={run.output} />
-        </footer>
-      )}
-      <footer className="turn-foot">run {run.runId.slice(0, 8)} · {countPipelineStages(run)} 个阶段</footer>
-    </article>
-  );
-}
-
 function PipelineStageView({ stage }: { stage: PipelineStage }) {
+  const [tab, setTab] = useState("content");
   return (
     <details className={`pipeline-stage stage-${stage.category} stage-${stage.status}`} open>
       <summary>
@@ -523,7 +517,11 @@ function PipelineStageView({ stage }: { stage: PipelineStage }) {
         <span className={`sensitivity ${stage.sensitivity}`}>{stage.sensitivity}</span>
         <time>{new Date(stage.occurredAt).toLocaleTimeString()}</time>
       </summary>
-      {stage.highlights.length > 0 && (
+      <nav className="node-tabs" aria-label="节点详情视图">
+        {[["content", "内容"], ["metadata", "元信息"], ...(stage.body.kind === "llm_request" ? [["request", "完整请求"]] : []), ["raw", "原始事件"]].map(([id, name]) =>
+          <button key={id} aria-pressed={tab === id} className={tab === id ? "active" : ""} onClick={() => setTab(id)}>{name}</button>)}
+      </nav>
+      {tab === "metadata" && stage.highlights.length > 0 && (
         <dl className="pipeline-highlights">
           {stage.highlights.map((item) => (
             <div key={`${stage.id}-${item.key}`}>
@@ -533,14 +531,16 @@ function PipelineStageView({ stage }: { stage: PipelineStage }) {
           ))}
         </dl>
       )}
-      <PipelineBodyView body={stage.body} />
-      {stage.body.kind === "llm_request" && (
+      {tab === "metadata" && <dl className="node-metadata"><dt>状态</dt><dd>{stage.status}</dd><dt>时间</dt><dd>{stage.occurredAt}</dd>
+        <dt>事件类型</dt><dd>{stage.eventTypes.join(", ")}</dd><dt>敏感级别</dt><dd>{stage.sensitivity}</dd></dl>}
+      {tab === "content" && <PipelineBodyView body={stage.body} />}
+      {tab === "request" && stage.body.kind === "llm_request" && (
         <details className="pipeline-events" open>
           <summary>发给模型的完整请求</summary>
           <JsonView value={llmRequestSnapshot(stage.body)} />
         </details>
       )}
-      <details className="pipeline-events">
+      {tab === "raw" && <details className="pipeline-events" open>
         <summary>
           {stage.body.kind === "llm_request"
             ? `原始 ${stage.eventTypes.join(", ")} 元数据 · #${stage.sequence}`
@@ -555,7 +555,7 @@ function PipelineStageView({ stage }: { stage: PipelineStage }) {
           sensitivity: event.sensitivity,
           payload: event.payload,
         }))} />
-      </details>
+      </details>}
     </details>
   );
 }
@@ -852,10 +852,6 @@ function latestGitChanges(events: AgentEvent[]): GitChanges | null {
   return null;
 }
 
-function conversationLocation(item: ConversationSummary): string {
-  return describeWorkspace(item.workspace_root ?? "", item.workspace_path);
-}
-
 function describeWorkspace(root: string, relative: string): string {
   const trimmed = root.trim();
   if (!trimmed) return formatWorkspacePath(relative);
@@ -882,7 +878,9 @@ function summarize(
     (last?.type.startsWith("run.") ? last.type.slice(4) : runCount > 0 ? "loaded" : "idle");
   const started = events.find((event) => event.type === "run.started");
   const durationMs = started && last ? Date.parse(last.occurred_at) - Date.parse(started.occurred_at) : 0;
-  return { tokens, cost, status, duration: durationMs > 0 ? `${durationMs} ms` : "—", runCount, stageCount };
+  const duration = durationMs >= 60000 ? `${Math.floor(durationMs / 60000)}m ${Math.floor(durationMs % 60000 / 1000)}s`
+    : durationMs > 0 ? formatTurnDuration(durationMs) : "—";
+  return { tokens, cost, status, duration, runCount, stageCount };
 }
 
 function formatBytes(value: number): string {

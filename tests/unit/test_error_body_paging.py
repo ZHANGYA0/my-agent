@@ -70,8 +70,8 @@ async def test_exa_original_response_survives_including_unknown_fields(
         assert "Exa API HTTP 200" in caught.value.public_summary
         assert "not a verified origin HTTP status" in caught.value.public_summary
     if tag == "CRAWL_LIVECRAWL_TIMEOUT":
-        assert "live-crawl timeout" in caught.value.public_summary
-        assert "does not establish" in caught.value.public_summary
+        assert "provider_tag=CRAWL_LIVECRAWL_TIMEOUT" in caught.value.public_summary
+        assert "does not establish" not in caught.value.public_summary
 
 
 @pytest.mark.asyncio

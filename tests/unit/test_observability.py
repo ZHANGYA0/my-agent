@@ -15,7 +15,7 @@ from my_agent.artifacts.local import LocalArtifactStore
 from my_agent.artifacts.service import ArtifactService
 from my_agent.context.builder import DefaultContextBuilder
 from my_agent.context.protocol import ContextCompactionResult
-from my_agent.domain.events import EventType
+from my_agent.domain.events import CURRENT_EVENT_SCHEMA_VERSION, EventType
 from my_agent.domain.models import (
     ApprovalDecision,
     ModelInputItem,
@@ -243,7 +243,8 @@ async def test_runtime_emits_minimal_correlated_spans_without_content(tmp_path: 
     assert names.count(TOOL_SPAN) == 1
 
     run_span = next(span for span in spans if span.name == RUN_SPAN)
-    assert run_span.attributes and run_span.attributes[EVENT_SCHEMA_VERSION] == 21
+    assert (run_span.attributes
+            and run_span.attributes[EVENT_SCHEMA_VERSION] == CURRENT_EVENT_SCHEMA_VERSION)
     child_spans = [span for span in spans if span.name != RUN_SPAN]
     assert all(span.context.trace_id == run_span.context.trace_id for span in child_spans)
     turn_spans = [span for span in spans if span.name == TURN_SPAN]

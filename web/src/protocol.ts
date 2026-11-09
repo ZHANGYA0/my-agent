@@ -1,6 +1,7 @@
 export type Sensitivity = "public" | "internal" | "sensitive" | "restricted";
 
 export interface AgentEvent {
+  archive_payload_deferred?: boolean;
   id: string;
   run_id: string;
   conversation_id: string | null;

@@ -71,7 +71,7 @@ async def test_long_exa_document_is_fully_saved_before_display_pagination(
     assert "extraction_page_truncated" not in envelope
     assert envelope["extraction_may_be_truncated"] is True
     assert envelope["source"] == "cached"
-    assert "not verified full source coverage" in envelope["coverage_guidance"]
+    assert "total_characters counts this extraction" in envelope["coverage_guidance"]
     from my_agent.tools.result_paging import result_fits
 
     assert result_fits("exa_contents", "long-document",
@@ -143,7 +143,7 @@ async def test_exa_contents_extracts_exact_url_without_local_slicing(
         await tool.execute({"url": target, "mode": "text", "offset_chars": 100_000}, context)
     assert len(calls) == 2
 
-    with pytest.raises(PermissionError, match="Non-public IP"):
+    with pytest.raises(PermissionError, match="network_address_denied"):
         await client.extract("https://127.0.0.1/private", mode="text", timeout_seconds=1)
 
 

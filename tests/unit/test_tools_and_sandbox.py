@@ -277,7 +277,8 @@ async def test_pdf_page_read_and_literal_search_continue_past_100_pages(tmp_path
     assert first["pdf_coverage"]["first_scanned_page"] == 1
     assert first["pdf_coverage"]["last_scanned_page"] == 50
     assert first["pdf_coverage"]["empty_text_pages"] == list(range(1, 51))
-    assert "Zero hits do not establish absence" in first["pdf_coverage"]["warning"]
+    assert "image/diagram text was not OCRed" in first["pdf_coverage"]["warning"]
+    assert first["pdf_coverage"]["scope"] == "extracted_text_only_no_ocr"
     second = await SearchWorkspaceTextTool().execute(
         {
             "path": "long.pdf",
@@ -301,13 +302,11 @@ async def test_pdf_search_reports_text_cap_without_claiming_visual_absence(
 ) -> None:
     import jsonschema
 
-    from my_agent.tools.builtin import workspace
-
     (tmp_path / "poster.pdf").write_bytes(b"mocked PDF reader input")
     reader = SimpleNamespace(is_encrypted=False, pages=[
         SimpleNamespace(extract_text=lambda: "x" * 1_000_001 + "beyond-cap"),
     ])
-    monkeypatch.setattr(workspace, "PdfReader", lambda _: reader)
+    monkeypatch.setattr("pypdf.PdfReader", lambda _: reader)
     tool = SearchWorkspaceTextTool()
     result = await tool.execute({"path": "poster.pdf", "query": "beyond-cap"},
                                 ToolExecutionContext(run_id=uuid4(), workspace=tmp_path))
@@ -809,7 +808,7 @@ async def test_executor_validates_output_timeout_retry_and_concurrency(tmp_path:
         await DefaultToolExecutor(ToolRegistry([slow])).execute(call, context)
     assert raised.value.error_type == "TimeoutError"
     assert raised.value.public_summary.startswith("The tool exceeded its execution timeout.")
-    assert "Inspect state" in raised.value.public_summary
+    assert "Side effects may already have occurred" in raised.value.public_summary
 
 
 def test_registry_rejects_retry_for_non_idempotent_side_effect() -> None:

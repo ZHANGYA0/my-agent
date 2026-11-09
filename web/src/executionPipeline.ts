@@ -421,7 +421,9 @@ function buildModelStages(
       id: started.id,
       category: "llm",
       label: "3. 输入 LLM",
-      subtitle: request.recorded
+      subtitle: started.archive_payload_deferred
+        ? `完整请求按需载入 · ${started.payload.item_count ?? "?"} 条消息`
+        : request.recorded
         ? `${request.items.length} 条消息 · ${request.tools.length} 个工具`
         : `重建 ${request.items.length} 条消息`,
       occurredAt: started.occurred_at,

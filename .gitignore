@@ -8,6 +8,8 @@ __pycache__/
 .my-agent/
 *.db
 *.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
 dist/
 build/
 *.egg-info/
@@ -16,6 +18,12 @@ htmlcov/
 web/node_modules/
 web/coverage/
 logs/*.log
+
+# Local verification output and third-party research checkouts.
+/tmp/
+/hermes-audit-current/
+/grandprix_*.png
+/hello_world.py
 
 # Agent runtime files are isolated from source code.
 workspace/*

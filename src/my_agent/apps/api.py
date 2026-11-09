@@ -15,7 +15,9 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import hmac
+import sqlite3
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Generator, Mapping
 from contextlib import asynccontextmanager, contextmanager, suppress
 from decimal import Decimal
@@ -49,6 +51,7 @@ from my_agent.application.service import (
     ConversationView,
     RunView,
 )
+from my_agent.artifacts.local import LocalArtifactStore
 from my_agent.artifacts.models import ArtifactMetadata, ArtifactPreview
 from my_agent.artifacts.service import ArtifactAccessError, ArtifactService
 from my_agent.composition.bootstrap import ApplicationComponents, build_container
@@ -67,6 +70,7 @@ from my_agent.domain.models import (
     ModelProviderCapabilities,
     RunBudget,
 )
+from my_agent.observability.gaia_records import GaiaRecordArchive
 from my_agent.observability.recent import ObservabilitySnapshot
 from my_agent.observability.semantics import (
     API_AUTH_CONFIGURED,
@@ -225,6 +229,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # 依赖随应用生命周期创建和释放, 避免数据库连接泄漏.
         container = await build_container(settings)
         application.state.container = container
+        default_records = container.settings.workspace / "workspace"
+        application.state.gaia_archive = GaiaRecordArchive(container.settings.gaia_record_roots or [
+            default_records if default_records.is_dir() else container.settings.workspace,
+        ])
         try:
             yield
         finally:
@@ -277,6 +285,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 response = await call_next(request)
             response.headers[API_VERSION_HEADER] = API_VERSION
             response.headers["X-Correlation-ID"] = correlation_id
+            if request.url.path.startswith(("/v1/api-exchanges", "/v1/gaia/")):
+                response.headers["Cache-Control"] = "no-store"
+                response.headers["X-Content-Type-Options"] = "nosniff"
             route = request.scope.get("route")
             route_path = getattr(route, "path", None)
             if isinstance(route_path, str):
@@ -678,6 +689,160 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except (ConcurrencyError, ValueError) as error:
             raise HTTPException(status_code=409, detail=str(error)) from error
 
+    async def archive_read[T](operation: Callable[..., T], *args: Any, **kwargs: Any) -> T:
+        try:
+            return await asyncio.to_thread(operation, *args, **kwargs)
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail="GAIA evidence was not found.") from error
+        except PermissionError as error:
+            raise HTTPException(status_code=403, detail=str(error)) from error
+        except (OSError, ValueError, sqlite3.Error) as error:
+            raise HTTPException(
+                status_code=409, detail=f"Saved evidence is unreadable ({type(error).__name__})."
+            ) from error
+
+    def gaia_archive() -> GaiaRecordArchive:
+        return application.state.gaia_archive
+
+    @application.get("/v1/gaia/attempts")
+    async def list_gaia_attempts(
+        query: Annotated[str, Query(max_length=500)] = "",
+        level: Annotated[int | None, Query(ge=1, le=3)] = None,
+        batch: str = "",
+        status: str = "",
+        offset: Annotated[int, Query(ge=0)] = 0,
+        limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    ) -> dict[str, Any]:
+        return await archive_read(
+            gaia_archive().list,
+            query=query,
+            level=level,
+            batch=batch,
+            status=status,
+            offset=offset,
+            limit=limit,
+        )
+
+    @application.get("/v1/gaia/attempts/{attempt_id}")
+    async def get_gaia_attempt(attempt_id: str, include_restricted: bool = False) -> dict[str, Any]:
+        return await archive_read(
+            gaia_archive().detail, attempt_id, include_restricted=include_restricted
+        )
+
+    @application.get("/v1/gaia/attempts/{attempt_id}/events/{event_id}")
+    async def get_gaia_event(
+        attempt_id: str, event_id: UUID, include_restricted: bool = False
+    ) -> dict[str, Any]:
+        events = await archive_read(
+            gaia_archive().events,
+            attempt_id,
+            preview=False,
+            event_id=event_id,
+            include_restricted=include_restricted,
+        )
+        if not events:
+            raise HTTPException(
+                status_code=404, detail="Event is unavailable in this attempt or sensitivity scope."
+            )
+        return events[0]
+
+    @application.get("/v1/gaia/attempts/{attempt_id}/events")
+    async def download_gaia_events(
+        attempt_id: str, include_restricted: bool = False
+    ) -> StreamingResponse:
+        await archive_read(gaia_archive().get, attempt_id)
+        return StreamingResponse(
+            gaia_archive().event_download(attempt_id, include_restricted=include_restricted),
+            media_type="application/x-ndjson",
+            headers={"Content-Disposition": f'attachment; filename="gaia-{attempt_id}.ndjson"'},
+        )
+
+    async def gaia_artifact_service(
+        attempt_id: str,
+    ) -> tuple[ArtifactService, UUID, list[AgentEvent]]:
+        archive = gaia_archive()
+        record = await archive_read(archive.get, attempt_id)
+        snapshot = await archive_read(archive.snapshot, attempt_id)
+        blobs = LocalArtifactStore(archive.blob_root(attempt_id))
+        return ArtifactService(snapshot, blobs), UUID(record["conversation_id"]), snapshot.events
+
+    @application.get("/v1/gaia/attempts/{attempt_id}/sources", response_model=list[SourceView])
+    async def get_gaia_sources(
+        attempt_id: str, include_restricted: bool = False
+    ) -> list[SourceView]:
+        archive = gaia_archive()
+        record = await archive_read(archive.get, attempt_id)
+        snapshot = await archive_read(archive.snapshot, attempt_id)
+        if not snapshot.events:
+            return []
+        return await SourceService(snapshot).list(
+            UUID(record["conversation_id"]), include_restricted=include_restricted
+        )
+
+    @application.get(
+        "/v1/gaia/attempts/{attempt_id}/artifacts", response_model=list[ArtifactMetadata]
+    )
+    async def get_gaia_artifacts(
+        attempt_id: str, include_restricted: bool = False
+    ) -> list[ArtifactMetadata]:
+        service, conversation_id, events = await gaia_artifact_service(attempt_id)
+        identifiers = {
+            event.artifact_id
+            for event in events
+            if event.artifact_id
+            and event.type.value == "artifact.created"
+            and (include_restricted or event.sensitivity != SensitivityLevel.RESTRICTED)
+        }
+        return [
+            await service.metadata(
+                identifier, conversation_id=conversation_id, include_restricted=include_restricted
+            )
+            for identifier in sorted(identifiers)
+        ]
+
+    @application.get(
+        "/v1/gaia/attempts/{attempt_id}/artifacts/{artifact_id}/preview",
+        response_model=ArtifactPreview,
+    )
+    async def preview_gaia_artifact(
+        attempt_id: str, artifact_id: str, include_restricted: bool = False
+    ) -> ArtifactPreview:
+        service, conversation_id, _ = await gaia_artifact_service(attempt_id)
+        try:
+            return await service.preview(
+                artifact_id, conversation_id=conversation_id, include_restricted=include_restricted
+            )
+        except ArtifactAccessError as error:
+            raise HTTPException(status_code=403, detail=str(error)) from error
+        except (OSError, ValueError) as error:
+            raise HTTPException(
+                status_code=409, detail="Saved artifact is missing or unreadable."
+            ) from error
+
+    @application.get("/v1/gaia/attempts/{attempt_id}/artifacts/{artifact_id}/content")
+    async def download_gaia_artifact(
+        attempt_id: str, artifact_id: str, include_restricted: bool = False
+    ) -> Response:
+        service, conversation_id, _ = await gaia_artifact_service(attempt_id)
+        try:
+            metadata, content = await service.export(
+                artifact_id, conversation_id=conversation_id, include_restricted=include_restricted
+            )
+        except ArtifactAccessError as error:
+            raise HTTPException(status_code=403, detail=str(error)) from error
+        except (OSError, ValueError) as error:
+            raise HTTPException(
+                status_code=409, detail="Saved artifact is missing or unreadable."
+            ) from error
+        return Response(
+            content,
+            media_type=metadata.media_type,
+            headers={
+                "Content-Disposition": f"attachment; filename*=UTF-8''{quote(metadata.filename)}",
+                "X-Content-SHA256": metadata.sha256,
+            },
+        )
+
     @application.get("/v1/conversations/recent", response_model=list[ConversationSummary])
     async def list_recent_conversations(
         service: Annotated[AgentService, Depends(_service)],
@@ -744,6 +909,75 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return container.recent_spans.snapshot(
             conversation_id=str(conversation_id) if conversation_id is not None else None,
             limit=limit,
+        )
+
+    @application.get("/v1/api-exchanges")
+    async def api_exchanges(
+        container: Annotated[ApplicationComponents, Depends(_container)],
+        conversation_id: UUID | None = None,
+        after: Annotated[int, Query(ge=0)] = 0,
+        limit: Annotated[int, Query(ge=1, le=200)] = 100,
+    ) -> dict[str, Any]:
+        if container.api_capture is None:
+            raise HTTPException(status_code=503, detail="API capture store is unavailable.")
+        return await asyncio.to_thread(
+            container.api_capture.list,
+            conversation_id=str(conversation_id) if conversation_id is not None else None,
+            after=after, limit=limit,
+        )
+
+    @application.get("/v1/api-exchanges/{exchange_id}/body")
+    async def api_exchange_body(
+        exchange_id: UUID,
+        direction: Literal["request", "response"],
+        container: Annotated[ApplicationComponents, Depends(_container)],
+        offset_bytes: Annotated[int, Query(ge=0)] = 0,
+        limit_bytes: Annotated[int, Query(ge=1, le=1_048_576)] = 65_536,
+    ) -> dict[str, Any]:
+        if container.api_capture is None:
+            raise HTTPException(status_code=503, detail="API capture store is unavailable.")
+        try:
+            return await asyncio.to_thread(
+                container.api_capture.read, str(exchange_id), direction,
+                offset=offset_bytes, limit=limit_bytes,
+            )
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail="API exchange was not found.") from error
+
+    @application.get("/v1/api-exchanges/{exchange_id}/content")
+    async def api_exchange_content(
+        exchange_id: UUID,
+        direction: Literal["request", "response"],
+        container: Annotated[ApplicationComponents, Depends(_container)],
+    ) -> StreamingResponse:
+        if container.api_capture is None:
+            raise HTTPException(status_code=503, detail="API capture store is unavailable.")
+        try:
+            first = await asyncio.to_thread(container.api_capture.read, str(exchange_id), direction)
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail="API exchange was not found.") from error
+        store = container.api_capture
+
+        async def content() -> AsyncIterator[bytes]:
+            page = first
+            total = int(first["total_bytes"])
+            offset = 0
+            while offset < total:
+                raw = base64.b64decode(page["content_base64"])
+                if not raw:
+                    break
+                yield raw[:total - offset]
+                offset += len(raw)
+                if offset < total:
+                    page = await asyncio.to_thread(
+                        store.read, str(exchange_id), direction, offset=offset,
+                    )
+
+        return StreamingResponse(
+            content(), media_type="application/octet-stream",
+            headers={"Content-Disposition":
+                     f'attachment; filename="{exchange_id}-{direction}.txt"',
+                     "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"},
         )
 
     @application.get(

@@ -15,6 +15,7 @@ from my_agent.tools.external_protocol import WebSearchHit, WebSearchResult
 from my_agent.tools.protocol import ToolExecutionContext
 from scripts.audit_gaia_search_leakage import SOURCE_MARKERS
 from scripts.run_gaia_eval import (
+    INSTRUCTIONS,
     _run_case,  # pyright: ignore[reportPrivateUsage]
     benchmark_source_violation,
     filter_benchmark_search_result,
@@ -102,6 +103,9 @@ async def test_harness_denies_before_autoapproval_even_when_general_denial_is_of
 
     class Service:
         async def start(self, *args: object, **kwargs: object) -> RunView:
+            assert kwargs["instructions"] == INSTRUCTIONS
+            assert "shortest correct answer" not in INSTRUCTIONS
+            assert "For a named entity" not in INSTRUCTIONS
             return view
 
         async def resume(

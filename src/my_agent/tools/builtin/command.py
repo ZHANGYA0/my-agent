@@ -132,14 +132,13 @@ def _network_guidance(network_access: Literal["disabled", "unknown"]) -> str:
         return (
             " This command sandbox has no network access, including DNS, HTTP and package "
             "downloads. Do not fetch URLs using Python, curl or other commands. Use approved "
-            "web_fetch/web_download tools, then process the saved workspace files locally. "
-            "Command exit code 0 alone does not prove that the script's data task succeeded."
+            "web_fetch/web_download tools, then process the saved workspace files locally."
         )
     if network_access != "unknown":
         raise ValueError("Unknown command network capability.")
     return (
         " Command network availability depends on the execution environment; it is not "
-        "guaranteed. Prefer approved web tools for retrieval and commands for local processing."
+        "guaranteed."
     )
 
 

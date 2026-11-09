@@ -50,7 +50,7 @@ class DefaultPolicyEngine:
             ),
             None,
         )
-        if authorization is not None and spec.risk_level == RiskLevel.R1_WORKSPACE_WRITE:
+        if authorization is not None and spec.risk_level.supports_conversation_authorization:
             return PolicyDecision(
                 outcome=PolicyOutcome.ALLOW,
                 reason="Matching conversation authorization is active.",

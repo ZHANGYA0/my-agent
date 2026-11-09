@@ -17,6 +17,12 @@ def settings_file() -> Path:
     return system_home() / "settings.json"
 
 
+def models_file() -> Path:
+    """返回用户级接口和模型目录, 所有工作区共用。"""
+
+    return system_home() / "models.json"
+
+
 def system_database_url() -> str:
     """返回共用会话事件库的 SQLite URL。"""
 

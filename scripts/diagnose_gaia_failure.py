@@ -157,6 +157,10 @@ async def generate_report(
             report["response_id"] = data.get("id")
             report["provider_status"] = data.get("status")
             response = provider._normalize(raw)  # pyright: ignore[reportPrivateUsage]
+            # This probe makes exactly one call; unlike Runtime it cannot continue
+            # a length-stopped answer, so it must not report that answer as complete.
+            if response.stop_reason == "output_limit":
+                raise ModelResponseIncompleteError("max_output_tokens")
         report.update(
             status="completed", generated_text=response.final_text or "",
             usage=response.usage.model_dump(), tool_calls=len(response.tool_calls),

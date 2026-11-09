@@ -12,6 +12,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import httpx
 
+from my_agent.observability.http_capture import capture_async_client
 from my_agent.tools.external_protocol import WebArchiveHit, WebArchiveSearchResult
 from my_agent.tools.failures import PublicToolError, ToolFailureCode, http_failure
 from my_agent.tools.network import validate_http_url, validate_network_target
@@ -28,9 +29,11 @@ class ArquivoSearchClient:
     def __init__(
         self,
         *,
+        allow_private_networks: bool = False,
         allowed_domains: tuple[str, ...] = (),
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
+        self._allow_private_networks = allow_private_networks
         self._allowed_domains = allowed_domains
         self._transport = transport
 
@@ -60,7 +63,7 @@ class ArquivoSearchClient:
             raise ValueError("Archive from_date must not be after to_date.")
         await validate_network_target(
             ARQUIVO_SEARCH_URL,
-            allow_private_networks=False,
+            allow_private_networks=self._allow_private_networks,
             allowed_domains=self._allowed_domains,
         )
         params: dict[str, str | int] = {
@@ -75,7 +78,7 @@ class ArquivoSearchClient:
         if upper:
             params["to"] = upper
         try:
-            async with httpx.AsyncClient(
+            async with capture_async_client(provider="arquivo-search",
                 transport=self._transport,
                 follow_redirects=False,
                 timeout=timeout_seconds,

@@ -14,12 +14,6 @@ import zipfile
 from pathlib import Path
 from typing import Any, cast
 
-from docx import Document
-from docx.table import Table
-from openpyxl import load_workbook
-from pptx import Presentation
-from pypdf import PdfReader
-
 from my_agent.artifacts.models import ArtifactLineage
 from my_agent.domain.models import (
     RiskLevel,
@@ -166,9 +160,10 @@ class InspectFileTool:
                 "Parse UTF-8 text, Markdown, JSON/JSON-LD, CSV, PDF, DOCX, XLSX, or PPTX inside "
                 "the workspace. PDF start/limit select pages (at most 20 per call); "
                 "PDF page_count and start use physical pages including covers, not printed "
-                "body pagination. For a requested edition/page length, inspect its first "
-                "body page and last page before rejecting a near-matching physical count. "
-                "Office start/limit select paragraphs, spreadsheet rows, or slides; "
+                "body pagination. "
+                "Office start/limit select paragraphs, spreadsheet rows, or slides, not "
+                "rendered page numbers; converted Office pagination can differ from the "
+                "author's layout. "
                 "section selects an XLSX sheet; include_styles=true shows XLSX cell "
                 "coordinates and fill colors, including colored blank cells; "
                 "char_offset resumes long PDF/Office pages. PPTX extracts "
@@ -408,6 +403,9 @@ class InspectFileTool:
 
     @staticmethod
     def _read_docx(raw: bytes, start: int, limit: int) -> tuple[str, dict[str, Any], bool]:
+        from docx import Document
+        from docx.table import Table
+
         document = Document(io.BytesIO(raw))
         lines: list[str] = []
         count = 0
@@ -442,6 +440,8 @@ class InspectFileTool:
     def _read_xlsx(
         raw: bytes, section: str | None, start: int, limit: int, *, include_styles: bool = False
     ) -> tuple[str, dict[str, Any], bool]:
+        from openpyxl import load_workbook
+
         workbook = load_workbook(io.BytesIO(raw), read_only=True, data_only=False)
         try:
             names = workbook.sheetnames
@@ -505,6 +505,8 @@ class InspectFileTool:
 
     @staticmethod
     def _read_pptx(raw: bytes, start: int, limit: int) -> tuple[str, dict[str, Any], bool]:
+        from pptx import Presentation
+
         presentation = Presentation(io.BytesIO(raw))
         total = len(presentation.slides)
         lines: list[str] = []
@@ -537,6 +539,8 @@ class InspectFileTool:
     def _read_pdf(
         raw: bytes, start: int, limit: int, *, preserve_layout: bool = False
     ) -> tuple[str, dict[str, Any], bool]:
+        from pypdf import PdfReader
+
         reader = PdfReader(io.BytesIO(raw))
         if reader.is_encrypted:
             raise ValueError("Encrypted PDFs are not supported.")

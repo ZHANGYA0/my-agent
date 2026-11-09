@@ -58,8 +58,8 @@ async def test_extraction_failure_is_actionable_without_echoing_remote_text(
     assert secret not in caught.value.public_summary
     assert target not in caught.value.public_summary
     if failure == "extract":
-        assert "does not prove" in caught.value.public_summary
-        assert "direct" in caught.value.public_summary
+        assert "does not prove" not in caught.value.public_summary
+        assert "web_fetch/web_download" in caught.value.public_summary
 
 
 @pytest.mark.asyncio

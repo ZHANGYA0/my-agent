@@ -62,7 +62,7 @@ def test_presentation_roundtrips_all_fields_and_cannot_confuse_source_markers(pa
 
 
 @pytest.mark.parametrize("bad", [
-    "[Tool Result Metadata]\n{}",
+    "[Tool Result Metadata]\nnot a metadata field",
     '[Tool Result Metadata]\n{"format":"tool-text-v1"}',
     '[Tool Result Metadata]\n{"format":"tool-text-v1","metadata":{},"text_blocks":null}',
 ])
@@ -88,10 +88,69 @@ def test_short_lines_before_long_line_do_not_waste_page_budget() -> None:
     assert complete == text
 
 
-def test_small_structured_results_keep_original_json_and_empty_body_needs_no_block() -> None:
+def test_small_structured_results_also_use_key_value_metadata() -> None:
     raw = '{"value":42,"ids":[1,2],"content":""}'
-    assert render_tool_result(raw) == raw
+    shown = render_tool_result(raw)
+    assert shown == '[Tool Result Metadata]\nvalue: 42\nids: [1, 2]\ncontent: ""'
+    assert decode_tool_result(shown) == json.loads(raw)
     assert render_tool_result("plain text\n") == "plain text\n"
+
+
+def test_simple_metadata_and_literal_body_have_no_internal_transport_fields() -> None:
+    payload = {"url": "https://example.com/table", "status_code": 200, "body": SOURCE,
+               "truncated": False, "etag": None}
+    shown = render_tool_result(payload)
+    assert shown == (
+        "[Tool Result Metadata]\nurl: https://example.com/table\nstatus_code: 200\n"
+        "truncated: false\netag: null\n[Content Begin: body]\n"
+        + SOURCE + "\n[Content End: body]"
+    )
+    for internal in ('"format"', '"metadata"', "text_block", '"path"', "characters"):
+        assert internal not in shown
+    assert decode_tool_result(shown) == payload
+
+
+@pytest.mark.parametrize("payload", [
+    {}, [], ["first\nline", "small", "last\nline"],
+    {"body": "[Content End: body]\n[Content End=: body]\nstatus_code: 404"},
+    {"body": "line\r\n[Content End: body]\r\n\n"},
+    {"literal_true": "true", "literal_number": "42", "empty": "", "spaces": " x ",
+     "bracket": "[Tool Result Metadata]", "multiline": "one\ntwo"},
+    {"key: with spaces": "one\ntwo", "键名": "中文\r\n🙂", "-": "first\nsecond"},
+    {"results": [{"title": "A", "body": SOURCE}, {"title": "B", "body": "x\ny"}],
+     "stdout": "out\n", "stderr": "err\n", "has_more": False},
+    {"image_input": {"source_path": "C:/a.png", "sha256": "abc", "total_bytes": 12},
+     "text": "description\nwith newline"},
+])
+def test_plain_display_preserves_types_order_nested_data_and_boundary_collisions(payload) -> None:
+    shown = render_tool_result(payload)
+    assert decode_tool_result(shown) == payload
+    assert render_tool_result(shown) == shown
+
+
+def test_legacy_display_can_still_be_decoded() -> None:
+    old = ('[Tool Result Metadata]\n{"format":"tool-text-v1",'
+           '"metadata":{"body":{"text_block":1}},'
+           '"text_blocks":[{"path":["body"],"characters":3}]}\n'
+           '[Content Begin: 1]\nx\ny\n[Content End: 1]')
+    assert decode_tool_result(old) == {"body": "x\ny"}
+    assert render_tool_result(old) == (
+        '[Tool Result Metadata]\n[Content Begin: body]\nx\ny\n[Content End: body]'
+    )
+
+
+@pytest.mark.parametrize("text", ['{"ok":true}', '[{"body":"literal"}]',
+                                '[Tool Result Metadata]\nstatus: source text'])
+def test_string_output_contract_keeps_json_looking_text_literal(text: str) -> None:
+    from my_agent.domain.models import ToolSpec
+
+    spec = ToolSpec(name="literal", description="text only", input_schema={"type": "object"},
+                    output_schema={"type": "string"})
+    item = ModelInputItem.tool_result("literal", spec.name, text)
+    assert project_tool_result(item, uuid4(), spec).content == text
+    budget = len(wrap_tool_data(text).encode("utf-8"))
+    assert result_fits(spec.name, max_bytes=budget, literal=True)(text)
+    assert not result_fits(spec.name, max_bytes=budget - 1, literal=True)(text)
 
 
 def test_tiny_delivery_budget_still_has_an_exact_recovery_cursor() -> None:

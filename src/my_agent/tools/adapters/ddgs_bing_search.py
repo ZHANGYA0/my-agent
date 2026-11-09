@@ -25,7 +25,10 @@ class _DdgsClient(Protocol):
 class DdgsBingSearchClient:
     """Search Bing's public results through DDGS; this is not Microsoft's retired API."""
 
-    def __init__(self, *, allowed_domains: tuple[str, ...] = ()) -> None:
+    def __init__(
+        self, *, allow_private_networks: bool = False, allowed_domains: tuple[str, ...] = (),
+    ) -> None:
+        self._allow_private_networks = allow_private_networks
         self._allowed_domains = allowed_domains
 
     async def search(
@@ -38,7 +41,7 @@ class DdgsBingSearchClient:
     ) -> WebSearchResult:
         await validate_network_target(
             _BING_SEARCH_URL,
-            allow_private_networks=False,
+            allow_private_networks=self._allow_private_networks,
             allowed_domains=self._allowed_domains,
         )
         try:

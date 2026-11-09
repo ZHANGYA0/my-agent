@@ -18,10 +18,13 @@ def project_tool_result(
 ) -> ModelInputItem:
     if item.kind != "tool_result" or not item.content or not item.call_id:
         return item
+    literal = bool(spec and spec.output_schema.get("type") == "string" and not item.is_error)
     fits = result_fits(item.name or "tool", item.call_id,
                        max_bytes=spec.max_result_bytes if spec else 65_536,
-                       estimator=estimator)
+                       estimator=estimator, literal=literal)
     if fits(item.content):
+        if literal:
+            return item.model_copy(deep=True)
         return item.model_copy(update={"content": render_tool_result(item.content)})
     ref = f"tool-event://{item.source_run_id or run_id}/{item.call_id}"
     try:
@@ -31,7 +34,7 @@ def project_tool_result(
     data = cast(dict[str, Any], value) if isinstance(value, dict) else {}
     extra: dict[str, Any] = {
         "status": "failed" if item.is_error else "completed",
-        "delivery_status": "partial", "delivery_truncated": True,
+        "delivery_status": "partial",
         "result_ref": ref, "recoverable": True,
         "total_bytes": len(item.content.encode("utf-8")),
         "available_operations": ["tool_result_read", "tool_result_search"],
@@ -48,6 +51,10 @@ def project_tool_result(
     ):
         if key in data:
             extra[key] = data[key]
+    # Browser continuation identity must survive long HTML delivery; it is not
+    # a source API's pagination field and must not be inferred for other tools.
+    if item.name in {"browser_render", "browser_interact"} and isinstance(data.get("page_id"), str):
+        extra["page_id"] = data["page_id"]
     if isinstance(data.get("truncated"), bool):
         extra["source_truncated"] = data["truncated"]
     if isinstance(data.get("source_response"), dict):
@@ -78,10 +85,14 @@ def project_tool_result(
             "delivery_status": "partial", "status": extra["status"],
             "result_ref": ref, "ref": ref, "recoverable": True, "content": "",
             "total_bytes": extra["total_bytes"],
+            "total_chars": len(view.text), "returned_chars": 0,
+            "total_lines": len(view.starts),
             "has_more": True, "next_cursor": view.cursor(ref, 0),
             "guidance": "Saved output only, not source/API pagination. Read/search ref; "
                         "do not rerun the original action.",
         }
+        if "page_id" in extra:
+            page["page_id"] = extra["page_id"]
         if not fits(page):
             raise ValueError("Context budget cannot hold tool-result recovery metadata.") from None
     return item.model_copy(update={"content": render_tool_result(page)})

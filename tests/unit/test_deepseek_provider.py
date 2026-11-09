@@ -1,11 +1,17 @@
 from __future__ import annotations
 
+import asyncio
+from collections.abc import AsyncIterator
+from pathlib import Path
 from typing import Any, cast
 
 import pytest
 from openai import AsyncOpenAI
 
-from my_agent.domain.models import ModelRequest, ModelStreamEvent
+from my_agent.composition.bootstrap import build_container
+from my_agent.composition.settings import Settings
+from my_agent.domain.events import EventType
+from my_agent.domain.models import ModelRequest, ModelResponse, ModelStreamEvent, RunStatus
 from my_agent.models.errors import ModelProviderError
 from my_agent.models.gateway import ModelGateway, ModelGatewayOptions
 from my_agent.models.providers.deepseek import (
@@ -76,8 +82,11 @@ class _Stream:
         if self.attempt == 1:
             self.events: list[object] = [
                 _Delta("response.reasoning_text.delta", "abandoned"),
-                *([_Delta("response.output_text.delta", "partial")]
-                  if self.fail_after_text else []),
+                *(
+                    [_Delta("response.output_text.delta", "partial")]
+                    if self.fail_after_text
+                    else []
+                ),
                 ReadError("wire dropped"),
             ]
         else:
@@ -116,30 +125,58 @@ class _Client:
 
 
 @pytest.mark.asyncio
-async def test_deepseek_retries_read_error_before_visible_output() -> None:
+async def test_deepseek_delivers_reasoning_before_read_error_without_gateway_replay() -> None:
     client = _Client()
-    provider = DeepSeekResponsesProvider(
-        "unused", client=cast(AsyncOpenAI, cast(object, client))
-    )
+    provider = DeepSeekResponsesProvider("unused", client=cast(AsyncOpenAI, cast(object, client)))
 
     async def no_wait(delay: float) -> None:
         del delay
 
-    gateway = ModelGateway(
-        provider, ModelGatewayOptions(max_attempts=2), sleep=no_wait
-    )
-    events = [
-        event async for event in gateway.stream(
+    gateway = ModelGateway(provider, ModelGatewayOptions(max_attempts=2), sleep=no_wait)
+    events: list[ModelStreamEvent] = []
+    with pytest.raises(ModelProviderError, match="ReadError") as captured:
+        async for event in gateway.stream(
             ModelRequest(model="deepseek-v4-pro", instructions="test", items=[])
-        )
-    ]
+        ):
+            events.append(event)
 
-    assert client.responses.attempts == 2
-    assert [(event.type, event.delta) for event in events[:-1]] == [
-        ("reasoning_delta", "new"), ("text_delta", "done")
-    ]
-    assert events[-1].response is not None
-    assert events[-1].response.final_text == "done"
+    assert client.responses.attempts == 1
+    assert [(event.type, event.delta) for event in events] == [("reasoning_delta", "abandoned")]
+    diagnostics = captured.value.attempt_diagnostics
+    assert [item["outcome"] for item in diagnostics] == ["transient"]
+    assert diagnostics[0]["adapter_frame_counts"] == {"reasoning": 1}
+    assert diagnostics[0]["delivered_event_counts"] == {"reasoning_delta": 1}
+    assert "abandoned" not in str(diagnostics)
+    assert "new" not in str(diagnostics)
+
+
+@pytest.mark.asyncio
+async def test_runtime_recovers_deepseek_after_streamed_reasoning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _Client()
+    provider = DeepSeekResponsesProvider("unused", client=cast(AsyncOpenAI, cast(object, client)))
+    monkeypatch.setattr("my_agent.composition.bootstrap.build_provider", lambda *a, **kw: provider)
+    settings = Settings(
+        provider="demo", workspace=tmp_path,
+        database_url=f"sqlite+aiosqlite:///{(tmp_path / 'events.db').as_posix()}",
+    )
+    container = await build_container(settings)
+    try:
+        events = [
+            event async for event in container.service.stream_start(
+                "hello", model="deepseek-flash", instructions="test",
+            )
+        ]
+        view = await container.service.get(events[0].run_id)
+        assert client.responses.attempts == 2
+        assert view.state.status == RunStatus.COMPLETED
+        assert view.state.output == "done"
+        assert sum(event.type == EventType.MODEL_FAILED for event in events) == 1
+        assert any(event.payload.get("outcome") == "transient_retry" for event in events)
+        assert all("abandoned" not in (item.content or "") for item in view.state.items)
+    finally:
+        await container.close()
 
 
 @pytest.mark.asyncio
@@ -150,10 +187,58 @@ async def test_deepseek_does_not_replay_after_visible_text() -> None:
         ModelGatewayOptions(max_attempts=2),
     )
     received: list[ModelStreamEvent] = []
-    with pytest.raises(ModelProviderError, match="ReadError"):
+    with pytest.raises(ModelProviderError, match="ReadError") as captured:
         async for event in gateway.stream(
             ModelRequest(model="deepseek-v4-pro", instructions="test", items=[])
         ):
             received.append(event)
     assert client.responses.attempts == 1
     assert any(event.type == "text_delta" for event in received)
+    assert len(captured.value.attempt_diagnostics) == 1
+    assert captured.value.attempt_diagnostics[0]["delivered_event_counts"] == {
+        "reasoning_delta": 1,
+        "text_delta": 1,
+    }
+
+
+@pytest.mark.asyncio
+async def test_reasoning_and_text_arrive_before_the_rest_of_the_response(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from my_agent.models.providers.openai import OpenAIResponsesProvider
+
+    release_text = asyncio.Event()
+    release_completion = asyncio.Event()
+
+    async def raw_stream(
+        self: OpenAIResponsesProvider,
+        request: ModelRequest,
+    ) -> AsyncIterator[ModelStreamEvent]:
+        yield ModelStreamEvent.reasoning_delta("🙂a\n")
+        await release_text.wait()
+        yield ModelStreamEvent.reasoning_delta("next")
+        yield ModelStreamEvent.text_delta("visible")
+        await release_completion.wait()
+        yield ModelStreamEvent.completed(ModelResponse(final_text="visible"))
+
+    monkeypatch.setattr(OpenAIResponsesProvider, "stream", raw_stream)
+    provider = DeepSeekResponsesProvider(
+        "unused", client=cast(AsyncOpenAI, cast(object, _Client()))
+    )
+    stream = provider.stream(ModelRequest(model="test", instructions="test", items=[]))
+    try:
+        first = await asyncio.wait_for(anext(stream), timeout=1)
+        assert (first.type, first.delta) == ("reasoning_delta", "🙂a\n")
+        assert not release_text.is_set()
+        release_text.set()
+        second = await asyncio.wait_for(anext(stream), timeout=1)
+        text = await asyncio.wait_for(anext(stream), timeout=1)
+        assert (second.type, second.delta) == ("reasoning_delta", "next")
+        assert (text.type, text.delta) == ("text_delta", "visible")
+        assert not release_completion.is_set()
+        release_completion.set()
+        assert (await anext(stream)).type == "completed"
+    finally:
+        release_text.set()
+        release_completion.set()
+        await stream.aclose()

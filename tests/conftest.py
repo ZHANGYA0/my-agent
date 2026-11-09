@@ -12,6 +12,13 @@ def isolate_user_settings(
     config = tmp_path_factory.mktemp("user-settings") / "settings.json"
     monkeypatch.setattr("my_agent.composition.settings.settings_file", lambda: config)
     monkeypatch.setattr("my_agent.composition.user_config.settings_file", lambda: config)
+    monkeypatch.setattr("my_agent.composition.model_catalog.models_file",
+                        lambda: config.with_name("models.json"))
+    # Synthetic SDK/API fixtures must never enter the developer's real archive.
+    monkeypatch.setenv(
+        "MY_AGENT_API_CAPTURE_DIRECTORY",
+        str(tmp_path_factory.mktemp("api-capture")),
+    )
     # Tests must not silently inherit a developer's logged-in providers or search
     # services. Individual environment-loading tests set the exact values they need
     # after this fixture runs.
@@ -24,6 +31,7 @@ def isolate_user_settings(
         "MY_AGENT_EXA_API_KEY",
         "MY_AGENT_MODEL",
         "MY_AGENT_NETWORK_ALLOWED_DOMAINS",
+        "MY_AGENT_ALLOW_PRIVATE_NETWORK_TOOLS",
         "MY_AGENT_OPENAI_API_KEY",
         "MY_AGENT_PROVIDER",
         "MY_AGENT_VOLCENGINE_API_KEY",

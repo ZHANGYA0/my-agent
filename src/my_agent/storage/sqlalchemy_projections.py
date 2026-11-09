@@ -33,7 +33,7 @@ from sqlalchemy.sql.elements import ColumnElement
 from my_agent.artifacts.models import ArtifactMetadata
 from my_agent.domain.events import AgentEvent, EventType, SensitivityLevel, legacy_correlation_id
 from my_agent.storage.projection_protocol import ConversationSearchHit
-from my_agent.storage.sqlalchemy_store import metadata
+from my_agent.storage.sqlalchemy_store import agent_events, metadata, row_to_event
 
 run_projections = Table(
     "run_projections",
@@ -164,6 +164,19 @@ class SqlAlchemyProjectionStore:
 
     def __init__(self, engine: AsyncEngine) -> None:
         self.engine = engine
+
+    async def load_pending_events(self) -> list[AgentEvent]:
+        """Filter by persisted Run cursor in SQL before loading or decoding any payload."""
+
+        statement = (
+            select(agent_events)
+            .outerjoin(projection_cursors, agent_events.c.run_id == projection_cursors.c.run_id)
+            .where(agent_events.c.sequence > func.coalesce(projection_cursors.c.last_sequence, 0))
+            .order_by(agent_events.c.run_id, agent_events.c.sequence)
+        )
+        async with self.engine.connect() as connection:
+            rows = (await connection.execute(statement)).mappings().all()
+        return [row_to_event(row) for row in rows]
 
     async def apply(self, event: AgentEvent) -> None:
         """在单事务中应用一条事件, 并在成功后推进该 Run 的投影游标。"""

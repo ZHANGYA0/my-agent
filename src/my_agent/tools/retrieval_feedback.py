@@ -52,35 +52,14 @@ class PublicRetrievalError(PublicToolError):
         if stage == RetrievalStage.EXTRACTION:
             tag = self.tag if self.tag in _EXPLAINED_TAGS else "unknown"
             details += f"Exa API HTTP 200; per-URL status=non-success; provider_tag={tag}. "
-            if tag == "CRAWL_LIVECRAWL_TIMEOUT":
-                details += ("Exa reports a live-crawl timeout, not a local tool timeout. "
-                            "The underlying cause and origin response are unverified. "
-                            "This does not establish that query parameters or scope are wrong. ")
-            elif tag == "CONTENT_NOT_CACHED":
-                details += ("Exa reports a cache miss; this does not establish that the source "
-                            "does not exist. Use an authorized live retrieval method. ")
-            elif tag == "CRAWL_NOT_FOUND":
-                details += ("Exa reports that this exact URL was not found by its crawler. "
-                            "Verify the URL and actual capture metadata for archive links. "
-                            "This does not prove all snapshots or related pages are absent; "
-                            "do not invent timestamps or repeatedly re-encode the URL. ")
-            elif tag == "unknown":
-                details += ("The provider category is not recognized; do not guess its cause. "
-                            "Consult the untrusted source_response if present. ")
             status = self.provider_status
             if type(status) is int and 100 <= status <= 599:
                 details += (f"Provider-reported httpStatusCode={status}; "
                             "this is not a verified origin HTTP status. ")
         elif stage == RetrievalStage.CONNECT_TIMEOUT:
-            details += ("Connection setup timed out; no HTTP response was received. "
-                        "This alone does not identify DNS, TCP, TLS, or the responsible network. ")
+            details += "Connection setup timed out; no HTTP response was received. "
         elif stage == RetrievalStage.READ_TIMEOUT:
-            details += "Reading the response timed out; source content was not verified. "
-        if stage != RetrievalStage.EXTRACTION:
-            details += "Changing query encoding is not an established fix for this failure. "
-        details += ("Do not infer an empty source. Avoid unchanged retries; "
-                    "check connectivity or use an authorized "
-                    "publisher download, alternate archive, or browser session. ")
+            details += "Reading the response timed out. "
         return details + super().public_summary
 
 

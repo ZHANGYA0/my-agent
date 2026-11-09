@@ -604,6 +604,7 @@ async def test_web_batch_check_returns_only_bounded_literal_evidence(tmp_path: P
         "unmatched": 1,
         "matches_by_needle": {"PostScript": 1},
         "status_codes": {"200": 2},
+        "failures_by_error": {},
     }
     assert result["results"][0]["matches"] == ["PostScript"]
     assert result["results"][1]["matches"] == []
@@ -665,6 +666,7 @@ async def test_web_batch_check_summary_counts_failures_separately(tmp_path: Path
         "unmatched": 0,
         "matches_by_needle": {"alpha": 2, "beta": 1, "missing": 0},
         "status_codes": {"206": 2},
+        "failures_by_error": {"TimeoutError": 1},
     }
 
 

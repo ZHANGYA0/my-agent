@@ -16,6 +16,7 @@ from typing import Any, cast
 from uuid import UUID
 
 from my_agent.domain.events import AgentEvent, EventType, legacy_correlation_id
+from my_agent.domain.models import RiskLevel
 
 
 class EventStreamInvariantError(ValueError):
@@ -107,7 +108,40 @@ def _validate_correlations(events: list[AgentEvent]) -> None:
     artifacts_by_call: dict[str, list[str]] = defaultdict(list)
     pending_approval_digest: str | None = None
     pending_approval_stage: str | None = None
+    pending_human: str | None = None
     for event in events:
+        if pending_human is not None and event.type not in {
+            EventType.HUMAN_INPUT_RESUMED, EventType.RUN_CANCELLED,
+            EventType.RUN_BUDGET_EXHAUSTED,
+        }:
+            raise EventStreamInvariantError("Waiting for human input; model/tools cannot run.")
+        if event.type == EventType.HUMAN_INPUT_RESUMED:
+            if pending_human is None or event.payload.get("request_event_id") != pending_human:
+                raise EventStreamInvariantError(
+                    "Human continuation must match its pending request.")
+            if not isinstance(event.payload.get("output"), str):
+                raise EventStreamInvariantError("Human continuation requires a fresh page result.")
+            call = event.payload.get("call")
+            if not isinstance(call, dict):
+                raise EventStreamInvariantError("Human continuation requires its bound page read.")
+            call = cast(dict[str, Any], call)
+            if (call.get("call_id") != f"human-read-{pending_human}"
+                    or call.get("name") != "browser_render"):
+                raise EventStreamInvariantError("Human continuation requires its bound page read.")
+            pending_human = None
+        if event.type in {EventType.RUN_CANCELLED, EventType.RUN_BUDGET_EXHAUSTED}:
+            pending_human = None
+        if event.type == EventType.TOOL_COMPLETED and event.payload.get("human_input_request"):
+            request = event.payload["human_input_request"]
+            if not isinstance(request, dict):
+                raise EventStreamInvariantError("Invalid human input request.")
+            request = cast(dict[str, Any], request)
+            if not isinstance(request.get("request"), dict):
+                raise EventStreamInvariantError("Invalid human input request.")
+            if (request.get("tool_name") != event.payload.get("call", {}).get("name")
+                    or not isinstance(request["request"].get("page_id"), str)):
+                raise EventStreamInvariantError("Human input request must bind its tool and page.")
+            pending_human = str(event.id)
         if event.schema_version >= 17 and (
             (event.type == EventType.ARTIFACT_CREATED) != (event.artifact_id is not None)
         ):
@@ -218,9 +252,11 @@ def _validate_correlations(events: list[AgentEvent]) -> None:
             pending_approval_stage = None
         elif event.type == EventType.AUTHORIZATION_GRANTED:
             if event.schema_version >= 15:
-                if event.payload.get("risk_level") != "r1_workspace_write":
+                if event.payload.get("risk_level") not in {
+                    risk.value for risk in RiskLevel if risk.supports_conversation_authorization
+                }:
                     raise EventStreamInvariantError(
-                        "Conversation authorization is limited to R1 workspace writes."
+                        "Conversation authorization is limited to R1/R2 tools."
                     )
                 if not isinstance(event.payload.get("source_approval_id"), str):
                     raise EventStreamInvariantError(

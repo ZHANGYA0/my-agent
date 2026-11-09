@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import json
-from typing import Any, cast
-
-from openai import AsyncOpenAI
+from typing import TYPE_CHECKING, Any, cast
 
 from my_agent.domain.models import (
     ModelInputItem,
@@ -15,7 +13,14 @@ from my_agent.domain.models import (
     TokenUsage,
     ToolCall,
 )
+from my_agent.models.lazy_client import LazyClient
+from my_agent.models.providers.openai import tool_result_image_parts
 from my_agent.models.tool_arguments import decode_tool_arguments
+from my_agent.observability.api_capture import ApiCaptureStore
+from my_agent.observability.http_capture import capture_async_client
+
+if TYPE_CHECKING:
+    from openai import AsyncOpenAI
 
 
 class OpenAICompatibleChatProvider:
@@ -27,15 +32,31 @@ class OpenAICompatibleChatProvider:
         base_url: str,
         api_key: str | None = None,
         client: AsyncOpenAI | None = None,
+        api_capture: ApiCaptureStore | None = None,
+        provider_name: str = "compatible",
+        supports_image_input: bool = False,
+        model_aliases: dict[str, str] | None = None,
     ) -> None:
-        self._client = client or AsyncOpenAI(
-            base_url=base_url,
-            api_key=api_key or "local-compatible",
+        def create_client() -> AsyncOpenAI:
+            from openai import AsyncOpenAI
+
+            return AsyncOpenAI(
+                base_url=base_url, api_key=api_key or "local-compatible",
+                http_client=(capture_async_client(api_capture, provider=provider_name,
+                                                 timeout=600, follow_redirects=True)
+                             if api_capture is not None else None),
+            )
+
+        self._client = (
+            client if client is not None else cast("AsyncOpenAI", LazyClient(create_client))
         )
+        self._provider_name = provider_name
+        self._supports_image_input = supports_image_input
+        self._model_aliases = dict(model_aliases or {})
 
     @property
     def name(self) -> str:
-        return "compatible"
+        return self._provider_name
 
     @property
     def capabilities(self) -> ModelProviderCapabilities:
@@ -52,8 +73,11 @@ class OpenAICompatibleChatProvider:
         if not choices:
             raise ValueError("Compatible endpoint returned no choices.")
         message = cast(dict[str, Any], choices[0].get("message") or {})
+        output_limit = choices[0].get("finish_reason") == "length"
         calls: list[ToolCall] = []
         for raw_call in cast(list[dict[str, Any]], message.get("tool_calls") or []):
+            if output_limit:
+                continue
             function = cast(dict[str, Any], raw_call.get("function") or {})
             arguments = function.get("arguments") or "{}"
             calls.append(
@@ -66,6 +90,7 @@ class OpenAICompatibleChatProvider:
         usage = cast(dict[str, int], raw.get("usage") or {})
         return ModelResponse(
             response_id=str(raw.get("id")) if raw.get("id") is not None else None,
+            stop_reason="output_limit" if output_limit else "stop",
             final_text=_text_content(message.get("content")),
             tool_calls=calls,
             usage=TokenUsage(
@@ -73,7 +98,10 @@ class OpenAICompatibleChatProvider:
                 output_tokens=usage.get("completion_tokens", 0),
                 total_tokens=usage.get("total_tokens", 0),
             ),
-            provider_metadata={"provider": self.name},
+            provider_metadata={"provider": self.name, **(
+                {"truncated_tool_calls": True}
+                if output_limit and message.get("tool_calls") else {}
+            )},
         )
 
     def _request_arguments(self, request: ModelRequest) -> dict[str, Any]:
@@ -83,10 +111,11 @@ class OpenAICompatibleChatProvider:
                 if request.instructions
                 else []
             ),
-            *[self._message(item) for item in request.items if item.kind != "reasoning"],
+            *[message for item in request.items if item.kind != "reasoning"
+              for message in self._messages(item)],
         ]
         arguments: dict[str, Any] = {
-            "model": request.model,
+            "model": self._model_aliases.get(request.model, request.model),
             "messages": cast(Any, messages),
         }
         if request.tools:
@@ -114,6 +143,23 @@ class OpenAICompatibleChatProvider:
             # Chat Completions 与 Responses API 使用不同参数名, 在 adapter 边界完成转换。
             arguments["response_format"] = {"type": "json_object"}
         return arguments
+
+    def _messages(self, item: ModelInputItem) -> list[dict[str, Any]]:
+        message = self._message(item)
+        if not self._supports_image_input or item.kind != "tool_result" or item.is_error:
+            return [message]
+        parts = tool_result_image_parts(item) or []
+        images = [{"type": "image_url", "image_url": {"url": part["image_url"]}}
+                  for part in parts if part.get("type") == "input_image"]
+        texts = [str(part["text"]) for part in parts if part.get("type") == "input_text"]
+        if texts:
+            message["content"] = "\n".join(texts)
+        # Chat Completions accepts image parts on user messages, not tool messages.
+        if images:
+            return [message, {"role": "user", "content": [
+                {"type": "text", "text": f"Images from tool result {item.call_id}."}, *images,
+            ]}]
+        return [message]
 
     @staticmethod
     def _message(item: ModelInputItem) -> dict[str, Any]:

@@ -25,6 +25,10 @@ class RiskLevel(StrEnum):
     R2_EXTERNAL_OR_COMMAND = "r2_external_or_command"
     R3_DESTRUCTIVE = "r3_destructive"
 
+    @property
+    def supports_conversation_authorization(self) -> bool:
+        return self in {RiskLevel.R1_WORKSPACE_WRITE, RiskLevel.R2_EXTERNAL_OR_COMMAND}
+
 
 class ToolSideEffect(StrEnum):
     """工具与外部世界交互的类型, 不等价于是否改变状态。"""
@@ -98,6 +102,10 @@ class ToolSpec(BaseModel):
     supports_idempotency: bool = False
     side_effect_type: ToolSideEffect = ToolSideEffect.NONE
     resource_scopes: list[str] = Field(default_factory=list[str])
+    # Trusted tool metadata, not a model argument: actual retrieval URL fields
+    # (str or list[str]) subject to the local common record-page convention cap.
+    # A URL used only as an identifier/search term must NOT opt in.
+    record_page_url_fields: list[str] = Field(default_factory=list[str])
     idempotency: ToolIdempotency = ToolIdempotency.NONE
     timeout_seconds: float = Field(default=30, gt=0, le=600)
     max_concurrency: int = Field(default=1, ge=1, le=100)
@@ -151,6 +159,8 @@ class ModelInputItem(BaseModel):
     # Local context metadata, not a provider wire parameter. Public text emitted
     # alongside tools belongs to that research turn, not a final answer boundary.
     phase: Literal["commentary"] | None = None
+    # Runtime-owned recovery context; never a user message or provider wire field.
+    output_continuation: bool = False
     call_id: str | None = None
     item_id: str | None = None
     name: str | None = None
@@ -311,6 +321,7 @@ class ModelResponse(BaseModel):
     """Provider 返回给 AgentLoop 的统一响应."""
 
     response_id: str | None = None
+    stop_reason: Literal["stop", "output_limit"] = "stop"
     final_text: str | None = None
     reasoning: str | None = None
     reasoning_id: str | None = None
@@ -363,6 +374,7 @@ class RunStatus(StrEnum):
     NEW = "new"
     RUNNING = "running"
     PAUSED = "paused"
+    WAITING_USER = "waiting_user"
     COMPLETED = "completed"
     FAILED = "failed"
     CANCELLED = "cancelled"
@@ -423,9 +435,14 @@ class RunState(BaseModel):
     pending_approval_id: UUID | None = None
     pending_approval_stage: Literal["approval", "confirmation"] | None = None
     pending_action_preview: ActionPreview | None = None
+    pending_human_input: dict[str, Any] | None = None
     pending_steering: list[SteeringRequest] = []
     output: str | None = None
     partial_output: str = ""
+    output_limit_calls: int = 0
+    output_limit_no_progress: int = 0
+    output_continuation_text: str = ""
+    output_continuation_pending: bool = False
     error: str | None = None
     turns: int = 0
     last_sequence: int = 0
@@ -439,7 +456,7 @@ class ApprovalDecision(StrEnum):
 
 
 class ApprovalScope(StrEnum):
-    """一次审批的授权寿命; 只有低风险可撤销写入可扩展到会话。"""
+    """一次审批的授权寿命; R1/R2 可按工具扩展到当前会话。"""
 
     ONCE = "once"
     CONVERSATION = "conversation"

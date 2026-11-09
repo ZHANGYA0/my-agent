@@ -61,23 +61,6 @@ class DefaultContextBuilder:
             if TOOL_DATA_SYSTEM_RULE not in instructions:
                 instructions = f"{instructions}\n\n{TOOL_DATA_SYSTEM_RULE}"
 
-        if any(
-            item.kind == "tool_result"
-            and item.name == "analyze_image"
-            and not item.is_error
-            for item in state.items
-        ):
-            instructions = (
-                f"{instructions}\n\nIndependent image observations are available. Before "
-                "passing spatial facts to a deterministic solver, make an explicit list "
-                "of every observed entity and generate any compact notation by program, "
-                "not by hand. Round-trip the generated representation and verify every "
-                "entity, coordinate, attribute, and total count against that list. Once a "
-                "deterministic solver returns a valid result for the verified input, stop "
-                "seeking equivalent tools and answer. If observations materially conflict, "
-                "state the unresolved uncertainty instead of inventing details."
-            )
-
         return ModelRequest(
             model=state.model,
             instructions=instructions,

@@ -5,14 +5,14 @@ from __future__ import annotations
 import asyncio
 from decimal import Decimal
 from pathlib import Path
-from typing import Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any
 from uuid import UUID
 
 import typer
 
 from my_agent.application.workspace import resolve_workspace_root
-from my_agent.composition.bootstrap import build_container
 from my_agent.composition.database import resolve_database_url
+from my_agent.composition.model_catalog import load_model_catalog
 from my_agent.composition.settings import Settings
 from my_agent.domain.models import (
     ApprovalDecision,
@@ -21,6 +21,22 @@ from my_agent.domain.models import (
     RunBudget,
     RunStatus,
 )
+from my_agent.tools.protocol import ToolExecutionContext
+
+if TYPE_CHECKING:
+    from my_agent.composition.bootstrap import ApplicationComponents
+    from my_agent.tools.adapters.browser_sessions import BrowserSessions
+
+
+async def build_container(
+    settings: Settings | None = None, *, shared_browser_sessions: BrowserSessions | None = None,
+) -> ApplicationComponents:
+    """Load the application implementation only for commands that need it."""
+    from my_agent.composition.bootstrap import build_container as build
+
+    if shared_browser_sessions is not None:
+        return await build(settings, shared_browser_sessions=shared_browser_sessions)
+    return await build(settings)
 
 app = typer.Typer(
     help="Transparent self-developed local Agent.",
@@ -30,9 +46,14 @@ app = typer.Typer(
 
 
 def _launch_tui(workspace: Path | None, provider: str | None, model: str | None) -> None:
-    from my_agent.apps.tui import run_terminal_agent
+    from my_agent.apps.tui import ModelBinding, ModelOption, run_terminal_agent
 
-    base = Settings()
+    selection: dict[str, object] = {}
+    if provider is not None:
+        selection["provider"] = provider
+    if model is not None:
+        selection["model"] = model
+    base = Settings(**selection)  # type: ignore[arg-type]
     resolved_workspace = resolve_workspace_root(workspace or base.workspace)
     state_dir = resolved_workspace / ".my-agent"
     state_dir.mkdir(parents=True, exist_ok=True)
@@ -50,6 +71,23 @@ def _launch_tui(workspace: Path | None, provider: str | None, model: str | None)
             overrides["model"] = model
         settings = Settings(**overrides)  # type: ignore[arg-type]
         container = await build_container(settings)
+        bindings = {ModelOption(settings.provider, settings.resolved_model): container}
+
+        async def select_model(option: ModelOption) -> ModelBinding:
+            if option.provider == "router" and settings.model_routes and option.model == "auto":
+                return ModelBinding(container.service, container.observability)
+            selected = bindings.get(option)
+            if selected is None:
+                selected_settings = settings.with_model(option.provider, option.model)
+                if container.browser_sessions is not None:
+                    selected = await build_container(
+                        selected_settings, shared_browser_sessions=container.browser_sessions,
+                    )
+                else:
+                    selected = await build_container(selected_settings)
+                bindings[option] = selected
+            return ModelBinding(selected.service, selected.observability)
+
         try:
             await run_terminal_agent(
                 container.service,
@@ -58,9 +96,18 @@ def _launch_tui(workspace: Path | None, provider: str | None, model: str | None)
                 state_dir=state_dir,
                 model=settings.resolved_model,
                 instructions=settings.instructions,
+                provider=settings.provider,
+                models=tuple(
+                    ModelOption(name, entry.id)
+                    for name, definition in settings.model_catalog.providers.items()
+                    for entry in definition.models
+                ),
+                select_model=select_model,
             )
         finally:
-            await container.close()
+            # Old bindings remain available for retry/recovery with their original model.
+            for selected in reversed(list(bindings.values())):
+                await selected.close()
 
     asyncio.run(execute())
 
@@ -74,7 +121,7 @@ def main(
     ] = None,
     provider: Annotated[
         str | None,
-        typer.Option(help="demo, openai, deepseek, volcengine, anthropic, or compatible"),
+        typer.Option(help="Built-in provider or a provider name from ~/.my-agent/models.json."),
     ] = None,
     model: Annotated[str | None, typer.Option(help="Provider model name.")] = None,
 ) -> None:
@@ -92,7 +139,7 @@ def tui_command(
     ] = None,
     provider: Annotated[
         str | None,
-        typer.Option(help="demo, openai, deepseek, volcengine, anthropic, or compatible"),
+        typer.Option(help="Built-in provider or a provider name from ~/.my-agent/models.json."),
     ] = None,
     model: Annotated[str | None, typer.Option(help="Provider model name.")] = None,
 ) -> None:
@@ -156,6 +203,51 @@ def _budget_override(
     return RunBudget.model_validate(values)
 
 
+@app.command("skills")
+def list_skills(
+    name: Annotated[str | None, typer.Argument(help="Optional skill name to inspect.")] = None,
+    workspace: Annotated[
+        Path | None,
+        typer.Option(help="Local workspace root.", exists=True, file_okay=False, resolve_path=True),
+    ] = None,
+) -> None:
+    """列出本地 Skill; 提供名称时显示正文, 不调用模型。"""
+    from my_agent.composition.user_config import system_home
+    from my_agent.skills.catalog import discover_skills
+
+    catalog = discover_skills(resolve_workspace_root(workspace or Settings().workspace),
+                              user_root=system_home() / "skills")
+    for diagnostic in catalog.diagnostics:
+        typer.echo(f"Skipped: {diagnostic}", err=True)
+    if name is not None:
+        skill = next((item for item in catalog.skills if item.name == name), None)
+        if skill is None:
+            typer.echo(f"Skill {name!r} not found.", err=True)
+            raise typer.Exit(code=1)
+        typer.echo(f"{skill.name} ({skill.scope})\n{skill.path}\n\n{skill.content}")
+    elif catalog.skills:
+        for skill in catalog.skills:
+            typer.echo(f"{skill.name} ({skill.scope})  {skill.description}\n  {skill.path}")
+    else:
+        typer.echo(
+            "No skills. Add .agents/skills/<name>/SKILL.md or ~/.my-agent/skills/<name>/SKILL.md."
+        )
+
+
+@app.command("models")
+def list_models() -> None:
+    """列出 ~/.my-agent/models.json 中的模型, 不请求远端接口。"""
+    catalog = load_model_catalog()
+    if not catalog.providers:
+        typer.echo("No custom models. Configure ~/.my-agent/models.json.")
+    for name, entry in catalog.providers.items():
+        typer.echo(f"{name} ({entry.api})")
+        for model in entry.models:
+            typer.echo(f"  {model.id}  input={','.join(model.input)}  "
+                       f"context={model.context_window_tokens}  "
+                       f"maxTokens={model.max_output_tokens}")
+
+
 @app.command()
 def capabilities() -> None:
     """显示当前 Provider adapter 已实际实现的模型能力。"""
@@ -183,7 +275,7 @@ def capabilities() -> None:
 def run(
     prompt: str = typer.Argument(..., help="Task or message for the Agent."),
     provider: str | None = typer.Option(
-        None, help="demo, openai, deepseek, volcengine, anthropic, or compatible"
+        None, help="Built-in provider or a provider name from ~/.my-agent/models.json."
     ),
     model: str | None = typer.Option(None, help="Provider model name."),
     max_total_tokens: int | None = typer.Option(None, min=1),
@@ -240,6 +332,9 @@ def run(
                     if view.state.pending_action_preview.diff:
                         typer.echo(view.state.pending_action_preview.diff)
                 typer.echo(f"等待批准: my-agent resume {view.state.run_id} --decision approve")
+            if view.state.status == RunStatus.WAITING_USER:
+                typer.echo(f"等待网页人工操作: my-agent browser {view.state.run_id} --action show")
+                typer.echo(f"操作完成后: my-agent browser {view.state.run_id} --action continue")
         finally:
             await container.close()
 
@@ -275,6 +370,53 @@ def resume(
                 typer.echo("A second confirmation is required for this R3 action.")
             if view.state.output:
                 typer.echo(view.state.output)
+        finally:
+            await container.close()
+
+    asyncio.run(execute())
+
+
+@app.command("browser")
+def browser_control(run_id: UUID, action: str = typer.Option("show")) -> None:
+    """show/continue/cancel a browser handoff; close releases a terminal run's browser."""
+    if action not in {"show", "continue", "cancel", "close"}:
+        raise typer.BadParameter("action must be show, continue, cancel, or close")
+
+    async def execute() -> None:
+        container = await build_container()
+        try:
+            view = await container.service.get(run_id)
+            sessions = container.browser_sessions
+            if sessions is None:
+                raise ValueError(
+                    "Shared browser backend is unavailable (requires Chrome and Node).")
+            context = ToolExecutionContext(
+                run_id=run_id, conversation_id=view.state.conversation_id,
+                workspace=(container.settings.workspace / view.state.workspace_path).resolve())
+            request = view.state.pending_human_input
+            if action in {"show", "continue", "cancel"} and request is None:
+                raise ValueError("Run is not waiting for browser handoff.")
+            if action == "show":
+                assert request is not None
+                await sessions.handoff(context, str(request["request"]["page_id"]))
+                typer.echo("浏览器已显示. 完成操作后使用 --action continue, 或 --action cancel.")
+            elif action == "continue":
+                view = await container.service.continue_human(run_id)
+                typer.echo(f"status: {view.state.status.value}")
+                if view.state.output:
+                    typer.echo(view.state.output)
+            elif action == "cancel":
+                await container.service.cancel(run_id)
+                await sessions.close(context)
+                typer.echo("已取消运行并关闭专用浏览器. 配置目录保留.")
+            else:
+                if view.state.status not in {
+                    RunStatus.COMPLETED, RunStatus.FAILED, RunStatus.CANCELLED,
+                }:
+                    raise ValueError(
+                        "Close requires a terminal run; cancel a pending handoff first.")
+                await sessions.close(context)
+                typer.echo("浏览器已关闭. 配置目录保留.")
         finally:
             await container.close()
 

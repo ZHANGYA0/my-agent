@@ -1,5 +1,7 @@
 # 配置说明
 
+本地 Skill 通过约定目录发现，无需新增配置项。参见 [Skill 指南](skills.md)。
+
 持久配置放在用户目录 `~/.my-agent/settings.json`（Windows 为 `%USERPROFILE%\.my-agent\settings.json`）。所有工作区共用这一份配置，也共用同一份会话库 `~/.my-agent/events.db`。工程目录里的 `.env` 不会被读取。
 
 进程环境变量仍使用 `MY_AGENT_` 前缀，并覆盖 JSON 中的同名字段。命令行 `--provider`、`--model` 和 `--workspace` 只影响当次启动。JSON 键是去掉前缀后的字段名，例如 `provider`、`deepseek_api_key`。
@@ -46,7 +48,7 @@
 | `MY_AGENT_MAX_OUTPUT_TOKENS_PER_CALL` | 未设置 | 普通模型调用的输出上限；未设置时上下文预算按 4096 token 预留，不影响独立的摘要上限 |
 | `MY_AGENT_INSTRUCTIONS` | 空 | 当次 Run 的附加指令；不是基础系统指令的覆盖开关 |
 | `MY_AGENT_MODEL_MAX_ATTEMPTS` | `3` | 可恢复 Provider 错误的最大尝试次数 |
-| `MY_AGENT_MODEL_TIMEOUT_SECONDS` | `60` | 单次 Provider 调用超时 |
+| `MY_AGENT_MODEL_TIMEOUT_SECONDS` | `60` | 流式调用为无有效进展超时（连接/首响应同样有界，正文/推理/工具参数增量续期，纯心跳不续期）；非流式为单次调用总超时。未显式设置时可使用模型配置值 |
 | `MY_AGENT_MODEL_REQUESTS_PER_MINUTE` | `0` | 客户端每分钟限流；`0` 表示关闭 |
 | `MY_AGENT_COMPACTION_ENABLED` | `true` | 是否启用自动上下文压缩 |
 | `MY_AGENT_COMPACTION_MAX_OUTPUT_TOKENS` | `4096` | 摘要模型调用的独立输出上限，含模型推理 token；普通回答仍由 `MY_AGENT_MAX_OUTPUT_TOKENS_PER_CALL` 控制。摘要输入预算按此上限重新计算 |
@@ -58,6 +60,102 @@
 | `MY_AGENT_TELEMETRY_AUDIT_CONSOLE_ENABLED` | `false` | 是否向当前控制台输出脱敏事件信封审计 |
 | `MY_AGENT_AUTO_APPROVE_WORKSPACE_WRITES` | `true` | 是否自动允许 R1 工作区写入 |
 | `OPENAI_API_KEY` | 空 | 仅 OpenAI Provider 使用 |
+
+## 独立模型配置
+
+接口和模型目录放在 `~/.my-agent/models.json`，Windows 对应
+`%USERPROFILE%\.my-agent\models.json`。结构参考
+[pi agent 的 models.json](https://github.com/badlogic/pi-mono/blob/main/packages/coding-agent/docs/models.md)。
+`settings.json` 继续保存当前选择和其他运行设置，`models.json` 保存连接方式和模型属性。
+工作区内同名文件不会被读取。文件不存在时继续使用内置 Provider；存在但格式错误时明确报错。
+
+```json
+{
+  "providers": {
+    "agent-plan": {
+      "api": "openai-completions",
+      "apiKey": "$ARK_API_KEY",
+      "baseUrl": "https://ark.cn-beijing.volces.com/api/plan/v3",
+      "models": [
+        { "id": "ark-code-latest" },
+        {
+          "id": "doubao-seed-2.1-pro",
+          "contextWindow": 1048576,
+          "input": ["text", "image"],
+          "maxTokens": 256000
+        }
+      ]
+    }
+  }
+}
+```
+
+完整的用户示例见 [`examples/models.json`](../../examples/models.json)，其中 agent-plan 的模型清单与属性来自
+用户提供的配置，并非本项目在线发现或验证的厂商参数。
+
+火山方舟的接口地址必须与专属密钥所属套餐匹配：Coding Plan 使用 `/api/coding/v3`，
+Agent Plan 企业版使用 `https://ark.cn-beijing.volces.com/api/plan/v3`。
+后者同时支持上述 Chat Completions 和 Responses 适配器，参见
+[Agent Plan 官方接入说明](https://docs.volcengine.com/docs/ark/agent-plan-enterprise-other-tools?lang=zh)。
+Provider 名称只是用户自定义标识；实际使用的套餐由地址与密钥决定。
+如果返回 401，应核对密钥与地址的配对，不能仅凭该错误断定密钥已经失效。
+
+- Provider 名称可以自定义，同一协议的新服务不需要修改 Python 枚举。与内置 Provider 同名时，
+  完整的自定义定义优先；未在文件中定义的内置 Provider 继续使用原来的默认值。
+- `api` 当前支持 `openai-completions`（Chat Completions）与 `openai-responses`（Responses），
+  分别复用现有适配器。前者保持非流式请求，后者支持流式。此处实现的是上述字段子集，
+  不包括 pi 的自定义请求头、命令取密钥、`modelOverrides` 或其他高级兼容参数。
+- `apiKey` 可以填写明文值，也可用 `$ARK_API_KEY` 或 `${ARK_API_KEY}` 引用启动进程中的
+  环境变量。只在使用该 Provider 时解析，缺失或空值明确报错；无鉴权本地服务可以省略。
+  不执行 `!command`。密钥不进入设置快照、模型上下文或 HTTP 观测档案。
+- 每个模型必须有 `id`。省略其他属性时采用保守默认值：16,384 上下文、4,096 最大输出、
+  `input: ["text"]`。同一 Provider 的模型 ID 不可重复。
+- 可选的 `apiModel` 指定实际发给接口的模型名称，省略时使用 `id`。例如 DeepSeek 的
+  `id: "deepseek-v4.1-flash"` 配合 `apiModel: "deepseek-flash"`，保留原有选择名称，
+  不再依赖专属 adapter 才能转换别名。示例文件中的 `deepseek` 使用 Responses 协议，
+  密钥引用 `$MY_AGENT_DEEPSEEK_API_KEY`，与 `agent-plan` 共存。
+- `contextWindow` 接入上下文预算，显式运行设置可覆盖；`maxTokens` 是输出上限，
+  默认模型请求直接使用该上限，仅省略时兜底为 4096；上下文预算预留同一额度。
+  摘要有单独的输出预算，默认使用 `min(4096, maxTokens)`。
+  显式输出设置超过上限时启动报错。`maxTokens` 不能大于 `contextWindow`。
+- 模型达到单次输出上限时保留已有正文并自动续写，只提示一次 warning，不按固定次数退出。
+  续写仍受运行总时间、总 Token 和费用预算约束，并可随时取消。工具参数被截断时不执行，
+  要求模型重新生成完整调用；已有工具结果不重放。无正文进展时减少重复思考并调整续写指令。
+- `input` 包含 `image` 时注册图片读取工具，并将本地校验过的图片实际发送到模型。
+  PDF/Office 图片读取仍需要相应的可选渲染依赖。
+- 每次启动重新读取文件；已经启动的进程保持原有配置快照。`my-agent models` 可随时
+  重新读取并列出自定义模型，不请求厂商接口，也不显示密钥。
+
+终端内输入 `/model` 会打开可操作的模型列表，默认定位到当前模型：
+上下键移动，PgUp/PgDn 翻页，回车确认，Esc 或 Ctrl+C 取消。列表显示 `服务商/模型`，
+支持在 `deepseek`、`agent-plan` 等服务商之间直接选择，无需为每次切换重新启动。
+确认后会切换实际接口、密钥、模型预算和工具能力；切换失败时保留原选择，不发起模型请求。
+运行中或有待处理审批、人工接管时，需要先完成或取消该运行再切换。
+
+也可以输入 `/model <provider>/<name>`，或在名称不含歧义时输入 `/model <name>`；
+同名模型优先匹配当前服务商，输入参数时支持补全。会话历史和工具授权保留，
+已有浏览器会话继续共用。重试、恢复与压缩已有运行时，会重新绑定原运行记录的服务商和模型。
+本次选择只影响当前终端会话，不改写 `settings.json`；修改目录文件后仍需重启 TUI 更新目录快照。
+
+`models.json` 注册模型，不自动切换当前 Provider。持久选择仍写入 `settings.json`：
+
+```json
+{
+  "provider": "agent-plan",
+  "model": "doubao-seed-2.1-pro"
+}
+```
+
+也可以只为本次启动选择：
+
+```powershell
+uv run my-agent --provider agent-plan --model doubao-seed-2.1-pro
+```
+
+优先级仍为启动参数 > `MY_AGENT_PROVIDER` / `MY_AGENT_MODEL` > `settings.json` > 内置默认。
+未指定自定义 Provider 的模型时使用其清单第一项；指定的模型必须在该 Provider 中登记。
+若环境中已有 `MY_AGENT_PROVIDER` 或 `MY_AGENT_MODEL`，它们仍会覆盖 `settings.json` 的选择。
+自动路由的 `model_routes` 也可以引用这些自定义 Provider，目录中的上下文与输出上限会补全路线。
 
 ## Agent 指令
 
@@ -133,13 +231,13 @@ Windows 上若 Docker daemon 不可用，可选择 `wsl_bubblewrap`。它通过 
 运行产物默认被 Git 忽略。
 
 Web 与浏览器只接受 HTTP(S)，目标和每次 redirect 都必须命中 `MY_AGENT_NETWORK_ALLOWED_DOMAINS`，并且
-默认拒绝私网地址；两者每次调用均为 R2 审批。浏览器同时用 host resolver 规则阻止页面 redirect 和
+默认拒绝私网地址；两者调用均受 R2 审批控制，可逐次批准或按工具授权当前会话。浏览器同时用 host resolver 规则阻止页面 redirect 和
 子资源访问白名单外域名。MCP server 不能由模型动态指定，只能从 `MY_AGENT_MCP_SERVERS` 选择；默认协议
 版本为 `2026-07-28`，旧 server 可显式配置例如 `2025-11-25`。
 
 Web 搜索推荐使用 Exa Search API。将 API key 写入用户级 `settings.json`，并把 `api.exa.ai` 加入
 网络白名单；也可只设置环境变量 `EXA_API_KEY`（或 `MY_AGENT_EXA_API_KEY`）。有密钥且未显式选其他后端时会自动注册
-`web_search`。搜索每次仍需 R2 审批。Exa 不支持本工具通用的 `language` 参数，因此该参数对 Exa
+`web_search`。搜索仍受 R2 审批控制。Exa 不支持本工具通用的 `language` 参数，因此该参数对 Exa
 不生效，查询内容会原样发送。搜索结果只包含标题、URL 和有限长度的 highlights 摘要；读取目标
 网页仍由 `web_fetch` 完成，目标域名须另外获准。例如：
 
@@ -153,6 +251,27 @@ Web 搜索推荐使用 Exa Search API。将 API key 写入用户级 `settings.js
 如需后续读取任意公开搜索结果，可按风险接受程度将目标域名另行加入白名单；`"*"` 表示放行
 公网域名但仍拒绝非公网 IP。Exa key 仅作为请求头发送到固定的 `https://api.exa.ai/search`，
 不会进入模型上下文、搜索结果或 GAIA manifest。Exa API 可能计费，请留意账号额度。
+
+如部署方明确要求关闭全部**网络目标限制**，同时配置：
+
+```json
+{
+  "network_allowed_domains": ["*"],
+  "allow_private_network_tools": true
+}
+```
+
+等价环境变量为 `MY_AGENT_NETWORK_ALLOWED_DOMAINS=["*"]` 与
+`MY_AGENT_ALLOW_PRIVATE_NETWORK_TOOLS=true`。这会允许公网、私网、回环及链路本地 HTTP(S)
+目标；Web 读取、下载、批量检查、浏览器和搜索适配器均遵循该配置。Exa 是远程抽取服务，
+关闭本地检查不代表 Exa 能访问本机的私有页面。请只在接受该风险的可信本机环境启用。
+URL 格式校验、R2 审批、工作区边界、密钥引用范围及禁止携带密钥自动跟随重定向仍独立生效。
+配置在启动时读取；环境变量优先于 JSON，已有进程/终端可能保留旧值，需要更新环境并重启 Agent。
+
+启用限制时，拒绝反馈不再统一归为笼统权限错误：`network_domain_denied` 返回目标与
+`network_allowed_domains` 规则，`network_address_denied` 返回目标、解析 IP 和
+`allow_private_network_tools=false` 规则。目标与动态诊断通过外部数据区传递，不作为指令；
+URL 查询串和片段不复制到诊断，并明确标记省略，避免二次暴露令牌。
 
 已有 SearXNG JSON Search API 仍可使用；对应实例必须启用 JSON format。未设置后端但配置 endpoint
 时仍自动选用 SearXNG，以兼容旧配置。例如：
@@ -181,8 +300,15 @@ Exa 自身仍可能限制抽取量；真实请求中主动指定超过 1,000,000
 `extraction_may_be_truncated=true` 表示来源仍可能被抽取服务省略，不表示本地截断。
 `total_characters` 是收到的抽取文本长度，`source_coverage=unverified` 表示来源完整性未验证；
 即使未达到请求上限，也不能保证 Exa 没有省略内容。上下文交付信封使用
-`delivery_status=partial`、`delivery_truncated`、`has_more`、`next_cursor` 表示本地展示范围，
+`delivery_status=partial`、`has_more`、`next_cursor` 表示本地展示范围，
 与来源 `source_truncated` 分开；旧记录的外层 `truncated` 仍按旧格式恢复。
+新结果不再额外生成同义的 `delivery_truncated`；旧记录和来源自身的同名字段不会删除。
+可读分页首屏与 `tool_result_read` 返回 `total_chars`（整个已保存读取视图的 Unicode 字符数）、
+`returned_chars`（本次 `content` 的字符数）及 `total_lines`。这些统计复用现有视图和行索引，
+不重新扫描文件；不是原始响应字节数、token 数、PDF 版面行数或网站全部页面的数据量。
+`tool_result_search` 返回同一口径的 `total_chars`，扫描量继续使用 `scanned_chars`；
+命中上下文可能重叠，不用一个含糊的“返回字符数”代替扫描范围。
+旧的按字节读取接口保持原有字节统计，不伪装成可读视图的字符统计。
 不能据此推断网站/API 自身是否分页；本地读完也不代表完整原文读完。
 长搜索结果的预览会在同一正文预算内保留来源标题/完整 URL 目录；被省略的目录项有明确计数，
 原始结果仍可通过结果读取/搜索工具恢复，搜索目录不等同于已读取来源正文。
@@ -375,15 +501,35 @@ MY_AGENT_COMPATIBLE_BASE_URL=http://127.0.0.1:11434/v1
 
 ## 安全默认值
 
-R0 无 Secret 的只读工具自动执行。R1 仅限工作区写入，默认自动执行，可通过配置关闭；关闭后用户可
-只批准当前动作，或向当前会话授予同名、同版本、同作用域的 R1 权限，并可显式撤销。R2 必须逐次批准，
-不能扩展成会话授权。R3 必须对同一 action digest 先批准、再二次确认。仅改变 Prompt 或外部页面内容不能
+R0 无 Secret 的只读工具自动执行。R1 仅限工作区写入，默认自动执行，可通过配置关闭；本地交互入口要求审批。
+R1 和 R2 可只批准当前动作，也可向当前会话授予同名、同版本、同风险级别、同资源范围的工具权限，并可显式撤销。
+R3 必须对同一 action digest 先批准、再二次确认。仅改变 Prompt 或外部页面内容不能
 替代这层确定性检查。
+
+工具审批时输入 `o` 只批准本次，输入 `s` 允许本会话后续使用该工具（包括不同参数），输入 `d` 拒绝。
+会话授权不会扩大域名白名单、工作区范围或沙箱权限。恢复同一会话会恢复有效授权；`/new` 创建的新会话需要重新授权。
+R3 审批仅提供 `o/d`，保留两次确认。
+
+在交互终端中管理授权：
+
+```text
+/permissions                          查看本会话已授权的工具
+/permissions revoke run_command       撤销某个工具，后续调用重新询问
+/permissions revoke all               撤销本会话全部工具授权
+```
+
+CLI 的单次恢复命令也可使用 `my-agent resume <run-id> --decision approve --scope conversation`。
+授权和撤销均保存在当前会话的事件记录中，重启后仍可查看和恢复。
 
 Phase 1 已覆盖 Run/Turn/Model/Context/Policy/Approval/Sandbox/Storage Span、事件派生 Metrics、脱敏审计和
 本机 Trace/P50/P95 面板。默认可观测为 **纯本地**：AgentEvent 时间线 + RecentSpan，经 `my-agent serve`
 打开 **只读** Web Workbench 查看（不含 Agent 运行；运行请用 TUI/CLI）。详见
 [本地可观测方案](../development/observability-local-plan.md)。
+
+GAIA 批量评测的独立事件库可在工作台“GAIA 评测”中只读核验，不合并进系统会话库。
+默认发现服务工作目录下 `workspace/` 中带 GAIA manifest 的记录；需要其他目录时，
+设置 `MY_AGENT_GAIA_RECORD_ROOTS` 为 JSON 路径数组。该设置不进入模型上下文。
+详见 [GAIA 历史记录接入](../development/gaia-record-observability-2026-10-18.md)。
 
 可选 Telemetry 环境变量：
 
@@ -410,3 +556,30 @@ MY_AGENT_TELEMETRY_AUDIT_CONSOLE_ENABLED=false
 旧的强制收尾模式仅供显式兼容使用（设为 `true`），不是默认执行路径。
 该属性与其他预算随 `RunBudget` 持久化，恢复已有运行时以保存的预算为准。
 修改环境变量不会追溯改写既有运行；已耗尽的运行不能直接恢复，可追加消息创建新运行。
+
+## 浏览器会话与人工接管
+
+安装 Chrome/Edge 和 Node 后，`browser_render` 与 `browser_interact` 共用当前会话的专用浏览器。
+`url` 打开新页面；后续通过返回的 `page_id` 读取或操作原页，不会默认刷新。
+浏览器配置保存在运行工作区的 `.my-agent/browser-sessions/` 下，不应提交或共享。
+
+需要用户登录或完成网站验证时，Agent 可调用 `browser_handoff`。它仍需原有 R2 授权，
+执行后运行进入独立的 `waiting_user` 状态，不再请求模型或调用其他工具。
+第一版通过 CLI 控制，不增加 Web/TUI 专用按钮：
+
+```text
+my-agent browser RUN_ID --action show
+my-agent browser RUN_ID --action continue
+my-agent browser RUN_ID --action cancel
+```
+
+`continue` 先读同一页面，不重放此前的提交或下载，也不授予额外权限。
+人工等待不消耗额外模型轮次，但原运行的硬截止时间仍然有效，不自动延长。
+浏览器意外退出会明确报错；重新打开 URL 可复用配置，但不承诺恢复页面临时状态。
+
+浏览器不会随单次 CLI 退出关闭，以支持跨进程接管。取消接管会取消运行并关闭浏览器；
+完成、失败或已取消的运行也可用 `my-agent browser RUN_ID --action close` 关闭浏览器，
+配置目录保留。没有 Node 时仍可使用原有独立渲染后端，但不提供共享交互与人工接管。
+
+持久化会话不能保证通过网站验证；不会导出用户日常浏览器 Cookie 或自动解决验证码。
+验证过程和已知限制见[浏览器会话改造记录](../development/browser-session-handoff-2026-10-18.md)。

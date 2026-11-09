@@ -25,19 +25,16 @@ class WebArchiveSearchTool:
             name="web_archive_search",
             description=(
                 "Search timestamped historical Web captures using Arquivo.pt (not Wayback). "
-                "A connection failure is not an empty archive search. Use this when a task "
+                "Use this when a task "
                 "asks what a site contained as of a past date or when the live page has changed. "
                 "Narrow with a host-name site and inclusive from_date/to_date (YYYY, YYYY-MM, or "
                 "YYYY-MM-DD) when known. Results preserve the original URL, "
                 "capture time, archive URL, and optional extracted-text URL; open the relevant "
-                "archive_url or text_url with web_fetch before relying on it. Use query for "
+                "archive_url or text_url with web_fetch to read content. Use query for "
                 "search terms OR url for the exact original page's capture history. Follow "
                 "next_offset to reach older captures; an empty filtered page can still have "
                 "a next page. archived_http_status is the HTTP status stored at capture time, "
-                "not the current archive API status. A 403/404 capture is not the requested "
-                "document; even a 200 capture must be checked for challenges or redirects. "
-                "An empty exact-URL history does not prove related captures are absent: try "
-                "a text query/site search or a known canonical page, then verify its scope."
+                "not the current archive API status."
             ),
             input_schema={
                 "type": "object",

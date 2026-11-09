@@ -63,7 +63,7 @@ async def test_full_extraction_saved_once_and_tail_read_without_refetch(
     assert envelope["source_coverage"] == "unverified"
     assert "next_offset_chars" not in envelope
     assert "extraction_page_truncated" not in envelope
-    assert "local display" in envelope["guidance"]
+    assert "local display" in envelope["guidance"].lower()
     assert result_fits(call.name, call.call_id, max_bytes=tool.spec.max_result_bytes)(envelope)
     stored = await store.read_text(f"tool-result://{run_id}/{outcome.artifacts[0].sha256}",
                                    run_id=run_id,
@@ -181,4 +181,5 @@ async def test_short_successful_extraction_never_claims_source_complete(
     assert result["extraction_limit_characters"] is None
     assert result["source_coverage"] == "unverified"
     assert len(result["content"]) == 1000
-    assert "Local EOF does not prove" in result["coverage_guidance"]
+    assert "saved tool result only" in result["coverage_guidance"]
+    assert "tool_result_read/ref/cursor" in result["coverage_guidance"]

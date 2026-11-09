@@ -22,7 +22,7 @@ import asyncio
 import hashlib
 import json
 import re
-from collections.abc import AsyncGenerator, AsyncIterator, Callable
+from collections.abc import AsyncGenerator, Callable
 from contextlib import aclosing, suppress
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
@@ -74,6 +74,7 @@ from my_agent.models.protocol import (
     ModelProvider,
     StreamingModelProvider,
 )
+from my_agent.observability.api_capture import ApiCaptureStore, SecretFilter, api_capture_scope
 from my_agent.observability.protocol import NoopObservability, Observability
 from my_agent.observability.semantics import (
     ACTION_DIGEST,
@@ -143,8 +144,10 @@ from my_agent.observability.semantics import (
 )
 from my_agent.policy.preview import ActionPreviewBuilder
 from my_agent.policy.protocol import PolicyEngine, PolicyOutcome
+from my_agent.runtime.output_recovery import continuation_prompt, join_continuation
 from my_agent.runtime.reducer import (
     apply_run_event,
+    reduce_authorizations,
     reduce_conversation,
     reduce_run,
     unresolved_tool_calls,
@@ -157,6 +160,7 @@ from my_agent.tools.executor import (
     ToolExecutionError,
     ToolExecutionOutcome,
 )
+from my_agent.tools.failures import PublicToolError
 from my_agent.tools.protocol import ToolExecutionContext, ToolProgress
 from my_agent.tools.registry import ToolRegistry
 
@@ -203,7 +207,7 @@ def _terminal_task_reminder(state: RunState) -> str:
     requirements = [
         item.content for item in state.items
         if item.kind == "message" and item.role == "user"
-        and item.context_trust == "original" and item.content
+        and item.context_trust == "original" and item.content and not item.output_continuation
     ]
     text = "\n\n".join(requirements)
     review = (
@@ -326,6 +330,7 @@ class AgentLoop:
         instruction_assembler: InstructionAssembler | None = None,
         token_estimator: TokenEstimator | None = None,
         observability: Observability | None = None,
+        api_capture: ApiCaptureStore | None = None,
         now: Callable[[], datetime] | None = None,
         action_previewer: ActionPreviewBuilder | None = None,
     ) -> None:
@@ -346,6 +351,7 @@ class AgentLoop:
         self._token_estimator = token_estimator or HeuristicTokenEstimator()
         self._token_calibrator = TokenUsageCalibrator()
         self._observability = observability or NoopObservability()
+        self._api_capture = api_capture
         self._now = now or (lambda: datetime.now(UTC))
         self._action_previewer = action_previewer or ActionPreviewBuilder()
         self._cancel_requests: dict[UUID, asyncio.Event] = {}
@@ -437,7 +443,7 @@ class AgentLoop:
         budget: RunBudget | None = None,
         run_id: UUID | None = None,
         workspace: Path | None = None,
-    ) -> AsyncIterator[AgentEvent]:
+    ) -> AsyncGenerator[AgentEvent, None]:
         """创建根 Run, 写入首条事实后持续推进到终态或暂停态。
 
         ``run.started`` 同时保存输入、模型、指令、能力声明和物化后的预算。首轮 Run 自己就是
@@ -477,8 +483,9 @@ class AgentLoop:
             expected_sequence=0,
             conversation_id=current_run_id,
         )
-        async for event in self._continue(current_run_id, operation="start"):
-            yield event
+        async with aclosing(self._continue(current_run_id, operation="start")) as delegated_events:
+            async for event in delegated_events:
+                yield event
 
     async def resume(
         self,
@@ -488,7 +495,7 @@ class AgentLoop:
         action_digest: str | None = None,
         scope: ApprovalScope = ApprovalScope.ONCE,
         denial_reason: str | None = None,
-    ) -> AsyncIterator[AgentEvent]:
+    ) -> AsyncGenerator[AgentEvent, None]:
         """处理人工审批, 然后从持久化事件继续原来的 run.
 
         批准时执行此前挂起的工具. 拒绝时把拒绝原因作为 tool_result 回填给模型,
@@ -546,9 +553,9 @@ class AgentLoop:
                 )
             if (
                 scope == ApprovalScope.CONVERSATION
-                and spec.risk_level != RiskLevel.R1_WORKSPACE_WRITE
+                and not spec.risk_level.supports_conversation_authorization
             ):
-                raise ValueError("Conversation authorization is limited to R1 workspace writes.")
+                raise ValueError("Conversation authorization is limited to R1/R2 tools.")
 
         if approval_expired:
             yield await self._record(
@@ -628,14 +635,58 @@ class AgentLoop:
                         "source_approval_id": str(approval_id),
                     },
                 )
-            async for event in self._execute_call(run_id, call):
-                yield event
+            async with aclosing(self._execute_call(run_id, call)) as delegated_events:
+                async for event in delegated_events:
+                    yield event
 
         # 无论批准还是拒绝, 后续都重新进入同一个循环, 不复制另一套恢复逻辑.
-        async for event in self._continue(run_id, operation="resume"):
-            yield event
+        async with aclosing(self._continue(run_id, operation="resume")) as delegated_events:
+            async for event in delegated_events:
+                yield event
 
-    async def recover(self, run_id: UUID) -> AsyncIterator[AgentEvent]:
+    async def continue_human(self, run_id: UUID) -> AsyncGenerator[AgentEvent, None]:
+        """Explicit user continuation, not approval and never a tool replay."""
+        state = reduce_run(await self._state_reader.load(run_id), run_id=run_id)
+        if state.status != RunStatus.WAITING_USER or state.pending_human_input is None:
+            raise ValueError("Run is not waiting for browser handoff.")
+        budget = state.budget or self._default_budget()
+        if self._deadline_expired(budget):
+            async for event in self._emit_budget_exhausted(
+                run_id, dimension="wall_time_seconds", limit=budget.max_wall_time_seconds or 1,
+                observed=self._wall_time_observed(budget),
+            ):
+                yield event
+            return
+        request = state.pending_human_input
+        context = ToolExecutionContext(run_id=run_id, conversation_id=state.conversation_id,
+                                       workspace=await self._workspace_for_run(run_id))
+        try:
+            async with asyncio.timeout(self._remaining_wall_time(budget)):
+                output = await self._executor.resume_human(request, context)
+            is_error = False
+        except PublicToolError as error:
+            output = {"error": str(error), "source_response": (
+                error.source_response.model_dump(mode="json") if error.source_response else None)}
+            is_error = True
+        except TimeoutError:
+            async for event in self._emit_budget_exhausted(
+                run_id, dimension="wall_time_seconds", limit=budget.max_wall_time_seconds or 1,
+                observed=self._wall_time_observed(budget),
+            ):
+                yield event
+            return
+        yield await self._event_store.append(run_id, EventType.HUMAN_INPUT_RESUMED, {
+            "request_event_id": request["event_id"], "page_id": request["request"]["page_id"],
+            "output": json.dumps(output, ensure_ascii=False), "is_error": is_error,
+            "call": {"call_id": f"human-read-{request['event_id']}", "name": "browser_render",
+                     "arguments": {"page_id": request["request"]["page_id"]}},
+            "output_format": "complete-v1",
+        }, expected_sequence=state.last_sequence, conversation_id=state.conversation_id)
+        async with aclosing(self._continue(run_id, operation="continue_human")) as delegated_events:
+            async for event in delegated_events:
+                yield event
+
+    async def recover(self, run_id: UUID) -> AsyncGenerator[AgentEvent, None]:
         """继续一个因进程退出而停在 running 状态的持久化 run."""
 
         events = await self._state_reader.load(run_id)
@@ -669,8 +720,9 @@ class AgentLoop:
                 approval_id=state.pending_approval_id,
             )
             return
-        async for event in self._continue(run_id, operation="recover"):
-            yield event
+        async with aclosing(self._continue(run_id, operation="recover")) as delegated_events:
+            async for event in delegated_events:
+                yield event
 
     async def cancel(self, run_id: UUID) -> AgentEvent:
         """持久化用户取消; 重复取消返回同一事实, 不创建第二个终态."""
@@ -747,7 +799,7 @@ class AgentLoop:
 
     async def retry(
         self, run_id: UUID, *, new_run_id: UUID | None = None
-    ) -> AsyncIterator[AgentEvent]:
+    ) -> AsyncGenerator[AgentEvent, None]:
         """以相同输入和配置创建新的子 Run, 不改写或复用源 Run。
 
         Retry 的语义是“复制任务配置后重新执行”, 不是把源 Run 状态改回 running。新 Run 用
@@ -819,12 +871,13 @@ class AgentLoop:
             EventType.RUN_RETRY_STARTED,
             {"source_run_id": str(run_id)},
         )
-        async for event in self._continue(current_run_id, operation="retry"):
-            yield event
+        async with aclosing(self._continue(current_run_id, operation="retry")) as delegated_events:
+            async for event in delegated_events:
+                yield event
 
     async def undo(
         self, conversation_id: UUID, *, new_run_id: UUID | None = None
-    ) -> AsyncIterator[AgentEvent]:
+    ) -> AsyncGenerator[AgentEvent, None]:
         """追加上下文撤销控制 Run, 不删除历史, 也不声称回滚外部副作用。
 
         实现上会找到最近一个尚未撤销的普通 Run, 然后追加一个只有三条事件的控制 Run:
@@ -919,7 +972,7 @@ class AgentLoop:
         grant_event_id: UUID,
         *,
         new_run_id: UUID | None = None,
-    ) -> AsyncIterator[AgentEvent]:
+    ) -> AsyncGenerator[AgentEvent, None]:
         """追加会话授权撤销控制 Run; 授权历史仍可完整审计。"""
 
         conversation_events = await self._state_reader.load_conversation(conversation_id)
@@ -994,7 +1047,7 @@ class AgentLoop:
         conversation_id: UUID,
         *,
         new_run_id: UUID | None = None,
-    ) -> AsyncIterator[AgentEvent]:
+    ) -> AsyncGenerator[AgentEvent, None]:
         """Explicitly merge one old raw segment into the rolling conversation summary."""
 
         conversation_events = await self._state_reader.load_conversation(conversation_id)
@@ -1075,7 +1128,7 @@ class AgentLoop:
         instructions: str,
         budget: RunBudget | None = None,
         run_id: UUID | None = None,
-    ) -> AsyncIterator[AgentEvent]:
+    ) -> AsyncGenerator[AgentEvent, None]:
         """在已停止的 Conversation 尾部追加用户消息并启动独立 Run。
 
         先重建会话以确认末 Run 已处于终态, 再将新 Run 的 ``parent_run_id`` 指向它。历史消息
@@ -1134,10 +1187,13 @@ class AgentLoop:
             conversation_id=conversation_id,
             parent_run_id=latest.run_id,
         )
-        async for event in self._continue(current_run_id, operation="follow_up"):
-            yield event
+        async with aclosing(
+            self._continue(current_run_id, operation="follow_up")
+        ) as delegated_events:
+            async for event in delegated_events:
+                yield event
 
-    async def _continue(self, run_id: UUID, *, operation: str) -> AsyncIterator[AgentEvent]:
+    async def _continue(self, run_id: UUID, *, operation: str) -> AsyncGenerator[AgentEvent, None]:
         """在 Run Span 内推进状态机, 并保证 Telemetry 不参与业务状态判断。
 
         本层主要负责观测: 把 conversation、能力、重试源、预算耗尽原因和最终状态写入 Span。
@@ -1188,14 +1244,21 @@ class AgentLoop:
             # _continue_unobserved remains the state machine. This layer only observes emitted
             # events, aggregates span attributes, and yields the same events unchanged.
             try:
-                async for event in self._continue_unobserved(run_id, initial_events=initial_events):
-                    if event.type == EventType.STEERING_APPLIED:
-                        steering_applied_count += int(event.payload.get("count", 0))
-                    elif event.type == EventType.RUN_BUDGET_EXHAUSTED:
-                        run_span.set_attribute(BUDGET_DIMENSION, str(event.payload["dimension"]))
-                        run_span.set_attribute(BUDGET_LIMIT, float(event.payload["limit"]))
-                        run_span.set_attribute(BUDGET_OBSERVED, float(event.payload["observed"]))
-                    yield event
+                async with aclosing(
+                    self._continue_unobserved(run_id, initial_events=initial_events)
+                ) as delegated_events:
+                    async for event in delegated_events:
+                        if event.type == EventType.STEERING_APPLIED:
+                            steering_applied_count += int(event.payload.get("count", 0))
+                        elif event.type == EventType.RUN_BUDGET_EXHAUSTED:
+                            run_span.set_attribute(
+                                BUDGET_DIMENSION, str(event.payload["dimension"])
+                            )
+                            run_span.set_attribute(BUDGET_LIMIT, float(event.payload["limit"]))
+                            run_span.set_attribute(
+                                BUDGET_OBSERVED, float(event.payload["observed"])
+                            )
+                        yield event
             except _RunCancelled:
                 # Cancellation is already persisted as run.cancelled. This internal exception
                 # only unwinds nested calls and must not become run.failed or escape to callers.
@@ -1223,7 +1286,7 @@ class AgentLoop:
 
     async def _continue_unobserved(
         self, run_id: UUID, *, initial_events: list[AgentEvent]
-    ) -> AsyncIterator[AgentEvent]:
+    ) -> AsyncGenerator[AgentEvent, None]:
         """推进核心状态机, 直到完成、失败、取消或需要人工批准。
 
         每轮 ``while`` 的阅读顺序如下:
@@ -1300,6 +1363,7 @@ class AgentLoop:
                 RunStatus.FAILED,
                 RunStatus.CANCELLED,
                 RunStatus.PAUSED,
+                RunStatus.WAITING_USER,
             }:
                 return
 
@@ -1367,9 +1431,10 @@ class AgentLoop:
                     )
                     else [unresolved[0]]
                 )
-                async for event, event_paused in self._handle_calls(run_id, calls):
-                    yield event
-                    paused = paused or event_paused
+                async with aclosing(self._handle_calls(run_id, calls)) as delegated_events:
+                    async for event, event_paused in delegated_events:
+                        yield event
+                        paused = paused or event_paused
                 if paused:
                     return
                 continue
@@ -1413,7 +1478,9 @@ class AgentLoop:
             # 恢复后不会被新的进程配置静默改变.
             # An overflow retry repeats the same logical turn; it must not consume the
             # user's turn allowance a second time, though the extra model call is audited.
-            effective_turns = state.turns - context_retry_count - transient_retry_count
+            effective_turns = (
+                state.turns - context_retry_count - transient_retry_count - state.output_limit_calls
+            )
             if effective_turns >= budget.max_turns:
                 for event in await self._budget_exhausted(
                     run_id,
@@ -1440,10 +1507,9 @@ class AgentLoop:
                     full_request = self._context_builder.build(
                         context_state, self._registry.specs()
                     )
-                    output_reservation = (
-                        full_request.max_output_tokens
-                        or budget.max_output_tokens_per_call
-                        or 4_096
+                    output_reservation = self._effective_output_cap(full_request, budget) or 4_096
+                    full_request = full_request.model_copy(
+                        update={"max_output_tokens": output_reservation}
                     )
                     capacity = self._v2_context_budget(
                         full_request, budget, output_reservation
@@ -1457,6 +1523,7 @@ class AgentLoop:
                     if threshold <= 0:
                         break
                     prepared = self._v2_mask_tool_results(full_request, run_id, threshold)
+                    prepared = self._fit_output_continuation(prepared, threshold)
                     if self._v2_request_fits(prepared, threshold):
                         final_capacity = self._v2_context_budget(
                             prepared, budget, output_reservation
@@ -1613,12 +1680,11 @@ class AgentLoop:
                     request = self._with_terminal_task_reminder(request, state, budget)
             if budget.reasoning_effort is not None:
                 request = request.model_copy(update={"reasoning_effort": budget.reasoning_effort})
-            output_cap = request.max_output_tokens
-            if budget.max_output_tokens_per_call is not None:
-                output_cap = min(
-                    output_cap or budget.max_output_tokens_per_call,
-                    budget.max_output_tokens_per_call,
-                )
+            if (state.output_continuation_pending and state.output_limit_no_progress
+                    and state.model_capabilities and state.model_capabilities.reasoning_effort):
+                # Repeating an exhausted thinking budget cannot advance the answer.
+                request = request.model_copy(update={"reasoning_effort": "none"})
+            output_cap = self._effective_output_cap(request, budget)
             if budget.max_total_tokens is not None:
                 estimated_input = self._token_estimator.estimate_request(request)
                 remaining = budget.max_total_tokens - state.usage.total_tokens
@@ -1725,6 +1791,7 @@ class AgentLoop:
                     "provider": self._provider.name,
                     "model": request.model,
                     "max_output_tokens": request.max_output_tokens,
+                    "output_continuation": state.output_continuation_pending,
                     "reasoning_effort": request.reasoning_effort,
                     "item_count": len(request.items),
                     "conversation_history": {
@@ -1800,9 +1867,15 @@ class AgentLoop:
                     async with asyncio.timeout(call_wall_limit):
                         async with aclosing(model_stream) as stream:
                             while True:
-                                cancelled, stream_event = await self._next_model_stream_event(
-                                    run_id, stream
-                                )
+                                with api_capture_scope(
+                                    store=self._api_capture, run_id=str(run_id),
+                                    conversation_id=str(state.conversation_id or run_id),
+                                    model_call_id=str(model_call_id), turn_id=str(turn_id),
+                                    purpose="model",
+                                ):
+                                    cancelled, stream_event = await self._next_model_stream_event(
+                                        run_id, stream
+                                    )
                                 if cancelled:
                                     return
                                 if stream_event is None:
@@ -1948,7 +2021,10 @@ class AgentLoop:
                             {
                                 "category": error.kind.value,
                                 "retryable": error.retryable,
+                                **({"stream_recovery_exhausted": True}
+                                   if error.stream_recovery_exhausted else {}),
                                 "attempts": error.attempts,
+                                "attempt_diagnostics": error.attempt_diagnostics,
                             }
                         )
                     yield await self._record(
@@ -1979,6 +2055,7 @@ class AgentLoop:
                         isinstance(error, ModelProviderError)
                         and error.kind in (ProviderErrorKind.TRANSIENT, ProviderErrorKind.TIMEOUT)
                         and error.retryable
+                        and not error.stream_recovery_exhausted
                         and not model_emitted_text
                         and transient_retry_count == 0
                         and (retry_wall_time is None or retry_wall_time > 0)
@@ -2038,6 +2115,14 @@ class AgentLoop:
             # A provider can return typed tool calls even after receiving no tool
             # schemas and tool_choice=none. Preserve them for audit, but never add
             # these forbidden calls to the conversation as pending work.
+            output_limited = response.stop_reason == "output_limit"
+            recovery_prompt = continuation_prompt(state, response) if output_limited else None
+            if output_limited:
+                response = response.model_copy(update={"tool_calls": []})
+            elif response.tool_calls and state.output_continuation_text:
+                response = response.model_copy(update={"final_text": join_continuation(
+                    state.output_continuation_text, response.final_text or "",
+                )})
             terminal_tool_violation = request.tool_choice == "none" and bool(response.tool_calls)
             # A completed upstream response can still contain no user answer.
             # Reuse the single no-tools terminal recovery, but never replay after
@@ -2059,6 +2144,10 @@ class AgentLoop:
                 EventType.MODEL_COMPLETED,
                 {
                     "response_id": response.response_id,
+                    "stop_reason": response.stop_reason,
+                    **({"continuation_prompt": recovery_prompt,
+                        "warning": state.output_limit_calls == 0}
+                       if output_limited else {}),
                     "final_text": response.final_text,
                     "reasoning": response.reasoning,
                     "reasoning_id": response.reasoning_id,
@@ -2111,6 +2200,16 @@ class AgentLoop:
                     yield event
                 return
 
+            if output_limited:
+                # A length stop is a completed API call, not a completed task or a
+                # failed run. Its response, usage and recovery nudge are one fact,
+                # so a restart can continue even before turn.completed is written.
+                yield await self._record(
+                    run_id, EventType.TURN_COMPLETED,
+                    {"turn": state.turns, "outcome": "output_continuation"},
+                )
+                continue
+
             if response.tool_calls and not terminal_tool_violation:
                 # 工具不会在这个分支立即执行. 下一次 while 先从事件中找 unresolved call,
                 # 再统一经过注册表、权限策略和执行器.
@@ -2126,14 +2225,18 @@ class AgentLoop:
                 # Some tool-capable providers can serialize a wished-for tool
                 # invocation into output_text even when tool_choice=none. It is
                 # not a user answer and must never become run.completed.
-                final_text = response.final_text or ""
+                final_text = join_continuation(
+                    state.output_continuation_text, response.final_text or "",
+                )
                 if (
                     structured_terminal
                     and not terminal_tool_violation
                     and not terminal_empty_response
                     and not _is_serialized_tool_invocation(final_text)
                 ):
-                    parsed_terminal = _terminal_json_answer(response)
+                    parsed_terminal = _terminal_json_answer(
+                        response.model_copy(update={"final_text": final_text})
+                    )
                     if parsed_terminal is not None:
                         final_text = parsed_terminal
                     elif final_text.lstrip().startswith("{"):
@@ -2251,7 +2354,12 @@ class AgentLoop:
                     )
                     try:
                         async with asyncio.timeout(self._remaining_wall_time(budget)):
-                            recovered = await self._provider.generate(recovery_request)
+                            with api_capture_scope(
+                                store=self._api_capture, run_id=str(run_id),
+                                conversation_id=str(state.conversation_id or run_id),
+                                model_call_id=str(recovery_call_id), purpose="model_recovery",
+                            ):
+                                recovered = await self._provider.generate(recovery_request)
                     except TimeoutError:
                         yield await self._record(
                             run_id,
@@ -2289,15 +2397,20 @@ class AgentLoop:
                         )
                         return
                     recovered_cost = self._usage_cost(active_pricing, recovered.usage)
+                    recovered_limit = recovered.stop_reason == "output_limit"
                     yield await self._record(
                         run_id,
                         EventType.MODEL_COMPLETED,
                         {
                             "response_id": recovered.response_id,
+                            "stop_reason": recovered.stop_reason,
+                            **({"continuation_prompt": continuation_prompt(state, recovered),
+                                "warning": state.output_limit_calls == 0}
+                               if recovered_limit else {}),
                             "final_text": recovered.final_text,
                             "reasoning": recovered.reasoning,
                             "reasoning_id": recovered.reasoning_id,
-                            "tool_calls": [
+                            "tool_calls": [] if recovered_limit else [
                                 call.model_dump(mode="json") for call in recovered.tool_calls
                             ],
                             "usage": recovered.usage.model_dump(mode="json"),
@@ -2346,6 +2459,9 @@ class AgentLoop:
                         ):
                             yield event
                         return
+                    if recovered_limit:
+                        force_terminal = True
+                        continue
                     final_text = _terminal_json_answer(recovered)
                     if final_text is None:
                         yield await self._record(
@@ -2413,7 +2529,7 @@ class AgentLoop:
         limit: int | float,
         observed: int | float,
         estimated_next_input: int | None = None,
-    ) -> AsyncIterator[AgentEvent]:
+    ) -> AsyncGenerator[AgentEvent, None]:
         for event in await self._budget_exhausted(
             run_id,
             dimension=dimension,
@@ -2485,7 +2601,7 @@ class AgentLoop:
             (
                 item
                 for item in reversed(request.items)
-                if item.kind == "message" and item.role == "user"
+                if item.kind == "message" and item.role == "user" and not item.output_continuation
             ),
             None,
         )
@@ -2673,7 +2789,7 @@ class AgentLoop:
 
     async def _handle_call(
         self, run_id: UUID, call: ToolCall
-    ) -> AsyncIterator[tuple[AgentEvent, bool]]:
+    ) -> AsyncGenerator[tuple[AgentEvent, bool], None]:
         """解析调用并逐条返回事件; bool 只在审批暂停事件上为 true.
 
         此方法只做工具存在性和权限判断. 真正执行统一委托给 `_execute_call`.
@@ -2685,8 +2801,9 @@ class AgentLoop:
             and event.payload.get("call", {}).get("call_id") == call.call_id
             for event in prior_events
         ):
-            async for event in self._execute_call(run_id, call):
-                yield event, False
+            async with aclosing(self._execute_call(run_id, call)) as delegated_events:
+                async for event in delegated_events:
+                    yield event, False
             return
 
         prepared = await self._prepare_call(run_id, call)
@@ -2694,8 +2811,9 @@ class AgentLoop:
             yield event, event.type == EventType.RUN_PAUSED
         if not prepared.ready:
             return
-        async for event in self._execute_call(run_id, call):
-            yield event, False
+        async with aclosing(self._execute_call(run_id, call)) as delegated_events:
+            async for event in delegated_events:
+                yield event, False
 
     async def _prepare_call(self, run_id: UUID, call: ToolCall) -> _PreparedToolCall:
         """串行完成 proposal、参数校验和 Policy; 此后才允许考虑并行执行。"""
@@ -2757,6 +2875,7 @@ class AgentLoop:
         context = ToolExecutionContext(
             run_id=run_id,
             workspace=workspace,
+            conversation_id=(await self._state_reader.load(run_id))[0].resolved_conversation_id,
             session_authorizations=await self._session_authorizations(run_id),
         )
         with self._observability.start_span(
@@ -2870,21 +2989,7 @@ class AgentLoop:
         conversation_events = await self._state_reader.load_conversation(
             run_events[0].resolved_conversation_id
         )
-        active: dict[UUID, ConversationToolGrant] = {}
-        for event in conversation_events:
-            if event.type == EventType.AUTHORIZATION_GRANTED:
-                active[event.id] = ConversationToolGrant(
-                    grant_event_id=event.id,
-                    tool_name=str(event.payload["tool_name"]),
-                    tool_version=str(event.payload["tool_version"]),
-                    risk_level=RiskLevel(str(event.payload["risk_level"])),
-                    resource_scopes=sorted(
-                        str(value) for value in event.payload.get("resource_scopes", [])
-                    ),
-                )
-            elif event.type == EventType.AUTHORIZATION_REVOKED:
-                active.pop(UUID(str(event.payload["grant_event_id"])), None)
-        return list(active.values())
+        return reduce_authorizations(conversation_events)
 
     def _parallel_execution_safe(self, calls: list[ToolCall]) -> bool:
         """只有已知的 R0 无副作用调用才进入并行授权/执行路径。"""
@@ -2900,10 +3005,11 @@ class AgentLoop:
 
     async def _handle_calls(
         self, run_id: UUID, calls: list[ToolCall]
-    ) -> AsyncIterator[tuple[AgentEvent, bool]]:
+    ) -> AsyncGenerator[tuple[AgentEvent, bool], None]:
         if len(calls) == 1:
-            async for item in self._handle_call(run_id, calls[0]):
-                yield item
+            async with aclosing(self._handle_call(run_id, calls[0])) as delegated_events:
+                async for item in delegated_events:
+                    yield item
             return
 
         prepared: list[_PreparedToolCall] = []
@@ -2917,8 +3023,9 @@ class AgentLoop:
 
         ready = [item.call for item in prepared if item.ready]
         if len(ready) == 1:
-            async for event in self._execute_call(run_id, ready[0]):
-                yield event, False
+            async with aclosing(self._execute_call(run_id, ready[0])) as delegated_events:
+                async for event in delegated_events:
+                    yield event, False
             return
         if not ready:
             return
@@ -2927,8 +3034,9 @@ class AgentLoop:
 
         async def execute(call: ToolCall) -> None:
             try:
-                async for event in self._execute_call(run_id, call):
-                    await queue.put(event)
+                async with aclosing(self._execute_call(run_id, call)) as delegated_events:
+                    async for event in delegated_events:
+                        await queue.put(event)
             except Exception as error:
                 await queue.put(error)
             finally:
@@ -2959,7 +3067,49 @@ class AgentLoop:
                     task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
 
-    async def _execute_call(self, run_id: UUID, call: ToolCall) -> AsyncIterator[AgentEvent]:
+    async def _execute_call(
+        self, run_id: UUID, call: ToolCall
+    ) -> AsyncGenerator[AgentEvent, None]:
+        """Own tool cleanup and persist interruption before releasing the stream.
+
+        Interruption is not proof that external side effects were undone. Keep
+        the original execution/idempotency facts and never replay from cleanup.
+        """
+        try:
+            async with aclosing(self._execute_call_unobserved(run_id, call)) as events:
+                async for event in events:
+                    yield event
+        except (asyncio.CancelledError, GeneratorExit):
+            facts = await self._event_store.load(run_id)
+            started = any(
+                event.type == EventType.TOOL_STARTED
+                and event.payload.get("call", {}).get("call_id") == call.call_id
+                for event in facts
+            )
+            settled = any(
+                event.type in (EventType.TOOL_COMPLETED, EventType.TOOL_FAILED)
+                and event.payload.get("call", {}).get("call_id") == call.call_id
+                for event in facts
+            )
+            if started and not settled:
+                await self._record(
+                    run_id, EventType.TOOL_FAILED,
+                    {
+                        "call": call.model_dump(mode="json"),
+                        "error_code": "execution_interrupted",
+                        "output": (
+                            "Execution was interrupted during stream cleanup. "
+                            "External side effects are unknown; do not assume rollback "
+                            "or automatically replay the operation."
+                        ),
+                        "output_format": "complete-v1",
+                    },
+                )
+            raise
+
+    async def _execute_call_unobserved(
+        self, run_id: UUID, call: ToolCall
+    ) -> AsyncGenerator[AgentEvent, None]:
         """执行已经获准的工具, 并把成功或失败统一转换成领域事件."""
 
         spec = self._registry.get(call.name).spec
@@ -3063,7 +3213,11 @@ class AgentLoop:
 
         context = ToolExecutionContext(
             run_id=run_id,
+            conversation_id=prior_events[0].resolved_conversation_id,
             workspace=await self._workspace_for_run(run_id),
+            skill_snapshot=(
+                prior_events[0].payload.get("instruction_snapshot", {}).get("skills", {})
+            ),
             idempotency_key=idempotency_key,
             is_recovery=recovery,
             preconditions=preconditions,
@@ -3072,7 +3226,12 @@ class AgentLoop:
 
         async def execute() -> ToolExecutionOutcome:
             try:
-                return await self._executor.execute_with_artifacts(call, context)
+                with api_capture_scope(
+                    store=self._api_capture, run_id=str(run_id),
+                    conversation_id=str(prior_events[0].resolved_conversation_id),
+                    tool_call_id=call.call_id, purpose="tool", tool_name=call.name,
+                ):
+                    return await self._executor.execute_with_artifacts(call, context)
             finally:
                 await progress_queue.put(None)
 
@@ -3189,6 +3348,8 @@ class AgentLoop:
                     {
                         "call": call.model_dump(mode="json"),
                         "output": output,
+                        **({"human_input_request": outcome.human_input_request}
+                           if outcome.human_input_request is not None else {}),
                         "idempotency_key": idempotency_key,
                         "output_format": "complete-v1",
                         "recovery": recovery,
@@ -3324,6 +3485,50 @@ class AgentLoop:
             return cast(Callable[[list[ModelInputItem]], ModelRequest], transport_for)(
                 request.items
             )
+        return request
+
+    @staticmethod
+    def _effective_output_cap(request: ModelRequest, budget: RunBudget) -> int | None:
+        caps = [value for value in (request.max_output_tokens, budget.max_output_tokens_per_call)
+                if value is not None]
+        return min(caps) if caps else None
+
+    def _fit_output_continuation(self, request: ModelRequest, threshold: int) -> ModelRequest:
+        """Keep full delivered output in events; only its recent tail needs replaying.
+
+        This is a projection of already delivered answer text, not truncation of
+        user requirements, tool evidence, or the answer ultimately persisted.
+        """
+        if self._token_estimator.estimate_request(request) <= threshold:
+            return request
+        for index, item in enumerate(request.items):
+            if not (item.output_continuation and item.role == "assistant" and item.content):
+                continue
+            content = item.content
+            marker = (
+                "[Earlier answer text has already been delivered and is omitted from this "
+                "request to leave context room. Do not repeat it. Continue after this tail:]\n"
+            )
+
+            def tail_request(
+                length: int, *, content: str = content, marker: str = marker,
+                index: int = index, item: ModelInputItem = item,
+            ) -> ModelRequest:
+                tail = content[-length:] if length else ""
+                return request.model_copy(update={"items": [
+                    *request.items[:index], item.model_copy(update={"content": marker + tail}),
+                    *request.items[index + 1:],
+                ]})
+
+            low, high = 0, len(content)
+            while low < high:
+                middle = (low + high + 1) // 2
+                if self._token_estimator.estimate_request(tail_request(middle)) <= threshold:
+                    low = middle
+                else:
+                    high = middle - 1
+            if low:
+                return tail_request(low)
         return request
 
     def _v2_context_budget(
@@ -3476,7 +3681,7 @@ class AgentLoop:
             },
         }
         try:
-            result = await self._context_compactor.compact(bounded.items)
+            result = await self._compact_with_capture(run_id, bounded.items)
         except Exception as error:
             await self._record(
                 run_id, EventType.CONTEXT_COMPACTION_FAILED,
@@ -3602,7 +3807,7 @@ class AgentLoop:
                           "current_user_request_preserved": True},
         }
         try:
-            result = await self._context_compactor.compact(bounded.items)
+            result = await self._compact_with_capture(run_id, bounded.items)
         except Exception as error:
             await self._record(
                 run_id, EventType.CONTEXT_COMPACTION_FAILED,
@@ -3796,7 +4001,7 @@ class AgentLoop:
             },
         ) as context_span:
             try:
-                result = await self._context_compactor.compact(
+                result = await self._compact_with_capture(run_id,
                     self._tool_delivery_items(source_items, run_id)
                 )
             except Exception as error:
@@ -3860,6 +4065,16 @@ class AgentLoop:
             ],
         }
 
+    async def _compact_with_capture(self, run_id: UUID, items: list[ModelInputItem]) -> Any:
+        assert self._context_compactor is not None
+        events = await self._state_reader.load(run_id)
+        with api_capture_scope(
+            store=self._api_capture, run_id=str(run_id),
+            conversation_id=str(events[0].resolved_conversation_id),
+            model_call_id=str(uuid4()), purpose="summary",
+        ):
+            return await self._context_compactor.compact(items)
+
     async def _record(
         self,
         run_id: UUID,
@@ -3879,6 +4094,18 @@ class AgentLoop:
         让纠偏有机会在完成 Run 之前进入下一安全点。
         """
 
+        if self._api_capture is not None and event_type in {
+            EventType.MODEL_STARTED, EventType.MODEL_FAILED, EventType.RUN_FAILED,
+            EventType.CONTEXT_COMPACTION_FAILED,
+        }:
+            # SDK exceptions can echo credentials in their remote error body.
+            # Redact audit-only requests/diagnostics, never executable model
+            # tool calls or the Runtime's active input/state.
+            payload = cast(dict[str, Any], json.loads(
+                SecretFilter(self._api_capture.secrets).clean(
+                    json.dumps(payload, ensure_ascii=False).encode("utf-8")
+                )
+            ))
         lock = self._record_locks.setdefault(run_id, asyncio.Lock())
         async with lock:
             while True:
@@ -4137,7 +4364,7 @@ class AgentLoop:
                 },
             ) as context_span:
                 try:
-                    result = await self._context_compactor.compact(
+                    result = await self._compact_with_capture(run_id,
                         self._tool_delivery_items(source_items, run_id)
                     )
                 except Exception as error:

@@ -7,6 +7,21 @@ import ipaddress
 import socket
 from urllib.parse import urlsplit
 
+from my_agent.tools.failures import PublicNetworkPermissionError, ToolFailureCode
+
+
+def network_target_diagnostics(url: str) -> dict[str, object]:
+    """Identify the target without copying URL credentials/query tokens to errors."""
+    parsed = urlsplit(url)
+    host = parsed.hostname or ""
+    authority = f"[{host}]" if ":" in host else host
+    if parsed.port is not None:
+        authority += f":{parsed.port}"
+    return {
+        "target": parsed._replace(netloc=authority, query="", fragment="").geturl(),
+        "query_or_fragment_omitted": bool(parsed.query or parsed.fragment),
+    }
+
 
 def validate_http_url(url: str) -> tuple[str, int]:
     """只接受没有内嵌凭据的 HTTP(S) URL; 返回主机和端口。"""
@@ -50,7 +65,11 @@ async def validate_network_target(
 
     host, port = validate_http_url(url)
     if not domain_is_allowed(host, allowed_domains):
-        raise PermissionError(f"Web target domain {host!r} is not allowlisted.")
+        raise PublicNetworkPermissionError(ToolFailureCode.NETWORK_DOMAIN_DENIED, {
+            **network_target_diagnostics(url),
+            "stage": "local_network_policy", "rule": "network_allowed_domains",
+            "allowed_domains": list(allowed_domains),
+        })
     if allow_private_networks:
         return
     try:
@@ -61,4 +80,8 @@ async def validate_network_target(
         records = await loop.getaddrinfo(host, port, type=socket.SOCK_STREAM)
         addresses = [ipaddress.ip_address(record[4][0]) for record in records]
     if not addresses or any(not address.is_global for address in addresses):
-        raise PermissionError("Web target resolves to a non-public network address.")
+        raise PublicNetworkPermissionError(ToolFailureCode.NETWORK_ADDRESS_DENIED, {
+            **network_target_diagnostics(url),
+            "stage": "local_network_policy", "rule": "allow_private_network_tools=false",
+            "resolved_addresses": [str(address) for address in addresses],
+        })

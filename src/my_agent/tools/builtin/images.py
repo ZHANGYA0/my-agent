@@ -29,8 +29,7 @@ class ViewImageTool:
                 "the active vision model on the next turn. Use this for image attachments, "
                 "diagrams, screenshots, and visually encoded text. For small details, pass "
                 "region with pixel x/y/width/height to view a crop. For dense exact text, "
-                "cross-check with read_image_text when available. Use visible axis labels "
-                "and orientation rather than assuming a conventional layout. Do not use "
+                "read_image_text provides OCR when available. Do not use "
                 "inspect_file or read_text_file for image bytes."
             ),
             input_schema={

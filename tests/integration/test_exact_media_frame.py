@@ -56,6 +56,21 @@ def exact_frame_page(tmp_path_factory: pytest.TempPathFactory):
                 content += (
                     b"<script>HTMLVideoElement.prototype.requestVideoFrameCallback=undefined</script>"
                 )
+            if self.path == "/covered":
+                content += (
+                    b"<div style='position:fixed;left:0;top:0;width:320px;height:240px;"
+                    b"background:lime;z-index:999'>POSTER</div>"
+                )
+            if self.path in {"/needs-play", "/no-source"}:
+                activation = (
+                    "v.src='/frames.webm';return nativePlay();" if self.path == "/needs-play"
+                    else "return Promise.reject(new Error('source unavailable'));"
+                )
+                content += (
+                    "<script>const v=document.querySelector('video');"
+                    "v.removeAttribute('src');v.load();const nativePlay=v.play.bind(v);"
+                    f"v.play=function(){{{activation}}};</script>"
+                ).encode()
             self.send_header("Content-Type", "video/webm" if is_video else "text/html")
             if is_video:
                 self.send_header("Accept-Ranges", "bytes")
@@ -219,7 +234,9 @@ async def test_decoder_clock_boundary_keeps_exact_requested_frame(tmp_path, exac
 
 @pytest.mark.skipif(_browser_executable() is None or shutil.which("node") is None,
                     reason="requires Chromium and Node")
-@pytest.mark.parametrize("mode", ["end", "unsupported", "before", "after", "seek_only"])
+@pytest.mark.parametrize("mode", [
+    "end", "unsupported", "before", "after", "seek_only", "covered",
+])
 @pytest.mark.asyncio
 async def test_exact_frame_fail_closed_and_seek_only(tmp_path, exact_frame_page, mode):
     browser, node = _browser_executable(), shutil.which("node")
@@ -232,7 +249,7 @@ async def test_exact_frame_fail_closed_and_seek_only(tmp_path, exact_frame_page,
         sandbox, browser, node, allow_private_networks=True, allowed_domains=("127.0.0.1",),
     ))
     arguments = {
-        "url": exact_frame_page + ("unsupported" if mode == "unsupported" else ""),
+        "url": exact_frame_page + (mode if mode in {"unsupported", "covered"} else ""),
         "steps": [
             {"action": "seek", "selector": "video", "time_seconds": 4 if mode == "end" else 1.05},
         ],
@@ -248,7 +265,57 @@ async def test_exact_frame_fail_closed_and_seek_only(tmp_path, exact_frame_page,
         code = {
             "end": "MEDIA_TIME_OUT_OF_RANGE", "unsupported": "MEDIA_FRAME_TIMEOUT",
             "before": "MEDIA_POSITION_MISMATCH", "after": "MEDIA_POSITION_MISMATCH",
+            "covered": "MEDIA_FRAME_OBSCURED",
         }[mode]
         with pytest.raises(RuntimeError, match=code):
             await tool.execute(arguments, context)
     assert not (tmp_path / "frame.png").exists()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["needs-play", "no-source", "short-budget", "ordinary"])
+async def test_media_recovery_activation_and_unverified_capture(tmp_path, exact_frame_page, mode):
+    browser, node = _browser_executable(), shutil.which("node")
+    assert browser and node
+    progress = []
+
+    async def report(item):
+        progress.append(item)
+
+    tool = BrowserInteractTool(SandboxedChromiumInteraction(
+        LocalProcessSandbox(tmp_path), browser, node,
+        allow_private_networks=True, allowed_domains=("127.0.0.1",),
+    ))
+    arguments = {
+        "url": exact_frame_page + ("no-source" if mode == "short-budget" else mode),
+        "timeout_seconds": 5 if mode == "short-budget" else 55,
+        "steps": [
+            {"action": "seek", "selector": "video", "time_seconds": 1.05},
+            {"action": "screenshot", "destination": "frame.png"},
+        ],
+    }
+    context = ToolExecutionContext(run_id=uuid4(), workspace=tmp_path, progress_reporter=report)
+    if mode in {"no-source", "short-budget"}:
+        with pytest.raises(RuntimeError, match="MEDIA_METADATA_TIMEOUT"):
+            await tool.execute(arguments, context)
+        assert not (tmp_path / "frame.png").exists()
+    else:
+        if mode == "ordinary":
+            arguments["steps"] = [{"action": "screenshot", "destination": "frame.png"}]
+        result = await tool.execute(arguments, context)
+        if mode == "ordinary":
+            assert result["capture_verification"] == "page_screenshot_unverified"
+        else:
+            assert result["capture_verification"] == "media_frame_verified"
+            observation = result["media_observations"][0]
+            assert observation["frame_time_seconds"] == pytest.approx(1.0, abs=1e-6)
+            assert observation["frame_end_seconds"] == pytest.approx(1.1, abs=1e-6)
+            with Image.open(tmp_path / "frame.png") as img:
+                red, green, blue = img.convert("RGB").getpixel((100, 100))
+            assert red > 230 and green < 20 and blue < 20
+            assert any(item.diagnostics.get("outcome") == "failed" for item in progress)
+            assert any(item.diagnostics.get("stage") == "normal_play"
+                       and item.diagnostics.get("outcome") == "completed" for item in progress)
+    (tmp_path / "progress.json").write_text(json.dumps([
+        item.model_dump(mode="json") for item in progress
+    ], indent=2), encoding="utf-8")

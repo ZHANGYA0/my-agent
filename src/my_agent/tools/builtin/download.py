@@ -90,6 +90,7 @@ class WebDownloadTool:
             has_side_effects=True,
             side_effect_type=ToolSideEffect.NETWORK_READ,
             resource_scopes=["network:http:read", "workspace:write"],
+            record_page_url_fields=["url"],
             timeout_seconds=125,
             max_concurrency=2,
             max_result_bytes=32_768,

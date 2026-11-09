@@ -41,8 +41,8 @@ class WebFetchTool:
                 "enough for the entire PDF, within the byte limit and 100 pages). For larger PDFs, "
                 "use web_download then inspect_file/search_workspace_text with pagination; "
                 "do not repeatedly retry an exceeded reading limit. If direct access fails because "
-                "the public URL resolves locally to a private address, use exa_contents "
-                "when available; never disable the private-network check. Use tool_result_search "
+                "a configured network policy denies the target, inspect its target/rule "
+                "diagnostics; only the user may change that configuration. Use tool_result_search "
                 "or tool_result_read on the saved result for exact source details."
                 " A source response cut by max_bytes is an error, not local display pagination; "
                 "reduce source page size or query scope before retrying paginated data."
@@ -87,6 +87,7 @@ class WebFetchTool:
             has_side_effects=True,
             side_effect_type=ToolSideEffect.NETWORK_READ,
             resource_scopes=["network:http:read", "secret:reference"],
+            record_page_url_fields=["url"],
             timeout_seconds=65,
             max_concurrency=4,
             max_result_bytes=262_144,
@@ -104,21 +105,12 @@ class WebFetchTool:
             str(name): self._secrets.resolve(str(reference), tool_name="web_fetch", target_url=url)
             for name, reference in raw_headers.items()
         }
-        try:
-            result = await self._client.fetch(
-                url,
-                timeout_seconds=float(arguments.get("timeout_seconds", 30)),
-                max_bytes=int(arguments.get("max_bytes", 64 * 1024 * 1024)),
-                headers=headers,
-            )
-        except PermissionError as error:
-            if "non-public network address" in str(error):
-                raise PermissionError(
-                    "Direct web read blocked: local DNS resolved the target to a non-public "
-                    "address. Do not weaken this check. If exa_contents is available, use it "
-                    "for independent extraction of this public URL."
-                ) from error
-            raise
+        result = await self._client.fetch(
+            url,
+            timeout_seconds=float(arguments.get("timeout_seconds", 30)),
+            max_bytes=int(arguments.get("max_bytes", 64 * 1024 * 1024)),
+            headers=headers,
+        )
         if not 200 <= result.status_code < 300:
             raise http_failure(
                 result.status_code, body=result.body, content_type=result.content_type,

@@ -424,6 +424,118 @@ Python 端再变为普通 RuntimeError，最后的公开反馈因此丢掉诊断
 - **过滤验证**：35 项相关测试通过，Ruff/Pyright 通过；真实 189 结果离线回放 8 条留 7 条，仅排除含显式案例标签的论文摘录，无模型调用。新审计准确标出本题 189，另两题未命中。过滤回放不是干净重跑，因此本题仍不计成功。
 - **最终工程回归**：媒体反馈补修、只读诊断开关、评测标签过滤共同版本完整默认测试 723 通过、9 项环境跳过，218.23 秒；报告 `workspace/public-benchmarks/gaia/20261012-final-verification-regression.xml`。隔离副本提交为 `f13bbcb`，仍不把这些测试计为 GAIA 答对。
 
+#### 2026-10-18：Mario Kart 执行过程复核（只读，无重跑）
+
+用户审阅任务 `7a4a336d-dcfa-45a0-b014-824c7619e8de`，本轮读取原事件库、题面和工具返回。
+需区分两次运行：
+
+- 20261010-pending17-kimi-c-v1：约 571.9 秒，曾取得并读取截图，但赛道未确认，
+  未完成指定日期纪录查询，最终明确交付证据不足。不能把该次失败说成只有小数精度问题。
+- 20261012-repair-verify-a-v2：约 775.95 秒，25 次成功模型调用、27 次工具启动，
+  自然完成，最终 `1:41.61`，严格未通过；且存在同题解法污染，不能算干净自主验证。
+
+后一次的实际顺序：
+
+| 步骤 | 现场 | 核验结论 |
+| --- | --- | --- |
+| 定位视频 | 178／195 搜索，189／208 返回剧集资料与视频 ID `nvaLkvUkW0w` | 找到 2017-05-14 的 The Grand Prix - PART 7 |
+| 污染进入 | 第一轮搜索结果 189 包含 arXiv OWL 论文的 `Error Case Level2 #85 Question:` | 摘要已给出本题赛道及数值。不是用户提供来源，也不是独立的赛道识别 |
+| 尝试目标帧 | 245 缺 selector 的参数校验失败；259 起补参数，在 YouTube、嵌入页、镜像等尝试 seek 120 秒及附近时间 | 均未验证目标帧；有 seek 超时、媒体元数据未加载等反馈，没有成功的本题 view_image 调用 |
+| 检查替代工具 | 329 命令输出 yt-dlp 不存在；402 检查 ffmpeg 也不存在，curl/wget 可用 | 没有成功建立离线视频解码替代方案；不能只据这些现象断定浏览器失败的底层原因 |
+| 改用文本推断 | 414／419 读取第三方摘要／转录内容 | Agent 依 Egg Cup 和后续赛道对话推断第一场为 GCN Yoshi Circuit；没有独立看图闭环 |
+| 查询历史纪录 | 640／645 取得 mkwrs 该赛道历史页，首屏交付被截取；657／669 对保存结果搜索日期 | 实际命中 2023-03-10 Army 的 1:41.614、后续 2023-06-15 的纪录；并非只看首屏或取今天的最新纪录 |
+| 舍入与回答 | 678／679 调用 `round(41.614, 2)` 得 41.61；711／714 最终说明并输出 | 最终为 `1:41.61`，标准 `1:41.614`，严格未通过 |
+
+原题文字要求 `nearest hundredth`，但示例 `1:01.001` 与标准均为三位小数。
+此精度冲突继续单列，未改分、未豁免；即使裁定精度，也不能消除取帧未成功和搜索污染。
+最终回答还明确把 OWL 的同题分析当作赛道佐证，因此不能将后续 mkwrs 取数描述为一条干净自主链路。
+
+媒体反馈有 actual_seconds=120 且 ready_state=1 的现场，但工具明确未确认解码帧。
+“播放时钟到 120 秒”不等于“拿到 120 秒真实图片”。
+最终所称“sandbox video-decode limits”仅是 Agent 的归因，未被独立证实为底层根因。
+
+本轮不执行浏览器、搜索或真实 LLM 调用，不修代码、不改原库／评分。
+历史案例标签过滤的后续修复及回放结果沿用上文记录，不当作这次已完成干净重跑。
+
+[较新一次完整现场](D:/my-agent/workspace/public-benchmarks/gaia/20261012-repair-verification-scenes-v1/7a4a336d-dcfa-45a0-b014-824c7619e8de.md)
+· [较早一次证据不足现场与截图](D:/my-agent/workspace/public-benchmarks/gaia/20261011-pending17-human-review-v1/7a4a336d-dcfa-45a0-b014-824c7619e8de.md)。
+
+#### 2026-10-18：实际复现 Mario Kart 2:00 取帧失败，区分工具和访问链路
+
+**本轮判断**：在当前匿名临时浏览器环境中，网站的视频数据供给／访问链路确实失败；
+绕开工具逐帧算法，仅调用页面播放器自己的跳转和播放方法，仍出现视频 CDN HTTP 403 和网站错误页。
+没有复现可归咎于通用取帧算法的缺陷，不将缺少 ffmpeg 或某个等待数值当成已确认根因。
+不能由此推断每次超时都由同一个 403 引起，也不能确定平台内部的具体拒绝策略。
+
+**重要正对照**：同一现有工具、同一浏览器和真实视频，从公开时间参数入口
+`https://www.youtube.com/watch?v=nvaLkvUkW0w&t=120s` 进入，成功取得严格验证的目标帧：
+
+```text
+requested_seconds = 120.0
+actual_seconds = 120.0
+frame_time_seconds = 120.0
+frame_end_seconds = 120.033333
+verification = frame_interval
+screenshot_verified = true
+```
+
+这是实际解码图片，不是播放器“2:00”的整数显示，也没有放宽时间容差。
+证明该视频及本机解码／截图能力并非完全不可用；但一次入口对照成功，不保证所有访问路径都稳定。
+
+##### 问题现象、原因假设、操作与结果
+
+本轮共 9 次有目的的真实浏览器诊断，0 次 LLM 调用，没有重新运行全题或整套 GAIA。
+各目录均保留 plan/result、参数、代码指纹及经过限制的网络元数据；不保存签名视频 URL 查询串、请求头或认证信息。
+
+| 对照 | 目的与结果 | 现场目录（共同前缀 `workspace/public-benchmarks/gaia/`） |
+| --- | --- | --- |
+| 普通入口＋原生产工具 | 重现失败：跳到预探测位置 121 秒后 readyState=1，未解码目标帧；元素仍连接且仍是当前 video，未重现旧日志中的元素替换因素 | `20261018-mario-media-diagnosis-v1` |
+| 带 t=120s 入口＋原工具 | 成功，目标帧区间及截图通过原有严格校验 | `20261018-mario-media-timestamp-control-v1` |
+| 首帧预播放后再跳转 | 排除只需初始化首帧的假设；仍 seek 超时 | `20261018-mario-media-warm-start-v1` |
+| seek 时尝试恢复播放 | 没有恢复，出现播放失败及 6 次视频 CDN 403；不能将此实验方案合入生产 | `20261018-mario-media-play-seek-v1` |
+| 先点击网页播放按钮 | 仍超时，有 6 次视频 CDN 403；不是仅没有模拟点击的问题 | `20261018-mario-media-ui-play-v1` |
+| 改用页面播放器 seekTo | 仍超时及 6 次视频 CDN 403；不是只有直接设置 currentTime 才失败 | `20261018-mario-media-player-api-v1` |
+| 取消先跳 121 秒的预探测 | 直接请求 120 秒仍失败且有 6 次视频 CDN 403，排除这一额外探测为本次唯一原因 | `20261018-mario-media-direct-target-v1` |
+| 播放按钮＋页面 seekTo＋直接目标 | 仍只有前约 17.37 秒缓存，120 秒位置无可解码数据，readyState=1 | `20261018-mario-media-site-control-v1` |
+| 独立页面播放控制，无任何工具 seek 步骤 | 页面 seekTo(120,true)，持续播放最多 30 秒后才暂停；仍未取得目标区域，最终 readyState=0、无缓存，网页显示“出了点问题。请刷新或稍后重试。”；CDN 连续 6 次 HTTP 403 | `20261018-mario-independent-player-control/run` |
+
+独立控制的外层 `status=completed` 只表示诊断完成并保存截图，
+网络记录中 `independent_site_control.status=timeout` 才是播放器结果，不能把外层完成当成视频播放成功。
+其截图明确标记为非时间验证截图，仅用于保留网站错误现场，不能用于回答赛道题。
+
+网页返回的 HTTP 403 是观测事实；究竟涉及当前出口、临时播放参数或网站策略，
+没有服务端证据，不能凭错误码进一步定性为某种特定风控、地域限制或永久封禁。
+初始基线没有记录到 HTTP 403，但同样没有目标帧，不能把后续 403 倒填到基线或所有历史运行。
+
+##### 代码处理与验证
+
+- 发现旧诊断脚本仍匹配旧版异常包装，已修复插桩锚点；属于排查脚本的记录兼容问题，
+  不是原 Agent 取帧失败的已证实原因。
+- 为诊断脚本增加有界、显式的对照选项及失败页证据采集；实验性播放／跳转方式只用于诊断，
+  没有加入正式工具。新增场景保证失败时仍保留原因和页面状态。
+- **生产 `chromium_interaction.py` 未修改**。八项工具路径诊断所记源码 SHA-256 均为
+  `a228e4d0831db213de9d6b69c3d8a5f463d95a92a789d7ef8d22b5a430fef20d`。
+- 精确帧真实浏览器集成 14 项通过（与当时 2 项诊断单测合计 16 项，58.10 秒）；
+  最终扩展后的诊断单测 6 项通过（7.78 秒）。覆盖已知帧边界、实际像素、截图前后帧变化拒绝、
+  不支持回调时拒绝、不把附近帧冒充目标；对照插桩不移除这些检查。
+- Ruff、Pyright 修正诊断脚本行宽、测试显式引用内部脚本的类型标记后重新检查；以最终检查为准。
+  未安装解码软件、读取用户登录态、修改代理／DNS、绕过访问控制或更改模型配置。
+
+**本题状态**：已用题目真实视频验证一次 120.000 秒严格取帧成功；
+不是修复后的干净完整答题运行，不改原始分，不宣布赛道识别和历史纪录全链路通过。
+没有已证实的生产取帧逻辑缺陷需要实施；本轮不为单个视频硬编码入口或降低精确性。
+
+关键证据：
+
+- [普通入口失败及原始网络观测](D:/my-agent/workspace/public-benchmarks/gaia/20261018-mario-media-diagnosis-v1/result.json)
+- [时间参数入口的严格帧验证结果](D:/my-agent/workspace/public-benchmarks/gaia/20261018-mario-media-timestamp-control-v1/result.json)
+- [严格验证的 120 秒截图](D:/my-agent/workspace/public-benchmarks/gaia/20261018-mario-media-timestamp-control-v1/frame.png)
+- [独立播放器控制状态及 CDN 403](D:/my-agent/workspace/public-benchmarks/gaia/20261018-mario-independent-player-control/run/result.json)
+- [网站自身错误页现场（不是时间验证图片）](D:/my-agent/workspace/public-benchmarks/gaia/20261018-mario-independent-player-control/run/site-control.png)
+
+参考 [YouTube 播放器 API 文档](https://developers.google.com/youtube/iframe_api_reference)：
+用于设计播放／跳转对照。站内暴露的同名方法仅用于本次诊断，不冒称稳定的正式产品接口。
+
 ### BASE：外部读取失败和重复调用，未形成最终回答
 
 - **现象**：运行 2046.51 秒（约 34.1 分钟），原始状态 `failed`，没有最终回答；不是一次自然完成后的答错，更不是全量 0 分中的普通错题。评测脚本正常退出不代表 Agent 完成。
