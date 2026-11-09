@@ -1,5 +1,7 @@
 # 文档总览
 
+评测结果入口：[GAIA 与 Terminal-Bench 已核验结果及证据清单](development/benchmark-results-2026-11-09.md)。区分完整单批成绩、分批覆盖与逐题历史最佳。
+
 如果你第一次进入项目，建议按下面顺序阅读：
 
 1. [根目录 README](../README.md)：知道项目是什么，并在三分钟内运行。
