@@ -1,6 +1,6 @@
 # 文档总览
 
-评测结果入口：[GAIA 与 Terminal-Bench 已核验结果及证据清单](development/benchmark-results-2026-11-09.md)。区分完整单批成绩、分批覆盖与逐题历史最佳。
+评测结果入口：[全题集评测结果汇总](development/benchmark-results-2026-11-09.md)。包含 GAIA 与 Terminal-Bench 的历史最佳成绩、原始单批成绩和证据清单。
 
 如果你第一次进入项目，建议按下面顺序阅读：
 
