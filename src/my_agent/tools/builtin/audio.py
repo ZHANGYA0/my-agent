@@ -5,12 +5,13 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
+from threading import Lock
 from typing import Any, cast
 
-from arkruntime import Ark  # pyright: ignore[reportMissingTypeStubs]
-
 from my_agent.domain.models import RiskLevel, ToolSideEffect, ToolSpec
-from my_agent.models.providers.volcengine import VOLCENGINE_AGENT_PLAN_BASE_URL
+from my_agent.models.defaults import VOLCENGINE_AGENT_PLAN_BASE_URL
+from my_agent.observability.api_capture import ApiCaptureStore
+from my_agent.observability.http_capture import capture_sync_client
 from my_agent.tools.builtin.files import read_bytes_bounded, resolve_workspace_path
 from my_agent.tools.protocol import ToolExecutionContext
 
@@ -22,8 +23,35 @@ _TRANSCRIPTION_MODEL = "doubao-seed-2.0-mini"
 class TranscribeAudioTool:
     """Transcribe local speech with an audio-capable model, independent of the main model."""
 
-    def __init__(self, api_key: str, *, client: Any | None = None) -> None:
-        self._client: Any = client or Ark(api_key=api_key, base_url=VOLCENGINE_AGENT_PLAN_BASE_URL)
+    def __init__(
+        self, api_key: str, *, client: Any | None = None, api_capture: ApiCaptureStore | None = None
+    ) -> None:
+        self._client: Any = client
+        self._api_key = api_key
+        self._api_capture = api_capture
+        self._client_lock = Lock()
+
+    def _get_client(self) -> Any:
+        with self._client_lock:
+            if self._client is not None:
+                return self._client
+            from arkruntime import Ark  # pyright: ignore[reportMissingTypeStubs]
+
+            self._client = Ark(
+                api_key=self._api_key,
+                base_url=VOLCENGINE_AGENT_PLAN_BASE_URL,
+                http_client=(
+                    capture_sync_client(
+                        self._api_capture,
+                        provider="volcengine-audio",
+                        timeout=600,
+                        follow_redirects=True,
+                    )
+                    if self._api_capture is not None
+                    else None
+                ),
+            )
+            return self._client
 
     @property
     def spec(self) -> ToolSpec:
@@ -75,7 +103,7 @@ class TranscribeAudioTool:
         raw = read_bytes_bounded(target, _MAX_AUDIO_BYTES, "Audio exceeds 10 MiB limit.")
         if not raw:
             raise ValueError("Audio file is empty.")
-        response: Any = self._client.responses.create(
+        response: Any = self._get_client().responses.create(
             model=_TRANSCRIPTION_MODEL,
             input=[
                 {

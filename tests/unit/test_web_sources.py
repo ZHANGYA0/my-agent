@@ -51,15 +51,20 @@ class _AllowPolicy:
         return PolicyDecision(outcome=PolicyOutcome.ALLOW, reason="controlled test")
 
 
-@pytest.mark.parametrize(("value", "start", "end"), [
-    ("2024-02", "20240201000000", "20240229235959"),
-    ("2023-02", "20230201000000", "20230228235959"),
-    ("2022-12", "20221201000000", "20221231235959"),
-    ("2020", "20200101000000", "20201231235959"),
-    ("2020-03-14", "20200314000000", "20200314235959"),
-])
+@pytest.mark.parametrize(
+    ("value", "start", "end"),
+    [
+        ("2024-02", "20240201000000", "20240229235959"),
+        ("2023-02", "20230201000000", "20230228235959"),
+        ("2022-12", "20221201000000", "20221231235959"),
+        ("2020", "20200101000000", "20201231235959"),
+        ("2020-03-14", "20200314000000", "20200314235959"),
+    ],
+)
 def test_archive_date_precision_expands_inclusive_bounds(
-    value: str, start: str, end: str,
+    value: str,
+    start: str,
+    end: str,
 ) -> None:
     assert _normalize_date(value, end=False) == start
     assert _normalize_date(value, end=True) == end
@@ -88,24 +93,27 @@ async def test_arquivo_adapter_returns_timestamped_bounded_results(
         assert request.url.params["from"] == "20200101000000"
         assert request.url.params["to"] == "20201231235959"
         assert request.url.params["maxItems"] == "2"
-        return httpx.Response(200, json={
-            "response_items": [
-                {
-                    "title": "<b>Archived</b> page",
-                    "originalURL": "https://source.example/page",
-                    "linkToNoFrame": "https://arquivo.pt/noFrame/replay/20200601000000id_/https://source.example/page",
-                    "linkToExtractedText": "https://arquivo.pt/textextracted?id=one",
-                    "tstamp": "20200601000000",
-                    "snippet": "Past &amp; verified",
-                },
-                {
-                    "title": "Unsafe",
-                    "originalURL": "file:///private",
-                    "linkToNoFrame": "https://arquivo.pt/noFrame/replay/2020/file",
-                    "tstamp": "20200101000000",
-                },
-            ]
-        })
+        return httpx.Response(
+            200,
+            json={
+                "response_items": [
+                    {
+                        "title": "<b>Archived</b> page",
+                        "originalURL": "https://source.example/page",
+                        "linkToNoFrame": "https://arquivo.pt/noFrame/replay/20200601000000id_/https://source.example/page",
+                        "linkToExtractedText": "https://arquivo.pt/textextracted?id=one",
+                        "tstamp": "20200601000000",
+                        "snippet": "Past &amp; verified",
+                    },
+                    {
+                        "title": "Unsafe",
+                        "originalURL": "file:///private",
+                        "linkToNoFrame": "https://arquivo.pt/noFrame/replay/2020/file",
+                        "tstamp": "20200101000000",
+                    },
+                ]
+            },
+        )
 
     monkeypatch.setattr(
         "my_agent.tools.adapters.arquivo_search.validate_network_target", fake_validate
@@ -128,9 +136,13 @@ async def test_arquivo_adapter_returns_timestamped_bounded_results(
     assert result.results[0].snippet == "Past & verified"
 
 
-@pytest.mark.parametrize("original_url", [
-    "http://source.example/gallery", "https://source.example/gallery",
-])
+@pytest.mark.parametrize(
+    "original_url",
+    [
+        "http://source.example/gallery",
+        "https://source.example/gallery",
+    ],
+)
 async def test_archive_url_history_keeps_pagination_after_date_filtering(
     monkeypatch: pytest.MonkeyPatch,
     original_url: str,
@@ -145,29 +157,38 @@ async def test_archive_url_history_keeps_pagination_after_date_filtering(
         assert request.url.params["from"] == "20240201000000"
         assert request.url.params["to"] == "20240229235959"
         assert request.url.params["offset"] == "0"
-        return httpx.Response(200, json={
-            "estimated_nr_results": "3",
-            "next_page": "https://arquivo.pt/textsearch?versionHistory=x&offset=2",
-            "response_items": [
-                {
-                    "originalURL": "https://source.example/gallery",
-                    "linkToArchive": "https://arquivo.pt/wayback/20250101000000/https://source.example/gallery",
-                    "tstamp": "20250101000000",
-                },
-                {
-                    "originalURL": "https://source.example/gallery",
-                    "linkToArchive": "https://arquivo.pt/wayback/20240229010000/https://source.example/gallery",
-                    "tstamp": "20240229010000",
-                },
-            ],
-        })
+        return httpx.Response(
+            200,
+            json={
+                "estimated_nr_results": "3",
+                "next_page": "https://arquivo.pt/textsearch?versionHistory=x&offset=2",
+                "response_items": [
+                    {
+                        "originalURL": "https://source.example/gallery",
+                        "linkToArchive": "https://arquivo.pt/wayback/20250101000000/https://source.example/gallery",
+                        "tstamp": "20250101000000",
+                    },
+                    {
+                        "originalURL": "https://source.example/gallery",
+                        "linkToArchive": "https://arquivo.pt/wayback/20240229010000/https://source.example/gallery",
+                        "tstamp": "20240229010000",
+                    },
+                ],
+            },
+        )
 
     monkeypatch.setattr(
-        "my_agent.tools.adapters.arquivo_search.validate_network_target", allow_target,
+        "my_agent.tools.adapters.arquivo_search.validate_network_target",
+        allow_target,
     )
     result = await ArquivoSearchClient(transport=httpx.MockTransport(handler)).search(
-        "", url=original_url, site=None,
-        from_date="2024-02", to_date="2024-02", max_results=2, timeout_seconds=5,
+        "",
+        url=original_url,
+        site=None,
+        from_date="2024-02",
+        to_date="2024-02",
+        max_results=2,
+        timeout_seconds=5,
     )
 
     assert len(result.results) == 1
@@ -198,14 +219,16 @@ async def test_archive_search_tool_exposes_timestamped_capture_source(
 
             return WebArchiveSearchResult(
                 query=query,
-                results=[WebArchiveHit(
-                    title="Historical source",
-                    original_url="https://source.example/page",
-                    archive_url="https://arquivo.pt/noFrame/replay/20200601000000id_/https://source.example/page",
-                    text_url=None,
-                    captured_at="20200601000000",
-                    snippet="Evidence",
-                )],
+                results=[
+                    WebArchiveHit(
+                        title="Historical source",
+                        original_url="https://source.example/page",
+                        archive_url="https://arquivo.pt/noFrame/replay/20200601000000id_/https://source.example/page",
+                        text_url=None,
+                        captured_at="20200601000000",
+                        snippet="Evidence",
+                    )
+                ],
             )
 
     tool = WebArchiveSearchTool(ArchiveClient())  # type: ignore[arg-type]
@@ -215,8 +238,10 @@ async def test_archive_search_tool_exposes_timestamped_capture_source(
             call_id="archive-1",
             name="web_archive_search",
             arguments={
-                "query": "historical evidence", "site": "source.example",
-                "from_date": "2020-02", "to_date": "2020-12",
+                "query": "historical evidence",
+                "site": "source.example",
+                "from_date": "2020-02",
+                "to_date": "2020-12",
             },
         ),
         ToolExecutionContext(run_id=uuid4(), workspace=tmp_path),
@@ -292,12 +317,20 @@ async def test_exa_adapter_posts_authenticated_query_and_sanitizes_results(
             "numResults": 2,
             "contents": {"highlights": True},
         }
-        return httpx.Response(200, json={"results": [
-            {"title": "<b>Primary</b>", "url": "https://source.example/one",
-             "highlights": ["A &amp; B", "<i>Current</i> evidence"]},
-            {"title": "Unsafe", "url": "file:///private.txt", "summary": "ignored"},
-            {"title": "Second", "url": "https://source.example/two", "summary": "Older"},
-        ]})
+        return httpx.Response(
+            200,
+            json={
+                "results": [
+                    {
+                        "title": "<b>Primary</b>",
+                        "url": "https://source.example/one",
+                        "highlights": ["A &amp; B", "<i>Current</i> evidence"],
+                    },
+                    {"title": "Unsafe", "url": "file:///private.txt", "summary": "ignored"},
+                    {"title": "Second", "url": "https://source.example/two", "summary": "Older"},
+                ]
+            },
+        )
 
     monkeypatch.setattr("my_agent.tools.adapters.exa_search.validate_network_target", fake_validate)
     client = ExaSearchClient(
@@ -305,7 +338,8 @@ async def test_exa_adapter_posts_authenticated_query_and_sanitizes_results(
     )
     result = await client.search("agent source", max_results=2, language="en", timeout_seconds=5)
     assert [hit.url for hit in result.results] == [
-        "https://source.example/one", "https://source.example/two"
+        "https://source.example/one",
+        "https://source.example/two",
     ]
     assert result.results[0].title == "Primary"
     assert result.results[0].snippet == "A & B Current evidence"
@@ -337,7 +371,7 @@ async def test_exa_adapter_rejects_error_and_never_displays_key(
     ("body", "expected"),
     [
         (b"not-json", "invalid_response"),
-        (b'{}', "invalid_response"),
+        (b"{}", "invalid_response"),
         (b"x" * 1_000_001, "size limit"),
     ],
     ids=("invalid-json", "missing-results", "oversized"),
@@ -392,11 +426,17 @@ async def test_ddgs_bing_adapter_returns_bounded_sanitized_results(
     result = await client.search("agent source", max_results=2, language="en-US", timeout_seconds=5)
 
     assert captured == [
-        "https://www.bing.com/search", False, ("www.bing.com",),
-        "agent source", 2, "us-en", 5,
+        "https://www.bing.com/search",
+        False,
+        ("www.bing.com",),
+        "agent source",
+        2,
+        "us-en",
+        5,
     ]
     assert [item.url for item in result.results] == [
-        "https://source.example/one", "https://source.example/two"
+        "https://source.example/one",
+        "https://source.example/two",
     ]
     assert result.results[0].title == "Primary"
     assert result.results[0].snippet == "A & B"
@@ -538,33 +578,53 @@ async def test_large_download_has_explicit_budget_and_never_enters_model_context
 
     class Downloader:
         async def download(
-            self, url: str, *, timeout_seconds: float, max_bytes: int,
+            self,
+            url: str,
+            *,
+            timeout_seconds: float,
+            max_bytes: int,
         ) -> WebDownloadResult:
             del timeout_seconds
             budgets.append(max_bytes)
             return WebDownloadResult(
-                url=url, status_code=200, content_type="application/octet-stream",
-                content=content[:max_bytes], truncated=len(content) > max_bytes,
+                url=url,
+                status_code=200,
+                content_type="application/octet-stream",
+                content=content[:max_bytes],
+                truncated=len(content) > max_bytes,
             )
 
     executor = DefaultToolExecutor(ToolRegistry([WebDownloadTool(Downloader())]))
     context = ToolExecutionContext(run_id=uuid4(), workspace=tmp_path)
-    outcome = await executor.execute_with_artifacts(ToolCall(
-        call_id="large-file", name="web_download", arguments={
-            "url": "https://source.example/archive.bin", "path": "archive.bin",
-            "max_bytes": 50_000_000,
-        },
-    ), context)
+    outcome = await executor.execute_with_artifacts(
+        ToolCall(
+            call_id="large-file",
+            name="web_download",
+            arguments={
+                "url": "https://source.example/archive.bin",
+                "path": "archive.bin",
+                "max_bytes": 50_000_000,
+            },
+        ),
+        context,
+    )
     assert budgets == [50_000_000]
     assert (tmp_path / "archive.bin").read_bytes() == content
     assert json.loads(outcome.output)["total_bytes"] == len(content)
     assert len(content) > 25_000_000
     assert len(outcome.output.encode()) < 2000
     with pytest.raises(ToolArgumentsError):
-        executor.validate(ToolCall(call_id="too-large", name="web_download", arguments={
-            "url": "https://source.example/archive.bin", "path": "oversized.bin",
-            "max_bytes": 50_000_001,
-        }))
+        executor.validate(
+            ToolCall(
+                call_id="too-large",
+                name="web_download",
+                arguments={
+                    "url": "https://source.example/archive.bin",
+                    "path": "oversized.bin",
+                    "max_bytes": 50_000_001,
+                },
+            )
+        )
     assert len(budgets) == 1
 
 
@@ -604,6 +664,7 @@ async def test_web_batch_check_returns_only_bounded_literal_evidence(tmp_path: P
         "unmatched": 1,
         "matches_by_needle": {"PostScript": 1},
         "status_codes": {"200": 2},
+        "failures_by_error": {},
     }
     assert result["results"][0]["matches"] == ["PostScript"]
     assert result["results"][1]["matches"] == []
@@ -665,6 +726,7 @@ async def test_web_batch_check_summary_counts_failures_separately(tmp_path: Path
         "unmatched": 0,
         "matches_by_needle": {"alpha": 2, "beta": 1, "missing": 0},
         "status_codes": {"206": 2},
+        "failures_by_error": {"TimeoutError": 1},
     }
 
 

@@ -39,37 +39,51 @@ class SandboxedChromiumBrowser:
         profile.mkdir(parents=True, exist_ok=True)
         sandbox_profile = self._sandbox.workspace_path(profile)
         try:
-            result = await self._sandbox.execute(CommandRequest(
-                executable=self._executable,
-                arguments=[
-                    "--headless=new",
-                    "--disable-gpu",
-                    "--no-first-run",
-                    "--no-default-browser-check",
-                    self._host_resolver_rule(url),
-                    f"--user-data-dir={sandbox_profile}",
-                    "--dump-dom",
-                    url,
-                ],
-                cwd=context.workspace,
-                timeout_seconds=timeout_seconds,
-            ))
+            result = await self._sandbox.execute(
+                CommandRequest(
+                    executable=self._executable,
+                    arguments=[
+                        "--headless=new",
+                        "--disable-gpu",
+                        "--no-first-run",
+                        "--no-default-browser-check",
+                        self._host_resolver_rule(url),
+                        f"--user-data-dir={sandbox_profile}",
+                        "--dump-dom",
+                        url,
+                    ],
+                    cwd=context.workspace,
+                    timeout_seconds=timeout_seconds,
+                )
+            )
         except Exception as cause:
             error = PublicToolError(ToolFailureCode.BROWSER_ACTION_FAILED)
-            error.source_response = browser_error_evidence({
-                "phase": "sandbox_execute", "exception_type": type(cause).__name__,
-                "message": str(cause),
-            })
+            error.source_response = browser_error_evidence(
+                {
+                    "phase": "sandbox_execute",
+                    "exception_type": type(cause).__name__,
+                    "message": str(cause),
+                }
+            )
             raise error from cause
         if result.timed_out or result.exit_code != 0:
             error = PublicToolError(ToolFailureCode.BROWSER_ACTION_FAILED)
-            error.source_response = browser_error_evidence({
-                "phase": "browser_render", "exit_code": result.exit_code,
-                "timed_out": result.timed_out, "timeout_seconds": timeout_seconds,
-                "stdout": result.stdout, "stderr": result.stderr,
-                "capture": {"truncated": result.truncated, "capture_error": result.capture_error,
-                            "recoverable": result.recoverable},
-            }, truncated=result.truncated)
+            error.source_response = browser_error_evidence(
+                {
+                    "phase": "browser_render",
+                    "exit_code": result.exit_code,
+                    "timed_out": result.timed_out,
+                    "timeout_seconds": timeout_seconds,
+                    "stdout": result.stdout,
+                    "stderr": result.stderr,
+                    "capture": {
+                        "truncated": result.truncated,
+                        "capture_error": result.capture_error,
+                        "recoverable": result.recoverable,
+                    },
+                },
+                truncated=result.truncated,
+            )
             raise error
         return BrowserPage(
             url=url,

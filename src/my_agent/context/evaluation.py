@@ -65,7 +65,8 @@ def measure_context_run(
     input_tokens = sum(
         TokenUsage.model_validate(event.payload.get("usage") or {}).input_tokens
         for event in events
-        if event.type in {
+        if event.type
+        in {
             EventType.MODEL_COMPLETED,
             EventType.CONTEXT_COMPACTED,
             EventType.CONVERSATION_CONTEXT_COMPACTED,
@@ -73,14 +74,19 @@ def measure_context_run(
         }
     )
     summary_model_calls = sum(
-        event.type in {EventType.CONTEXT_COMPACTED, EventType.CONVERSATION_CONTEXT_COMPACTED,
-                       EventType.CONTEXT_COMPACTION_FAILED}
+        event.type
+        in {
+            EventType.CONTEXT_COMPACTED,
+            EventType.CONVERSATION_CONTEXT_COMPACTED,
+            EventType.CONTEXT_COMPACTION_FAILED,
+        }
         and event.payload.get("usage") is not None
         for event in events
     )
     result_reads = sum(
         event.payload.get("call", {}).get("name") in {"tool_result_read", "tool_result_search"}
-        for event in events if event.type == EventType.TOOL_COMPLETED
+        for event in events
+        if event.type == EventType.TOOL_COMPLETED
     )
     return ContextRunMetrics(
         task_succeeded=task_succeeded,

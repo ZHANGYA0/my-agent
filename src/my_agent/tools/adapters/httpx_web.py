@@ -6,11 +6,15 @@ import io
 from urllib.parse import urljoin
 
 import httpx
-from pypdf import PdfReader
 
+from my_agent.observability.http_capture import capture_async_client
 from my_agent.tools.external_protocol import WebDownloadResult, WebFetchResult
-from my_agent.tools.failures import PublicToolValueError, ToolFailureCode
-from my_agent.tools.network import validate_network_target
+from my_agent.tools.failures import (
+    PublicNetworkPermissionError,
+    PublicToolValueError,
+    ToolFailureCode,
+)
+from my_agent.tools.network import network_target_diagnostics, validate_network_target
 
 
 class HttpxWebClient:
@@ -46,6 +50,8 @@ class HttpxWebClient:
         ):
             if result.truncated:
                 raise PublicToolValueError(ToolFailureCode.PDF_BYTE_LIMIT)
+            from pypdf import PdfReader
+
             reader = PdfReader(io.BytesIO(result.content))
             if reader.is_encrypted:
                 raise PublicToolValueError(ToolFailureCode.PDF_ENCRYPTED)
@@ -114,7 +120,8 @@ class HttpxWebClient:
         headers: dict[str, str] | None,
     ) -> WebDownloadResult:
         current_url = url
-        async with httpx.AsyncClient(
+        async with capture_async_client(
+            provider="web-http",
             transport=self._transport,
             follow_redirects=False,
             timeout=timeout_seconds,
@@ -130,8 +137,19 @@ class HttpxWebClient:
                 async with client.stream("GET", current_url) as response:
                     if response.is_redirect:
                         if headers:
-                            raise PermissionError(
-                                "Authenticated Web requests cannot follow redirects."
+                            raise PublicNetworkPermissionError(
+                                ToolFailureCode.AUTHENTICATED_REDIRECT_DENIED,
+                                {
+                                    **network_target_diagnostics(current_url),
+                                    "rule": "no_secret_headers_on_redirect",
+                                    "redirect_target": network_target_diagnostics(
+                                        urljoin(
+                                            str(response.url),
+                                            response.headers.get("location", ""),
+                                        )
+                                    ),
+                                },
+                                secret_values=tuple(headers.values()),
                             )
                         location = response.headers.get("location")
                         if location is None or redirect_count >= self._max_redirects:

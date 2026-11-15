@@ -50,7 +50,9 @@ async def test_context_compactor_requests_json_object_output() -> None:
     assert LLMContextCompactor.PROMPT_VERSION == "context-summary-v5"
     assert result.summary["important_facts"] == ["ORCHID-741"]
     assert result.validation == {
-        "json_parsed": True, "schema_valid": True, "output_cap_attempts": [4_096],
+        "json_parsed": True,
+        "schema_valid": True,
+        "output_cap_attempts": [4_096],
     }
 
 
@@ -58,9 +60,9 @@ async def test_context_compactor_requests_json_object_output() -> None:
 async def test_compaction_transports_orphan_parallel_call_as_inert_data() -> None:
     provider = _CapturingProvider()
     compactor = LLMContextCompactor(provider, "test-model", reasoning_effort="minimal")
-    orphan = ModelInputItem.tool_call(ToolCall(
-        call_id="parallel-1", name="web_fetch", arguments={"url": "https://example.com"}
-    ))
+    orphan = ModelInputItem.tool_call(
+        ToolCall(call_id="parallel-1", name="web_fetch", arguments={"url": "https://example.com"})
+    )
 
     await compactor.compact([ModelInputItem.message("user", "goal"), orphan])
 
@@ -85,7 +87,10 @@ async def test_compaction_increases_cap_only_after_output_limit() -> None:
 
     provider = _TruncatedTwice()
     compactor = LLMContextCompactor(
-        provider, "test-model", max_output_tokens=4_096, max_retry_output_tokens=16_384,
+        provider,
+        "test-model",
+        max_output_tokens=4_096,
+        max_retry_output_tokens=16_384,
     )
     items = [ModelInputItem.message("user", "remember ORCHID-741")]
 
@@ -105,7 +110,10 @@ async def test_compaction_does_not_expand_cap_for_non_limit_error() -> None:
 
     provider = _BadJson()
     compactor = LLMContextCompactor(
-        provider, "test-model", max_output_tokens=4_096, max_retry_output_tokens=16_384,
+        provider,
+        "test-model",
+        max_output_tokens=4_096,
+        max_retry_output_tokens=16_384,
     )
 
     with pytest.raises(json.JSONDecodeError):

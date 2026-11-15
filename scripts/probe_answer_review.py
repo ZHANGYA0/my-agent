@@ -90,7 +90,9 @@ def source_candidate(path: Path) -> tuple[int, str]:
 
 
 def compact_evidence(
-    items: list[ModelInputItem], *, include_web_evidence: bool = False,
+    items: list[ModelInputItem],
+    *,
+    include_web_evidence: bool = False,
 ) -> list[ModelInputItem]:
     """Keep file evidence with explicit invocation identity; no semantic answer extraction."""
     calls = {item.call_id: item for item in items if item.kind == "tool_call"}
@@ -122,11 +124,14 @@ def compact_evidence(
             content = json.dumps(data, ensure_ascii=False)
         # Do not silently truncate command output or zero-match search coverage.
         if len(content) > 16000:
-            content = json.dumps({
-                "diagnostic_omitted": True, "reason": "result exceeds 16000 characters",
-                "original_chars": len(content),
-                "original_sha256": hashlib.sha256(content.encode()).hexdigest(),
-            })
+            content = json.dumps(
+                {
+                    "diagnostic_omitted": True,
+                    "reason": "result exceeds 16000 characters",
+                    "original_chars": len(content),
+                    "original_sha256": hashlib.sha256(content.encode()).hexdigest(),
+                }
+            )
         result.extend([call, item.model_copy(update={"content": content})])
     return result
 
@@ -138,8 +143,13 @@ async def run(args: argparse.Namespace) -> None:
     sequence, payload = _last_request(path)
     candidate_sequence: int | None = None
     candidate = ""
-    if not (args.source_document or args.source_image or args.contract_solve
-            or args.direct_image_solve or args.solve_from_evidence):
+    if not (
+        args.source_document
+        or args.source_image
+        or args.contract_solve
+        or args.direct_image_solve
+        or args.solve_from_evidence
+    ):
         candidate_sequence, candidate = source_candidate(path)
     snapshot = cast(dict[str, Any], payload["request"])
     selected_model = getattr(args, "model", None) or str(payload["model"])
@@ -153,17 +163,15 @@ async def run(args: argparse.Namespace) -> None:
         text = original.content or ""
         if text.count("n = n+1") != 1:
             raise ValueError("Clarification diagnostic requires exactly one malformed equality.")
-        original = original.model_copy(update={
-            "content": text.replace("n = n+1", "x_n = x_{n+1}")
-        })
+        original = original.model_copy(update={"content": text.replace("n = n+1", "x_n = x_{n+1}")})
     if args.clarify_repetition:
         text = original.content or ""
         phrase = "the total number of lines and notes minus"
         if text.count(phrase) != 1:
             raise ValueError("Clarification diagnostic requires exactly one count clause.")
-        original = original.model_copy(update={
-            "content": text.replace(phrase, "a number of times equal to " + phrase)
-        })
+        original = original.model_copy(
+            update={"content": text.replace(phrase, "a number of times equal to " + phrase)}
+        )
     evidence = compact_evidence(source_items, include_web_evidence=args.include_web_evidence)
     if args.source_document:
         evidence = await source_document_evidence(args.source_document, args.document_query)
@@ -173,61 +181,115 @@ async def run(args: argparse.Namespace) -> None:
             {"path": image_path.name},
             ToolExecutionContext(run_id=uuid4(), workspace=image_path.parent),
         )
-        evidence.extend([ModelInputItem.tool_call(ToolCall(
-            call_id="human-selected-source-image", name="view_image",
-            arguments={"path": image_path.name},
-        )), ModelInputItem.tool_result(
-            "human-selected-source-image", "view_image", json.dumps(image_result),
-            context_trust="untrusted_external",
-        )])
+        evidence.extend(
+            [
+                ModelInputItem.tool_call(
+                    ToolCall(
+                        call_id="human-selected-source-image",
+                        name="view_image",
+                        arguments={"path": image_path.name},
+                    )
+                ),
+                ModelInputItem.tool_result(
+                    "human-selected-source-image",
+                    "view_image",
+                    json.dumps(image_result),
+                    context_trust="untrusted_external",
+                ),
+            ]
+        )
     if args.direct_image_solve:
         first_image_id = next(
-            item.call_id for item in evidence
+            item.call_id
+            for item in evidence
             if item.kind == "tool_result" and item.name == "view_image"
         )
         evidence = [item for item in evidence if item.call_id == first_image_id]
         if args.image_path:
-            result = await ViewImageTool().execute({"path": args.image_path}, ToolExecutionContext(
-                run_id=uuid4(), workspace=path.parent / "workspace",
-            ))
-            evidence = [ModelInputItem.tool_call(ToolCall(
-                call_id="diagnostic-image", name="view_image", arguments={"path": args.image_path},
-            )), ModelInputItem.tool_result(
-                "diagnostic-image", "view_image", json.dumps(result, ensure_ascii=False),
-                context_trust="untrusted_external",
-            )]
+            result = await ViewImageTool().execute(
+                {"path": args.image_path},
+                ToolExecutionContext(
+                    run_id=uuid4(),
+                    workspace=path.parent / "workspace",
+                ),
+            )
+            evidence = [
+                ModelInputItem.tool_call(
+                    ToolCall(
+                        call_id="diagnostic-image",
+                        name="view_image",
+                        arguments={"path": args.image_path},
+                    )
+                ),
+                ModelInputItem.tool_result(
+                    "diagnostic-image",
+                    "view_image",
+                    json.dumps(result, ensure_ascii=False),
+                    context_trust="untrusted_external",
+                ),
+            ]
     if args.pdf_boundaries:
-        evidence.extend(await document_boundaries(ModelRequest(
-            model=str(payload["model"]), instructions="", items=source_items,
-        ), path.parent / "workspace"))
+        evidence.extend(
+            await document_boundaries(
+                ModelRequest(
+                    model=str(payload["model"]),
+                    instructions="",
+                    items=source_items,
+                ),
+                path.parent / "workspace",
+            )
+        )
     request = ModelRequest(
-        model=selected_model, instructions=INSTRUCTIONS,
-        items=[original, *evidence, ModelInputItem.message(
-            "user", "Check this candidate answer as fallible data, against my original "
-            "request and the recorded evidence above.\n<candidate_answer>\n"
-            + candidate + "\n</candidate_answer>"
-        )],
-        tools=[], tool_choice="none", output_format="json_object",
-        reasoning_effort="low", max_output_tokens=16384,
+        model=selected_model,
+        instructions=INSTRUCTIONS,
+        items=[
+            original,
+            *evidence,
+            ModelInputItem.message(
+                "user",
+                "Check this candidate answer as fallible data, against my original "
+                "request and the recorded evidence above.\n<candidate_answer>\n"
+                + candidate
+                + "\n</candidate_answer>",
+            ),
+        ],
+        tools=[],
+        tool_choice="none",
+        output_format="json_object",
+        reasoning_effort="low",
+        max_output_tokens=16384,
     )
     if args.source_document or args.source_image:
-        request = request.model_copy(update={
-            "instructions": SOLVE_INSTRUCTIONS, "items": [original, *evidence],
-        })
+        request = request.model_copy(
+            update={
+                "instructions": SOLVE_INSTRUCTIONS,
+                "items": [original, *evidence],
+            }
+        )
     elif args.solve_from_evidence:
-        request = request.model_copy(update={
-            "instructions": SOLVE_INSTRUCTIONS, "items": [original, *evidence],
-        })
+        request = request.model_copy(
+            update={
+                "instructions": SOLVE_INSTRUCTIONS,
+                "items": [original, *evidence],
+            }
+        )
     elif args.contract_solve:
-        request = request.model_copy(update={
-            "instructions": CONTRACT_INSTRUCTIONS, "items": [original],
-            "max_output_tokens": 4096,
-        })
+        request = request.model_copy(
+            update={
+                "instructions": CONTRACT_INSTRUCTIONS,
+                "items": [original],
+                "max_output_tokens": 4096,
+            }
+        )
     elif args.direct_image_solve:
-        request = request.model_copy(update={
-            "instructions": SOLVE_INSTRUCTIONS, "items": [original, *evidence],
-            "reasoning_effort": "minimal", "max_output_tokens": 8192,
-        })
+        request = request.model_copy(
+            update={
+                "instructions": SOLVE_INSTRUCTIONS,
+                "items": [original, *evidence],
+                "reasoning_effort": "minimal",
+                "max_output_tokens": 8192,
+            }
+        )
     if args.no_thinking:
         request = request.model_copy(update={"reasoning_effort": "none"})
     if args.plain_output:
@@ -237,9 +299,12 @@ async def run(args: argparse.Namespace) -> None:
     if args.max_output_tokens:
         request = request.model_copy(update={"max_output_tokens": args.max_output_tokens})
     plan = {
-        "created_at": datetime.now(UTC).isoformat(), "diagnostic_only": True,
-        "task_id": args.task_id, "source_sequence": sequence,
-        "source_model": str(payload["model"]), "candidate_model": selected_model,
+        "created_at": datetime.now(UTC).isoformat(),
+        "diagnostic_only": True,
+        "task_id": args.task_id,
+        "source_sequence": sequence,
+        "source_model": str(payload["model"]),
+        "candidate_model": selected_model,
         "model_override": getattr(args, "model", None),
         "candidate_sequence": candidate_sequence,
         "source_events_sha256": hashlib.sha256(
@@ -247,14 +312,16 @@ async def run(args: argparse.Namespace) -> None:
         ).hexdigest(),
         "request_sha256": fingerprint(request.model_dump(mode="json")),
         "request": request.model_dump(mode="json"),
-        "repeats": args.repeats, "timeout_seconds": args.timeout_seconds,
+        "repeats": args.repeats,
+        "timeout_seconds": args.timeout_seconds,
         "clarification_diagnostic_only": args.clarify_adjacent_equality,
         "repetition_clarification_diagnostic_only": args.clarify_repetition,
         "contract_solve": args.contract_solve,
         "include_web_evidence": args.include_web_evidence,
         "solve_from_evidence": args.solve_from_evidence,
         "direct_image_solve": args.direct_image_solve,
-        "plain_output": args.plain_output, "no_thinking": args.no_thinking,
+        "plain_output": args.plain_output,
+        "no_thinking": args.no_thinking,
         "diagnostic_image_path": args.image_path,
         "human_selected_document": str(args.source_document) if args.source_document else None,
         "human_selected_image": str(args.source_image) if args.source_image else None,
@@ -263,11 +330,15 @@ async def run(args: argparse.Namespace) -> None:
             await asyncio.to_thread(Path(__file__).read_bytes)
         ).hexdigest(),
     }
-    await asyncio.to_thread((directory / "plan.json").write_text,
-                          json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")
+    await asyncio.to_thread(
+        (directory / "plan.json").write_text,
+        json.dumps(plan, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
     client = AsyncArk(
         api_key=os.environ["MY_AGENT_VOLCENGINE_API_KEY"],
-        base_url=VOLCENGINE_AGENT_PLAN_BASE_URL, max_retries=0,
+        base_url=VOLCENGINE_AGENT_PLAN_BASE_URL,
+        max_retries=0,
     )
     provider = VolcengineResponsesProvider("unused", client=client)
     results: list[dict[str, Any]] = []
@@ -278,43 +349,63 @@ async def run(args: argparse.Namespace) -> None:
                 contract_report = report
                 await asyncio.to_thread(
                     (directory / f"{repeat}-contract.json").write_text,
-                    json.dumps(contract_report, ensure_ascii=False, indent=2), encoding="utf-8",
+                    json.dumps(contract_report, ensure_ascii=False, indent=2),
+                    encoding="utf-8",
                 )
-                solve_request = request.model_copy(update={
-                    "instructions": SOLVE_INSTRUCTIONS,
-                    "max_output_tokens": args.max_output_tokens or 16384,
-                    "items": [original, ModelInputItem.message(
-                        "user", "Fallible task interpretation (check against my original "
-                        "request):\n" + str(contract_report["generated_text"])
-                    ), *evidence],
-                })
+                solve_request = request.model_copy(
+                    update={
+                        "instructions": SOLVE_INSTRUCTIONS,
+                        "max_output_tokens": args.max_output_tokens or 16384,
+                        "items": [
+                            original,
+                            ModelInputItem.message(
+                                "user",
+                                "Fallible task interpretation (check against my original "
+                                "request):\n" + str(contract_report["generated_text"]),
+                            ),
+                            *evidence,
+                        ],
+                    }
+                )
                 await asyncio.to_thread(
                     (directory / f"{repeat}-solve-request.json").write_text,
-                    json.dumps(solve_request.model_dump(mode="json"),
-                               ensure_ascii=False, indent=2), encoding="utf-8",
+                    json.dumps(solve_request.model_dump(mode="json"), ensure_ascii=False, indent=2),
+                    encoding="utf-8",
                 )
                 report = await generate_report(
-                    provider, client, solve_request, args.timeout_seconds,
+                    provider,
+                    client,
+                    solve_request,
+                    args.timeout_seconds,
                 )
                 report["contract_report"] = contract_report
-                report["solve_request_sha256"] = fingerprint(
-                    solve_request.model_dump(mode="json")
-                )
+                report["solve_request_sha256"] = fingerprint(solve_request.model_dump(mode="json"))
             report["repeat"] = repeat
             results.append(report)
             await asyncio.to_thread(
                 (directory / f"{repeat}.json").write_text,
-                json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8"
+                json.dumps(report, ensure_ascii=False, indent=2),
+                encoding="utf-8",
             )
-            print(json.dumps({k: v for k, v in report.items()
-                              if k not in {"generated_text", "contract_report"}}),
-                  flush=True)
+            print(
+                json.dumps(
+                    {
+                        k: v
+                        for k, v in report.items()
+                        if k not in {"generated_text", "contract_report"}
+                    }
+                ),
+                flush=True,
+            )
             if report["status"] != "completed":
                 break
     finally:
         await client.close()
-    await asyncio.to_thread((directory / "results.json").write_text,
-                          json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
+    await asyncio.to_thread(
+        (directory / "results.json").write_text,
+        json.dumps(results, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
 
 
 async def source_document_evidence(path: Path, query: str) -> list[ModelInputItem]:
@@ -327,14 +418,27 @@ async def source_document_evidence(path: Path, query: str) -> list[ModelInputIte
 
     def add(name: str, arguments: dict[str, Any], result: dict[str, Any]) -> None:
         call_id = f"source-document-{len(evidence)}"
-        evidence.extend([ModelInputItem.tool_call(ToolCall(
-            call_id=call_id, name=name, arguments=arguments,
-        )), ModelInputItem.tool_result(call_id, name, json.dumps(result, ensure_ascii=False))])
+        evidence.extend(
+            [
+                ModelInputItem.tool_call(
+                    ToolCall(
+                        call_id=call_id,
+                        name=name,
+                        arguments=arguments,
+                    )
+                ),
+                ModelInputItem.tool_result(call_id, name, json.dumps(result, ensure_ascii=False)),
+            ]
+        )
 
     arguments: dict[str, Any] = {"path": path.name, "start": 1, "limit": 2, "max_chars": 12000}
     add("inspect_file", arguments, await inspector.execute(arguments, context))
-    search_arguments: dict[str, Any] = {"path": path.name, "query": query,
-                                        "max_pdf_pages_scanned": 100, "max_matches": 100}
+    search_arguments: dict[str, Any] = {
+        "path": path.name,
+        "query": query,
+        "max_pdf_pages_scanned": 100,
+        "max_matches": 100,
+    }
     pages: set[int] = set()
     for _ in range(10):
         found = await searcher.execute(search_arguments, context)
@@ -348,8 +452,7 @@ async def source_document_evidence(path: Path, query: str) -> list[ModelInputIte
     if len(pages) > 10:
         raise ValueError("Diagnostic literal query matched more than 10 pages.")
     for page in sorted(pages):
-        arguments = {"path": path.name, "start": max(1, page - 1),
-                     "limit": 3, "max_chars": 16000}
+        arguments = {"path": path.name, "start": max(1, page - 1), "limit": 3, "max_chars": 16000}
         add("inspect_file", arguments, await inspector.execute(arguments, context))
     return evidence
 
@@ -363,33 +466,70 @@ def main() -> None:
     )
     parser.add_argument("--output-directory", type=Path, required=True)
     parser.add_argument("--pdf-boundaries", action="store_true")
-    parser.add_argument("--contract-solve", action="store_true",
-                        help="Diagnostic: parse requirements before evidence, omit candidate.")
-    parser.add_argument("--include-web-evidence", action="store_true",
-                        help="Diagnostic: retain saved bounded web reads and result pages.")
-    parser.add_argument("--solve-from-evidence", action="store_true",
-                        help="Diagnostic: solve from existing evidence without the old candidate.")
-    parser.add_argument("--direct-image-solve", action="store_true",
-                        help="Diagnostic: original task and first image, no old observations.")
+    parser.add_argument(
+        "--contract-solve",
+        action="store_true",
+        help="Diagnostic: parse requirements before evidence, omit candidate.",
+    )
+    parser.add_argument(
+        "--include-web-evidence",
+        action="store_true",
+        help="Diagnostic: retain saved bounded web reads and result pages.",
+    )
+    parser.add_argument(
+        "--solve-from-evidence",
+        action="store_true",
+        help="Diagnostic: solve from existing evidence without the old candidate.",
+    )
+    parser.add_argument(
+        "--direct-image-solve",
+        action="store_true",
+        help="Diagnostic: original task and first image, no old observations.",
+    )
     parser.add_argument("--image-path", help="Diagnostic: existing derived workspace image.")
-    parser.add_argument("--source-document", type=Path,
-                        help="Diagnostic: human-selected legal copy; not an autonomous pass.")
-    parser.add_argument("--source-image", type=Path,
-                        help="Diagnostic: human-selected source pixels; never an autonomous pass.")
+    parser.add_argument(
+        "--source-document",
+        type=Path,
+        help="Diagnostic: human-selected legal copy; not an autonomous pass.",
+    )
+    parser.add_argument(
+        "--source-image",
+        type=Path,
+        help="Diagnostic: human-selected source pixels; never an autonomous pass.",
+    )
     parser.add_argument("--document-query", help="Literal term from the original question.")
-    parser.add_argument("--plain-output", action="store_true",
-                        help="Diagnostic: remove forced JSON, retain prompt/schema request.")
-    parser.add_argument("--no-thinking", action="store_true",
-                        help="Diagnostic: reasoning effort none; never a production change.")
-    parser.add_argument("--reasoning-effort", choices=("low", "medium", "high"),
-                        help="Diagnostic: override reasoning; cannot combine with no-thinking.")
-    parser.add_argument("--max-output-tokens", type=int, choices=(16384, 32768, 65536),
-                        help="Diagnostic only: output bound; not a production change.")
+    parser.add_argument(
+        "--plain-output",
+        action="store_true",
+        help="Diagnostic: remove forced JSON, retain prompt/schema request.",
+    )
+    parser.add_argument(
+        "--no-thinking",
+        action="store_true",
+        help="Diagnostic: reasoning effort none; never a production change.",
+    )
+    parser.add_argument(
+        "--reasoning-effort",
+        choices=("low", "medium", "high"),
+        help="Diagnostic: override reasoning; cannot combine with no-thinking.",
+    )
+    parser.add_argument(
+        "--max-output-tokens",
+        type=int,
+        choices=(16384, 32768, 65536),
+        help="Diagnostic only: output bound; not a production change.",
+    )
     parser.add_argument("--timeout-seconds", type=int, choices=(90, 120), default=90)
-    parser.add_argument("--clarify-adjacent-equality", action="store_true",
-                        help="Diagnostic only: replace n=n+1 with x_n=x_(n+1), not a repair.")
-    parser.add_argument("--clarify-repetition", action="store_true",
-                        help="Diagnostic only: make omitted repetition relation explicit.")
+    parser.add_argument(
+        "--clarify-adjacent-equality",
+        action="store_true",
+        help="Diagnostic only: replace n=n+1 with x_n=x_(n+1), not a repair.",
+    )
+    parser.add_argument(
+        "--clarify-repetition",
+        action="store_true",
+        help="Diagnostic only: make omitted repetition relation explicit.",
+    )
     parser.add_argument("--repeats", type=int, choices=(1, 2, 3), default=2)
     args = parser.parse_args()
     if args.no_thinking and args.reasoning_effort:

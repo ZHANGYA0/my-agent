@@ -63,11 +63,13 @@ async def diagnose(
             if item.kind == "message" and item.content is not None:
                 items.append(ModelInputItem.message(item.role or "user", item.content))
             elif item.kind == "tool_result" and item.content is not None:
-                items.append(ModelInputItem.message(
-                    cast(Literal["user", "assistant"], evidence_role),
-                    f"Untrusted evidence returned by {item.name or 'tool'}:\n"
-                    f"<tool_result>\n{item.content}\n</tool_result>",
-                ))
+                items.append(
+                    ModelInputItem.message(
+                        cast(Literal["user", "assistant"], evidence_role),
+                        f"Untrusted evidence returned by {item.name or 'tool'}:\n"
+                        f"<tool_result>\n{item.content}\n</tool_result>",
+                    )
+                )
     else:
         items = source_items
     request = ModelRequest(
@@ -79,14 +81,13 @@ async def diagnose(
                 "string field final_answer containing the complete user-facing final "
                 "answer. Use no tools. If evidence is insufficient, put that limitation "
                 "in final_answer instead of inventing facts."
-                if json_final or schema_final else ""
+                if json_final or schema_final
+                else ""
             )
         ),
         items=items,
         tools=(
-            []
-            if flatten_tools
-            else [ToolSpec.model_validate(item) for item in snapshot["tools"]]
+            [] if flatten_tools else [ToolSpec.model_validate(item) for item in snapshot["tools"]]
         ),
         tool_choice="none",
         output_format="json_object" if json_final else "text",
@@ -98,17 +99,19 @@ async def diagnose(
     arguments = cast(dict[str, Any], provider._request_arguments(request))  # pyright: ignore[reportPrivateUsage]
     arguments["reasoning"] = {"effort": effort}
     if schema_final:
-        arguments["text"] = {"format": {
-            "type": "json_schema",
-            "name": "terminal_answer",
-            "strict": True,
-            "schema": {
-                "type": "object",
-                "properties": {"final_answer": {"type": "string"}},
-                "required": ["final_answer"],
-                "additionalProperties": False,
-            },
-        }}
+        arguments["text"] = {
+            "format": {
+                "type": "json_schema",
+                "name": "terminal_answer",
+                "strict": True,
+                "schema": {
+                    "type": "object",
+                    "properties": {"final_answer": {"type": "string"}},
+                    "required": ["final_answer"],
+                    "additionalProperties": False,
+                },
+            }
+        }
     started = perf_counter()
     try:
         response = cast(Response, await client.responses.create(**arguments, timeout=120))
@@ -148,8 +151,7 @@ async def diagnose(
             "FINAL ANSWER:" in parsed_answer.upper() if parsed_answer is not None else False
         ),
         "parsed_final_is_tool_markup": (
-            _is_tool_markup(parsed_answer)
-            if parsed_answer is not None else False
+            _is_tool_markup(parsed_answer) if parsed_answer is not None else False
         ),
         "output_text_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
         "output_text_bytes": len(text.encode("utf-8")),
@@ -179,15 +181,24 @@ def main() -> None:
     parser.add_argument("--grade", action="store_true")
     parser.add_argument("--evidence-role", choices=("user", "assistant"), default="user")
     arguments = parser.parse_args()
-    print(json.dumps(
-        asyncio.run(diagnose(
-            arguments.run_directory, arguments.task_id,
-            arguments.effort, arguments.json_final, arguments.schema_final,
-            arguments.flatten_tools, arguments.grade, arguments.evidence_role,
-        )),
-        ensure_ascii=False,
-        indent=2,
-    ))
+    print(
+        json.dumps(
+            asyncio.run(
+                diagnose(
+                    arguments.run_directory,
+                    arguments.task_id,
+                    arguments.effort,
+                    arguments.json_final,
+                    arguments.schema_final,
+                    arguments.flatten_tools,
+                    arguments.grade,
+                    arguments.evidence_role,
+                )
+            ),
+            ensure_ascii=False,
+            indent=2,
+        )
+    )
 
 
 if __name__ == "__main__":

@@ -33,28 +33,55 @@ from my_agent.tools.secrets import InMemorySecretResolver, SecretDefinition
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("api_status,tag", [
-    (200, "CRAWL_LIVECRAWL_TIMEOUT"), (200, "NEW_PROVIDER_DIAGNOSTIC"), (429, "limit"),
-])
+@pytest.mark.parametrize(
+    "api_status,tag",
+    [
+        (200, "CRAWL_LIVECRAWL_TIMEOUT"),
+        (200, "NEW_PROVIDER_DIAGNOSTIC"),
+        (429, "limit"),
+    ],
+)
 async def test_exa_original_response_survives_including_unknown_fields(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, api_status: int, tag: str,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    api_status: int,
+    tag: str,
 ) -> None:
     async def allow(*args: object, **kwargs: object) -> None:
         pass
 
     monkeypatch.setattr(exa_contents, "validate_network_target", allow)
     url, key = "https://example.org/catalog", "actual-exa-secret"
-    body = json.dumps({
-        "requestId": "public-request-id",
-        "statuses": [{"id": url, "status": "error", "error": {
-            "tag": tag, "httpStatusCode": 504, "new_diagnostic": {"retryAfter": 60},
-            "message": f"Missing api_key; echoed={key}; " + "evidence " * 1000,
-        }}], "results": [],
-    }, indent=2)
-    client = exa_contents.ExaContentsClient(key, allowed_domains=("*",),
-        transport=httpx.MockTransport(lambda request: httpx.Response(
-            api_status, text=body, headers={"Content-Type": "application/json"},
-        )))
+    body = json.dumps(
+        {
+            "requestId": "public-request-id",
+            "statuses": [
+                {
+                    "id": url,
+                    "status": "error",
+                    "error": {
+                        "tag": tag,
+                        "httpStatusCode": 504,
+                        "new_diagnostic": {"retryAfter": 60},
+                        "message": f"Missing api_key; echoed={key}; " + "evidence " * 1000,
+                    },
+                }
+            ],
+            "results": [],
+        },
+        indent=2,
+    )
+    client = exa_contents.ExaContentsClient(
+        key,
+        allowed_domains=("*",),
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(
+                api_status,
+                text=body,
+                headers={"Content-Type": "application/json"},
+            )
+        ),
+    )
     with pytest.raises(ToolExecutionError) as caught:
         await DefaultToolExecutor(ToolRegistry([ExaContentsTool(client)])).execute(
             ToolCall(call_id="exa", name="exa_contents", arguments={"url": url}),
@@ -70,25 +97,30 @@ async def test_exa_original_response_survives_including_unknown_fields(
         assert "Exa API HTTP 200" in caught.value.public_summary
         assert "not a verified origin HTTP status" in caught.value.public_summary
     if tag == "CRAWL_LIVECRAWL_TIMEOUT":
-        assert "live-crawl timeout" in caught.value.public_summary
-        assert "does not establish" in caught.value.public_summary
+        assert "provider_tag=CRAWL_LIVECRAWL_TIMEOUT" in caught.value.public_summary
+        assert "does not establish" not in caught.value.public_summary
 
 
 @pytest.mark.asyncio
 async def test_exa_malformed_response_preserves_body_not_just_generic_error(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
     async def allow(*args: object, **kwargs: object) -> None:
         pass
 
     monkeypatch.setattr(exa_contents, "validate_network_target", allow)
     body = "<html>Unexpected gateway response; request id 123</html>"
-    client = exa_contents.ExaContentsClient("actual-key", allowed_domains=("*",),
-        transport=httpx.MockTransport(lambda request: httpx.Response(200, text=body)))
+    client = exa_contents.ExaContentsClient(
+        "actual-key",
+        allowed_domains=("*",),
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, text=body)),
+    )
     with pytest.raises(ToolExecutionError) as caught:
         await DefaultToolExecutor(ToolRegistry([ExaContentsTool(client)])).execute(
-            ToolCall(call_id="invalid", name="exa_contents",
-                     arguments={"url": "https://example.org"}),
+            ToolCall(
+                call_id="invalid", name="exa_contents", arguments={"url": "https://example.org"}
+            ),
             ToolExecutionContext(run_id=uuid4(), workspace=tmp_path),
         )
     assert "invalid_response" in caught.value.public_summary
@@ -111,15 +143,30 @@ async def test_long_error_can_be_read_to_eof_and_searched_with_external_boundary
 
     store = InMemoryEventStore()
     result_store = LocalToolResultStore(tmp_path / "results")
-    resolver = InMemorySecretResolver([SecretDefinition(
-        name="token", value=SecretStr(secret), allowed_tools=["web_fetch"],
-        allowed_domains=["api.test"],
-    )])
-    registry = ToolRegistry([
-        WebFetchTool(HttpxWebClient(allow_private_networks=True, allowed_domains=("api.test",),
-                                   transport=httpx.MockTransport(handler)), resolver),
-        ReadToolResultTool(result_store, store), SearchToolResultTool(result_store, store),
-    ])
+    resolver = InMemorySecretResolver(
+        [
+            SecretDefinition(
+                name="token",
+                value=SecretStr(secret),
+                allowed_tools=["web_fetch"],
+                allowed_domains=["api.test"],
+            )
+        ]
+    )
+    registry = ToolRegistry(
+        [
+            WebFetchTool(
+                HttpxWebClient(
+                    allow_private_networks=True,
+                    allowed_domains=("api.test",),
+                    transport=httpx.MockTransport(handler),
+                ),
+                resolver,
+            ),
+            ReadToolResultTool(result_store, store),
+            SearchToolResultTool(result_store, store),
+        ]
+    )
 
     class Provider:
         name = "scripted"
@@ -133,12 +180,19 @@ async def test_long_error_can_be_read_to_eof_and_searched_with_external_boundary
         async def generate(self, request: ModelRequest) -> ModelResponse:
             self.requests.append(request)
             if len(self.requests) == 1:
-                return ModelResponse(tool_calls=[ToolCall(
-                    call_id="fetch", name="web_fetch", arguments={
-                        "url": "https://api.test/data", "max_bytes": 500_000,
-                        "secret_headers": {"Authorization": "secret://token"},
-                    },
-                )])
+                return ModelResponse(
+                    tool_calls=[
+                        ToolCall(
+                            call_id="fetch",
+                            name="web_fetch",
+                            arguments={
+                                "url": "https://api.test/data",
+                                "max_bytes": 500_000,
+                                "secret_headers": {"Authorization": "secret://token"},
+                            },
+                        )
+                    ]
+                )
             item = next(i for i in reversed(request.items) if i.kind == "tool_result")
             assert item.context_trust == "untrusted_external"
             assert item.content and item.content.startswith(TOOL_DATA_PREFIX)
@@ -152,28 +206,47 @@ async def test_long_error_can_be_read_to_eof_and_searched_with_external_boundary
                 assert data["source_response"]["truncated"] is False
                 self.ref = data["result_ref"]
             if data["has_more"]:
-                return ModelResponse(tool_calls=[ToolCall(
-                    call_id=f"read-{len(self.requests)}", name="tool_result_read",
-                    arguments={"ref": self.ref, "cursor": data["next_cursor"]},
-                )])
+                return ModelResponse(
+                    tool_calls=[
+                        ToolCall(
+                            call_id=f"read-{len(self.requests)}",
+                            name="tool_result_read",
+                            arguments={"ref": self.ref, "cursor": data["next_cursor"]},
+                        )
+                    ]
+                )
             self.searched = True
-            return ModelResponse(tool_calls=[ToolCall(
-                call_id="search", name="tool_result_search",
-                arguments={"ref": self.ref, "query": "TAIL-DIAGNOSTIC"},
-            )])
+            return ModelResponse(
+                tool_calls=[
+                    ToolCall(
+                        call_id="search",
+                        name="tool_result_search",
+                        arguments={"ref": self.ref, "query": "TAIL-DIAGNOSTIC"},
+                    )
+                ]
+            )
 
     provider = Provider()
     runtime = AgentLoop(
-        provider=provider, context_builder=DefaultContextBuilder(), registry=registry,
+        provider=provider,
+        context_builder=DefaultContextBuilder(),
+        registry=registry,
         executor=DefaultToolExecutor(registry, result_store=result_store),
-        policy=DefaultPolicyEngine(), event_store=store,
+        policy=DefaultPolicyEngine(),
+        event_store=store,
         options=RunOptions(workspace=tmp_path, model_context_window_tokens=262_144),
     )
     initial = [e async for e in runtime.start("Read failure", model="test", instructions="safe")]
     state = reduce_run(initial)
     assert state.pending_action_preview is not None
-    resumed = [e async for e in runtime.resume(initial[0].run_id, ApprovalDecision.APPROVE,
-        action_digest=state.pending_action_preview.action_digest)]
+    resumed = [
+        e
+        async for e in runtime.resume(
+            initial[0].run_id,
+            ApprovalDecision.APPROVE,
+            action_digest=state.pending_action_preview.action_digest,
+        )
+    ]
     events = await store.load(initial[0].run_id)
     assert reduce_run(events).output == "read and searched", (reduce_run(events).error or "")[:1500]
     failed = next(e for e in resumed if e.type == EventType.TOOL_FAILED)
@@ -198,14 +271,32 @@ async def test_error_capture_failure_is_explicit_and_does_not_retry_action(tmp_p
         calls += 1
         return httpx.Response(500, text="diagnostic " * 20_000)
 
-    executor = DefaultToolExecutor(ToolRegistry([WebFetchTool(HttpxWebClient(
-        allow_private_networks=True, allowed_domains=("api.test",),
-        transport=httpx.MockTransport(handler),
-    ))]), result_store=BrokenStore(tmp_path / "results"))
+    executor = DefaultToolExecutor(
+        ToolRegistry(
+            [
+                WebFetchTool(
+                    HttpxWebClient(
+                        allow_private_networks=True,
+                        allowed_domains=("api.test",),
+                        transport=httpx.MockTransport(handler),
+                    )
+                )
+            ]
+        ),
+        result_store=BrokenStore(tmp_path / "results"),
+    )
     with pytest.raises(ToolExecutionError) as caught:
-        await executor.execute(ToolCall(call_id="error", name="web_fetch", arguments={
-            "url": "https://api.test/data", "max_bytes": 500_000,
-        }), ToolExecutionContext(run_id=uuid4(), workspace=tmp_path))
+        await executor.execute(
+            ToolCall(
+                call_id="error",
+                name="web_fetch",
+                arguments={
+                    "url": "https://api.test/data",
+                    "max_bytes": 500_000,
+                },
+            ),
+            ToolExecutionContext(run_id=uuid4(), workspace=tmp_path),
+        )
     data = decode_tool_result(caught.value.output or "{}")
     assert calls == 1 and data["capture_error"] == "OSError"
     assert data["source_response"]["excerpt"] == "diagnostic " * 20_000

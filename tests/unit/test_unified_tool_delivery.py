@@ -49,20 +49,30 @@ def test_small_400_line_result_is_not_automatically_cut_at_100_lines() -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("raw", [
-    "\n".join(f"line-{n}: " + "x" * 30 for n in range(4000)),
-    "中文🙂\"\\\t" * 20_000,
-    json.dumps({"truncated": True, "body": "x" * 80_000}),
-], ids=["long-lines", "unicode-single-line", "source-truncation-field"])
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "\n".join(f"line-{n}: " + "x" * 30 for n in range(4000)),
+        '中文🙂"\\\t' * 20_000,
+        json.dumps({"truncated": True, "body": "x" * 80_000}),
+    ],
+    ids=["long-lines", "unicode-single-line", "source-truncation-field"],
+)
 async def test_full_event_recovers_exactly_without_blob_or_nested_spooling(
-    tmp_path: Path, raw: str,
+    tmp_path: Path,
+    raw: str,
 ) -> None:
     run_id = uuid4()
     events = InMemoryEventStore()
-    await events.append(run_id, EventType.TOOL_COMPLETED, {
-        "call": {"call_id": "origin", "name": "fixture", "arguments": {}},
-        "output": raw, "output_format": "complete-v1",
-    })
+    await events.append(
+        run_id,
+        EventType.TOOL_COMPLETED,
+        {
+            "call": {"call_id": "origin", "name": "fixture", "arguments": {}},
+            "output": raw,
+            "output_format": "complete-v1",
+        },
+    )
     source = ModelInputItem.tool_result("origin", "fixture", raw)
     first = decode_tool_result(project_tool_result(source, run_id, None).content or "{}")
     assert first["delivery_status"] == "partial"
@@ -89,9 +99,14 @@ async def test_full_event_recovers_exactly_without_blob_or_nested_spooling(
 
 def test_metadata_fallback_preserves_recovery_route() -> None:
     raw = json.dumps({"document_images": [{"large": "x" * 100_000}], "content": "body"})
-    page = decode_tool_result(project_tool_result(
-        ModelInputItem.tool_result("large-metadata", "read_document", raw), uuid4(), None,
-    ).content or "{}")
+    page = decode_tool_result(
+        project_tool_result(
+            ModelInputItem.tool_result("large-metadata", "read_document", raw),
+            uuid4(),
+            None,
+        ).content
+        or "{}"
+    )
     assert page["has_more"] and page["next_cursor"]
     assert page["result_ref"] == page["ref"]
 
@@ -99,19 +114,23 @@ def test_metadata_fallback_preserves_recovery_route() -> None:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("interactive", [False, True])
 async def test_source_capture_cut_is_failure_not_context_paging(
-    tmp_path: Path, interactive: bool,
+    tmp_path: Path,
+    interactive: bool,
 ) -> None:
     class Browser:
         async def render(self, url, **kwargs):
             return BrowserPage(url=url, html="partial source", truncated=True)
 
         async def interact(self, url, steps, **kwargs):
-            return BrowserInteractionResult(url=url, title="partial", html="partial source",
-                                            truncated=True, path=None)
+            return BrowserInteractionResult(
+                url=url, title="partial", html="partial source", truncated=True, path=None
+            )
 
     tool = BrowserInteractTool(Browser()) if interactive else BrowserRenderTool(Browser())
     with pytest.raises(PublicToolError) as caught:
-        await tool.execute({"url": "https://example.org", "steps": []},
-                           ToolExecutionContext(run_id=uuid4(), workspace=tmp_path))
+        await tool.execute(
+            {"url": "https://example.org", "steps": []},
+            ToolExecutionContext(run_id=uuid4(), workspace=tmp_path),
+        )
     assert caught.value.code == ToolFailureCode.SOURCE_RESPONSE_TRUNCATED
     assert caught.value.source_response and caught.value.source_response.truncated

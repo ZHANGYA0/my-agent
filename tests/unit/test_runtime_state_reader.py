@@ -43,7 +43,8 @@ class _CountingSql(SqlAlchemyEventStore):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("mode", ["memory", "sql", "projecting"])
 async def test_state_reads_preserve_scope_semantics_and_complete_audit(
-    tmp_path: Path, mode: str,
+    tmp_path: Path,
+    mode: str,
 ) -> None:
     native = _CountingSql(f"sqlite+aiosqlite:///{(tmp_path / 'events.db').as_posix()}")
     if mode != "memory":
@@ -55,15 +56,34 @@ async def test_state_reads_preserve_scope_semantics_and_complete_audit(
     try:
         root, other, call = uuid4(), uuid4(), uuid4()
         for run in (root, other):
-            await source.append(run, EventType.RUN_STARTED, {
-                "input": "original", "model": "demo", "instructions": "rules",
-            })
-            await source.append(run, EventType.MODEL_STARTED, {
-                "request": {"audit_sentinel": "x" * 100_000}, "turn": 1,
-            }, model_call_id=call)
-            await source.append(run, EventType.MODEL_COMPLETED, {
-                "final_text": None, "reasoning": "recorded text", "tool_calls": [],
-            }, model_call_id=call)
+            await source.append(
+                run,
+                EventType.RUN_STARTED,
+                {
+                    "input": "original",
+                    "model": "demo",
+                    "instructions": "rules",
+                },
+            )
+            await source.append(
+                run,
+                EventType.MODEL_STARTED,
+                {
+                    "request": {"audit_sentinel": "x" * 100_000},
+                    "turn": 1,
+                },
+                model_call_id=call,
+            )
+            await source.append(
+                run,
+                EventType.MODEL_COMPLETED,
+                {
+                    "final_text": None,
+                    "reasoning": "recorded text",
+                    "tool_calls": [],
+                },
+                model_call_id=call,
+            )
         reader = RuntimeStateReader(store)
         thin = await reader.load(root)
         if mode != "memory":
@@ -81,8 +101,10 @@ async def test_state_reads_preserve_scope_semantics_and_complete_audit(
         ]
         full_conversation = await store.load_conversation(root)
         lean_conversation = await reader.load_conversation(root)
-        assert (reduce_conversation(full_conversation).model_dump()
-                == reduce_conversation(lean_conversation).model_dump())
+        assert (
+            reduce_conversation(full_conversation).model_dump()
+            == reduce_conversation(lean_conversation).model_dump()
+        )
         assert (await store.load(root))[1].payload["request"]["audit_sentinel"] == "x" * 100_000
     finally:
         await source.close()
@@ -96,9 +118,11 @@ class _RecordingProvider(DemoProvider):
         self.requests.append(request.model_dump(mode="json"))
         if request.items[-1].kind == "tool_result":
             return ModelResponse(final_text="done")
-        return ModelResponse(tool_calls=[
-            ToolCall(call_id="fixed", name="echo", arguments={"text": "evidence"}),
-        ])
+        return ModelResponse(
+            tool_calls=[
+                ToolCall(call_id="fixed", name="echo", arguments={"text": "evidence"}),
+            ]
+        )
 
 
 @pytest.mark.asyncio
@@ -111,9 +135,13 @@ async def test_next_provider_requests_equal_and_service_keeps_full_request_archi
         provider = _RecordingProvider()
         registry = ToolRegistry([EchoTool()])
         loop = AgentLoop(
-            provider=provider, context_builder=DefaultContextBuilder(), registry=registry,
-            executor=DefaultToolExecutor(registry), policy=DefaultPolicyEngine(),
-            event_store=source, options=RunOptions(workspace=tmp_path, max_turns=5),
+            provider=provider,
+            context_builder=DefaultContextBuilder(),
+            registry=registry,
+            executor=DefaultToolExecutor(registry),
+            policy=DefaultPolicyEngine(),
+            event_store=source,
+            options=RunOptions(workspace=tmp_path, max_turns=5),
         )
         if not lean:
             # Controlled old full-read implementation, not a different prompt/provider.

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Collection
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 from uuid import UUID
 
 from pydantic import BaseModel
@@ -46,3 +46,10 @@ class ProjectionStore(Protocol):
 class ProjectionStatus(BaseModel):
     dirty: bool = False
     last_error_type: str | None = None
+
+
+@runtime_checkable
+class IncrementalProjectionReader(Protocol):
+    """Optional shared-database adapter: read facts beyond its persisted cursors."""
+
+    async def load_pending_events(self) -> list[AgentEvent]: ...

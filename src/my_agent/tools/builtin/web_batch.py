@@ -35,8 +35,12 @@ class WebBatchCheckTool:
             description=(
                 "Fetch up to 100 approved public HTTPS pages and check each for the same "
                 "case-insensitive literal strings. Returns status, matched strings, and short "
-                "snippets only, not full page bodies. Use this after deterministically deriving "
-                "a finite URL list, instead of spending one model turn per page."
+                "snippets and an aggregate summary, not full page bodies. For the same "
+                "literal check across a finite URL list, batch independent reads "
+                "to reduce model turns; no minimum list size is required. "
+                "Matches are literal response-text hits, not file-availability checks. "
+                "Match counts cover successful, untruncated responses only. Failed "
+                "responses are listed separately with status and available error bodies."
             ),
             input_schema={
                 "type": "object",
@@ -76,6 +80,7 @@ class WebBatchCheckTool:
                             "unmatched": {"type": "integer"},
                             "matches_by_needle": {"type": "object"},
                             "status_codes": {"type": "object"},
+                            "failures_by_error": {"type": "object"},
                         },
                         "required": [
                             "successful",
@@ -84,18 +89,22 @@ class WebBatchCheckTool:
                             "unmatched",
                             "matches_by_needle",
                             "status_codes",
+                            "failures_by_error",
                         ],
                         "additionalProperties": False,
                     },
                     "results": {"type": "array"},
+                    "request_coverage": {"enum": ["complete", "partial", "unavailable"]},
+                    "guidance": {"type": "string"},
                 },
-                "required": ["checked", "summary", "results"],
+                "required": ["checked", "summary", "request_coverage", "guidance", "results"],
                 "additionalProperties": False,
             },
             risk_level=RiskLevel.R2_EXTERNAL_OR_COMMAND,
             has_side_effects=True,
             side_effect_type=ToolSideEffect.NETWORK_READ,
             resource_scopes=["network:http:read"],
+            record_page_url_fields=["urls"],
             timeout_seconds=125,
             max_concurrency=2,
             max_result_bytes=262_144,
@@ -136,19 +145,29 @@ class WebBatchCheckTool:
                         "snippets": {},
                         "error": type(error).__name__,
                         "guidance": (
-                            error.public_summary if isinstance(error, PublicToolError) else
-                            "This page could not be checked. Check the URL, request scope and "
-                            "service availability, then use a smaller request or an authorized "
-                            "alternative source. Do not infer absence from this failed check."
+                            error.public_summary
+                            if isinstance(error, PublicToolError)
+                            else "This page could not be checked; see error for the exception type."
+                        ),
+                        **(
+                            {"source_response": error.source_response.model_dump(mode="json")}
+                            if isinstance(error, PublicToolError)
+                            and error.source_response is not None
+                            else {}
                         ),
                     }
                 failure = (
-                    http_failure(page.status_code, body=page.body,
-                                 content_type=page.content_type, allow_source_details=True,
-                                 truncated=page.truncated)
+                    http_failure(
+                        page.status_code,
+                        body=page.body,
+                        content_type=page.content_type,
+                        allow_source_details=True,
+                        truncated=page.truncated,
+                    )
                     if not 200 <= page.status_code < 300
                     else PublicToolError(ToolFailureCode.SOURCE_RESPONSE_TRUNCATED)
-                    if page.truncated else None
+                    if page.truncated
+                    else None
                 )
                 if failure is not None:
                     return index, {
@@ -160,8 +179,11 @@ class WebBatchCheckTool:
                         "snippets": {},
                         "error": failure.code.value,
                         "guidance": failure.public_summary,
-                        **({"source_response": failure.source_response.model_dump(mode="json")}
-                           if failure.source_response is not None else {}),
+                        **(
+                            {"source_response": failure.source_response.model_dump(mode="json")}
+                            if failure.source_response is not None
+                            else {}
+                        ),
                     }
                 folded = page.body.casefold()
                 matches: list[str] = []
@@ -192,9 +214,7 @@ class WebBatchCheckTool:
             for needle in needles
         }
         status_codes = Counter(
-            str(result["status_code"])
-            for result in successful
-            if result["status_code"] is not None
+            str(result["status_code"]) for result in results if result["status_code"] is not None
         )
         matched_any = sum(bool(result["matches"]) for result in successful)
         summary = {
@@ -204,11 +224,37 @@ class WebBatchCheckTool:
             "unmatched": len(successful) - matched_any,
             "matches_by_needle": matches_by_needle,
             "status_codes": dict(sorted(status_codes.items())),
+            "failures_by_error": dict(
+                sorted(
+                    Counter(
+                        str(result["error"]) for result in results if result["error"] is not None
+                    ).items()
+                )
+            ),
         }
+        coverage = (
+            "complete"
+            if len(successful) == len(results)
+            else "partial"
+            if successful
+            else "unavailable"
+        )
+        guidance = (
+            "Counts cover literal strings in successful, untruncated responses to these "
+            "URLs only. Failed responses are excluded from match and unmatched counts; "
+            "their statuses and available error bodies are in results. "
+            "This is a response-text check, not a file-availability test."
+        )
         await context.report_progress(
             ToolProgress(completed=len(urls), total=len(urls), unit="page", message="checked")
         )
-        return {"checked": len(urls), "summary": summary, "results": results}
+        return {
+            "checked": len(urls),
+            "summary": summary,
+            "request_coverage": coverage,
+            "guidance": guidance,
+            "results": results,
+        }
 
     def source_references(self, result: Any) -> list[SourceReference]:
         payload = cast(dict[str, Any], result) if isinstance(result, dict) else {}

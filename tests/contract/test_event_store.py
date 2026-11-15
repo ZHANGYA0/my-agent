@@ -9,7 +9,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import text
 
-from my_agent.domain.events import EventType, SensitivityLevel
+from my_agent.domain.events import CURRENT_EVENT_SCHEMA_VERSION, EventType, SensitivityLevel
 from my_agent.storage.in_memory_event_store import InMemoryEventStore
 from my_agent.storage.protocol import ConcurrencyError, EventStore
 from my_agent.storage.sqlalchemy_store import SqlAlchemyEventStore
@@ -46,7 +46,7 @@ async def test_event_store_preserves_order_and_checks_sequence(event_store: Even
     assert first.parent_event_id is None
     assert second.parent_event_id == first.id
     assert first.sensitivity == SensitivityLevel.SENSITIVE
-    assert second.schema_version == 21
+    assert second.schema_version == CURRENT_EVENT_SCHEMA_VERSION
     assert [event.id for event in await event_store.load_after(run_id, 1)] == [second.id]
     assert await event_store.load_after(run_id, 2) == []
     latest = await event_store.load_latest(run_id)

@@ -175,9 +175,7 @@ def test_kimi_profile_is_explicit_without_changing_default_model() -> None:
 @pytest.mark.asyncio
 async def test_agent_plan_responses_adapter_preserves_tool_contract() -> None:
     client = _Client()
-    provider = VolcengineResponsesProvider(
-        "unused", client=cast(AsyncOpenAI, cast(object, client))
-    )
+    provider = VolcengineResponsesProvider("unused", client=cast(AsyncOpenAI, cast(object, client)))
     response = await provider.generate(
         ModelRequest(
             model="deepseek-v4.1-flash",
@@ -211,11 +209,10 @@ async def test_agent_plan_stream_emits_deltas_and_final_tool_response() -> None:
             SimpleNamespace(type="response.completed", response=_Response()),
         ]
     )
-    provider = VolcengineResponsesProvider(
-        "unused", client=cast(AsyncOpenAI, cast(object, client))
-    )
+    provider = VolcengineResponsesProvider("unused", client=cast(AsyncOpenAI, cast(object, client)))
     events = [
-        event async for event in provider.stream(
+        event
+        async for event in provider.stream(
             ModelRequest(model="deepseek-v4.1-flash", instructions="test", items=[])
         )
     ]
@@ -243,7 +240,8 @@ class _ArkSummaryReasoningResponse(_ArkResponse):
     def model_dump(self) -> dict[str, Any]:
         raw = super().model_dump()
         item: dict[str, Any] = {
-            "type": "reasoning", "id": "rs_ark",
+            "type": "reasoning",
+            "id": "rs_ark",
             "summary": [
                 {"type": "summary_text", "text": "provider "},
                 {"type": "summary_text", "text": "reported reasoning"},
@@ -262,14 +260,19 @@ def test_agent_plan_preserves_summary_field_reasoning_for_replay() -> None:
     assert response.reasoning == "provider reported reasoning"
     assert response.reasoning_id == "rs_ark"
     request = ModelRequest(
-        model="deepseek-v4.1-flash", instructions="test",
+        model="deepseek-v4.1-flash",
+        instructions="test",
         items=[ModelInputItem.reasoning(response.reasoning, item_id=response.reasoning_id)],
     )
     wire = provider._request_arguments(request)["input"]
-    assert wire == [{
-        "type": "reasoning", "id": "rs_ark", "summary": [],
-        "content": [{"type": "reasoning_text", "text": "provider reported reasoning"}],
-    }]
+    assert wire == [
+        {
+            "type": "reasoning",
+            "id": "rs_ark",
+            "summary": [],
+            "content": [{"type": "reasoning_text", "text": "provider reported reasoning"}],
+        }
+    ]
 
 
 def test_agent_plan_does_not_duplicate_content_and_summary_reasoning() -> None:
@@ -286,17 +289,20 @@ async def test_agent_plan_stream_reasoning_fallback_does_not_duplicate_or_replac
     with_final_reasoning: bool,
 ) -> None:
     final = _ArkSummaryReasoningResponse() if with_final_reasoning else _Response()
-    client = _Client([
-        SimpleNamespace(type="response.reasoning_summary_text.delta", delta="stream summary"),
-        SimpleNamespace(type="response.reasoning_text.delta", delta="stream full text"),
-        SimpleNamespace(type="response.completed", response=final),
-    ])
-    provider = VolcengineResponsesProvider(
-        "unused", client=cast(AsyncOpenAI, cast(object, client))
+    client = _Client(
+        [
+            SimpleNamespace(type="response.reasoning_summary_text.delta", delta="stream summary"),
+            SimpleNamespace(type="response.reasoning_text.delta", delta="stream full text"),
+            SimpleNamespace(type="response.completed", response=final),
+        ]
     )
-    events = [event async for event in provider.stream(
-        ModelRequest(model="deepseek-v4.1-flash", instructions="test", items=[])
-    )]
+    provider = VolcengineResponsesProvider("unused", client=cast(AsyncOpenAI, cast(object, client)))
+    events = [
+        event
+        async for event in provider.stream(
+            ModelRequest(model="deepseek-v4.1-flash", instructions="test", items=[])
+        )
+    ]
     assert events[-1].response is not None
     assert events[-1].response.reasoning == (
         "provider reported reasoning" if with_final_reasoning else "stream full text"
@@ -306,40 +312,44 @@ async def test_agent_plan_stream_reasoning_fallback_does_not_duplicate_or_replac
 @pytest.mark.asyncio
 async def test_agent_plan_stream_requires_completed_event() -> None:
     client = _Client([SimpleNamespace(type="response.output_text.delta", delta="partial")])
-    provider = VolcengineResponsesProvider(
-        "unused", client=cast(AsyncOpenAI, cast(object, client))
-    )
+    provider = VolcengineResponsesProvider("unused", client=cast(AsyncOpenAI, cast(object, client)))
 
     with pytest.raises(RuntimeError, match=r"without response\.completed"):
         _ = [
-            event async for event in provider.stream(
+            event
+            async for event in provider.stream(
                 ModelRequest(model="deepseek-v4.1-flash", instructions="test", items=[])
             )
         ]
 
 
 @pytest.mark.asyncio
-async def test_agent_plan_stream_rejects_incomplete_response() -> None:
+@pytest.mark.parametrize("reason", ["max_output_tokens", "content_filter"])
+async def test_agent_plan_stream_recovers_only_output_limit(reason: str) -> None:
+    class IncompleteResponse(_Response):
+        status = "incomplete"
+        incomplete_details = SimpleNamespace(reason=reason)
+
     client = _Client(
         [
             SimpleNamespace(
                 type="response.incomplete",
-                response=SimpleNamespace(
-                    incomplete_details=SimpleNamespace(reason="max_output_tokens")
-                ),
+                response=IncompleteResponse(),
             )
         ]
     )
-    provider = VolcengineResponsesProvider(
-        "unused", client=cast(AsyncOpenAI, cast(object, client))
-    )
+    provider = VolcengineResponsesProvider("unused", client=cast(AsyncOpenAI, cast(object, client)))
 
-    with pytest.raises(ModelResponseIncompleteError, match="max_output_tokens"):
-        _ = [
-            event async for event in provider.stream(
-                ModelRequest(model="deepseek-v4.1-flash", instructions="test", items=[])
-            )
-        ]
+    request = ModelRequest(model="deepseek-v4.1-flash", instructions="test", items=[])
+    if reason == "max_output_tokens":
+        events = [event async for event in provider.stream(request)]
+        response = events[-1].response
+        assert response is not None and response.stop_reason == "output_limit"
+        assert response.tool_calls == []
+        assert response.usage.output_tokens == 4
+    else:
+        with pytest.raises(ModelResponseIncompleteError, match=reason):
+            _ = [event async for event in provider.stream(request)]
 
 
 @pytest.mark.asyncio
@@ -352,13 +362,12 @@ async def test_agent_plan_stream_rejects_failed_response() -> None:
             )
         ]
     )
-    provider = VolcengineResponsesProvider(
-        "unused", client=cast(AsyncOpenAI, cast(object, client))
-    )
+    provider = VolcengineResponsesProvider("unused", client=cast(AsyncOpenAI, cast(object, client)))
 
     with pytest.raises(RuntimeError, match="provider failed"):
         _ = [
-            event async for event in provider.stream(
+            event
+            async for event in provider.stream(
                 ModelRequest(model="deepseek-v4.1-flash", instructions="test", items=[])
             )
         ]
@@ -367,9 +376,7 @@ async def test_agent_plan_stream_rejects_failed_response() -> None:
 @pytest.mark.asyncio
 async def test_agent_plan_stream_cancellation_does_not_wait_for_stalled_close() -> None:
     client = _StalledClient()
-    provider = VolcengineResponsesProvider(
-        "unused", client=cast(AsyncOpenAI, cast(object, client))
-    )
+    provider = VolcengineResponsesProvider("unused", client=cast(AsyncOpenAI, cast(object, client)))
 
     async def consume() -> None:
         async for _ in provider.stream(

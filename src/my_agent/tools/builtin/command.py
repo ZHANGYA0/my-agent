@@ -14,7 +14,9 @@ class RunCommandTool:
     """模型只能提供 executable 和参数数组, 不能直接提供 shell 字符串."""
 
     def __init__(
-        self, sandbox: SandboxBackend, *,
+        self,
+        sandbox: SandboxBackend,
+        *,
         network_access: Literal["disabled", "unknown"] = "unknown",
     ) -> None:
         self._sandbox = sandbox
@@ -28,8 +30,7 @@ class RunCommandTool:
                 "Run one executable without a shell after R2 approval. Arbitrary programs "
                 "can have side effects. Shells (bash/sh/PowerShell) and recognized "
                 "high-risk commands require run_high_risk_command instead; for bounded "
-                "calculation, use python3 with a -c argument or calculate."
-                + self._network_guidance
+                "calculation, use python3 with a -c argument or calculate." + self._network_guidance
             ),
             input_schema={
                 "type": "object",
@@ -85,7 +86,9 @@ class RunHighRiskCommandTool:
     """显式 R3 命令入口, Runtime 会强制两次审批。"""
 
     def __init__(
-        self, sandbox: SandboxBackend, *,
+        self,
+        sandbox: SandboxBackend,
+        *,
         network_access: Literal["disabled", "unknown"] = "unknown",
     ) -> None:
         self._sandbox = sandbox
@@ -132,14 +135,12 @@ def _network_guidance(network_access: Literal["disabled", "unknown"]) -> str:
         return (
             " This command sandbox has no network access, including DNS, HTTP and package "
             "downloads. Do not fetch URLs using Python, curl or other commands. Use approved "
-            "web_fetch/web_download tools, then process the saved workspace files locally. "
-            "Command exit code 0 alone does not prove that the script's data task succeeded."
+            "web_fetch/web_download tools, then process the saved workspace files locally."
         )
     if network_access != "unknown":
         raise ValueError("Unknown command network capability.")
     return (
-        " Command network availability depends on the execution environment; it is not "
-        "guaranteed. Prefer approved web tools for retrieval and commands for local processing."
+        " Command network availability depends on the execution environment; it is not guaranteed."
     )
 
 
@@ -172,15 +173,34 @@ def _requires_high_risk_tool(executable: str, arguments: list[str]) -> bool:
     if executable in {"rm", "rmdir", "del", "erase"}:
         return True
     if executable in {
-        "sh", "bash", "zsh", "fish", "cmd", "cmd.exe", "powershell",
-        "powershell.exe", "pwsh", "pwsh.exe",
+        "sh",
+        "bash",
+        "zsh",
+        "fish",
+        "cmd",
+        "cmd.exe",
+        "powershell",
+        "powershell.exe",
+        "pwsh",
+        "pwsh.exe",
     }:
         return True
     if executable in {"git", "git.exe"}:
         subcommand = _git_subcommand(lowered)
         return subcommand not in {
-            None, "diff", "status", "log", "show", "grep", "rev-parse", "ls-files",
-            "ls-tree", "blame", "cat-file", "help", "version",
+            None,
+            "diff",
+            "status",
+            "log",
+            "show",
+            "grep",
+            "rev-parse",
+            "ls-files",
+            "ls-tree",
+            "blame",
+            "cat-file",
+            "help",
+            "version",
         }
     if executable in {"pip", "pip.exe", "uv", "uv.exe", "npm", "npm.cmd", "pnpm", "yarn"}:
         return any(
@@ -188,8 +208,10 @@ def _requires_high_risk_tool(executable: str, arguments: list[str]) -> bool:
             for value in lowered
         )
     if executable in {"python", "python.exe", "python3", "python3.exe", "py", "py.exe"}:
-        return len(lowered) >= 3 and lowered[:2] == ["-m", "pip"] and any(
-            value in {"install", "uninstall"} for value in lowered[2:]
+        return (
+            len(lowered) >= 3
+            and lowered[:2] == ["-m", "pip"]
+            and any(value in {"install", "uninstall"} for value in lowered[2:])
         )
     return False
 
@@ -208,8 +230,12 @@ def _git_subcommand(arguments: list[str]) -> str | None:
             index += 1
             continue
         if value in {
-            "--no-pager", "--paginate", "--bare", "--literal-pathspecs",
-            "--no-optional-locks", "--no-replace-objects",
+            "--no-pager",
+            "--paginate",
+            "--bare",
+            "--literal-pathspecs",
+            "--no-optional-locks",
+            "--no-replace-objects",
         }:
             index += 1
             continue

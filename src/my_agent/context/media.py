@@ -26,10 +26,12 @@ def image_references(item: ModelInputItem) -> list[dict[str, Any]]:
         pages: object = payload.get("document_images")
         if not isinstance(pages, list):
             return []
-        return [{"path": payload.get("path"), **cast(dict[str, Any], page)}
-                for page in cast(list[object], pages)
-                if isinstance(page, dict)
-                and isinstance(cast(dict[str, Any], page).get("image_input"), dict)]
+        return [
+            {"path": payload.get("path"), **cast(dict[str, Any], page)}
+            for page in cast(list[object], pages)
+            if isinstance(page, dict)
+            and isinstance(cast(dict[str, Any], page).get("image_input"), dict)
+        ]
     return [payload] if isinstance(payload.get("image_input"), dict) else []
 
 
@@ -38,12 +40,20 @@ def image_recovery_locations(item: ModelInputItem) -> list[dict[str, Any]]:
     locations: list[dict[str, Any]] = []
     for ref in image_references(item):
         image = cast(dict[str, Any], ref["image_input"])
-        locations.append({key: value for key, value in {
-            "path": ref.get("path"), "page": ref.get("page"),
-            "rendered_path": ref.get("rendered_path"),
-            "source_path": image.get("source_path"), "sha256": image.get("sha256"),
-            "region": image.get("region"),
-        }.items() if value is not None})
+        locations.append(
+            {
+                key: value
+                for key, value in {
+                    "path": ref.get("path"),
+                    "page": ref.get("page"),
+                    "rendered_path": ref.get("rendered_path"),
+                    "source_path": image.get("source_path"),
+                    "sha256": image.get("sha256"),
+                    "region": image.get("region"),
+                }.items()
+                if value is not None
+            }
+        )
     return locations
 
 

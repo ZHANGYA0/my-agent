@@ -1,0 +1,5 @@
+# Archived benchmark runners verify byte hashes; keep Python sources reproducible.
+*.py text eol=lf
+# Vite preserves the input HTML line endings; builds must match on Windows/Linux.
+web/index.html text eol=lf
+src/my_agent/apps/web_dist/** text eol=lf

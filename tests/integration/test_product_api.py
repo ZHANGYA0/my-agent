@@ -9,7 +9,7 @@ from pydantic import SecretStr
 
 from my_agent.apps.api import API_VERSION_HEADER, create_app
 from my_agent.composition.settings import Settings
-from my_agent.domain.events import EventType, SensitivityLevel
+from my_agent.domain.events import CURRENT_EVENT_SCHEMA_VERSION, EventType, SensitivityLevel
 from my_agent.tools.results import LocalToolResultStore
 
 
@@ -49,7 +49,7 @@ async def test_versioned_api_requires_auth_and_uses_one_safe_error_envelope(
     assert unauthorized.json()["error"]["code"] == "authentication_required"
     assert protocol.status_code == 200
     assert protocol.headers[API_VERSION_HEADER] == "1"
-    assert protocol.json()["event_schema_version"] == 21
+    assert protocol.json()["event_schema_version"] == CURRENT_EVENT_SCHEMA_VERSION
     assert protocol.json()["transports"] == ["http", "sse", "websocket"]
     assert unsupported.status_code == 426
     assert unsupported.json()["error"]["code"] == "unsupported_api_version"

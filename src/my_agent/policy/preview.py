@@ -70,9 +70,12 @@ class ActionPreviewBuilder:
                 f"Download {call.arguments.get('url', '')} to {call.arguments.get('path', '')}."
             )
         elif spec.name == "web_search":
-            query = call.arguments.get("query") or " ".join(
-                str(call.arguments.get(key, "")) for key in ("work_title", "work_author")
-            ).strip()
+            query = (
+                call.arguments.get("query")
+                or " ".join(
+                    str(call.arguments.get(key, "")) for key in ("work_title", "work_author")
+                ).strip()
+            )
             summary = f"Search the Web for {query}."
         elif spec.name in {"mcp_list_tools", "mcp_call"}:
             summary = f"Use configured MCP server {call.arguments.get('server', '')}."

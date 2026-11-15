@@ -88,9 +88,7 @@ async def verify(
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument(
-        "provider", choices=["openai", "deepseek", "volcengine", "anthropic"]
-    )
+    parser.add_argument("provider", choices=["openai", "deepseek", "volcengine", "anthropic"])
     parser.add_argument("--model")
     parser.add_argument("--require-tool", action="store_true")
     parser.add_argument("--stream", action="store_true")

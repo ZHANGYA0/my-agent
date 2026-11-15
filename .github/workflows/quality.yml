@@ -18,20 +18,56 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v10.3.3
         with:
           enable-cache: true
-      - run: uv sync --locked --extra dev --extra baseline
-      - run: uv run ruff format --check .
-      - run: uv run ruff check .
-      - run: uv run pyright
-      - run: uv run pytest -q
-      - run: uv run python scripts/run_phase1_ci_gate.py
       - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
           cache-dependency-path: web/package-lock.json
+      - run: uv sync --locked --extra dev --extra baseline --extra vision-pdf
+      - run: uv run ruff format --check .
+      - run: uv run ruff check .
+      - run: uv run pyright
+      - name: Select a working sandboxed browser for integration tests
+        run: |
+          python - <<'PY'
+          import os
+          import shutil
+          import subprocess
+          import tempfile
+          from pathlib import Path
+
+          for name in ("google-chrome", "google-chrome-stable", "chrome", "chromium", "msedge"):
+              executable = shutil.which(name)
+              if not executable:
+                  continue
+              with tempfile.TemporaryDirectory(prefix="agent-ci-chrome-") as profile:
+                  try:
+                      result = subprocess.run(
+                          [executable, "--headless=new", "--disable-gpu", "--no-first-run",
+                           "--no-default-browser-check", f"--user-data-dir={profile}",
+                           "--dump-dom", "about:blank"],
+                          capture_output=True, text=True, timeout=20, check=False,
+                      )
+                  except subprocess.TimeoutExpired:
+                      print(f"Browser startup timed out: {executable}", flush=True)
+                      continue
+              print(f"Browser probe: {executable}; exit={result.returncode}", flush=True)
+              if result.returncode == 0 and "<html" in result.stdout:
+                  directory = Path(os.environ["RUNNER_TEMP"]) / "agent-test-browser"
+                  directory.mkdir(exist_ok=True)
+                  (directory / "chrome").symlink_to(executable)
+                  with open(os.environ["GITHUB_PATH"], "a") as stream:
+                      stream.write(str(directory) + "\n")
+                  break
+              print(result.stderr[-4000:], flush=True)
+          else:
+              raise SystemExit("No installed browser could render with its sandbox enabled")
+          PY
+      - run: uv run pytest -q
+      - run: uv run python scripts/run_phase1_ci_gate.py
       - working-directory: web
         run: npm ci
       - working-directory: web

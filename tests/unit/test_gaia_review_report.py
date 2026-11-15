@@ -17,40 +17,97 @@ def fixture(tmp_path: Path) -> Namespace:
     validation = root / "validation"
     validation.mkdir(parents=True)
     metadata = validation / "metadata.jsonl"
-    metadata.write_text(json.dumps({
-        "task_id": TASK, "Question": "What is six times seven?",
-        "Final answer": "42", "Level": 1,
-    }), encoding="utf-8")
+    metadata.write_text(
+        json.dumps(
+            {
+                "task_id": TASK,
+                "Question": "What is six times seven?",
+                "Final answer": "42",
+                "Level": 1,
+            }
+        ),
+        encoding="utf-8",
+    )
     batch = tmp_path / "batch"
     case = batch / "cases" / TASK
     case.mkdir(parents=True)
     (batch / "manifest.json").write_text(
-        json.dumps({"code_snapshot_sha256": "synthetic"}), encoding="utf-8",
+        json.dumps({"code_snapshot_sha256": "synthetic"}),
+        encoding="utf-8",
     )
-    (batch / "results.json").write_text(json.dumps({"cases": [{
-        "task_id": TASK, "model": "synthetic", "correct": False,
-        "status": "completed", "duration_ms": 2500,
-    }]}), encoding="utf-8")
-    (batch / "predictions.jsonl").write_text(json.dumps({
-        "task_id": TASK, "model_answer": "41",
-    }), encoding="utf-8")
+    (batch / "results.json").write_text(
+        json.dumps(
+            {
+                "cases": [
+                    {
+                        "task_id": TASK,
+                        "model": "synthetic",
+                        "correct": False,
+                        "status": "completed",
+                        "duration_ms": 2500,
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    (batch / "predictions.jsonl").write_text(
+        json.dumps(
+            {
+                "task_id": TASK,
+                "model_answer": "41",
+            }
+        ),
+        encoding="utf-8",
+    )
     with sqlite3.connect(case / "events.db") as db:
         db.execute("CREATE TABLE agent_events (sequence INTEGER, type TEXT, payload TEXT)")
-        db.executemany("INSERT INTO agent_events VALUES (?,?,?)", [
-            (1, "model.completed", json.dumps({"reasoning": "PRIVATE_REASONING"})),
-            (2, "run.completed", json.dumps({"output": "FINAL ANSWER: 41"})),
-        ])
+        db.executemany(
+            "INSERT INTO agent_events VALUES (?,?,?)",
+            [
+                (1, "model.completed", json.dumps({"reasoning": "PRIVATE_REASONING"})),
+                (2, "run.completed", json.dumps({"output": "FINAL ANSWER: 41"})),
+            ],
+        )
     notes = tmp_path / "notes.json"
-    notes.write_text(json.dumps({
-        "opening": "A same-input repeat, not a new full score.",
-        "findings": ["The public result differs."], "boundaries": "Offline review only.",
-        "cases": [{"task_id": TASK, **{k: k for k in (
-            "title", "question_zh", "phenomenon", "cause", "attempts", "result", "next",
-            "confidence", "short_cause", "short_result",
-        )}}],
-    }), encoding="utf-8")
-    return Namespace(dataset_root=root, metadata=metadata, run_directory=[batch], notes=notes,
-                     scenes_directory=tmp_path / "scenes", output_directory=tmp_path / "review")
+    notes.write_text(
+        json.dumps(
+            {
+                "opening": "A same-input repeat, not a new full score.",
+                "findings": ["The public result differs."],
+                "boundaries": "Offline review only.",
+                "cases": [
+                    {
+                        "task_id": TASK,
+                        **{
+                            k: k
+                            for k in (
+                                "title",
+                                "question_zh",
+                                "phenomenon",
+                                "cause",
+                                "attempts",
+                                "result",
+                                "next",
+                                "confidence",
+                                "short_cause",
+                                "short_result",
+                            )
+                        },
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    return Namespace(
+        dataset_root=root,
+        metadata=metadata,
+        run_directory=[batch],
+        notes=notes,
+        scenes_directory=tmp_path / "scenes",
+        output_directory=tmp_path / "review",
+    )
 
 
 def test_report_preserves_original_question_actual_answer_and_review(tmp_path: Path) -> None:
@@ -87,7 +144,9 @@ def test_report_only_requires_attachments_of_reviewed_tasks(tmp_path: Path) -> N
     original = args.metadata.read_text(encoding="utf-8")
     unrelated = {
         "task_id": "22222222-2222-2222-2222-222222222222",
-        "Question": "Unselected attachment task", "Final answer": "unused", "Level": 3,
+        "Question": "Unselected attachment task",
+        "Final answer": "unused",
+        "Level": 3,
         "file_name": "not-downloaded.png",
     }
     args.metadata.write_text(original + "\n" + json.dumps(unrelated), encoding="utf-8")

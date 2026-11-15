@@ -26,7 +26,8 @@ from my_agent.tools.results import LocalToolResultStore
 
 @pytest.mark.asyncio
 async def test_full_extraction_saved_once_and_tail_read_without_refetch(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
     async def allow_endpoint(*args: object, **kwargs: object) -> None:
         pass
@@ -38,24 +39,36 @@ async def test_full_extraction_saved_once_and_tail_read_without_refetch(
 
     def handler(request: httpx.Request) -> httpx.Response:
         requests.append(json.loads(request.content))
-        return httpx.Response(200, json={
-            "statuses": [{"id": target, "status": "success", "source": "cached"}],
-            "results": [{"url": target, "text": content}],
-        })
+        return httpx.Response(
+            200,
+            json={
+                "statuses": [{"id": target, "status": "success", "source": "cached"}],
+                "results": [{"url": target, "text": content}],
+            },
+        )
 
-    tool = ExaContentsTool(ExaContentsClient(
-        "test-key", allowed_domains=("*",), transport=httpx.MockTransport(handler),
-    ))
+    tool = ExaContentsTool(
+        ExaContentsClient(
+            "test-key",
+            allowed_domains=("*",),
+            transport=httpx.MockTransport(handler),
+        )
+    )
     assert "offset_chars" not in tool.spec.input_schema["properties"]
     store = LocalToolResultStore(tmp_path / "artifacts")
     executor = DefaultToolExecutor(ToolRegistry([tool]), result_store=store)
     run_id = uuid4()
     context = ToolExecutionContext(run_id=run_id, workspace=tmp_path)
-    call = ToolCall(call_id="whole-result", name="exa_contents",
-                    arguments={"url": target, "mode": "text"})
+    call = ToolCall(
+        call_id="whole-result", name="exa_contents", arguments={"url": target, "mode": "text"}
+    )
     outcome = await executor.execute_with_artifacts(call, context)
-    envelope = decode_tool_result(project_tool_result(ModelInputItem.tool_result(
-        call.call_id, call.name, outcome.output), run_id, tool.spec).content or "{}")
+    envelope = decode_tool_result(
+        project_tool_result(
+            ModelInputItem.tool_result(call.call_id, call.name, outcome.output), run_id, tool.spec
+        ).content
+        or "{}"
+    )
     assert len(requests) == 1
     assert requests[0] == {"urls": [target], "text": True}
     assert envelope["delivery_status"] == "partial" and envelope["has_more"]
@@ -63,31 +76,46 @@ async def test_full_extraction_saved_once_and_tail_read_without_refetch(
     assert envelope["source_coverage"] == "unverified"
     assert "next_offset_chars" not in envelope
     assert "extraction_page_truncated" not in envelope
-    assert "local display" in envelope["guidance"]
+    assert "local display" in envelope["guidance"].lower()
     assert result_fits(call.name, call.call_id, max_bytes=tool.spec.max_result_bytes)(envelope)
-    stored = await store.read_text(f"tool-result://{run_id}/{outcome.artifacts[0].sha256}",
-                                   run_id=run_id,
-                                   offset_bytes=0, limit_bytes=envelope["total_bytes"])
+    stored = await store.read_text(
+        f"tool-result://{run_id}/{outcome.artifacts[0].sha256}",
+        run_id=run_id,
+        offset_bytes=0,
+        limit_bytes=envelope["total_bytes"],
+    )
     saved = decode_tool_result(stored.content)
     assert saved["content"] == content
     assert "truncated" not in saved
 
     events = InMemoryEventStore()
-    await events.append(run_id, EventType.TOOL_COMPLETED, {
-        "call": call.model_dump(mode="json"), "output": outcome.output,
-        "artifact_ids": [artifact.artifact_id for artifact in outcome.artifacts],
-        "output_format": "complete-v1",
-    })
+    await events.append(
+        run_id,
+        EventType.TOOL_COMPLETED,
+        {
+            "call": call.model_dump(mode="json"),
+            "output": outcome.output,
+            "artifact_ids": [artifact.artifact_id for artifact in outcome.artifacts],
+            "output_format": "complete-v1",
+        },
+    )
     searcher = SearchToolResultTool(store, events)
     reader = ReadToolResultTool(store, events)
-    found = await searcher.execute({"ref": envelope["result_ref"],
-                                    "query": "UNIQUE_TAIL_SENTINEL"}, context)
+    found = await searcher.execute(
+        {"ref": envelope["result_ref"], "query": "UNIQUE_TAIL_SENTINEL"}, context
+    )
     while not found["matches"] and found["has_more"]:
-        found = await searcher.execute({"ref": envelope["result_ref"],
-                                        "query": "UNIQUE_TAIL_SENTINEL",
-                                        "cursor": found["next_cursor"]}, context)
-    page = await reader.execute({"ref": envelope["result_ref"],
-                                 "cursor": found["matches"][0]["read_cursor"]}, context)
+        found = await searcher.execute(
+            {
+                "ref": envelope["result_ref"],
+                "query": "UNIQUE_TAIL_SENTINEL",
+                "cursor": found["next_cursor"],
+            },
+            context,
+        )
+    page = await reader.execute(
+        {"ref": envelope["result_ref"], "cursor": found["matches"][0]["read_cursor"]}, context
+    )
     assert "UNIQUE_TAIL_SENTINEL" in page["content"]
     assert result_fits("tool_result_read")(page)
     assert len(requests) == 1
@@ -105,13 +133,17 @@ async def test_response_larger_than_old_eight_mib_limit_is_not_cut(
     content = "A" * (9 * 1024 * 1024) + "TAIL"
 
     def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json={
-            "statuses": [{"id": target, "status": "success"}],
-            "results": [{"url": target, "text": content}],
-        })
+        return httpx.Response(
+            200,
+            json={
+                "statuses": [{"id": target, "status": "success"}],
+                "results": [{"url": target, "text": content}],
+            },
+        )
 
-    client = ExaContentsClient("test-key", allowed_domains=("*",),
-                               transport=httpx.MockTransport(handler))
+    client = ExaContentsClient(
+        "test-key", allowed_domains=("*",), transport=httpx.MockTransport(handler)
+    )
     result = await client.extract(target, mode="text", timeout_seconds=1)
     assert result["content"] == content
 
@@ -124,17 +156,20 @@ def test_resource_bounds_are_wide_but_finite() -> None:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("over_limit", [False, True])
 async def test_transport_boundary_accepts_complete_result_or_fails_explicitly(
-    monkeypatch: pytest.MonkeyPatch, over_limit: bool,
+    monkeypatch: pytest.MonkeyPatch,
+    over_limit: bool,
 ) -> None:
     async def allow_endpoint(*args: object, **kwargs: object) -> None:
         pass
 
     monkeypatch.setattr(exa_contents, "validate_network_target", allow_endpoint)
     target = "https://example.org/boundary"
-    raw = json.dumps({
-        "statuses": [{"id": target, "status": "success"}],
-        "results": [{"url": target, "text": "full content including tail"}],
-    }).encode()
+    raw = json.dumps(
+        {
+            "statuses": [{"id": target, "status": "success"}],
+            "results": [{"url": target, "text": "full content including tail"}],
+        }
+    ).encode()
     monkeypatch.setattr(exa_contents, "_MAX_RESPONSE_BYTES", len(raw) - int(over_limit))
 
     class ChunkedBody(httpx.AsyncByteStream):
@@ -145,8 +180,9 @@ async def test_transport_boundary_accepts_complete_result_or_fails_explicitly(
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, stream=ChunkedBody())
 
-    client = ExaContentsClient("test-key", allowed_domains=("*",),
-                               transport=httpx.MockTransport(handler))
+    client = ExaContentsClient(
+        "test-key", allowed_domains=("*",), transport=httpx.MockTransport(handler)
+    )
     if over_limit:
         with pytest.raises(PublicToolError) as error:
             await client.extract(target, mode="text", timeout_seconds=1)
@@ -167,18 +203,27 @@ async def test_short_successful_extraction_never_claims_source_complete(
     target = "https://example.org/possibly-clipped"
 
     def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json={
-            "statuses": [{"id": target, "status": "success"}],
-            "results": [{"url": target, "text": "x" * 1000}],
-        })
+        return httpx.Response(
+            200,
+            json={
+                "statuses": [{"id": target, "status": "success"}],
+                "results": [{"url": target, "text": "x" * 1000}],
+            },
+        )
 
-    tool = ExaContentsTool(ExaContentsClient(
-        "test-key", allowed_domains=("*",), transport=httpx.MockTransport(handler),
-    ))
-    result = await tool.execute({"url": target, "mode": "text"},
-                                ToolExecutionContext(run_id=uuid4(), workspace=Path.cwd()))
+    tool = ExaContentsTool(
+        ExaContentsClient(
+            "test-key",
+            allowed_domains=("*",),
+            transport=httpx.MockTransport(handler),
+        )
+    )
+    result = await tool.execute(
+        {"url": target, "mode": "text"}, ToolExecutionContext(run_id=uuid4(), workspace=Path.cwd())
+    )
     assert result["extraction_may_be_truncated"] is True
     assert result["extraction_limit_characters"] is None
     assert result["source_coverage"] == "unverified"
     assert len(result["content"]) == 1000
-    assert "Local EOF does not prove" in result["coverage_guidance"]
+    assert "saved tool result only" in result["coverage_guidance"]
+    assert "tool_result_read/ref/cursor" in result["coverage_guidance"]

@@ -61,8 +61,14 @@ def test_cases_cover_different_transformation_directions_and_unavailable_basis()
         assert forbidden not in all_text
 
 
-def test_production_contract_matches_paired_candidate(tmp_path: Path) -> None:
+def test_production_retains_source_basis_principles_after_cleanup(tmp_path: Path) -> None:
     snapshot = InstructionAssembler().assemble(tmp_path)
-    assert CONTRACT in snapshot.text
-    assert snapshot.sources[0].version == "system-v10"
-    assert snapshot.text.count(CONTRACT) == 1
+    assert snapshot.sources[0].version == "system-v23"
+    for principle in (
+        "definitions, units, adjustments, scope, and conversion rules",
+        "do not guess a factor or apply it outside its stated scope",
+        "If the basis cannot be verified, report the limitation",
+        "without treating an unverified answer as an established search premise",
+        "check contrary evidence",
+    ):
+        assert principle in snapshot.text

@@ -215,29 +215,41 @@ describe("observability workbench", () => {
     vi.stubGlobal("fetch", fetcher);
     render(<App />);
 
+    fireEvent.click(screen.getByText("连接设置"));
     fireEvent.change(screen.getByLabelText("访问令牌"), { target: { value: "page-token" } });
     await screen.findByText("API 1 · Event 21");
-    expect(screen.getByText("系统数据库中的全部会话，每条标出所属目录。")).toBeInTheDocument();
+    expect(screen.getByText("最近 100 个系统会话；筛选仅作用于已加载列表。")).toBeInTheDocument();
     expect(screen.queryByText("D:/observed-workspace")).not.toBeInTheDocument();
     fireEvent.click(screen.getByLabelText("刷新时显示 restricted 事件"));
     fireEvent.click(await screen.findByText("private task"));
 
     const pipelinePanel = await screen.findByRole("region", { name: "执行链路" });
     expect(pipelinePanel).toHaveTextContent("private task");
-    expect(pipelinePanel).toHaveTextContent("Write report.txt");
-    expect(pipelinePanel).toHaveTextContent("12 tok");
-    expect(pipelinePanel).toHaveTextContent("$0.000123");
     expect(pipelinePanel).toHaveTextContent("1. 用户输入");
+    expect(screen.queryByRole("region", { name: "Trace 时间线" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /5. 工具调用/ }));
+    expect(screen.getByRole("region", { name: "步骤详情" })).toHaveTextContent("Write report.txt");
+    fireEvent.click(screen.getByRole("button", { name: /4. LLM 响应/ }));
+    fireEvent.click(screen.getByRole("button", { name: "元信息" }));
+    expect(screen.getByRole("region", { name: "步骤详情" })).toHaveTextContent("12 tok");
+    expect(screen.getByRole("region", { name: "步骤详情" })).toHaveTextContent("$0.000123");
+    fireEvent.click(screen.getByRole("button", { name: "耗时与 Trace" }));
     const tracePanel = await screen.findByRole("region", { name: "Trace 时间线" });
     expect(tracePanel).toHaveTextContent("agent.run");
     expect(tracePanel).toHaveTextContent("agent.model.generate");
     expect(tracePanel).toHaveTextContent("agent.model.generate");
     expect(tracePanel).toHaveTextContent("1 个低敏属性");
+    // The nested DOM supplies trace depth; inline depth-based margins compound it.
+    expect(tracePanel.querySelectorAll('.trace-node > .trace-node')).toHaveLength(1);
+    expect(tracePanel.querySelector('.trace-node > .trace-node')).not.toHaveAttribute("style");
+    fireEvent.click(screen.getByRole("button", { name: "来源与文件" }));
+    expect(screen.getByRole("region", { name: "外部来源" })).toHaveTextContent("Approved evidence");
+    expect(screen.getByRole("region", { name: "归档文件" })).toHaveTextContent("report.txt");
+    expect(screen.getByTitle(artifact.artifact_id)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Primary source" })).toHaveAttribute(
       "href",
       "https://source.example/article",
     );
-    expect(screen.getAllByText("restricted").length).toBeGreaterThan(0);
     expect(screen.getByRole("region", { name: "代码变更" })).toHaveTextContent(
       "return sum(values)",
     );
@@ -245,6 +257,13 @@ describe("observability workbench", () => {
     await screen.findByText("artifact preview");
     expect(screen.getByText("基于 1 个输入生成")).toBeInTheDocument();
     expect(screen.getByText("attachments/source.csv")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "原始记录" }));
+    expect(document.querySelectorAll('.metric')).toHaveLength(7);
+    expect(document.querySelector('.session-grid')).toHaveTextContent("demo-model");
+    expect(screen.getAllByText("restricted").length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole("button", { name: "API 收发" }));
+    expect(screen.getByRole("region", { name: "实际 API 收发记录" })).toBeVisible();
+    expect(screen.queryByRole("region", { name: "执行链路" })).not.toBeInTheDocument();
     expect(screen.getByText(/已加载 \d+ 条 AgentEvent/)).toBeInTheDocument();
     expect(localStorage.length).toBe(0);
   });

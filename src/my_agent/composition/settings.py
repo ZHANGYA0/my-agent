@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any, Literal, Self, cast
 from urllib.parse import urlsplit
 
-from pydantic import AliasChoices, Field, SecretStr, model_validator
+from pydantic import AliasChoices, Field, PrivateAttr, SecretStr, model_validator
 from pydantic_settings import (
     BaseSettings,
     JsonConfigSettingsSource,
@@ -17,11 +17,19 @@ from pydantic_settings import (
     SettingsConfigDict,
 )
 
+from my_agent.composition.model_catalog import (
+    BUILTIN_PROVIDERS,
+    CatalogModel,
+    ModelCatalog,
+    load_model_catalog,
+)
 from my_agent.composition.user_config import settings_file, system_database_url
 from my_agent.domain.models import ModelRoute
-from my_agent.models.providers.anthropic import ANTHROPIC_DEFAULT_MODEL
-from my_agent.models.providers.deepseek import DEEPSEEK_DEFAULT_MODEL
-from my_agent.models.providers.volcengine import VOLCENGINE_DEFAULT_MODEL
+from my_agent.models.defaults import (
+    ANTHROPIC_DEFAULT_MODEL,
+    DEEPSEEK_DEFAULT_MODEL,
+    VOLCENGINE_DEFAULT_MODEL,
+)
 from my_agent.tools.external_protocol import McpServerDefinition
 from my_agent.tools.secrets import SecretDefinition
 
@@ -79,9 +87,9 @@ class Settings(BaseSettings):
             file_secret_settings,
         )
 
-    provider: Literal[
-        "demo", "openai", "deepseek", "volcengine", "anthropic", "compatible"
-    ] = "demo"
+    _model_catalog: ModelCatalog = PrivateAttr(default_factory=load_model_catalog)
+
+    provider: str = "demo"
     model: str | None = None
     openai_api_key: SecretStr | None = Field(default=None, validation_alias="OPENAI_API_KEY")
     deepseek_api_key: SecretStr | None = None
@@ -129,6 +137,8 @@ class Settings(BaseSettings):
     route_failure_threshold: int = Field(default=2, ge=1, le=20)
     route_cooldown_seconds: float = Field(default=30.0, gt=0, le=3600)
     model_max_attempts: int = Field(default=3, ge=1, le=10)
+    model_stream_transactional: bool = False
+    model_stream_buffer_max_bytes: int = Field(default=8 * 1024 * 1024, ge=1)
     model_timeout_seconds: float = Field(default=60.0, gt=0, le=600)
     model_requests_per_minute: int = Field(default=0, ge=0)
     compaction_enabled: bool = True
@@ -143,6 +153,10 @@ class Settings(BaseSettings):
     telemetry_environment: str = "local"
     telemetry_sample_ratio: float = Field(default=1.0, ge=0.0, le=1.0)
     telemetry_audit_console_enabled: bool = False
+    # Central local exchange archive, independent of per-evaluation event databases.
+    api_capture_directory: Path | None = None
+    # Read-only historical benchmark roots; empty uses workspace/workspace when present.
+    gaia_record_roots: list[Path] = Field(default_factory=list[Path])
     # 本机单用户可不配置; 一旦配置, 所有 /v1 HTTP 与 WebSocket 都要求 Bearer token.
     # 非 loopback 服务入口另行拒绝匿名启动, 避免无意暴露 Runtime.
     api_bearer_token: SecretStr | None = None
@@ -150,6 +164,54 @@ class Settings(BaseSettings):
     project_attachment_max_bytes: int = Field(default=25 * 1024 * 1024, ge=1, le=250 * 1024 * 1024)
     # Optional run-level instructions; the versioned core prompt is packaged separately.
     instructions: str = ""
+
+    @property
+    def model_catalog(self) -> ModelCatalog:
+        return self._model_catalog
+
+    def with_model(self, provider: str, model: str) -> Self:
+        """Validate a model selection while retaining the startup configuration snapshot."""
+        selected = self.model_copy(
+            update={
+                "provider": provider,
+                "model": model,
+                "model_routes": [],
+            }
+        )
+        return type(self).model_validate(selected)
+
+    def catalog_model(self, provider: str, model: str | None) -> CatalogModel | None:
+        if entry := self._model_catalog.providers.get(provider):
+            return entry.model_for(model)
+        if provider not in BUILTIN_PROVIDERS:
+            raise ValueError("Unknown provider; register it in ~/.my-agent/models.json.")
+        return None
+
+    @model_validator(mode="after")
+    def validate_model_selection(self) -> Self:
+        if self.model_routes:
+            for route in self.model_routes:
+                profile = self.catalog_model(route.provider, route.model)
+                if (
+                    profile is not None
+                    and route.max_output_tokens is not None
+                    and route.max_output_tokens > profile.max_output_tokens
+                ):
+                    raise ValueError("Route output token setting exceeds the model's maxTokens.")
+        else:
+            profile = self.catalog_model(self.provider, self.model)
+            if profile is not None:
+                for field in ("max_output_tokens_per_call", "compaction_max_output_tokens"):
+                    value = getattr(self, field)
+                    if (
+                        field in self.model_fields_set
+                        and value is not None
+                        and value > profile.max_output_tokens
+                    ):
+                        raise ValueError(
+                            "Output token setting exceeds the selected model's maxTokens."
+                        )
+        return self
 
     @model_validator(mode="after")
     def resolve_relative_workspace(self) -> Self:
@@ -174,7 +236,7 @@ class Settings(BaseSettings):
                 raise ValueError("max_cost_usd requires versioned pricing.")
             if self.max_output_tokens_per_call is None:
                 raise ValueError("max_cost_usd requires max_output_tokens_per_call.")
-        if self.provider == "compatible":
+        if self.provider == "compatible" and self.provider not in self._model_catalog.providers:
             if self.compatible_base_url is None or self.model is None:
                 raise ValueError("compatible provider requires compatible_base_url and model.")
             parsed = urlsplit(self.compatible_base_url)
@@ -214,6 +276,8 @@ class Settings(BaseSettings):
             return "auto"
         if self.model:
             return self.model
+        if entry := self._model_catalog.providers.get(self.provider):
+            return entry.models[0].id
         if self.provider == "deepseek":
             return DEEPSEEK_DEFAULT_MODEL
         if self.provider == "volcengine":

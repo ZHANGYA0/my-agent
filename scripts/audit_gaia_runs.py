@@ -83,37 +83,40 @@ def audit(run_directory: Path) -> list[dict[str, Any]]:
             if final_approval is not None and isinstance(final_approval[2].get("call"), dict)
             else {}
         )
-        report.append({
-            "task_id": task_id,
-            "status": case["status"],
-            "correct": case["correct"],
-            "format_ok": bool(case.get("format_ok", False)),
-            "turns": sum(kind == "turn.started" for _, kind, _ in events),
-            "model_calls": sum(kind == "model.started" for _, kind, _ in events),
-            "tool_calls": sum(calls.values()),
-            "tools": dict(calls),
-            "tool_failures": dict(tool_errors),
-            "tool_error_types": dict(tool_error_types),
-            "large_tool_results": large_results,
-            "large_result_bytes": captured_bytes,
-            "repeat_exact_calls": sum(count - 1 for count in repeated.values() if count > 1),
-            "approvals": dict(approvals),
-            "http_statuses": dict(http_statuses),
-            "terminal_sequence": terminal[0],
-            "terminal_type": terminal[1],
-            "terminal_dimension": terminal[2].get("dimension"),
-            "terminal_error_type": str(terminal[2].get("error", "")).split(":", 1)[0],
-            "final_model_sequence": final_model[0] if final_model is not None else None,
-            "final_model_tool_calls": (
-                [
-                    str(call.get("name", ""))
-                    for call in cast(list[dict[str, Any]], final_model[2].get("tool_calls", []))
-                ]
-                if final_model is not None else []
-            ),
-            "last_approval_sequence": final_approval[0] if final_approval else None,
-            "pending_tool": pending_call.get("name") if case["status"] == "paused" else None,
-        })
+        report.append(
+            {
+                "task_id": task_id,
+                "status": case["status"],
+                "correct": case["correct"],
+                "format_ok": bool(case.get("format_ok", False)),
+                "turns": sum(kind == "turn.started" for _, kind, _ in events),
+                "model_calls": sum(kind == "model.started" for _, kind, _ in events),
+                "tool_calls": sum(calls.values()),
+                "tools": dict(calls),
+                "tool_failures": dict(tool_errors),
+                "tool_error_types": dict(tool_error_types),
+                "large_tool_results": large_results,
+                "large_result_bytes": captured_bytes,
+                "repeat_exact_calls": sum(count - 1 for count in repeated.values() if count > 1),
+                "approvals": dict(approvals),
+                "http_statuses": dict(http_statuses),
+                "terminal_sequence": terminal[0],
+                "terminal_type": terminal[1],
+                "terminal_dimension": terminal[2].get("dimension"),
+                "terminal_error_type": str(terminal[2].get("error", "")).split(":", 1)[0],
+                "final_model_sequence": final_model[0] if final_model is not None else None,
+                "final_model_tool_calls": (
+                    [
+                        str(call.get("name", ""))
+                        for call in cast(list[dict[str, Any]], final_model[2].get("tool_calls", []))
+                    ]
+                    if final_model is not None
+                    else []
+                ),
+                "last_approval_sequence": final_approval[0] if final_approval else None,
+                "pending_tool": pending_call.get("name") if case["status"] == "paused" else None,
+            }
+        )
     return report
 
 

@@ -48,23 +48,23 @@ BENCHMARK_SOURCE_DENIAL_REASON = (
     "and evaluation logs are not permitted evidence. Use independent primary sources; "
     "do not retry the same prohibited source."
 )
-_SAFE_SQLITE_ERROR_DETAILS = frozenset({
-    "database is locked",
-    "database is busy",
-    "database or disk is full",
-    "disk i/o error",
-    "unable to open database file",
-    "database disk image is malformed",
-})
+_SAFE_SQLITE_ERROR_DETAILS = frozenset(
+    {
+        "database is locked",
+        "database is busy",
+        "database or disk is full",
+        "disk i/o error",
+        "unable to open database file",
+        "database disk image is malformed",
+    }
+)
 INSTRUCTIONS = (
     "Complete the user's task using available tools when needed. "
     "Research underlying facts and primary sources; do not search for GAIA question wording, "
     "task IDs, answer keys, or evaluation logs. "
-    "For exact text in an image, use read_image_text when available and verify its output "
-    "against the pixels, preserving repeated occurrences. "
-    "Finish with exactly one line: FINAL ANSWER: [the shortest correct answer]. "
-    "For a named entity, give one commonly used name only; omit parenthetical "
-    "alternatives, subtype guesses, and extra qualifiers unless requested. "
+    "For exact text in an image, read_image_text may help when available; verify any "
+    "transcription against the pixels and preserve requested repeated occurrences. "
+    "Finish with exactly one line: FINAL ANSWER: [the answer]. "
     "For a numeric quantity, output only the number, without thousands separators or "
     "units, even if the question names a measurement unit; include a unit only if the "
     "user explicitly asks for it in the final answer. "
@@ -97,11 +97,15 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--provider", choices=PROVIDER.__args__, default="deepseek")
     parser.add_argument("--model")
     parser.add_argument(
-        "--max-turns", type=int, default=200,
+        "--max-turns",
+        type=int,
+        default=200,
         help="Maximum model turns per case (default: 200).",
     )
     parser.add_argument(
-        "--max-seconds", type=float, default=18000,
+        "--max-seconds",
+        type=float,
+        default=18000,
         help="Total wall-time budget per case in seconds (default: 18000 / 300 minutes).",
     )
     parser.add_argument(
@@ -223,9 +227,14 @@ def reviewed_web_read_digest(
         or state.pending_approval_stage != "approval"
         or call is None
         or preview is None
-        or call.name not in {
-            "web_fetch", "web_batch_check", "browser_render", "web_search",
-            "web_archive_search", "exa_contents"
+        or call.name
+        not in {
+            "web_fetch",
+            "web_batch_check",
+            "browser_render",
+            "web_search",
+            "web_archive_search",
+            "exa_contents",
         }
         or preview.details.get("tool") != call.name
         or preview.details.get("arguments") != call.arguments
@@ -330,10 +339,21 @@ def reviewed_web_denial_digest(view: RunView) -> str | None:
     if digest is None:
         return None
     call = view.state.pending_tool_call
-    return digest if call is not None and call.name in {
-        "web_fetch", "web_batch_check", "browser_render", "web_search",
-        "web_archive_search", "exa_contents", "web_download"
-    } else None
+    return (
+        digest
+        if call is not None
+        and call.name
+        in {
+            "web_fetch",
+            "web_batch_check",
+            "browser_render",
+            "web_search",
+            "web_archive_search",
+            "exa_contents",
+            "web_download",
+        }
+        else None
+    )
 
 
 def benchmark_source_violation(arguments: object, task_id: str) -> bool:
@@ -343,8 +363,9 @@ def benchmark_source_violation(arguments: object, task_id: str) -> bool:
     load gold answers, or claim to detect mirrors and incidental search snippets.
     """
     if isinstance(arguments, list):
-        return any(benchmark_source_violation(item, task_id)
-                   for item in cast(list[object], arguments))
+        return any(
+            benchmark_source_violation(item, task_id) for item in cast(list[object], arguments)
+        )
     if not isinstance(arguments, dict):
         return False
     for key, value in cast(dict[str, object], arguments).items():
@@ -358,12 +379,14 @@ def benchmark_source_violation(arguments: object, task_id: str) -> bool:
                 or (
                     re.search(r"\bgaia\b", decoded)
                     and re.search(
-                        r"\b(?:benchmark|questions?|dataset|validation|answers?)\b", decoded,
+                        r"\b(?:benchmark|questions?|dataset|validation|answers?)\b",
+                        decoded,
                     )
                 )
                 or re.search(
                     r"\bgaia[\s_-]*(?:benchmark|questions?|dataset|validation|answers?)\b"
-                    r"|answer\s*keys?\b|evaluation\s*logs?\b", decoded,
+                    r"|answer\s*keys?\b|evaluation\s*logs?\b",
+                    decoded,
                 )
             ):
                 return True
@@ -379,9 +402,14 @@ def benchmark_source_violation(arguments: object, task_id: str) -> bool:
                 if re.search(r"benchmark|\bgaia(?:[_/.-]|$)", parsed.path):
                     return True
         # A URL list must be checked as URLs, not unlabelled arbitrary strings.
-        if key == "urls" and isinstance(value, list) and any(
-            benchmark_source_violation({"url": item}, task_id)
-            for item in cast(list[object], value) if isinstance(item, str)
+        if (
+            key == "urls"
+            and isinstance(value, list)
+            and any(
+                benchmark_source_violation({"url": item}, task_id)
+                for item in cast(list[object], value)
+                if isinstance(item, str)
+            )
         ):
             return True
     return False
@@ -391,16 +419,29 @@ def reviewed_benchmark_source_denial_digest(view: RunView, task_id: str) -> str 
     """Deny an exact previewed web action before the harness can approve it."""
     digest = reviewed_unreviewed_denial_digest(view)
     call = view.state.pending_tool_call
-    if digest is None or call is None or call.name not in {
-        "web_search", "web_fetch", "web_batch_check", "web_archive_search",
-        "web_download", "exa_contents", "browser_render", "browser_interact",
-    }:
+    if (
+        digest is None
+        or call is None
+        or call.name
+        not in {
+            "web_search",
+            "web_fetch",
+            "web_batch_check",
+            "web_archive_search",
+            "web_download",
+            "exa_contents",
+            "browser_render",
+            "browser_interact",
+        }
+    ):
         return None
     return digest if benchmark_source_violation(call.arguments, task_id) else None
 
 
 def filter_benchmark_search_result(
-    result: WebSearchResult, task_id: str, audit_path: Path,
+    result: WebSearchResult,
+    task_id: str,
+    audit_path: Path,
 ) -> WebSearchResult:
     """Remove identifiable benchmark hits before capture/context; keep an offline audit.
 
@@ -429,10 +470,18 @@ def filter_benchmark_search_result(
             retained.append(hit)
     if excluded:
         with audit_path.open("a", encoding="utf-8") as stream:
-            stream.write(json.dumps({
-                "query": result.query, "excluded": excluded,
-                "retained_count": len(retained), "created_at": datetime.now(UTC).isoformat(),
-            }, ensure_ascii=False) + "\n")
+            stream.write(
+                json.dumps(
+                    {
+                        "query": result.query,
+                        "excluded": excluded,
+                        "retained_count": len(retained),
+                        "created_at": datetime.now(UTC).isoformat(),
+                    },
+                    ensure_ascii=False,
+                )
+                + "\n"
+            )
     return result.model_copy(update={"results": retained})
 
 
@@ -464,13 +513,18 @@ def reviewed_unreviewed_denial_reason(view: RunView, workspace: Path) -> str:
             try:
                 target = resolve_workspace_path(workspace, destination)
                 if target.exists() or target.is_symlink():
-                    return prefix + PublicFileExistsError(
-                        ToolFailureCode.DESTINATION_ALREADY_EXISTS,
-                    ).public_summary
+                    return (
+                        prefix
+                        + PublicFileExistsError(
+                            ToolFailureCode.DESTINATION_ALREADY_EXISTS,
+                        ).public_summary
+                    )
             except (OSError, ValueError, PermissionError):
                 pass
-    return (prefix + "Use an allowed tool and a workspace-scoped, authorized action. "
-            "No additional privileges were granted. Do not retry unchanged.")
+    return (
+        prefix + "Use an allowed tool and a workspace-scoped, authorized action. "
+        "No additional privileges were granted. Do not retry unchanged."
+    )
 
 
 def reviewed_web_download_digest(view: RunView, workspace: Path) -> str | None:
@@ -598,10 +652,7 @@ def reviewed_workspace_image_digest(view: RunView, workspace: Path) -> str | Non
         target = resolve_workspace_path(workspace, call.arguments["path"])
     except (OSError, ValueError):
         return None
-    if (
-        not target.is_file()
-        or target.suffix.casefold() not in {".png", ".jpg", ".jpeg", ".webp"}
-    ):
+    if not target.is_file() or target.suffix.casefold() not in {".png", ".jpg", ".jpeg", ".webp"}:
         return None
     return preview.action_digest
 
@@ -643,9 +694,7 @@ def reviewed_readonly_browser_interaction_digest(
         if not isinstance(raw_step, dict):
             return None
         step = cast(dict[str, object], raw_step)
-        if step.get("action") not in {
-            "click", "wait", "seek", "screenshot"
-        }:
+        if step.get("action") not in {"click", "wait", "seek", "screenshot"}:
             return None
         action = step.get("action")
         if action in {"click", "seek"} and not isinstance(step.get("selector"), str):
@@ -760,7 +809,9 @@ async def _run_case(
     components = await build_container(
         settings,
         web_search_result_filter=lambda result: filter_benchmark_search_result(
-            result, case.task_id, task_root / "search_source_exclusions.jsonl",
+            result,
+            case.task_id,
+            task_root / "search_source_exclusions.jsonl",
         ),
     )
     started = perf_counter()
@@ -785,7 +836,9 @@ async def _run_case(
             if integrity_digest is not None:
                 reviewed_benchmark_source_denials += 1
                 view = await components.service.resume(
-                    view.state.run_id, ApprovalDecision.DENY, action_digest=integrity_digest,
+                    view.state.run_id,
+                    ApprovalDecision.DENY,
+                    action_digest=integrity_digest,
                     denial_reason=BENCHMARK_SOURCE_DENIAL_REASON,
                 )
                 continue
@@ -824,15 +877,18 @@ async def _run_case(
                 reviewed_attachment_image_digest(
                     view, case.attachment.name if case.attachment else None
                 )
-                if approve_attachment_image_analysis else None
+                if approve_attachment_image_analysis
+                else None
             )
             workspace_image_digest = (
                 reviewed_workspace_image_digest(view, workspace)
-                if approve_workspace_image_analysis else None
+                if approve_workspace_image_analysis
+                else None
             )
             browser_interaction_digest = (
                 reviewed_readonly_browser_interaction_digest(view, workspace)
-                if approve_readonly_browser_interactions else None
+                if approve_readonly_browser_interactions
+                else None
             )
             command_digest = (
                 reviewed_sandboxed_command_digest(view, sandbox_backend)
@@ -850,8 +906,7 @@ async def _run_case(
             )
             if digest is None:
                 unreviewed_digest = (
-                    reviewed_unreviewed_denial_digest(view)
-                    if deny_unreviewed_actions else None
+                    reviewed_unreviewed_denial_digest(view) if deny_unreviewed_actions else None
                 )
                 if unreviewed_digest is not None:
                     reviewed_unreviewed_denials += 1
@@ -928,12 +983,20 @@ async def _run_case(
 
 async def sandbox_python_inventory(sandbox: SandboxBackend, cwd: Path) -> dict[str, object]:
     """Record versions inside the actual sandbox, never host credentials or pip URLs."""
-    result = await sandbox.execute(CommandRequest(
-        executable="python3", cwd=cwd, workspace_access="read", timeout_seconds=10,
-        arguments=["-c", "import sys,json,importlib.metadata as m; "
-                   "print(json.dumps({'python':sys.version,'packages':dict(sorted("
-                   "(d.metadata['Name'],d.version) for d in m.distributions()))}))"],
-    ))
+    result = await sandbox.execute(
+        CommandRequest(
+            executable="python3",
+            cwd=cwd,
+            workspace_access="read",
+            timeout_seconds=10,
+            arguments=[
+                "-c",
+                "import sys,json,importlib.metadata as m; "
+                "print(json.dumps({'python':sys.version,'packages':dict(sorted("
+                "(d.metadata['Name'],d.version) for d in m.distributions()))}))",
+            ],
+        )
+    )
     if result.exit_code != 0 or result.timed_out or result.truncated:
         raise RuntimeError("Sandbox Python inventory could not be recorded.")
     try:
@@ -986,14 +1049,14 @@ async def run(arguments: argparse.Namespace) -> int:
             )
             check = await probe.execute(
                 CommandRequest(
-                executable="python3",
+                    executable="python3",
                     arguments=[
                         "-c",
-                    "import os,socket; assert not os.path.exists('/mnt/c'); "
-                    "assert not os.path.exists('/home'); "
-                    "assert 'WSL_INTEROP' not in os.environ; "
-                    "assert os.statvfs('/workspace').f_flag & os.ST_RDONLY; "
-                    "assert socket.socket().connect_ex(('1.1.1.1',80)) != 0; "
+                        "import os,socket; assert not os.path.exists('/mnt/c'); "
+                        "assert not os.path.exists('/home'); "
+                        "assert 'WSL_INTEROP' not in os.environ; "
+                        "assert os.statvfs('/workspace').f_flag & os.ST_RDONLY; "
+                        "assert socket.socket().connect_ex(('1.1.1.1',80)) != 0; "
                         "print('isolated')",
                     ],
                     cwd=Path(temporary),
@@ -1017,11 +1080,7 @@ async def run(arguments: argparse.Namespace) -> int:
         loaded = [case for case in loaded if case.task_id in requested_ids]
     explicit_limit = cast(int | None, arguments.limit)
     effective_limit = (
-        explicit_limit
-        if explicit_limit is not None
-        else len(requested_ids)
-        if requested_ids
-        else 5
+        explicit_limit if explicit_limit is not None else len(requested_ids) if requested_ids else 5
     )
     cases = select_gaia_cases(
         loaded,
@@ -1090,7 +1149,9 @@ async def run(arguments: argparse.Namespace) -> int:
         "sandbox_python_inventory": python_inventory,
         "sandbox_dependency_spec_sha256": hashlib.sha256(
             (PROJECT_ROOT / "scripts" / "wsl-sandbox-requirements.txt").read_bytes()
-        ).hexdigest() if python_inventory is not None else None,
+        ).hexdigest()
+        if python_inventory is not None
+        else None,
         "git_commit": _git_commit(),
         "code_snapshot_sha256": _code_snapshot_sha256(),
         "started_at": datetime.now(UTC).isoformat(),
@@ -1206,14 +1267,17 @@ def _code_snapshot_sha256() -> str:
     """Fingerprint local executable sources even when Git has uncommitted changes."""
 
     sources = sorted(
-        path for path in (PROJECT_ROOT / "src" / "my_agent").rglob("*")
+        path
+        for path in (PROJECT_ROOT / "src" / "my_agent").rglob("*")
         if path.is_file() and path.suffix in {".py", ".md"}
     )
-    sources.extend([
-        PROJECT_ROOT / "scripts" / "run_gaia_eval.py",
-        PROJECT_ROOT / "pyproject.toml",
-        PROJECT_ROOT / "uv.lock",
-    ])
+    sources.extend(
+        [
+            PROJECT_ROOT / "scripts" / "run_gaia_eval.py",
+            PROJECT_ROOT / "pyproject.toml",
+            PROJECT_ROOT / "uv.lock",
+        ]
+    )
     digest = hashlib.sha256()
     for path in sorted(sources):
         digest.update(path.relative_to(PROJECT_ROOT).as_posix().encode("utf-8"))

@@ -12,6 +12,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import httpx
 
+from my_agent.observability.http_capture import capture_async_client
 from my_agent.tools.external_protocol import WebArchiveHit, WebArchiveSearchResult
 from my_agent.tools.failures import PublicToolError, ToolFailureCode, http_failure
 from my_agent.tools.network import validate_http_url, validate_network_target
@@ -28,9 +29,11 @@ class ArquivoSearchClient:
     def __init__(
         self,
         *,
+        allow_private_networks: bool = False,
         allowed_domains: tuple[str, ...] = (),
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
+        self._allow_private_networks = allow_private_networks
         self._allowed_domains = allowed_domains
         self._transport = transport
 
@@ -60,7 +63,7 @@ class ArquivoSearchClient:
             raise ValueError("Archive from_date must not be after to_date.")
         await validate_network_target(
             ARQUIVO_SEARCH_URL,
-            allow_private_networks=False,
+            allow_private_networks=self._allow_private_networks,
             allowed_domains=self._allowed_domains,
         )
         params: dict[str, str | int] = {
@@ -75,7 +78,8 @@ class ArquivoSearchClient:
         if upper:
             params["to"] = upper
         try:
-            async with httpx.AsyncClient(
+            async with capture_async_client(
+                provider="arquivo-search",
                 transport=self._transport,
                 follow_redirects=False,
                 timeout=timeout_seconds,
@@ -112,7 +116,8 @@ class ArquivoSearchClient:
             item = cast(dict[str, Any], raw_item)
             original_url = item.get("originalURL")
             archive_url = (
-                item.get("linkToNoFrame") or item.get("linkToOriginalFile")
+                item.get("linkToNoFrame")
+                or item.get("linkToOriginalFile")
                 or item.get("linkToArchive")
             )
             captured_at = item.get("tstamp")
@@ -139,8 +144,9 @@ class ArquivoSearchClient:
                     text_url = None
             title = _plain_text(item.get("title"), maximum=500) or cast(str, original_url)[:500]
             raw_status = item.get("statusCode")
-            archived_status = (raw_status if type(raw_status) is int
-                               and 100 <= raw_status <= 599 else None)
+            archived_status = (
+                raw_status if type(raw_status) is int and 100 <= raw_status <= 599 else None
+            )
             hits.append(
                 WebArchiveHit(
                     title=title,
@@ -155,9 +161,7 @@ class ArquivoSearchClient:
             if len(hits) >= max_results:
                 break
         raw_total = document.get("estimated_nr_results", document.get("total_items"))
-        estimated_total = (
-            int(str(raw_total)) if re.fullmatch(r"\d{1,12}", str(raw_total)) else None
-        )
+        estimated_total = int(str(raw_total)) if re.fullmatch(r"\d{1,12}", str(raw_total)) else None
         next_offset = None
         next_page = document.get("next_page")
         if isinstance(next_page, str) and raw_results:
@@ -169,7 +173,9 @@ class ArquivoSearchClient:
                     if estimated_total is None or candidate_offset < estimated_total:
                         next_offset = candidate_offset
         return WebArchiveSearchResult(
-            query=url or query, results=hits, next_offset=next_offset,
+            query=url or query,
+            results=hits,
+            next_offset=next_offset,
             estimated_total=estimated_total,
         )
 

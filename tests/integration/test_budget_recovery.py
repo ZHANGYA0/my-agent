@@ -86,7 +86,8 @@ async def test_budget_terminal_rebuilds_and_allows_follow_up_after_reopen(
     assert rebuilt.state.budget is not None
     assert rebuilt.state.budget.deadline_at is not None
     assert rebuilt.state.budget.model_dump(exclude={"deadline_at"}) == RunBudget(
-        max_turns=2, max_total_tokens=1,
+        max_turns=2,
+        max_total_tokens=1,
     ).model_dump(exclude={"deadline_at"})
     assert followed.state.output == "continued"
     assert unchanged == first_events
@@ -145,17 +146,26 @@ async def test_saved_autonomous_policy_survives_reopen_inside_former_reserve_win
     database_url = f"sqlite+aiosqlite:///{(tmp_path / 'autonomous.db').as_posix()}"
     run_id = uuid4()
     budget = RunBudget(
-        max_turns=4, max_wall_time_seconds=300, terminal_synthesis_enabled=False,
+        max_turns=4,
+        max_wall_time_seconds=300,
+        terminal_synthesis_enabled=False,
         deadline_at=datetime.now(UTC) + timedelta(seconds=30),
     )
     first_store = SqlAlchemyEventStore(database_url)
     await first_store.initialize()
     try:
         await first_store.append(
-            run_id, EventType.RUN_STARTED,
-            {"input": "resume research", "model": "test", "instructions": "safe",
-             "provider": "budget-recovery", "budget": budget.model_dump(mode="json")},
-            expected_sequence=0, conversation_id=run_id,
+            run_id,
+            EventType.RUN_STARTED,
+            {
+                "input": "resume research",
+                "model": "test",
+                "instructions": "safe",
+                "provider": "budget-recovery",
+                "budget": budget.model_dump(mode="json"),
+            },
+            expected_sequence=0,
+            conversation_id=run_id,
         )
     finally:
         await first_store.close()
@@ -166,15 +176,20 @@ async def test_saved_autonomous_policy_survives_reopen_inside_former_reserve_win
     try:
         registry = ToolRegistry([EchoTool()])
         runtime = AgentLoop(
-            provider=provider, context_builder=DefaultContextBuilder(), registry=registry,
-            executor=DefaultToolExecutor(registry), policy=DefaultPolicyEngine(), event_store=store,
+            provider=provider,
+            context_builder=DefaultContextBuilder(),
+            registry=registry,
+            executor=DefaultToolExecutor(registry),
+            policy=DefaultPolicyEngine(),
+            event_store=store,
             options=RunOptions(workspace=tmp_path, terminal_synthesis_enabled=True),
         )
         recovered = await AgentService(runtime, store).recover(run_id)
         assert recovered.state.output == "Autonomous answer"
         assert recovered.state.budget == budget
         assert provider.requests[0].tools and provider.requests[0].tool_choice == "auto"
-        assert not any(event.payload.get("outcome") == "terminal_reserve"
-                       for event in recovered.events)
+        assert not any(
+            event.payload.get("outcome") == "terminal_reserve" for event in recovered.events
+        )
     finally:
         await store.close()

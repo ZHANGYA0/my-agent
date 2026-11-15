@@ -23,7 +23,8 @@ def test_extraction_mode_enum_declares_type_on_both_contracts() -> None:
     tool = ExaContentsTool(ExaContentsClient("test-key", allowed_domains=("*",)))
     for schema in (tool.spec.input_schema, tool.spec.output_schema):
         assert schema["properties"]["mode"] == {
-            "type": "string", "enum": ["highlights", "text"],
+            "type": "string",
+            "enum": ["highlights", "text"],
         }
 
 
@@ -40,14 +41,21 @@ async def test_long_exa_document_is_fully_saved_before_display_pagination(
 
     def handler(request: httpx.Request) -> httpx.Response:
         del request
-        return httpx.Response(200, json={
-            "statuses": [{"id": target, "status": "success", "source": "cached"}],
-            "results": [{"url": target, "text": content}],
-        })
+        return httpx.Response(
+            200,
+            json={
+                "statuses": [{"id": target, "status": "success", "source": "cached"}],
+                "results": [{"url": target, "text": content}],
+            },
+        )
 
-    tool = ExaContentsTool(ExaContentsClient(
-        "test-key", allowed_domains=("*",), transport=httpx.MockTransport(handler),
-    ))
+    tool = ExaContentsTool(
+        ExaContentsClient(
+            "test-key",
+            allowed_domains=("*",),
+            transport=httpx.MockTransport(handler),
+        )
+    )
     context = ToolExecutionContext(run_id=uuid4(), workspace=tmp_path)
     first = await tool.execute({"url": target, "mode": "text"}, context)
     assert first["content"] == content
@@ -59,28 +67,41 @@ async def test_long_exa_document_is_fully_saved_before_display_pagination(
     assert first["source_coverage"] == "unverified"
     store = LocalToolResultStore(tmp_path / "results")
     executor = DefaultToolExecutor(ToolRegistry([tool]), result_store=store)
-    outcome = await executor.execute_with_artifacts(ToolCall(
-        call_id="long-document", name="exa_contents", arguments={"url": target, "mode": "text"},
-    ), context)
-    envelope = decode_tool_result(project_tool_result(ModelInputItem.tool_result(
-        "long-document", "exa_contents", outcome.output), context.run_id, tool.spec,
-    ).content or "{}")
+    outcome = await executor.execute_with_artifacts(
+        ToolCall(
+            call_id="long-document",
+            name="exa_contents",
+            arguments={"url": target, "mode": "text"},
+        ),
+        context,
+    )
+    envelope = decode_tool_result(
+        project_tool_result(
+            ModelInputItem.tool_result("long-document", "exa_contents", outcome.output),
+            context.run_id,
+            tool.spec,
+        ).content
+        or "{}"
+    )
     assert envelope["delivery_status"] == "partial"
     assert "next_offset_chars" not in envelope
     assert envelope["total_characters"] == len(content)
     assert "extraction_page_truncated" not in envelope
     assert envelope["extraction_may_be_truncated"] is True
     assert envelope["source"] == "cached"
-    assert "not verified full source coverage" in envelope["coverage_guidance"]
+    assert "total_characters counts this extraction" in envelope["coverage_guidance"]
     from my_agent.tools.result_paging import result_fits
 
-    assert result_fits("exa_contents", "long-document",
-                       max_bytes=tool.spec.max_result_bytes)(envelope)
+    assert result_fits("exa_contents", "long-document", max_bytes=tool.spec.max_result_bytes)(
+        envelope
+    )
     assert "tail_preview" not in envelope
     assert envelope["next_cursor"] is not None
     recovered = await store.read_text(
-        f"tool-result://{context.run_id}/{outcome.artifacts[0].sha256}", run_id=context.run_id,
-        offset_bytes=0, limit_bytes=envelope["total_bytes"],
+        f"tool-result://{context.run_id}/{outcome.artifacts[0].sha256}",
+        run_id=context.run_id,
+        offset_bytes=0,
+        limit_bytes=envelope["total_bytes"],
     )
     assert decode_tool_result(recovered.content) == first
 
@@ -98,7 +119,9 @@ async def test_exa_contents_transport_is_still_bounded(monkeypatch: pytest.Monke
         return httpx.Response(200, content=b"A" * 1025)
 
     client = ExaContentsClient(
-        "test-key", allowed_domains=("*",), transport=httpx.MockTransport(handler),
+        "test-key",
+        allowed_domains=("*",),
+        transport=httpx.MockTransport(handler),
     )
     with pytest.raises(RuntimeError, match="response_too_large"):
         await client.extract("https://example.org/huge", mode="text", timeout_seconds=1)
@@ -119,13 +142,17 @@ async def test_exa_contents_extracts_exact_url_without_local_slicing(
         assert request.url == "https://api.exa.ai/contents"
         assert request.headers["x-api-key"] == "test-key"
         calls.append(json.loads(request.content))
-        return httpx.Response(200, json={
-            "statuses": [{"id": target, "status": "success", "source": "cached"}],
-            "results": [{"url": target, "text": "A" * 100_005, "highlights": ["Scene 1"]}],
-        })
+        return httpx.Response(
+            200,
+            json={
+                "statuses": [{"id": target, "status": "success", "source": "cached"}],
+                "results": [{"url": target, "text": "A" * 100_005, "highlights": ["Scene 1"]}],
+            },
+        )
 
     client = ExaContentsClient(
-        "test-key", allowed_domains=("*",),
+        "test-key",
+        allowed_domains=("*",),
         transport=httpx.MockTransport(handler),
     )
     tool = ExaContentsTool(client)
@@ -143,7 +170,7 @@ async def test_exa_contents_extracts_exact_url_without_local_slicing(
         await tool.execute({"url": target, "mode": "text", "offset_chars": 100_000}, context)
     assert len(calls) == 2
 
-    with pytest.raises(PermissionError, match="Non-public IP"):
+    with pytest.raises(PermissionError, match="network_address_denied"):
         await client.extract("https://127.0.0.1/private", mode="text", timeout_seconds=1)
 
 
@@ -157,13 +184,17 @@ async def test_exa_contents_checks_per_url_status(monkeypatch: pytest.MonkeyPatc
 
     def handler(request: httpx.Request) -> httpx.Response:
         del request
-        return httpx.Response(200, json={
-            "statuses": [{"id": target, "status": "error"}],
-            "results": [],
-        })
+        return httpx.Response(
+            200,
+            json={
+                "statuses": [{"id": target, "status": "error"}],
+                "results": [],
+            },
+        )
 
     client = ExaContentsClient(
-        "test-key", allowed_domains=("example.org", "api.exa.ai"),
+        "test-key",
+        allowed_domains=("example.org", "api.exa.ai"),
         transport=httpx.MockTransport(handler),
     )
     with pytest.raises(RuntimeError, match="could not extract"):
@@ -183,30 +214,46 @@ async def test_exa_image_discovery_is_opt_in_bounded_and_preserves_alt(
 
     def handler(request: httpx.Request) -> httpx.Response:
         requests.append(json.loads(request.content))
-        return httpx.Response(200, json={
-            "statuses": [{"id": target, "status": "success", "source": "cached"}],
-            "results": [{"url": target, "highlights": ["Exhibition"], "extras": {
-                "richImageLinks": [
-                    {"url": "javascript:alert(1)", "alt": "unsafe"},
-                    {"url": "https://images.example.org/photo.jpg", "alt": "Gallery overview"},
-                ] + [{"url": f"https://images.example.org/{n}.jpg", "alt": "A" * 900}
-                     for n in range(50)]
-            }}],
-        })
+        return httpx.Response(
+            200,
+            json={
+                "statuses": [{"id": target, "status": "success", "source": "cached"}],
+                "results": [
+                    {
+                        "url": target,
+                        "highlights": ["Exhibition"],
+                        "extras": {
+                            "richImageLinks": [
+                                {"url": "javascript:alert(1)", "alt": "unsafe"},
+                                {
+                                    "url": "https://images.example.org/photo.jpg",
+                                    "alt": "Gallery overview",
+                                },
+                            ]
+                            + [
+                                {"url": f"https://images.example.org/{n}.jpg", "alt": "A" * 900}
+                                for n in range(50)
+                            ]
+                        },
+                    }
+                ],
+            },
+        )
 
-    tool = ExaContentsTool(ExaContentsClient(
-        "test-key", allowed_domains=("*",), transport=httpx.MockTransport(handler)
-    ))
+    tool = ExaContentsTool(
+        ExaContentsClient(
+            "test-key", allowed_domains=("*",), transport=httpx.MockTransport(handler)
+        )
+    )
     context = ToolExecutionContext(run_id=uuid4(), workspace=tmp_path)
     ordinary = await tool.execute({"url": target}, context)
     assert "extras" not in requests[-1]
     assert ordinary["image_links"] == []
     visual = await tool.execute({"url": target, "include_images": True}, context)
-    assert requests[-1] == {
-        "urls": [target], "highlights": True, "extras": {"richImageLinks": 40}
-    }
+    assert requests[-1] == {"urls": [target], "highlights": True, "extras": {"richImageLinks": 40}}
     assert visual["image_links"][0] == {
-        "url": "https://images.example.org/photo.jpg", "alt": "Gallery overview"
+        "url": "https://images.example.org/photo.jpg",
+        "alt": "Gallery overview",
     }
     assert len(visual["image_links"]) == 39
     assert len(visual["image_links"][-1]["alt"]) == 500

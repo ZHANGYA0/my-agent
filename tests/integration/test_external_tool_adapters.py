@@ -51,7 +51,7 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Last-Modified", "Wed, 08 Oct 2025 10:00:00 GMT")
-        self.send_header('ETag', '"fixture-v1"')
+        self.send_header("ETag", '"fixture-v1"')
         self.end_headers()
         self.wfile.write(body)
 
@@ -244,12 +244,10 @@ async def test_real_cdp_browser_waits_for_security_interstitial(
         minimum_settle_seconds=0.1,
     )
 
-    page = await browser.render(
-        f"{local_page}challenge", timeout_seconds=15, context=context
-    )
+    page = await browser.render(f"{local_page}challenge", timeout_seconds=15, context=context)
 
     assert "CHALLENGE-COMPLETED" in page.html
-    assert "id=\"anubis_challenge\"" not in page.html
+    assert 'id="anubis_challenge"' not in page.html
     assert "id='anubis_challenge'" not in page.html
 
 

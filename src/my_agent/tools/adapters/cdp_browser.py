@@ -40,8 +40,9 @@ class _CdpClient:
             try:
                 message: object = json.loads(str(raw))
             except ValueError as cause:
-                raise _browser_failure({"phase": "cdp_decode", "raw_response": str(raw),
-                                        "message": str(cause)}) from cause
+                raise _browser_failure(
+                    {"phase": "cdp_decode", "raw_response": str(raw), "message": str(cause)}
+                ) from cause
             if not isinstance(message, dict):
                 continue
             typed_message = cast(dict[str, object], message)
@@ -49,10 +50,15 @@ class _CdpClient:
                 continue
             error = typed_message.get("error")
             if error is not None:
-                raise _browser_failure({"phase": "cdp_command", "method": method,
-                                        "protocol_error": error})
+                raise _browser_failure(
+                    {"phase": "cdp_command", "method": method, "protocol_error": error}
+                )
             result = typed_message.get("result", {})
             return cast(dict[str, Any], result) if isinstance(result, dict) else {}
+
+
+# Shared public connection helper; retain the private name for existing adapters/tests.
+CdpClient = _CdpClient
 
 
 class CdpChromiumBrowser:
@@ -98,9 +104,13 @@ class CdpChromiumBrowser:
         try:
             process = await self._start_browser(profile)
         except Exception as cause:
-            raise _browser_failure({"phase": "browser_launch",
-                                    "exception_type": type(cause).__name__,
-                                    "message": str(cause)}) from cause
+            raise _browser_failure(
+                {
+                    "phase": "browser_launch",
+                    "exception_type": type(cause).__name__,
+                    "message": str(cause),
+                }
+            ) from cause
         stderr_chunks: list[bytes] = []
 
         async def drain_stderr() -> None:
@@ -163,11 +173,16 @@ class CdpChromiumBrowser:
         stderr = b"".join(stderr_chunks).decode("utf-8", errors="replace")
         if failure is not None:
             diagnostics: dict[str, object] = {
-                "phase": phase, "exception_type": type(failure).__name__,
-                "message": str(failure), "stderr": stderr, "exit_code": process.returncode,
+                "phase": phase,
+                "exception_type": type(failure).__name__,
+                "message": str(failure),
+                "stderr": stderr,
+                "exit_code": process.returncode,
             }
-            if (isinstance(failure, PublicToolError)
-                    and failure.code == ToolFailureCode.SOURCE_RESPONSE_TRUNCATED):
+            if (
+                isinstance(failure, PublicToolError)
+                and failure.code == ToolFailureCode.SOURCE_RESPONSE_TRUNCATED
+            ):
                 failure.source_response = browser_error_evidence(diagnostics, truncated=True)
                 raise failure
             if isinstance(failure, PublicToolError) and failure.source_response is not None:
@@ -202,7 +217,7 @@ class CdpChromiumBrowser:
         ]
         if os.name != "nt" and not os.environ.get("DISPLAY"):
             arguments.insert(0, "--headless=new")
-        creationflags = int(getattr(subprocess, "CREATE_NO_WINDOW", 0)) if os.name == "nt" else 0
+        creationflags = int(getattr(subprocess, "CREATE_NO_WINDOW", 0))
         return await asyncio.create_subprocess_exec(
             self._executable,
             *arguments,
@@ -252,9 +267,7 @@ class CdpChromiumBrowser:
                         return websocket_url
         raise RuntimeError("Chromium page target was not found.")
 
-    async def _wait_until_settled(
-        self, page: _CdpClient, timeout_seconds: float
-    ) -> dict[str, Any]:
+    async def _wait_until_settled(self, page: _CdpClient, timeout_seconds: float) -> dict[str, Any]:
         loop = asyncio.get_running_loop()
         started = loop.time()
         deadline = started + timeout_seconds
@@ -273,8 +286,8 @@ class CdpChromiumBrowser:
             except RuntimeError as error:
                 evaluation_failures.append(
                     json.loads(error.source_response.excerpt)
-                    if isinstance(error, PublicToolError) and error.source_response else
-                    {"exception_type": type(error).__name__, "message": str(error)}
+                    if isinstance(error, PublicToolError) and error.source_response
+                    else {"exception_type": type(error).__name__, "message": str(error)}
                 )
                 await asyncio.sleep(0.25)
                 continue
@@ -297,11 +310,15 @@ class CdpChromiumBrowser:
             await asyncio.sleep(0.25)
         if last_snapshot:
             return last_snapshot
-        raise _browser_failure({
-            "phase": "page_settle", "timed_out": True, "timeout_seconds": timeout_seconds,
-            "message": "Browser page did not become readable before the timeout.",
-            "evaluation_failures": evaluation_failures,
-        })
+        raise _browser_failure(
+            {
+                "phase": "page_settle",
+                "timed_out": True,
+                "timeout_seconds": timeout_seconds,
+                "message": "Browser page did not become readable before the timeout.",
+                "evaluation_failures": evaluation_failures,
+            }
+        )
 
     @staticmethod
     async def _evaluate(page: _CdpClient, expression: str) -> dict[str, Any]:
@@ -310,8 +327,9 @@ class CdpChromiumBrowser:
             {"expression": expression, "awaitPromise": True, "returnByValue": True},
         )
         if result.get("exceptionDetails"):
-            raise _browser_failure({"phase": "page_evaluate",
-                                    "exception_details": result["exceptionDetails"]})
+            raise _browser_failure(
+                {"phase": "page_evaluate", "exception_details": result["exceptionDetails"]}
+            )
         remote = result.get("result")
         typed_remote = cast(dict[str, object], remote) if isinstance(remote, dict) else {}
         value = typed_remote.get("value")

@@ -113,7 +113,8 @@ class RoutedModelProvider:
 
     def _route_budget(self, route: ModelRoute, request: ModelRequest) -> ContextBudget:
         input_limits = [
-            value for value in (route.max_input_tokens, self._default_max_input_tokens)
+            value
+            for value in (route.max_input_tokens, self._default_max_input_tokens)
             if value is not None
         ]
         output = request.max_output_tokens or 4_096
@@ -143,7 +144,9 @@ class RoutedModelProvider:
             if not limits.fits(routed):
                 raise ModelProviderError(
                     f"Route {route.route_id} image/request-size limit exceeded.",
-                    kind=ProviderErrorKind.CONTEXT_WINDOW, retryable=False, attempts=0,
+                    kind=ProviderErrorKind.CONTEXT_WINDOW,
+                    retryable=False,
+                    attempts=0,
                 )
         estimated = request.estimated_input_tokens or self._token_estimator.estimate_request(
             request
@@ -191,13 +194,11 @@ class RoutedModelProvider:
                 self._record_failure(candidate.route.route_id, classified)
                 last_error = classified
                 local_capacity_rejection = (
-                    classified.kind == ProviderErrorKind.CONTEXT_WINDOW
-                    and classified.attempts == 0
+                    classified.kind == ProviderErrorKind.CONTEXT_WINDOW and classified.attempts == 0
                 )
-                if (
-                    (not classified.retryable and not local_capacity_rejection)
-                    or index == len(candidates) - 1
-                ):
+                if (not classified.retryable and not local_capacity_rejection) or index == len(
+                    candidates
+                ) - 1:
                     raise classified from error
                 continue
             self._record_success(candidate.route.route_id)
@@ -242,8 +243,7 @@ class RoutedModelProvider:
                 classified = classify_provider_error(error, attempts=1)
                 self._record_failure(candidate.route.route_id, classified)
                 local_capacity_rejection = (
-                    classified.kind == ProviderErrorKind.CONTEXT_WINDOW
-                    and classified.attempts == 0
+                    classified.kind == ProviderErrorKind.CONTEXT_WINDOW and classified.attempts == 0
                 )
                 if (
                     emitted_content

@@ -14,12 +14,6 @@ import zipfile
 from pathlib import Path
 from typing import Any, cast
 
-from docx import Document
-from docx.table import Table
-from openpyxl import load_workbook
-from pptx import Presentation
-from pypdf import PdfReader
-
 from my_agent.artifacts.models import ArtifactLineage
 from my_agent.domain.models import (
     RiskLevel,
@@ -166,9 +160,10 @@ class InspectFileTool:
                 "Parse UTF-8 text, Markdown, JSON/JSON-LD, CSV, PDF, DOCX, XLSX, or PPTX inside "
                 "the workspace. PDF start/limit select pages (at most 20 per call); "
                 "PDF page_count and start use physical pages including covers, not printed "
-                "body pagination. For a requested edition/page length, inspect its first "
-                "body page and last page before rejecting a near-matching physical count. "
-                "Office start/limit select paragraphs, spreadsheet rows, or slides; "
+                "body pagination. "
+                "Office start/limit select paragraphs, spreadsheet rows, or slides, not "
+                "rendered page numbers; converted Office pagination can differ from the "
+                "author's layout. "
                 "section selects an XLSX sheet; include_styles=true shows XLSX cell "
                 "coordinates and fill colors, including colored blank cells; "
                 "char_offset resumes long PDF/Office pages. PPTX extracts "
@@ -265,9 +260,7 @@ class InspectFileTool:
         suffix = target.suffix.casefold()
         if suffix not in self._TEXT_SUFFIXES | self._OFFICE_SUFFIXES | {".pdf"}:
             raise PublicToolValueError(ToolFailureCode.UNSUPPORTED_FILE_FORMAT)
-        source_limit = (
-            self.MAX_PDF_SOURCE_BYTES if suffix == ".pdf" else self._MAX_SOURCE_BYTES
-        )
+        source_limit = self.MAX_PDF_SOURCE_BYTES if suffix == ".pdf" else self._MAX_SOURCE_BYTES
         limit_message = (
             "PDF inspection is limited to 64 MiB source files."
             if suffix == ".pdf"
@@ -323,7 +316,10 @@ class InspectFileTool:
                 content, metadata, page_truncated = self._read_docx(raw, start, limit)
             elif suffix == ".xlsx":
                 content, metadata, page_truncated = self._read_xlsx(
-                    raw, str(section) if section is not None else None, start, limit,
+                    raw,
+                    str(section) if section is not None else None,
+                    start,
+                    limit,
                     include_styles=include_styles,
                 )
             else:
@@ -368,25 +364,35 @@ class InspectFileTool:
         return {
             "path": requested,
             "file_type": file_type,
-            **({"structure_warning": STRUCTURE_LOSS_WARNING}
-               if suffix in self._OFFICE_SUFFIXES | {".pdf"} else {}),
-            **({"visual_verification": {
-                "required": True,
-                "scope": "structure_dependent_conclusions",
-                "performed_by_this_tool": False,
-                "next_action": (
-                    "After text screening, actively choose read_document or view_pdf_page "
-                    "to inspect relevant source pages for structure-dependent conclusions, "
-                    "including "
-                    "applicable headers and footnotes, before relying on extracted content."
-                    if suffix == ".pdf" else
-                    "After text screening, actively choose read_document to render and inspect "
-                    "relevant source pages/sheets/slides for structure-dependent conclusions. "
-                    "This tool extracts content only; it does not render Office documents. "
-                    "If no renderer or source images are available, report incomplete "
-                    "visual verification; do not present text-only findings as verified."
-                ),
-            }} if suffix in self._OFFICE_SUFFIXES | {".pdf"} else {}),
+            **(
+                {"structure_warning": STRUCTURE_LOSS_WARNING}
+                if suffix in self._OFFICE_SUFFIXES | {".pdf"}
+                else {}
+            ),
+            **(
+                {
+                    "visual_verification": {
+                        "required": True,
+                        "scope": "structure_dependent_conclusions",
+                        "performed_by_this_tool": False,
+                        "next_action": (
+                            "After text screening, actively choose read_document or view_pdf_page "
+                            "to inspect relevant source pages for structure-dependent conclusions, "
+                            "including "
+                            "applicable headers and footnotes, before relying on extracted content."
+                            if suffix == ".pdf"
+                            else "After text screening, actively choose read_document to render "
+                            "and inspect relevant source pages/sheets/slides for "
+                            "structure-dependent conclusions. "
+                            "This tool extracts content only; it does not render Office documents. "
+                            "If no renderer or source images are available, report incomplete "
+                            "visual verification; do not present text-only findings as verified."
+                        ),
+                    }
+                }
+                if suffix in self._OFFICE_SUFFIXES | {".pdf"}
+                else {}
+            ),
             "media_type": media_type,
             "sha256": hashlib.sha256(raw).hexdigest(),
             "total_bytes": len(raw),
@@ -408,6 +414,9 @@ class InspectFileTool:
 
     @staticmethod
     def _read_docx(raw: bytes, start: int, limit: int) -> tuple[str, dict[str, Any], bool]:
+        from docx import Document
+        from docx.table import Table
+
         document = Document(io.BytesIO(raw))
         lines: list[str] = []
         count = 0
@@ -442,6 +451,8 @@ class InspectFileTool:
     def _read_xlsx(
         raw: bytes, section: str | None, start: int, limit: int, *, include_styles: bool = False
     ) -> tuple[str, dict[str, Any], bool]:
+        from openpyxl import load_workbook
+
         workbook = load_workbook(io.BytesIO(raw), read_only=True, data_only=False)
         try:
             names = workbook.sheetnames
@@ -505,6 +516,8 @@ class InspectFileTool:
 
     @staticmethod
     def _read_pptx(raw: bytes, start: int, limit: int) -> tuple[str, dict[str, Any], bool]:
+        from pptx import Presentation
+
         presentation = Presentation(io.BytesIO(raw))
         total = len(presentation.slides)
         lines: list[str] = []
@@ -537,6 +550,8 @@ class InspectFileTool:
     def _read_pdf(
         raw: bytes, start: int, limit: int, *, preserve_layout: bool = False
     ) -> tuple[str, dict[str, Any], bool]:
+        from pypdf import PdfReader
+
         reader = PdfReader(io.BytesIO(raw))
         if reader.is_encrypted:
             raise ValueError("Encrypted PDFs are not supported.")

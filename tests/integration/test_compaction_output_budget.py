@@ -38,12 +38,14 @@ async def test_summary_has_its_own_output_limit_and_input_budget(tmp_path: Path)
 
 @pytest.mark.asyncio
 async def test_deepseek_known_model_uses_profile_limits(tmp_path: Path) -> None:
-    container = await build_container(Settings(
-        provider="deepseek",
-        deepseek_api_key="not-used-in-test",
-        workspace=tmp_path,
-        database_url=f"sqlite+aiosqlite:///{(tmp_path / 'deepseek.db').as_posix()}",
-    ))
+    container = await build_container(
+        Settings(
+            provider="deepseek",
+            deepseek_api_key="not-used-in-test",
+            workspace=tmp_path,
+            database_url=f"sqlite+aiosqlite:///{(tmp_path / 'deepseek.db').as_posix()}",
+        )
+    )
     try:
         runtime = container.runtime
         assert runtime._options.model_context_window_tokens == 1_048_576
@@ -68,13 +70,15 @@ async def test_volcengine_model_switch_updates_runtime_limits(tmp_path: Path) ->
         ("deepseek-v4.1-flash", 1_024_000, 65_536),
         ("ark-code-latest", 256_000, 32_000),
     ):
-        container = await build_container(Settings(
-            provider="volcengine",
-            volcengine_api_key="not-used-in-test",
-            model=model,
-            workspace=tmp_path,
-            database_url=f"sqlite+aiosqlite:///{(tmp_path / f'{model}.db').as_posix()}",
-        ))
+        container = await build_container(
+            Settings(
+                provider="volcengine",
+                volcengine_api_key="not-used-in-test",
+                model=model,
+                workspace=tmp_path,
+                database_url=f"sqlite+aiosqlite:///{(tmp_path / f'{model}.db').as_posix()}",
+            )
+        )
         try:
             runtime = container.runtime
             assert runtime._options.model_context_window_tokens == expected_window

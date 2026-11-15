@@ -141,7 +141,9 @@ async def test_file_tools_stay_inside_workspace(tmp_path: Path) -> None:
 @pytest.mark.parametrize("range_arguments", [{}, {"start_line": 1, "line_count": 5}])
 @pytest.mark.parametrize("raw", [b"%PDF-1.4\n\xe2\xe3\xcf\xd3\n", b"binary\x00data"])
 async def test_raw_text_rejection_gives_document_recovery_without_lossy_decode(
-    tmp_path: Path, range_arguments: dict[str, int], raw: bytes,
+    tmp_path: Path,
+    range_arguments: dict[str, int],
+    raw: bytes,
 ) -> None:
     source = tmp_path / "source.dat"
     source.write_bytes(raw)
@@ -216,9 +218,14 @@ async def test_inspect_file_parses_json_csv_markdown_and_pdf(tmp_path: Path) -> 
     assert pdf_result["visual_verification"]["required"] is True
     assert pdf_result["visual_verification"]["performed_by_this_tool"] is False
     assert "view_pdf_page" in pdf_result["visual_verification"]["next_action"]
-    assert all("visual_verification" not in result for result in (
-        json_result, csv_result, markdown_result,
-    ))
+    assert all(
+        "visual_verification" not in result
+        for result in (
+            json_result,
+            csv_result,
+            markdown_result,
+        )
+    )
     # Keep the warning ahead of potentially long content in serialized previews.
     assert list(pdf_result).index("visual_verification") < list(pdf_result).index("content")
     assert all(
@@ -226,9 +233,7 @@ async def test_inspect_file_parses_json_csv_markdown_and_pdf(tmp_path: Path) -> 
         for result in (json_result, csv_result, markdown_result, pdf_result)
     )
 
-    layout_result = await tool.execute(
-        {"path": "brief.pdf", "preserve_layout": True}, context
-    )
+    layout_result = await tool.execute({"path": "brief.pdf", "preserve_layout": True}, context)
     assert "Phase 2 PDF evidence" in str(layout_result["content"])
     assert layout_result["metadata"]["extraction_mode"] == "layout"
     assert layout_result["visual_verification"]["performed_by_this_tool"] is False
@@ -256,9 +261,7 @@ async def test_pdf_page_read_and_literal_search_continue_past_100_pages(tmp_path
         writer.write(output)
     context = ToolExecutionContext(run_id=uuid4(), workspace=tmp_path)
 
-    page = await InspectFileTool().execute(
-        {"path": "long.pdf", "start": 102, "limit": 1}, context
-    )
+    page = await InspectFileTool().execute({"path": "long.pdf", "start": 102, "limit": 1}, context)
     assert "Page 102:" in page["content"]
     assert "Late-page evidence" in page["content"]
     assert page["metadata"]["page_count"] == 103
@@ -277,7 +280,8 @@ async def test_pdf_page_read_and_literal_search_continue_past_100_pages(tmp_path
     assert first["pdf_coverage"]["first_scanned_page"] == 1
     assert first["pdf_coverage"]["last_scanned_page"] == 50
     assert first["pdf_coverage"]["empty_text_pages"] == list(range(1, 51))
-    assert "Zero hits do not establish absence" in first["pdf_coverage"]["warning"]
+    assert "image/diagram text was not OCRed" in first["pdf_coverage"]["warning"]
+    assert first["pdf_coverage"]["scope"] == "extracted_text_only_no_ocr"
     second = await SearchWorkspaceTextTool().execute(
         {
             "path": "long.pdf",
@@ -297,20 +301,24 @@ async def test_pdf_page_read_and_literal_search_continue_past_100_pages(tmp_path
 
 @pytest.mark.asyncio
 async def test_pdf_search_reports_text_cap_without_claiming_visual_absence(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import jsonschema
 
-    from my_agent.tools.builtin import workspace
-
     (tmp_path / "poster.pdf").write_bytes(b"mocked PDF reader input")
-    reader = SimpleNamespace(is_encrypted=False, pages=[
-        SimpleNamespace(extract_text=lambda: "x" * 1_000_001 + "beyond-cap"),
-    ])
-    monkeypatch.setattr(workspace, "PdfReader", lambda _: reader)
+    reader = SimpleNamespace(
+        is_encrypted=False,
+        pages=[
+            SimpleNamespace(extract_text=lambda: "x" * 1_000_001 + "beyond-cap"),
+        ],
+    )
+    monkeypatch.setattr("pypdf.PdfReader", lambda _: reader)
     tool = SearchWorkspaceTextTool()
-    result = await tool.execute({"path": "poster.pdf", "query": "beyond-cap"},
-                                ToolExecutionContext(run_id=uuid4(), workspace=tmp_path))
+    result = await tool.execute(
+        {"path": "poster.pdf", "query": "beyond-cap"},
+        ToolExecutionContext(run_id=uuid4(), workspace=tmp_path),
+    )
     assert result["matches"] == []
     assert result["truncated"] is False  # No further pages; text cap is a separate limit.
     assert result["pdf_coverage"]["text_capped_pages"] == [1]
@@ -809,7 +817,7 @@ async def test_executor_validates_output_timeout_retry_and_concurrency(tmp_path:
         await DefaultToolExecutor(ToolRegistry([slow])).execute(call, context)
     assert raised.value.error_type == "TimeoutError"
     assert raised.value.public_summary.startswith("The tool exceeded its execution timeout.")
-    assert "Inspect state" in raised.value.public_summary
+    assert "Side effects may already have occurred" in raised.value.public_summary
 
 
 def test_registry_rejects_retry_for_non_idempotent_side_effect() -> None:
@@ -881,8 +889,12 @@ async def test_large_result_is_immutable_and_readable_only_by_own_run(tmp_path: 
         ToolCall(call_id="large", name="contract_tool"), context
     )
     assert outcome.output == content
-    envelope = decode_tool_result(project_tool_result(ModelInputItem.tool_result(
-        "large", "contract_tool", outcome.output), run_id, tool.spec).content or "{}")
+    envelope = decode_tool_result(
+        project_tool_result(
+            ModelInputItem.tool_result("large", "contract_tool", outcome.output), run_id, tool.spec
+        ).content
+        or "{}"
+    )
     assert envelope["delivery_status"] == "partial"
     assert envelope["next_cursor"] is not None
     assert "tail_preview" not in envelope

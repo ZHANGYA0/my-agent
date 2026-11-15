@@ -61,17 +61,20 @@ async def replay(
     if final_user or repeat_task:
         reminder = (
             "\n\n" + _terminal_task_reminder(RunState(run_id=uuid4(), items=items))
-            if repeat_task else ""
+            if repeat_task
+            else ""
         )
-        items.append(ModelInputItem.message(
-            "user",
-            "Stop researching. Do not call tools. Based only on evidence already in this "
-            "conversation, answer my original question now. Return one JSON object with "
-            "exactly the string field final_answer. That string must preserve the exact "
-            "user-facing output format requested earlier, including any required literal "
-            "answer prefix. If evidence is insufficient, say so in that field rather than "
-            "inventing a fact." + reminder,
-        ))
+        items.append(
+            ModelInputItem.message(
+                "user",
+                "Stop researching. Do not call tools. Based only on evidence already in this "
+                "conversation, answer my original question now. Return one JSON object with "
+                "exactly the string field final_answer. That string must preserve the exact "
+                "user-facing output format requested earlier, including any required literal "
+                "answer prefix. If evidence is insufficient, say so in that field rather than "
+                "inventing a fact." + reminder,
+            )
+        )
     request = ModelRequest(
         model=str(payload["model"]),
         instructions=(
@@ -79,7 +82,8 @@ async def replay(
             + (
                 "\n\nReturn exactly one JSON object with a string field final_answer "
                 "containing the user-facing answer. Do not emit tool calls or markup."
-                if json_final else ""
+                if json_final
+                else ""
             )
         ),
         items=items,
@@ -95,10 +99,13 @@ async def replay(
             result = await provider.generate(request)
     except (TimeoutError, RuntimeError) as error:
         return {
-            "task_id": task_id, "status": "failed", "error_type": type(error).__name__,
+            "task_id": task_id,
+            "status": "failed",
+            "error_type": type(error).__name__,
             "source_model_started_sequence": sequence,
             "source_events_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
-            "request_reasoning_effort": reasoning_effort, "repeat_task": repeat_task,
+            "request_reasoning_effort": reasoning_effort,
+            "repeat_task": repeat_task,
             "max_output_tokens": request.max_output_tokens,
             "timeout_seconds": timeout_seconds,
             "duration_ms": round((perf_counter() - started) * 1_000, 2),
@@ -127,12 +134,9 @@ async def replay(
         "response_has_text": bool(answer.strip()),
         "response_tool_calls": len(result.tool_calls),
         "response_has_dsml_markup": bool(_TOOL_MARKUP.search(answer)),
-        "response_has_valid_final_answer_object": (
-            isinstance(parsed_answer, str)
-        ),
+        "response_has_valid_final_answer_object": (isinstance(parsed_answer, str)),
         "parsed_final_has_answer_marker": (
-            isinstance(parsed_answer, str)
-            and "FINAL ANSWER:" in parsed_answer.upper()
+            isinstance(parsed_answer, str) and "FINAL ANSWER:" in parsed_answer.upper()
         ),
         "response_json_keys": sorted(str(key) for key in parsed_object),
         "response_text_bytes": len(answer.encode("utf-8")),
@@ -146,9 +150,7 @@ async def replay(
         )
         case = next(case for case in cases if case.task_id == task_id)
         graded_answer = parsed_answer if isinstance(parsed_answer, str) else answer
-        report["matches_local_validation_answer"] = gaia_answer_matches(
-            graded_answer, case.answer
-        )
+        report["matches_local_validation_answer"] = gaia_answer_matches(graded_answer, case.answer)
         report["grade_metadata_sha256"] = hashlib.sha256(
             await asyncio.to_thread(grade_metadata.read_bytes)
         ).hexdigest()
@@ -174,19 +176,28 @@ def main() -> None:
         raise ValueError("Diagnostic output cap must be between 1 and 65536.")
     if not 1 <= args.timeout_seconds <= 120:
         raise ValueError("Diagnostic timeout must be between 1 and 120 seconds.")
-    report = asyncio.run(replay(
-            args.run_directory, args.task_id,
-            json_final=args.json_final, final_user=args.final_user,
+    report = asyncio.run(
+        replay(
+            args.run_directory,
+            args.task_id,
+            json_final=args.json_final,
+            final_user=args.final_user,
             repeat_task=args.repeat_task,
-            max_output_tokens=args.max_output_tokens, timeout_seconds=args.timeout_seconds,
+            max_output_tokens=args.max_output_tokens,
+            timeout_seconds=args.timeout_seconds,
             reasoning_effort=args.reasoning_effort,
             grade_metadata=args.grade_metadata,
-        ))
+        )
+    )
     generated_text = report.pop("generated_text")
     if args.output_report:
         with args.output_report.open("x", encoding="utf-8") as destination:
-            json.dump({**report, "generated_text": generated_text}, destination,
-                      ensure_ascii=False, indent=2)
+            json.dump(
+                {**report, "generated_text": generated_text},
+                destination,
+                ensure_ascii=False,
+                indent=2,
+            )
     print(json.dumps(report, indent=2))
 
 

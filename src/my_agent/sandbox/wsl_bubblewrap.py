@@ -16,6 +16,41 @@ from my_agent.sandbox.capture import capture_process_output
 from my_agent.sandbox.protocol import CommandRequest, CommandResult
 from my_agent.tools.results import LocalToolResultStore
 
+_OFFICE_EXECUTABLES = frozenset(
+    {
+        "libreoffice",
+        "/usr/bin/libreoffice",
+        "soffice",
+        "/usr/bin/soffice",
+        "/usr/lib/libreoffice/program/soffice.bin",
+    }
+)
+
+# Desktop libraries need a resolvable uid and writable home even when headless.
+# Supply synthetic identity files from anonymous, read-only FDs; never expose the
+# host passwd/group files, home directory, or a whole host /etc mount.
+_OFFICE_IDENTITY_LAUNCHER = """
+import os, sys
+command = sys.argv[1:]
+uid, gid = os.getuid(), os.getgid()
+files = {
+    'passwd': f'root:x:0:0:root:/tmp:/bin/sh\\nsandbox:x:{uid}:{gid}:Sandbox:/tmp:/bin/sh\\n',
+    'group': f'root:x:0:\\nsandbox:x:{gid}:\\n',
+    'nsswitch.conf': 'passwd: files\\ngroup: files\\nhosts: files\\n',
+    'hosts': '127.0.0.1 localhost\\n::1 localhost\\n',
+}
+extra = ['--setenv', 'HOME', '/tmp']
+for name, content in files.items():
+    fd = os.memfd_create('sandbox-' + name, 0)
+    os.write(fd, content.encode())
+    os.lseek(fd, 0, os.SEEK_SET)
+    os.set_inheritable(fd, True)
+    extra.extend(['--ro-bind-data', str(fd), '/etc/' + name])
+index = command.index('--', command.index('bwrap'))
+command[index:index] = extra
+os.execvp(command[0], command)
+"""
+
 
 class WslBubblewrapSandbox:
     def __init__(
@@ -75,7 +110,7 @@ class WslBubblewrapSandbox:
                 raise ValueError(f"Invalid environment variable name: {name}")
         wsl_workspace = await self._wsl_path()
         mount_flag = "--ro-bind" if request.workspace_access == "read" else "--bind"
-        is_office = request.executable in {"libreoffice", "/usr/bin/libreoffice"}
+        is_office = request.executable in _OFFICE_EXECUTABLES
         # CJK font loading in Impress needs more virtual address space than the
         # ordinary command budget. Keep this bounded and specific to the renderer.
         address_space = 1073741824 if is_office else 536870912
@@ -121,15 +156,21 @@ class WslBubblewrapSandbox:
             self.workspace_path(cwd),
         ]
         if self._python_environment is not None:
-            command.extend([
-                "--ro-bind", self._python_environment, "/opt/my-agent-python",
-            ])
+            command.extend(
+                [
+                    "--ro-bind",
+                    self._python_environment,
+                    "/opt/my-agent-python",
+                ]
+            )
         if is_office:
             # Ubuntu's LibreOffice registry/font resources link outside /usr.
             # Bind only these non-secret runtime resources, read-only; never /etc
             # as a whole, the host home, or a shared network namespace.
             for runtime_path in (
-                "/etc/libreoffice", "/etc/fonts", "/var/lib/libreoffice",
+                "/etc/libreoffice",
+                "/etc/fonts",
+                "/var/lib/libreoffice",
                 "/var/cache/fontconfig",
             ):
                 command.extend(["--ro-bind-try", runtime_path, runtime_path])
@@ -139,9 +180,20 @@ class WslBubblewrapSandbox:
         if executable.casefold() in {"python", "python.exe", "py", "python3"}:
             executable = (
                 "/opt/my-agent-python/bin/python"
-                if self._python_environment is not None else "/usr/bin/python3"
+                if self._python_environment is not None
+                else "/usr/bin/python3"
             )
         command.extend(["--", executable, *request.arguments])
+        if is_office:
+            # Bootstrap creates only anonymous identity data. The application
+            # still executes under the original prlimit and Bubblewrap options.
+            command = [
+                *command[:4],
+                "/usr/bin/python3",
+                "-c",
+                _OFFICE_IDENTITY_LAUNCHER,
+                *command[4:],
+            ]
         process = await asyncio.create_subprocess_exec(
             *command,
             stdin=asyncio.subprocess.PIPE if request.stdin is not None else None,

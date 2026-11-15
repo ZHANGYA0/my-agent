@@ -22,8 +22,9 @@ class DefaultContextBuilder:
     发出的 ModelRequest 不共享 RunState 内部可变对象, 并给外部数据增加不可信边界。
     """
 
-    def __init__(self, *, max_output_tokens: int | None = None,
-                 token_estimator: TokenEstimator | None = None) -> None:
+    def __init__(
+        self, *, max_output_tokens: int | None = None, token_estimator: TokenEstimator | None = None
+    ) -> None:
         self._max_output_tokens = max_output_tokens
         self._token_estimator = token_estimator
 
@@ -38,15 +39,15 @@ class DefaultContextBuilder:
         # 每个 item 都创建副本。Provider adapter 可以自由转换或规范化请求, 而不会反向污染
         # reducer 得到的状态; 不可信外部结果额外包上一段显式数据边界。
         specs = {tool.name: tool for tool in tools}
-        delivered = [project_tool_result(item, state.run_id, specs.get(item.name or ""),
-                                         self._token_estimator) for item in state.items]
+        delivered = [
+            project_tool_result(
+                item, state.run_id, specs.get(item.name or ""), self._token_estimator
+            )
+            for item in state.items
+        ]
         items = [
             (
-                item.model_copy(
-                    update={
-                        "content": wrap_tool_data(item.content or "")
-                    }
-                )
+                item.model_copy(update={"content": wrap_tool_data(item.content or "")})
                 if item.context_trust == "untrusted_external" and not image_references(item)
                 else item.model_copy(deep=True)
             )
@@ -60,23 +61,6 @@ class DefaultContextBuilder:
             # 原始 state.instructions, 所以后续审计仍可看到调用方最初提供的指令。
             if TOOL_DATA_SYSTEM_RULE not in instructions:
                 instructions = f"{instructions}\n\n{TOOL_DATA_SYSTEM_RULE}"
-
-        if any(
-            item.kind == "tool_result"
-            and item.name == "analyze_image"
-            and not item.is_error
-            for item in state.items
-        ):
-            instructions = (
-                f"{instructions}\n\nIndependent image observations are available. Before "
-                "passing spatial facts to a deterministic solver, make an explicit list "
-                "of every observed entity and generate any compact notation by program, "
-                "not by hand. Round-trip the generated representation and verify every "
-                "entity, coordinate, attribute, and total count against that list. Once a "
-                "deterministic solver returns a valid result for the verified input, stop "
-                "seeking equivalent tools and answer. If observations materially conflict, "
-                "state the unresolved uncertainty instead of inventing details."
-            )
 
         return ModelRequest(
             model=state.model,

@@ -87,7 +87,8 @@ async def diagnose(
     attempts: list[dict[str, Any]] = []
     variants = (
         [(2_048, "none")] * 3
-        if no_reasoning_only else [(2_048, None), (2_048, None), (4_096, None)]
+        if no_reasoning_only
+        else [(2_048, None), (2_048, None), (4_096, None)]
     )
     async with AsyncOpenAI(api_key=api_key, base_url=DEEPSEEK_BASE_URL) as client:
         for max_output_tokens, reasoning_effort in variants:

@@ -28,7 +28,8 @@ class ContextBudget:
     def safety_margin(self) -> int:
         observed = (
             self.observed_underestimation_tokens + 256
-            if self.observed_underestimation_tokens is not None else 0
+            if self.observed_underestimation_tokens is not None
+            else 0
         )
         return max(2_048, (self.input_capacity + 19) // 20, observed)
 

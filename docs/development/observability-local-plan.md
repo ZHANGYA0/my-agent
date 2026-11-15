@@ -2,7 +2,7 @@
 
 状态：**L1 已实施（Phase 3 后当前产品合同）**
 
-更新日期：2026-09-21
+更新日期：2026-10-17
 适用范围：本地 TUI、HTTP/Web Runtime
 
 ## 结论
@@ -29,6 +29,14 @@ flowchart LR
 
 ## Web 面板（L1，只读观测）
 
+2026-10-18：新增“普通会话 / GAIA 评测”入口，GAIA 独立事件库通过只读索引接入。
+支持按批次核验已保存执行事实、大正文按需读取、完整事件下载，详见
+[GAIA 历史记录接入](gaia-record-observability-2026-10-18.md)。
+
+2026-10-18：界面已改为“会话列表 → Run / 步骤索引 → 单步骤详情”；API 收发、Trace、文件和原始记录通过标签切换。
+桌面各面板独立滚动，窄屏分层切换；不再默认展开所有阶段。过程与验证见
+[工作台易用性改进](observability-workbench-ux-2026-10-18.md)。
+
 Workbench 仅提供观测能力，不含 Agent 运行、审批、纠偏或项目管理。Agent 请通过 TUI / CLI 运行。
 页面默认不读取 `restricted` 事件；用户显式打开开关并刷新后，才展示动作预览、diff 等受限本机事实。
 
@@ -40,9 +48,15 @@ Workbench 仅提供观测能力，不含 Agent 运行、审批、纠偏或项目
 | Trace 树 | 按 `parent_span_id` 层级展示，含 offset、耗时、低敏 attributes |
 | 运行时间线 | AgentEvent 事实时间线 |
 | 来源 / Artifacts | 只读预览与下载 |
+| 实际 API 收发记录 | 每次物理 HTTP 尝试的请求、返回、错误、关联 ID；含 SDK 重试，支持跨评测库检索、正文分页与下载 |
 
 阶段指标由当前进程的有界 RecentSpan 和 AgentEvent 派生；它们不是长期时序数据库，进程重启后旧会话
 仍可从 AgentEvent 重建执行链，但旧 Span 的 P50/P95 不保证保留。
+
+实际 API 收发另外保存在用户目录 `.my-agent/api-exchanges/exchanges.sqlite3`，不受 RecentSpan
+淘汰影响。可通过 `MY_AGENT_API_CAPTURE_DIRECTORY` 指定归档目录；同一目录让工作台与独立 GAIA
+工作进程共享索引。记录不进入 Agent 上下文，API Key/Cookie 等在写入前剔除。详细边界、故障现场
+及验证结果见 [实际 API 收发观测实施记录](api-exchange-observability-2026-10-17.md)。
 
 ## 配置
 

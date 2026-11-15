@@ -14,6 +14,8 @@ import type {
 } from "./protocol";
 
 const API_VERSION = "1";
+import type { BodyPage, ExchangePage } from "./ApiExchanges";
+import type { GaiaPage, GaiaDetail } from "./gaiaRecords";
 
 export class ApiFailure extends Error {
   readonly code: string;
@@ -64,6 +66,39 @@ export class AgentApi {
     return this.json<ConversationView>(`/v1/conversations/${conversationId}`);
   }
 
+  gaiaAttempts(params: URLSearchParams): Promise<GaiaPage> {
+    return this.json<GaiaPage>(`/v1/gaia/attempts?${params}`);
+  }
+
+  gaiaAttempt(id: string, restricted = false): Promise<GaiaDetail> {
+    return this.json<GaiaDetail>(`/v1/gaia/attempts/${id}?include_restricted=${restricted}`);
+  }
+
+  gaiaEvent(attempt: string, event: string, restricted = false): Promise<AgentEvent> {
+    return this.json<AgentEvent>(`/v1/gaia/attempts/${attempt}/events/${event}?include_restricted=${restricted}`);
+  }
+
+  gaiaSources(id: string, restricted = false): Promise<SourceView[]> {
+    return this.json<SourceView[]>(`/v1/gaia/attempts/${id}/sources?include_restricted=${restricted}`);
+  }
+
+  gaiaArtifacts(id: string, restricted = false): Promise<ArtifactMetadata[]> {
+    return this.json<ArtifactMetadata[]>(`/v1/gaia/attempts/${id}/artifacts?include_restricted=${restricted}`);
+  }
+
+  gaiaPreview(id: string, artifact: string, restricted = false): Promise<ArtifactPreview> {
+    return this.json<ArtifactPreview>(`/v1/gaia/attempts/${id}/artifacts/${encodeURIComponent(artifact)}/preview?include_restricted=${restricted}`);
+  }
+
+  async gaiaDownload(id: string, restricted: boolean, artifact?: ArtifactMetadata): Promise<void> {
+    const suffix = artifact ? `artifacts/${encodeURIComponent(artifact.artifact_id)}/content` : "events";
+    const response = await this.request(`/v1/gaia/attempts/${id}/${suffix}?include_restricted=${restricted}`);
+    const url = URL.createObjectURL(await response.blob());
+    const anchor = document.createElement("a");
+    anchor.href = url; anchor.download = artifact?.filename ?? `gaia-${id}.ndjson`; anchor.click();
+    URL.revokeObjectURL(url);
+  }
+
   timeline(conversationId: string, includeRestricted = false): Promise<AgentEvent[]> {
     const suffix = includeRestricted ? "?include_restricted=true" : "";
     return this.json<AgentEvent[]>(`/v1/conversations/${conversationId}/timeline${suffix}`);
@@ -74,6 +109,24 @@ export class AgentApi {
       ? `?conversation_id=${encodeURIComponent(conversationId)}`
       : "";
     return this.json<ObservabilitySnapshot>(`/v1/observability${query}`);
+  }
+
+  apiExchanges(conversationId?: string, after = 0): Promise<ExchangePage> {
+    const params = new URLSearchParams({ after: String(after) });
+    if (conversationId) params.set("conversation_id", conversationId);
+    return this.json<ExchangePage>(`/v1/api-exchanges?${params}`);
+  }
+
+  apiExchangeBody(id: string, direction: "request" | "response", offset = 0): Promise<BodyPage> {
+    return this.json<BodyPage>(`/v1/api-exchanges/${encodeURIComponent(id)}/body?direction=${direction}&offset_bytes=${offset}`);
+  }
+
+  async downloadApiExchange(id: string, direction: "request" | "response"): Promise<void> {
+    const response = await this.request(`/v1/api-exchanges/${encodeURIComponent(id)}/content?direction=${direction}`);
+    const url = URL.createObjectURL(await response.blob());
+    const anchor = document.createElement("a");
+    anchor.href = url; anchor.download = `${id}-${direction}.txt`; anchor.click();
+    URL.revokeObjectURL(url);
   }
 
   artifacts(conversationId: string): Promise<ArtifactMetadata[]> {

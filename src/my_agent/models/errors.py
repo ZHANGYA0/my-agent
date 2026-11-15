@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from enum import StrEnum
+from typing import Any
 
 
 class ProviderErrorKind(StrEnum):
     CONTEXT_WINDOW = "context_window"
     RATE_LIMIT = "rate_limit"
+    ACCOUNT_QUOTA = "account_quota"
     TIMEOUT = "timeout"
     TRANSIENT = "transient"
     AUTHENTICATION = "authentication"
@@ -25,11 +27,15 @@ class ModelProviderError(RuntimeError):
         kind: ProviderErrorKind,
         retryable: bool,
         attempts: int,
+        attempt_diagnostics: list[dict[str, Any]] | None = None,
+        stream_recovery_exhausted: bool = False,
     ) -> None:
         super().__init__(message)
         self.kind = kind
         self.retryable = retryable
         self.attempts = attempts
+        self.attempt_diagnostics = attempt_diagnostics or []
+        self.stream_recovery_exhausted = stream_recovery_exhausted
 
 
 class ModelResponseIncompleteError(RuntimeError):

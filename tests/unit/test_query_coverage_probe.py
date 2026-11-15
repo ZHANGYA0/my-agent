@@ -74,10 +74,10 @@ def test_candidate_changes_exactly_one_paragraph(tmp_path: Path) -> None:
 
 def test_production_query_coverage_contract_is_present(tmp_path: Path) -> None:
     text = InstructionAssembler().assemble(tmp_path).text
-    assert "state scope, condition/units and stopping proof" in text
-    assert "Empty pages or window EOF are not global absence" in text
-    assert "Read truncated captures" in text
-    assert "Avoid unchanged failing retries" in text
+    assert "establish the required scope" in text
+    assert "An empty page or window EOF is not global absence" in text
+    assert "read or search that saved result" in text
+    assert "avoid unchanged failing requests without a reason to expect recovery" in text
     paragraphs = text.replace("\r\n", "\n").split("\n\n")
     section = next(p for p in paragraphs if p.startswith("For range/paged queries,"))
     assert len(section) <= 590  # Do not recreate the long draft's small-window regression.

@@ -29,8 +29,9 @@ FIXTURES = Path(__file__).resolve().parents[1] / "tests/fixtures/tool_result_pag
 class CountingStore(LocalToolResultStore):
     saves = 0
 
-    async def save_text(self, run_id: Any, call_id: str, content: str, **kwargs: Any
-                        ) -> StoredToolResult:
+    async def save_text(
+        self, run_id: Any, call_id: str, content: str, **kwargs: Any
+    ) -> StoredToolResult:
         self.saves += 1
         return await super().save_text(run_id, call_id, content, **kwargs)
 
@@ -41,9 +42,12 @@ class FixtureTool:
 
     @property
     def spec(self) -> ToolSpec:
-        return ToolSpec(name="fixture_result", description="Synthetic long result.",
-                        input_schema={"type": "object", "additionalProperties": False},
-                        risk_level=RiskLevel.R0_READ_ONLY)
+        return ToolSpec(
+            name="fixture_result",
+            description="Synthetic long result.",
+            input_schema={"type": "object", "additionalProperties": False},
+            risk_level=RiskLevel.R0_READ_ONLY,
+        )
 
     async def execute(self, arguments: dict[str, Any], context: ToolExecutionContext) -> Any:
         del arguments, context
@@ -56,26 +60,40 @@ def make_cases() -> list[tuple[str, Any, str]]:
     for entry in specification["cases"]:
         kind = entry["kind"]
         if kind == "table":
-            rows = [f"ROW-{n:04d} | {9999 if n == entry['maximum_row'] else n % 311} | "
-                    f"Synthetic row evidence {n}" for n in range(entry["rows"])]
-            value = {"source": "synthetic", "structure_warning": "Table text may lose "
-                     "layout; actively verify relevant source images if structure matters.",
-                     "content": "\n".join(rows)}
+            rows = [
+                f"ROW-{n:04d} | {9999 if n == entry['maximum_row'] else n % 311} | "
+                f"Synthetic row evidence {n}"
+                for n in range(entry["rows"])
+            ]
+            value = {
+                "source": "synthetic",
+                "structure_warning": "Table text may lose "
+                "layout; actively verify relevant source images if structure matters.",
+                "content": "\n".join(rows),
+            }
             needle = f"ROW-{entry['maximum_row']:04d}"
         elif kind == "single_line":
-            value = "BEGIN-" + '中文🙂"\\\t' * entry["repeats"] + "UNIQUE-MIDDLE-NEEDLE" + (
-                "long-tail-" * entry["repeats"]
-            ) + "-END"
+            value = (
+                "BEGIN-"
+                + '中文🙂"\\\t' * entry["repeats"]
+                + "UNIQUE-MIDDLE-NEEDLE"
+                + ("long-tail-" * entry["repeats"])
+                + "-END"
+            )
             needle = "UNIQUE-MIDDLE-NEEDLE"
         elif kind == "unicode":
-            value = "\n".join(f'{n}: 中文🙂 quote=" slash=\\ tab=\t null=\0' * 3
-                              for n in range(entry["rows"]))
+            value = "\n".join(
+                f'{n}: 中文🙂 quote=" slash=\\ tab=\t null=\0' * 3 for n in range(entry["rows"])
+            )
             needle = "299:"
         elif kind == "json":
-            value = {"metadata": {"title": "synthetic JSON"}, "records": [
-                {"id": n, "text": f"record-{n}: first line\nsecond line 中文🙂"}
-                for n in range(entry["rows"])
-            ]}
+            value = {
+                "metadata": {"title": "synthetic JSON"},
+                "records": [
+                    {"id": n, "text": f"record-{n}: first line\nsecond line 中文🙂"}
+                    for n in range(entry["rows"])
+                ],
+            }
             needle = "record-177:"
         elif kind == "dense":
             value = "\n".join(f"hit-{n:04d} " + "x" * 200 for n in range(entry["rows"]))
@@ -91,26 +109,41 @@ async def exercise_case(root: Path, name: str, value: Any, query: str) -> dict[s
     events = InMemoryEventStore()
     store = CountingStore(root / name / "artifacts")
     reader, searcher = ReadToolResultTool(store, events), SearchToolResultTool(store, events)
-    executor = DefaultToolExecutor(ToolRegistry([FixtureTool(value), reader, searcher]),
-                                   result_store=store)
+    executor = DefaultToolExecutor(
+        ToolRegistry([FixtureTool(value), reader, searcher]), result_store=store
+    )
     context = ToolExecutionContext(run_id=uuid4(), workspace=root)
-    await events.append(context.run_id, EventType.RUN_STARTED,
-                        {"input": "offline fixture", "model": "none", "instructions": "test"})
+    await events.append(
+        context.run_id,
+        EventType.RUN_STARTED,
+        {"input": "offline fixture", "model": "none", "instructions": "test"},
+    )
     initial_call = ToolCall(call_id="initial", name="fixture_result", arguments={})
     initial = await executor.execute_with_artifacts(initial_call, context)
     assert initial.output == serialize_result(value)
-    request = DefaultContextBuilder().build(RunState(
-        run_id=context.run_id, items=[ModelInputItem.tool_result(
-            initial_call.call_id, initial_call.name, initial.output)],
-    ), [FixtureTool(value).spec, reader.spec, searcher.spec])
+    request = DefaultContextBuilder().build(
+        RunState(
+            run_id=context.run_id,
+            items=[
+                ModelInputItem.tool_result(initial_call.call_id, initial_call.name, initial.output)
+            ],
+        ),
+        [FixtureTool(value).spec, reader.spec, searcher.spec],
+    )
     first: dict[str, Any] = decode_tool_result(request.items[0].content or "{}")
     assert first["delivery_status"] == "partial" and first["recoverable"]
     assert "tail_preview" not in first
     assert result_fits(initial_call.name, initial_call.call_id)(first)
-    await events.append(context.run_id, EventType.TOOL_COMPLETED,
-                        {"call": initial_call.model_dump(mode="json"), "output": initial.output,
-                         "artifact_ids": [a.artifact_id for a in initial.artifacts],
-                         "output_format": "complete-v1"})
+    await events.append(
+        context.run_id,
+        EventType.TOOL_COMPLETED,
+        {
+            "call": initial_call.model_dump(mode="json"),
+            "output": initial.output,
+            "artifact_ids": [a.artifact_id for a in initial.artifacts],
+            "output_format": "complete-v1",
+        },
+    )
     ref = str(first["result_ref"])
     expected = ResultView.from_text(serialize_result(value))
     pages = [first]
@@ -121,8 +154,11 @@ async def exercise_case(root: Path, name: str, value: Any, query: str) -> dict[s
     while cursor is not None:
         assert cursor not in seen
         seen.add(cursor)
-        call = ToolCall(call_id=f"page-{len(pages)}", name="tool_result_read",
-                        arguments={"ref": ref, "cursor": cursor, "limit": 100})
+        call = ToolCall(
+            call_id=f"page-{len(pages)}",
+            name="tool_result_read",
+            arguments={"ref": ref, "cursor": cursor, "limit": 100},
+        )
         outcome = await executor.execute_with_artifacts(call, context)
         page: dict[str, Any] = decode_tool_result(outcome.output)
         assert result_fits(call.name, call.call_id)(page)
@@ -145,14 +181,20 @@ async def exercise_case(root: Path, name: str, value: Any, query: str) -> dict[s
     cursor = None
     seen.clear()
     while True:
-        arguments: dict[str, Any] = {"ref": ref, "query": query, "max_matches": 20,
-                                     "context_chars": 2048, "max_scan_chars": 32768}
+        arguments: dict[str, Any] = {
+            "ref": ref,
+            "query": query,
+            "max_matches": 20,
+            "context_chars": 2048,
+            "max_scan_chars": 32768,
+        }
         if cursor:
             assert cursor not in seen
             seen.add(cursor)
             arguments["cursor"] = cursor
-        call = ToolCall(call_id=f"search-{len(searches)}", name="tool_result_search",
-                        arguments=arguments)
+        call = ToolCall(
+            call_id=f"search-{len(searches)}", name="tool_result_search", arguments=arguments
+        )
         outcome = await executor.execute_with_artifacts(call, context)
         page = decode_tool_result(outcome.output)
         assert result_fits(call.name, call.call_id)(page)
@@ -164,41 +206,69 @@ async def exercise_case(root: Path, name: str, value: Any, query: str) -> dict[s
             break
         assert len(searches) < 2000, "Search did not converge."
     expected_matches = list(re.finditer(re.escape(query), expected.text, flags=re.ASCII | re.I))
-    expected_offsets = [len(expected.text[:hit.start()].encode()) for hit in expected_matches]
+    expected_offsets = [len(expected.text[: hit.start()].encode()) for hit in expected_matches]
     assert [hit["offset_bytes"] for hit in hits] == expected_offsets
     assert store.saves == 1
     hit = hits[0]
-    follow = decode_tool_result(await executor.execute(ToolCall(
-        call_id="read-hit", name="tool_result_read",
-        arguments={"ref": ref, "cursor": hit["read_cursor"], "limit": 100},
-    ), context))
+    follow = decode_tool_result(
+        await executor.execute(
+            ToolCall(
+                call_id="read-hit",
+                name="tool_result_read",
+                arguments={"ref": ref, "cursor": hit["read_cursor"], "limit": 100},
+            ),
+            context,
+        )
+    )
     assert follow["content"]
     if name == "long_table":
-        values = [(label, int(number)) for label, number in re.findall(
-            r"(ROW-\d+) \| (\d+) \|", content,
-        )]
+        values = [
+            (label, int(number))
+            for label, number in re.findall(
+                r"(ROW-\d+) \| (\d+) \|",
+                content,
+            )
+        ]
         assert len(values) == len(value["content"].splitlines())
         assert max(values, key=lambda row: row[1]) == ("ROW-0287", 9999)
     source = store.capture_blob_path(initial.artifacts[0].sha256)
     digest = hashlib.sha256(source.read_bytes()).hexdigest()
     assert digest == initial.artifacts[0].sha256
     await asyncio.to_thread(_save_case, root, name, value, pages, searches)
-    return {"case": name, "passed": True, "read_pages": len(pages),
-            "partial_line_seen": partial, "search_pages": len(searches), "matches": len(hits),
-            "original_saved_times": store.saves, "source_sha256": digest,
-            "original_bytes": source.stat().st_size,
-            "readable_lines": len(expected.starts), "exact_readable_recovery": True,
-            "all_responses_within_shared_budget": True, "nested_results": 0}
+    return {
+        "case": name,
+        "passed": True,
+        "read_pages": len(pages),
+        "partial_line_seen": partial,
+        "search_pages": len(searches),
+        "matches": len(hits),
+        "original_saved_times": store.saves,
+        "source_sha256": digest,
+        "original_bytes": source.stat().st_size,
+        "readable_lines": len(expected.starts),
+        "exact_readable_recovery": True,
+        "all_responses_within_shared_budget": True,
+        "nested_results": 0,
+    }
 
 
 def _save_case(
-    root: Path, name: str, value: Any, pages: list[dict[str, Any]], searches: list[dict[str, Any]],
+    root: Path,
+    name: str,
+    value: Any,
+    pages: list[dict[str, Any]],
+    searches: list[dict[str, Any]],
 ) -> None:
     root.mkdir(parents=True, exist_ok=True)
     (root / f"{name}-input.txt").write_text(serialize_result(value), encoding="utf-8")
-    (root / f"{name}-trace.json").write_text(json.dumps(
-        {"pages": pages, "search_pages": searches}, ensure_ascii=False, indent=2,
-    ), encoding="utf-8")
+    (root / f"{name}-trace.json").write_text(
+        json.dumps(
+            {"pages": pages, "search_pages": searches},
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
 
 
 async def verify(output: Path, captured_result: Path | None = None) -> dict[str, Any]:
@@ -209,8 +279,11 @@ async def verify(output: Path, captured_result: Path | None = None) -> dict[str,
         snapshot = await asyncio.to_thread(captured_result.read_bytes)
         captured = json.loads(snapshot)
         html = captured["body"]
-        rebuilt = {key: value for key, value in captured.items()
-                   if key not in {"readable_text", "readable_truncated", "filter_summary"}}
+        rebuilt = {
+            key: value
+            for key, value in captured.items()
+            if key not in {"readable_text", "readable_truncated", "filter_summary"}
+        }
         assert rebuilt["body"] == html
         replay_case = await exercise_case(output, "captured_html_replay", rebuilt, "Domestic")
         cases.append(replay_case)
@@ -222,37 +295,57 @@ async def verify(output: Path, captured_result: Path | None = None) -> dict[str,
             "captured_html_preserved_exactly": True,
             "same_page_domestic_sort_link_preserved": "sort=domesticGrossToDate" in html,
             "scope": "Replay of received HTML only, NOT proof of complete source acquisition "
-                     "or improved GAIA answer correctness.",
+            "or improved GAIA answer correctness.",
         }
     report: dict[str, Any] = {
-              "model_calls": 0, "scope": "Real executor/storage/tool chain, not LLM behavior.",
-              "fixture_sha256": hashlib.sha256(FIXTURES.read_bytes()).hexdigest(),
-              "implementation_sha256": await asyncio.to_thread(_implementation_hashes),
-              "cases": cases}
+        "model_calls": 0,
+        "scope": "Real executor/storage/tool chain, not LLM behavior.",
+        "fixture_sha256": hashlib.sha256(FIXTURES.read_bytes()).hexdigest(),
+        "implementation_sha256": await asyncio.to_thread(_implementation_hashes),
+        "cases": cases,
+    }
     report["captured_html_replay"] = replay
-    (output / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2),
-                                        encoding="utf-8")
-    lines = ["# Tool-result paging acceptance", "",
-             "Offline synthetic fixtures; no LLM calls, no GAIA rerun.", "",
-             "| Case | Read pages | Search pages | Matches | Exact recovery | Nested results |",
-             "| --- | ---: | ---: | ---: | --- | ---: |"]
-    lines += [f"| {r['case']} | {r['read_pages']} | {r['search_pages']} | {r['matches']} "
-              "| Yes | 0 |" for r in cases]
-    lines += ["", "Input snapshots and complete page/search responses are beside this report.",
-              "Budget checks use the same estimator and final serialization as the executor.",
-              "Passing these fixtures does not prove a model will choose all necessary reads."]
+    (output / "report.json").write_text(
+        json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    lines = [
+        "# Tool-result paging acceptance",
+        "",
+        "Offline synthetic fixtures; no LLM calls, no GAIA rerun.",
+        "",
+        "| Case | Read pages | Search pages | Matches | Exact recovery | Nested results |",
+        "| --- | ---: | ---: | ---: | --- | ---: |",
+    ]
+    lines += [
+        f"| {r['case']} | {r['read_pages']} | {r['search_pages']} | {r['matches']} | Yes | 0 |"
+        for r in cases
+    ]
+    lines += [
+        "",
+        "Input snapshots and complete page/search responses are beside this report.",
+        "Budget checks use the same estimator and final serialization as the executor.",
+        "Passing these fixtures does not prove a model will choose all necessary reads.",
+    ]
     (output / "report.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     return report
 
 
 def _implementation_hashes() -> dict[str, str]:
     project = FIXTURES.parents[2]
-    paths = ["src/my_agent/tools/result_paging.py", "src/my_agent/tools/builtin/results.py",
-             "src/my_agent/tools/executor.py", "src/my_agent/tools/protocol.py",
-             "src/my_agent/context/builder.py", "src/my_agent/context/tool_delivery.py",
-             "src/my_agent/context/tool_text.py", "src/my_agent/context/tool_data_boundary.py",
-             "src/my_agent/tools/readable.py", "src/my_agent/sandbox/capture.py",
-             "scripts/verify_tool_result_paging.py", "tests/unit/test_tool_result_paging.py"]
+    paths = [
+        "src/my_agent/tools/result_paging.py",
+        "src/my_agent/tools/builtin/results.py",
+        "src/my_agent/tools/executor.py",
+        "src/my_agent/tools/protocol.py",
+        "src/my_agent/context/builder.py",
+        "src/my_agent/context/tool_delivery.py",
+        "src/my_agent/context/tool_text.py",
+        "src/my_agent/context/tool_data_boundary.py",
+        "src/my_agent/tools/readable.py",
+        "src/my_agent/sandbox/capture.py",
+        "scripts/verify_tool_result_paging.py",
+        "tests/unit/test_tool_result_paging.py",
+    ]
     return {path: hashlib.sha256((project / path).read_bytes()).hexdigest() for path in paths}
 
 

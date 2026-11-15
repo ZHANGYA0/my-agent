@@ -90,6 +90,7 @@ class WebDownloadTool:
             has_side_effects=True,
             side_effect_type=ToolSideEffect.NETWORK_READ,
             resource_scopes=["network:http:read", "workspace:write"],
+            record_page_url_fields=["url"],
             timeout_seconds=125,
             max_concurrency=2,
             max_result_bytes=32_768,
@@ -114,9 +115,11 @@ class WebDownloadTool:
         )
         if result.status_code < 200 or result.status_code >= 300:
             raise http_failure(
-                result.status_code, body=result.content.decode("utf-8", errors="replace"),
+                result.status_code,
+                body=result.content.decode("utf-8", errors="replace"),
                 content_type=result.content_type,
-                allow_source_details=True, truncated=result.truncated,
+                allow_source_details=True,
+                truncated=result.truncated,
             )
         if result.truncated:
             raise PublicToolValueError(ToolFailureCode.DOWNLOAD_BYTE_LIMIT)

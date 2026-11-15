@@ -80,7 +80,10 @@ Exa 等外部服务自身提供的内容格式、PDF 文字解析不受此变更
 命令 stdout/stderr 不再隐式切成 4K 预览。
 HTTP、CDP 渲染和交互式浏览器默认以 64MiB 作宽松抓取兜底，格式解析等独立保护仍保留。
 来源抓取／解析被截断是 **error**，明确提示缩小来源范围或采用可用的下载方式，不能伪装成可恢复的本地分页。
-`source_truncated` 与 `delivery_truncated` 分开表达：只有已经保存但未全部交付的部分，才可以本地续读。
+`source_truncated` 与 `delivery_status=partial` 分开表达：只有已经保存但未全部交付的部分，才可以本地续读。
+新交付不再重复生成 `delivery_truncated`，历史记录仍保留。可读分页提供 `total_chars`、
+`returned_chars` 和 `total_lines`，统计对象为已保存的读取视图，而不是源站全部数据；
+续读沿用同一视图与游标。搜索的总量同样使用 `total_chars`，扫描量仍为 `scanned_chars`。
 
 ### 3.2 模型如何继续读取
 

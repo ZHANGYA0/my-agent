@@ -11,6 +11,20 @@ Agents SDK 只作为对照组，不进入主 Runtime。
 > 通过。OpenAI/Anthropic 云端凭据缺失仍是明确接受的外部条件风险，不能把 contract 测试表述为
 > 真实 Provider 证据。
 
+## 全题集评测结果汇总
+
+**历史最佳成绩（截至 2026-11-09）**
+
+| 评测范围 | 历史通过题数 | 通过覆盖率 |
+| --- | ---: | ---: |
+| **GAIA validation 全题集** | **148 / 165** | **89.70%** |
+| GAIA Level 1 | 53 / 53 | 100.00% |
+| GAIA Level 2 | 76 / 86 | 88.37% |
+| GAIA Level 3 | 19 / 26 | 73.08% |
+| **Terminal-Bench 2.1 全题集** | **83 / 89** | **93.26%** |
+
+统计方式、来源与原始单批成绩见[全题集评测结果汇总](docs/development/benchmark-results-2026-11-09.md)。均非官方榜单成绩。
+
 ## 现在能做什么
 
 - 运行自研多轮 Agent loop；模型可在多轮中反复请求工具。
@@ -30,6 +44,8 @@ Agents SDK 只作为对照组，不进入主 Runtime。
 - 工具参数 JSON Schema 运行时校验，以及副作用工具幂等键和恢复防重。
 - Alembic 数据库迁移和 PostgreSQL 同 run 事务锁。
 - 持久 Conversation/Session：向已有会话追加消息时创建独立 Run，并从原始事件恢复有限对话历史。
+- 本地 Skill：发现用户级和工作区 `SKILL.md`，按需读取正文与参考文件，保留运行快照；
+  使用方式见 [Skill 指南](docs/guides/skills.md)。
 
 ## 三分钟运行
 

@@ -50,24 +50,28 @@ class BrowserInteractTool:
             "properties": {
                 "action": {
                     "type": "string",
-                    "enum": [
-                        "fill", "click", "submit", "wait", "download", "seek", "screenshot"
-                    ]
+                    "enum": ["fill", "click", "submit", "wait", "download", "seek", "screenshot"],
                 },
                 "selector": {"type": "string", "minLength": 1, "maxLength": 500},
                 "value": {"type": "string", "maxLength": 4_000},
                 "wait_ms": {
-                    "type": "integer", "minimum": 0, "maximum": 10_000,
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 10_000,
                     "description": (
                         "Wait duration or post-action delay in milliseconds, not seconds."
                     ),
                 },
                 "destination": {
-                    "type": "string", "minLength": 1, "maxLength": 500,
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500,
                     "description": "Workspace output path; only for download or screenshot.",
                 },
                 "time_seconds": {
-                    "type": "number", "minimum": 0, "maximum": 86_400,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 86_400,
                     "description": (
                         "Exact media timestamp in seconds (30 means 30.000), only for seek. "
                         "Selects the frame covering this instant, not a nearby frame."
@@ -79,28 +83,41 @@ class BrowserInteractTool:
         }
         return ToolSpec(
             name="browser_interact",
+            version="3",
             description=(
                 "Execute one explicitly approved sequence of fill, click, submit, wait, "
-                "download, media seek, or viewport screenshot steps in a temporary headless "
-                "browser. A seek step targets an HTML media element such as video and a "
+                "download, media seek, or viewport screenshot steps in a conversation-owned "
+                "browser. Use url to open a new page, or page_id to continue the existing "
+                "page without reloading. The browser session is shared with browser_render. "
+                "A seek step targets an HTML media element such as video and a "
                 "screenshot writes a PNG that can be inspected with image tools. Seek "
                 "returns requested/actual media time and the verified half-open frame "
                 "interval [frame_time_seconds, frame_end_seconds). Frame start may precede "
                 "the target legitimately. Boundary recovery may position playback inside "
                 "that SAME verified frame; actual_seconds reports the real clock and does "
                 "not replace requested_seconds. Both must lie inside the reported interval. "
-                "screenshot_verified means capture passed checks. "
+                "screenshot_verified means capture passed frame/time and conservative "
+                "viewport visibility checks, not a pixel-identity proof. A poster, hidden "
+                "video, or substantial overlay can fail with MEDIA_FRAME_OBSCURED; reveal "
+                "the video using normal player controls and re-seek before capture. "
                 "Player labels show whole seconds, not necessarily an exact instant. A failed seek "
                 "does not produce a timestamp-verified screenshot. Payment and "
                 "CAPTCHA actions are unsupported. Each call may contain at most one output "
                 "step (download or screenshot); combine seek and one screenshot in a call."
                 " A wait step uses wait_ms in milliseconds (for example, 3000 for three "
-                "seconds); time_seconds is only the target media timestamp for seek."
+                "seconds); time_seconds is only the target media timestamp for seek. "
+                "Seek performs bounded loading recovery internally; callers need not "
+                "construct start-time URLs or guess initialization delays. Fresh-player "
+                "recovery is restricted to pure wait/seek/screenshot sequences and known "
+                "player capabilities, never replaying submissions or downloads. "
+                "Without seek, capture_verification is page_screenshot_unverified, even "
+                "if the URL contains a timestamp; this is not exact-time video evidence."
             ),
             input_schema={
                 "type": "object",
                 "properties": {
                     "url": {"type": "string", "minLength": 1, "maxLength": 4_096},
+                    "page_id": {"type": "string", "format": "uuid"},
                     "steps": {
                         "type": "array",
                         "items": step_schema,
@@ -114,7 +131,8 @@ class BrowserInteractTool:
                         "maximum": 64 * 1024 * 1024,
                     },
                 },
-                "required": ["url", "steps"],
+                "required": ["steps"],
+                "oneOf": [{"required": ["url"]}, {"required": ["page_id"]}],
                 "additionalProperties": False,
             },
             output_schema={
@@ -125,8 +143,19 @@ class BrowserInteractTool:
                     "html": {"type": "string"},
                     "truncated": {"type": "boolean"},
                     "path": {"type": ["string", "null"]},
+                    "page_id": {"type": ["string", "null"]},
+                    "status_code": {"type": ["integer", "null"]},
+                    "capture_verification": {
+                        "type": "string",
+                        "enum": [
+                            "not_requested",
+                            "page_screenshot_unverified",
+                            "media_frame_verified",
+                        ],
+                    },
                     "media_observations": {
-                        "type": "array", "maxItems": 20,
+                        "type": "array",
+                        "maxItems": 20,
                         "items": {
                             "type": "object",
                             "properties": {
@@ -138,14 +167,22 @@ class BrowserInteractTool:
                                 "frame_time_seconds": {"type": ["number", "null"]},
                                 "frame_end_seconds": {"type": ["number", "null"]},
                                 "verification": {
-                                    "type": "string", "enum": ["unverified", "frame_interval"],
+                                    "type": "string",
+                                    "enum": ["unverified", "frame_interval"],
                                 },
                                 "screenshot_verified": {"type": "boolean"},
                             },
-                            "required": ["selector", "requested_seconds", "actual_seconds",
-                                         "duration_seconds", "ready_state", "frame_time_seconds",
-                                         "frame_end_seconds", "verification",
-                                         "screenshot_verified"],
+                            "required": [
+                                "selector",
+                                "requested_seconds",
+                                "actual_seconds",
+                                "duration_seconds",
+                                "ready_state",
+                                "frame_time_seconds",
+                                "frame_end_seconds",
+                                "verification",
+                                "screenshot_verified",
+                            ],
                             "additionalProperties": False,
                         },
                     },
@@ -163,6 +200,7 @@ class BrowserInteractTool:
                 "workspace:write",
                 "secret:reference",
             ],
+            record_page_url_fields=["url"],
             timeout_seconds=125,
             max_concurrency=1,
             max_result_bytes=300_000,
@@ -197,8 +235,8 @@ class BrowserInteractTool:
             if unexpected:
                 hint = (
                     "Wait uses wait_ms in milliseconds; time_seconds is only for seek."
-                    if action == "wait" and "time_seconds" in unexpected else
-                    "Remove fields that do not apply to this action."
+                    if action == "wait" and "time_seconds" in unexpected
+                    else "Remove fields that do not apply to this action."
                 )
                 raise ValueError(
                     f"steps[{index}] {action} does not accept {sorted(unexpected)}. {hint}"
@@ -207,7 +245,7 @@ class BrowserInteractTool:
     async def execute(
         self, arguments: dict[str, Any], context: ToolExecutionContext
     ) -> dict[str, Any]:
-        url = str(arguments["url"])
+        url = str(arguments.get("url", ""))
         raw_steps = cast(list[dict[str, Any]], arguments["steps"])
         self.validate_arguments(arguments)
         self._validate_steps(url, raw_steps)
@@ -216,6 +254,10 @@ class BrowserInteractTool:
             value = raw.get("value")
             sensitive_value = False
             if isinstance(value, str) and value.startswith("secret://"):
+                if not url:
+                    raise ValueError(
+                        "Secret fill requires an explicit target URL; do not infer its scope."
+                    )
                 value = self._secrets.resolve(
                     value,
                     tool_name="browser_interact",
@@ -230,22 +272,32 @@ class BrowserInteractTool:
         await context.report_progress(
             ToolProgress(completed=0, total=len(resolved_steps), unit="browser_step")
         )
+        extra: dict[str, Any] = {}
+        if arguments.get("page_id"):
+            extra["page_id"] = str(arguments["page_id"])
         result = await self._backend.interact(
             url,
             resolved_steps,
             timeout_seconds=float(arguments.get("timeout_seconds", 90)),
             max_bytes=int(arguments.get("max_bytes", 64 * 1024 * 1024)),
             context=context,
+            **extra,
         )
         if result.truncated:
             error = PublicToolError(ToolFailureCode.SOURCE_RESPONSE_TRUNCATED)
-            error.source_response = browser_error_evidence({
-                "phase": "final_snapshot", "url": result.url, "path": result.path,
-                "media_observations": [item.model_dump(mode="json")
-                                       for item in result.media_observations],
-                "guidance": "Earlier browser actions may have completed; inspect output "
-                            "paths before retrying. Incomplete HTML is not a full source read.",
-            }, truncated=True)
+            error.source_response = browser_error_evidence(
+                {
+                    "phase": "final_snapshot",
+                    "url": result.url,
+                    "path": result.path,
+                    "media_observations": [
+                        item.model_dump(mode="json") for item in result.media_observations
+                    ],
+                    "guidance": "Earlier browser actions may have completed; inspect output "
+                    "paths before retrying. Incomplete HTML is not a full source read.",
+                },
+                truncated=True,
+            )
             raise error
         await context.report_progress(
             ToolProgress(

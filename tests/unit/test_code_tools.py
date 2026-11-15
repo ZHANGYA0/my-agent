@@ -69,24 +69,16 @@ async def test_workspace_listing_and_search_continue_past_scan_limit(tmp_path: P
     context = ToolExecutionContext(run_id=uuid4(), workspace=tmp_path)
     listing_tool = ListWorkspaceFilesTool()
     first = await listing_tool.execute({"max_results": 1}, context)
-    second = await listing_tool.execute(
-        {"max_results": 1, "cursor": first["next_cursor"]}, context
-    )
-    assert [item["path"] for item in first["files"] + second["files"]] == [
-        "a.txt", "b.txt"
-    ]
+    second = await listing_tool.execute({"max_results": 1, "cursor": first["next_cursor"]}, context)
+    assert [item["path"] for item in first["files"] + second["files"]] == ["a.txt", "b.txt"]
     first_scan = await listing_tool.execute({"max_files_scanned": 1}, context)
     next_scan = await listing_tool.execute(
         {"max_files_scanned": 1, "cursor": first_scan["next_cursor"]}, context
     )
-    assert [item["path"] for item in first_scan["files"] + next_scan["files"]] == [
-        "a.txt", "b.txt"
-    ]
+    assert [item["path"] for item in first_scan["files"] + next_scan["files"]] == ["a.txt", "b.txt"]
 
     search_tool = SearchWorkspaceTextTool()
-    page = await search_tool.execute(
-        {"query": "needle", "max_files_scanned": 1}, context
-    )
+    page = await search_tool.execute({"query": "needle", "max_files_scanned": 1}, context)
     assert page["matches"] == []
     for _ in range(2):
         assert page["next_cursor"] is not None

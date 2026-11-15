@@ -17,7 +17,10 @@ from my_agent.storage.protocol import EventStore
 @runtime_checkable
 class NativeStateReader(Protocol):
     async def load_for_state(
-        self, run_id: UUID, *, after_sequence: int = 0,
+        self,
+        run_id: UUID,
+        *,
+        after_sequence: int = 0,
     ) -> list[AgentEvent]: ...
 
     async def load_conversation_for_state(self, conversation_id: UUID) -> list[AgentEvent]: ...
@@ -26,24 +29,30 @@ class NativeStateReader(Protocol):
 def state_events(events: list[AgentEvent]) -> list[AgentEvent]:
     """Fallback for non-SQL stores, without modifying their stored event objects."""
     return [
-        event.model_copy(update={"payload": {}})
-        if event.type == EventType.MODEL_STARTED else event
+        event.model_copy(update={"payload": {}}) if event.type == EventType.MODEL_STARTED else event
         for event in events
     ]
 
 
 async def read_run_state_events(
-    source: EventStore, run_id: UUID, *, after_sequence: int = 0,
+    source: EventStore,
+    run_id: UUID,
+    *,
+    after_sequence: int = 0,
 ) -> list[AgentEvent]:
     if isinstance(source, NativeStateReader):
         return await source.load_for_state(run_id, after_sequence=after_sequence)
-    events = (await source.load_after(run_id, after_sequence) if after_sequence
-              else await source.load(run_id))
+    events = (
+        await source.load_after(run_id, after_sequence)
+        if after_sequence
+        else await source.load(run_id)
+    )
     return state_events(events)
 
 
 async def read_conversation_state_events(
-    source: EventStore, conversation_id: UUID,
+    source: EventStore,
+    conversation_id: UUID,
 ) -> list[AgentEvent]:
     if isinstance(source, NativeStateReader):
         return await source.load_conversation_for_state(conversation_id)
@@ -52,6 +61,7 @@ async def read_conversation_state_events(
 
 class RuntimeStateReader:
     """Read-only reducer input, deliberately not an audit EventStore interface."""
+
     def __init__(self, source: EventStore) -> None:
         self._source = source
 

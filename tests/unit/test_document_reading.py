@@ -52,12 +52,12 @@ async def test_document_reader_pairs_bounded_pages_text_and_real_pixels(tmp_path
     wire = OpenAIResponsesProvider._to_openai_item(item)
     assert sum(part["type"] == "input_image" for part in wire["output"]) == 3
     assert "3/3" in wire["output"][-1]["text"]
-    assert all((tmp_path / page["rendered_path"]).is_file()
-               for page in result["document_images"])
+    assert all((tmp_path / page["rendered_path"]).is_file() for page in result["document_images"])
     estimator = HeuristicTokenEstimator()
-    assert estimator.estimate_items([item]) - estimator.estimate_items(
-        [item], include_media=False
-    ) == 3 * 8192
+    assert (
+        estimator.estimate_items([item]) - estimator.estimate_items([item], include_media=False)
+        == 3 * 8192
+    )
     for arguments in ({"limit": 4}, {"start": 0}, {"dpi": True}, {"max_chars": 40001}):
         with pytest.raises(ValueError):
             await tool.execute({"path": "pages.pdf", **arguments}, context)
@@ -84,7 +84,9 @@ async def test_document_image_tampering_is_not_reported_as_attached(tmp_path: Pa
 
 class _LargeDocumentReader(ReadDocumentTool):
     async def execute(
-        self, arguments: dict[str, Any], context: ToolExecutionContext,
+        self,
+        arguments: dict[str, Any],
+        context: ToolExecutionContext,
     ) -> dict[str, Any]:
         result = await super().execute(arguments, context)
         result["content"] = "Long extracted evidence " * 1500
@@ -102,9 +104,18 @@ async def test_large_result_spooling_keeps_document_pixels_for_next_request(tmp_
         ToolCall(call_id="doc", name="read_document", arguments={"path": "pages.pdf"}),
         ToolExecutionContext(run_id=uuid4(), workspace=tmp_path),
     )
-    text = project_tool_result(ModelInputItem.tool_result(
-        "document", "read_document" if "document_images" in json.loads(text) else "inspect_file",
-        text), uuid4(), None).content or "{}"
+    text = (
+        project_tool_result(
+            ModelInputItem.tool_result(
+                "document",
+                "read_document" if "document_images" in json.loads(text) else "inspect_file",
+                text,
+            ),
+            uuid4(),
+            None,
+        ).content
+        or "{}"
+    )
     result = decode_tool_result(text)
     assert result["delivery_status"] == "partial"
     assert result["recoverable"] is True
@@ -159,27 +170,45 @@ async def test_office_uses_sandbox_profile_and_pdf_pages(tmp_path: Path) -> None
 
 
 def test_document_pixels_remain_without_builder_page_budget() -> None:
-    items = [ModelInputItem.tool_result(str(index), "read_document", json.dumps({
-        "path": "source.pdf", "content": "preserved text", "document_images": [
-            {"page": index * 3 + page, "image_input": {"source_path": f"/{index}-{page}.png"}}
-            for page in (1, 2, 3)
-        ],
-    })) for index in range(3)]
+    items = [
+        ModelInputItem.tool_result(
+            str(index),
+            "read_document",
+            json.dumps(
+                {
+                    "path": "source.pdf",
+                    "content": "preserved text",
+                    "document_images": [
+                        {
+                            "page": index * 3 + page,
+                            "image_input": {"source_path": f"/{index}-{page}.png"},
+                        }
+                        for page in (1, 2, 3)
+                    ],
+                }
+            ),
+        )
+        for index in range(3)
+    ]
     state = RunState(run_id=uuid4(), model="test", instructions="test", items=items)
     request = DefaultContextBuilder().build(state, [])
     results = [decode_tool_result(item.content or "{}") for item in request.items]
     assert [len(result["document_images"]) for result in results] == [3, 3, 3]
     assert "omitted_image_pages" not in results[0]
     assert results[0]["content"] == "preserved text"
-    assert all(len(decode_tool_result(item.content or "{}")["document_images"]) == 3
-               for item in items)
+    assert all(
+        len(decode_tool_result(item.content or "{}")["document_images"]) == 3 for item in items
+    )
 
 
 def test_text_inspection_leaves_image_choice_to_model_without_attaching_pixels() -> None:
-    items = [ModelInputItem.message("user", "Read notes.docx"),
-             ModelInputItem.tool_call(ToolCall(call_id="inspect", name="inspect_file",
-                                              arguments={"path": "notes.docx"})),
-             ModelInputItem.tool_result("inspect", "inspect_file", "text")]
+    items = [
+        ModelInputItem.message("user", "Read notes.docx"),
+        ModelInputItem.tool_call(
+            ToolCall(call_id="inspect", name="inspect_file", arguments={"path": "notes.docx"})
+        ),
+        ModelInputItem.tool_result("inspect", "inspect_file", "text"),
+    ]
     state = RunState(run_id=uuid4(), model="test", instructions="test", items=items)
     reader = ReadDocumentTool().spec
     request = DefaultContextBuilder().build(state, [reader])
@@ -188,11 +217,16 @@ def test_text_inspection_leaves_image_choice_to_model_without_attaching_pixels()
     assert "enum" not in request.tools[0].input_schema["properties"]["path"]
     assert "Call read_document once now" not in request.instructions
     assert not any("document_images" in (item.content or "") for item in request.items)
-    state.items.extend([
-        ModelInputItem.tool_call(ToolCall(call_id="read", name="read_document",
-                                          arguments={"path": "notes.docx"})),
-        ModelInputItem.tool_result("read", "read_document", "rendering unavailable", is_error=True),
-    ])
+    state.items.extend(
+        [
+            ModelInputItem.tool_call(
+                ToolCall(call_id="read", name="read_document", arguments={"path": "notes.docx"})
+            ),
+            ModelInputItem.tool_result(
+                "read", "read_document", "rendering unavailable", is_error=True
+            ),
+        ]
+    )
     assert DefaultContextBuilder().build(state, [reader]).tool_choice == "auto"
     # Old-task inspections must not impose image reads on a new unrelated task.
     state.items = [*items[:3], ModelInputItem.message("user", "Explain a concept")]
@@ -227,7 +261,9 @@ async def test_text_screening_warns_without_rendering_or_warning_on_plain_text(
 
 class _LargeTextInspector(InspectFileTool):
     async def execute(
-        self, arguments: dict[str, Any], context: ToolExecutionContext,
+        self,
+        arguments: dict[str, Any],
+        context: ToolExecutionContext,
     ) -> dict[str, Any]:
         result = await super().execute(arguments, context)
         result["content"] = "Long extraction " * 5000
@@ -247,9 +283,18 @@ async def test_spooled_text_keeps_structure_warning_but_does_not_attach_images(
         ToolCall(call_id="inspect", name="inspect_file", arguments={"path": "source.pdf"}),
         ToolExecutionContext(run_id=uuid4(), workspace=tmp_path),
     )
-    text = project_tool_result(ModelInputItem.tool_result(
-        "document", "read_document" if "document_images" in json.loads(text) else "inspect_file",
-        text), uuid4(), None).content or "{}"
+    text = (
+        project_tool_result(
+            ModelInputItem.tool_result(
+                "document",
+                "read_document" if "document_images" in json.loads(text) else "inspect_file",
+                text,
+            ),
+            uuid4(),
+            None,
+        ).content
+        or "{}"
+    )
     result = decode_tool_result(text)
     assert result["delivery_status"] == "partial"
     assert result["structure_warning"] == STRUCTURE_LOSS_WARNING

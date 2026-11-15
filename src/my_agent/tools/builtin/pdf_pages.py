@@ -31,8 +31,9 @@ class ViewPdfPageTool:
             name="view_pdf_page",
             description=(
                 "Render one page of a workspace PDF and show its pixels to the active vision "
-                "model. Image verification is required for PDF evidence, even when text "
-                "extraction looks readable. Text search/inspection may narrow the pages. "
+                "model. Use text search/inspection to screen candidates; choose source "
+                "images when a conclusion depends on layout or structure. Page numbers "
+                "are physical PDF pages including covers, not printed body pagination; "
                 "Inspect all relevant pages and retain applicable table headers and "
                 "footnotes, including headers on preceding pages. Pages are 1-based. "
                 "Only a bounded PNG is written inside the workspace. For dense tables use "
@@ -61,8 +62,15 @@ class ViewPdfPageTool:
                     "rotate_degrees": {"type": "integer"},
                     "image_input": {"type": "object"},
                 },
-                "required": ["path", "page", "page_count", "rendered_path", "image_input",
-                             "dpi", "rotate_degrees"],
+                "required": [
+                    "path",
+                    "page",
+                    "page_count",
+                    "rendered_path",
+                    "image_input",
+                    "dpi",
+                    "rotate_degrees",
+                ],
                 "additionalProperties": False,
             },
             risk_level=RiskLevel.R1_WORKSPACE_WRITE,
@@ -87,9 +95,17 @@ class ViewPdfPageTool:
         rotation = arguments.get("rotate_degrees", 0)
         if not isinstance(dpi, int) or isinstance(dpi, bool) or not 72 <= dpi <= 240:
             raise ValueError("PDF render dpi must be an integer between 72 and 240.")
-        if not isinstance(rotation, int) or isinstance(rotation, bool) or rotation not in {
-            0, 90, 180, 270,
-        }:
+        if (
+            not isinstance(rotation, int)
+            or isinstance(rotation, bool)
+            or rotation
+            not in {
+                0,
+                90,
+                180,
+                270,
+            }
+        ):
             raise ValueError("PDF rotation must be 0, 90, 180, or 270 degrees.")
         source = resolve_workspace_path(context.workspace, requested)
         if source.suffix.casefold() != ".pdf":

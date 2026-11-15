@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
@@ -15,6 +18,7 @@ from my_agent.domain.models import (
     RunState,
     RunStatus,
 )
+from my_agent.observability.protocol import NoopObservability
 
 
 class _SteeringService:
@@ -54,6 +58,59 @@ class _Container:
 
     async def close(self) -> None:
         self.closed = True
+
+
+def test_tui_launch_passes_model_directory_without_credentials(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from my_agent.apps import tui
+
+    config = tmp_path / "models.json"
+    config.write_text(
+        json.dumps(
+            {
+                "providers": {
+                    "deepseek": {
+                        "api": "openai-responses",
+                        "baseUrl": "https://api.example.test",
+                        "apiKey": "KEY-MUST-NOT-REACH-TUI",
+                        "models": [{"id": "deepseek-flash"}],
+                    },
+                    "coding-plan": {
+                        "api": "openai-completions",
+                        "baseUrl": "https://ark.example.test",
+                        "models": [{"id": "kimi-k3"}],
+                    },
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("my_agent.composition.model_catalog.models_file", lambda: config)
+    seen: dict[str, Any] = {}
+
+    async def close() -> None:
+        seen["closed"] = True
+
+    async def fake_build_container(settings: object) -> SimpleNamespace:
+        del settings
+        return SimpleNamespace(service=object(), observability=NoopObservability(), close=close)
+
+    async def fake_terminal(service: object, observability: object, **kwargs: Any) -> None:
+        del service, observability
+        seen.update(kwargs)
+
+    monkeypatch.setattr(cli, "build_container", fake_build_container)
+    monkeypatch.setattr(tui, "run_terminal_agent", fake_terminal)
+    cli._launch_tui(tmp_path, "deepseek", "deepseek-flash")
+    assert seen["provider"] == "deepseek"
+    assert {(item.provider, item.model) for item in seen["models"]} == {
+        ("deepseek", "deepseek-flash"),
+        ("coding-plan", "kimi-k3"),
+    }
+    assert "KEY-MUST-NOT-REACH-TUI" not in repr(seen)
+    assert seen["closed"] is True
 
 
 def test_cli_steer_queues_request_without_printing_content(

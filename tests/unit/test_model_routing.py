@@ -233,27 +233,35 @@ async def test_fallback_skips_route_that_cannot_fit_request() -> None:
             RouteCandidate(
                 _route("primary", provider="p1", model="m1", price="1").model_copy(
                     update={"context_window_tokens": 8_192}
-                ), primary,
+                ),
+                primary,
             ),
             RouteCandidate(
                 _route("too-small", provider="p2", model="m2", price="2").model_copy(
                     update={"context_window_tokens": 4_096}
-                ), too_small,
+                ),
+                too_small,
             ),
             RouteCandidate(
                 _route("roomy", provider="p3", model="m3", price="3").model_copy(
                     update={"context_window_tokens": 8_192}
-                ), roomy,
+                ),
+                roomy,
             ),
         ]
     )
     request = ModelRequest(
-        model="auto", instructions="safe", items=[],
-        max_output_tokens=512, estimated_input_tokens=2_500,
+        model="auto",
+        instructions="safe",
+        items=[],
+        max_output_tokens=512,
+        estimated_input_tokens=2_500,
     )
     events = [event async for event in router.stream(request)]
     assert [event.route_signal.route.route_id for event in events if event.route_signal] == [
-        "primary", "too-small", "roomy"
+        "primary",
+        "too-small",
+        "roomy",
     ]
     assert not too_small.requests
     assert len(roomy.requests) == 1

@@ -96,6 +96,9 @@ class BrowserPage(BaseModel):
     html: str
     stderr: str = ""
     truncated: bool = False
+    page_id: str | None = None
+    title: str | None = None
+    status_code: int | None = None
 
 
 class BrowserBackend(Protocol):
@@ -136,6 +139,13 @@ class BrowserInteractionResult(BaseModel):
     html: str
     truncated: bool = False
     path: str | None = None
+    page_id: str | None = None
+    status_code: int | None = None
+    capture_verification: Literal[
+        "not_requested",
+        "page_screenshot_unverified",
+        "media_frame_verified",
+    ] = "not_requested"
     media_observations: list[MediaSeekObservation] = Field(
         default_factory=list[MediaSeekObservation]
     )

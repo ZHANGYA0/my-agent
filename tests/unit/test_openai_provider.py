@@ -121,7 +121,12 @@ class FakeClient:
 
 class FakeIncompleteEvent:
     type = "response.incomplete"
-    response = SimpleNamespace(incomplete_details=SimpleNamespace(reason="max_output_tokens"))
+
+    class Response(FakeResponse):
+        status = "incomplete"
+        incomplete_details = SimpleNamespace(reason="max_output_tokens")
+
+    response = Response()
 
 
 class FakeIncompleteStream(FakeStream):
@@ -233,11 +238,29 @@ async def test_openai_adapter_normalizes_stream_without_sdk_types() -> None:
 
 
 @pytest.mark.asyncio
-async def test_incomplete_stream_reports_provider_reason() -> None:
+async def test_output_limited_stream_retains_partial_response_and_usage() -> None:
     provider = OpenAIResponsesProvider(cast(AsyncOpenAI, cast(object, FakeIncompleteClient())))
-    with pytest.raises(ModelResponseIncompleteError, match="max_output_tokens"):
-        async for _ in provider.stream(ModelRequest(model="test", instructions="safe", items=[])):
-            pass
+    events = [
+        event
+        async for event in provider.stream(
+            ModelRequest(model="test", instructions="safe", items=[]),
+        )
+    ]
+    response = events[-1].response
+    assert response is not None
+    assert response.stop_reason == "output_limit"
+    assert response.reasoning == "thinking"
+    assert response.usage.output_tokens == 5
+    assert response.tool_calls == []
+    assert response.provider_metadata["truncated_tool_calls"] is True
+
+
+def test_other_incomplete_reasons_still_raise() -> None:
+    response = FakeIncompleteEvent.Response()
+    response.incomplete_details = SimpleNamespace(reason="content_filter")
+    provider = OpenAIResponsesProvider(cast(AsyncOpenAI, object()))
+    with pytest.raises(ModelResponseIncompleteError, match="content_filter"):
+        provider._normalize(response)
 
 
 class _ReasoningResponse:
@@ -340,17 +363,19 @@ def test_openai_adapter_materializes_bounded_image_region(tmp_path: Path) -> Non
     target = tmp_path / "four.png"
     Image.new("RGB", (8, 6), "red").save(target)
     raw = target.read_bytes()
-    result = json.dumps({
-        "image_input": {
-            "source_path": str(target.resolve()),
-            "sha256": hashlib.sha256(raw).hexdigest(),
-            "media_type": "image/png",
-            "total_bytes": len(raw),
-            "width": 8,
-            "height": 6,
-            "region": {"x": 2, "y": 1, "width": 3, "height": 4},
+    result = json.dumps(
+        {
+            "image_input": {
+                "source_path": str(target.resolve()),
+                "sha256": hashlib.sha256(raw).hexdigest(),
+                "media_type": "image/png",
+                "total_bytes": len(raw),
+                "width": 8,
+                "height": 6,
+                "region": {"x": 2, "y": 1, "width": 3, "height": 4},
+            }
         }
-    })
+    )
     item = ModelInputItem.tool_result("crop", "view_image", result)
 
     mapped = OpenAIResponsesProvider._to_openai_item(item)

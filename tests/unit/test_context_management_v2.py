@@ -85,17 +85,13 @@ class _LargeReadOnlyTool:
             risk_level=RiskLevel.R0_READ_ONLY,
         )
 
-    async def execute(
-        self, arguments: dict[str, object], context: ToolExecutionContext
-    ) -> str:
+    async def execute(self, arguments: dict[str, object], context: ToolExecutionContext) -> str:
         del arguments, context
         return "LOG-DETAIL-" * 500
 
 
 class _VeryLargeReadOnlyTool(_LargeReadOnlyTool):
-    async def execute(
-        self, arguments: dict[str, object], context: ToolExecutionContext
-    ) -> str:
+    async def execute(self, arguments: dict[str, object], context: ToolExecutionContext) -> str:
         del arguments, context
         # Must still require external capture with the larger inline budget.
         return "LOG-DETAIL-" * 7000
@@ -166,8 +162,12 @@ class _UsageProvider:
 
 
 def _runtime(
-    tmp_path: Path, provider: _Provider, store: InMemoryEventStore, compactor: _Compactor,
-    *, window: int = 4_096,
+    tmp_path: Path,
+    provider: _Provider,
+    store: InMemoryEventStore,
+    compactor: _Compactor,
+    *,
+    window: int = 4_096,
 ) -> AgentLoop:
     registry = ToolRegistry([])
     return AgentLoop(
@@ -288,9 +288,7 @@ async def test_v2_summarizes_only_when_budget_requires_it(tmp_path: Path) -> Non
     )
     assert fourth.state.status.value == "completed"
     assert len(compactor.inputs) >= 2
-    assert any(
-        item.context_origin == "compacted_summary" for item in compactor.inputs[-1]
-    )
+    assert any(item.context_origin == "compacted_summary" for item in compactor.inputs[-1])
 
 
 @pytest.mark.asyncio
@@ -375,9 +373,7 @@ async def test_v2_clears_tool_result_before_summarizing(tmp_path: Path) -> None:
     assert result.state.status.value == "completed"
     assert not compactor.inputs
     assert len(provider.requests) == 2
-    result_item = next(
-        item for item in provider.requests[1].items if item.kind == "tool_result"
-    )
+    result_item = next(item for item in provider.requests[1].items if item.kind == "tool_result")
     assert result_item.content is not None
     assert "old_tool_result_cleared" in result_item.content
     assert "tool-event://" in result_item.content
@@ -438,8 +434,7 @@ async def test_v2_context_overflow_retries_once_with_smaller_context(tmp_path: P
     assert len(provider.requests) == 3
     assert compactor.inputs
     assert any(
-        event.type == EventType.TURN_COMPLETED
-        and event.payload.get("outcome") == "context_retry"
+        event.type == EventType.TURN_COMPLETED and event.payload.get("outcome") == "context_retry"
         for event in second.events
     )
 
@@ -459,20 +454,29 @@ async def test_explicit_v2_compaction_surfaces_failure_without_losing_history(
     assert compact_events[-1].type == EventType.RUN_FAILED
     conversation = await store.load_conversation(first.state.conversation_id)
     assert any(
-        event.type == EventType.RUN_STARTED
-        and event.payload.get("input") == "original request"
+        event.type == EventType.RUN_STARTED and event.payload.get("input") == "original request"
         for event in conversation
     )
 
 
 def _image_result(index: int, *, name: str = "view_pdf_page") -> ModelInputItem:
-    return ModelInputItem.tool_result(f"image-{index}", name, json.dumps({
-        "path": "evidence.pdf", "page": index + 1,
-        "rendered_path": f"page-{index}.png",
-        "image_input": {"source_path": f"C:/workspace/page-{index}.png",
-                        "sha256": str(index) * 64, "total_bytes": 100,
-                        "region": {"x": 3, "y": 5, "width": 10, "height": 20}},
-    }))
+    return ModelInputItem.tool_result(
+        f"image-{index}",
+        name,
+        json.dumps(
+            {
+                "path": "evidence.pdf",
+                "page": index + 1,
+                "rendered_path": f"page-{index}.png",
+                "image_input": {
+                    "source_path": f"C:/workspace/page-{index}.png",
+                    "sha256": str(index) * 64,
+                    "total_bytes": 100,
+                    "region": {"x": 3, "y": 5, "width": 10, "height": 20},
+                },
+            }
+        ),
+    )
 
 
 def test_unified_cleanup_is_fifo_across_text_and_images_and_preserves_sources(
@@ -480,8 +484,10 @@ def test_unified_cleanup_is_fifo_across_text_and_images_and_preserves_sources(
 ) -> None:
     runtime = _runtime(tmp_path, _Provider([]), InMemoryEventStore(), _Compactor())
     run_id = uuid4()
-    items = [ModelInputItem.tool_result("log", "command", "log" * 1000),
-             *[_image_result(index) for index in range(5)]]
+    items = [
+        ModelInputItem.tool_result("log", "command", "log" * 1000),
+        *[_image_result(index) for index in range(5)],
+    ]
     request = ModelRequest(model="test", instructions="safe", items=items)
     before = request.model_dump_json()
     # Clearing the first batch (text + three images) leaves two images.
@@ -498,8 +504,9 @@ def test_unified_cleanup_is_fifo_across_text_and_images_and_preserves_sources(
 
 def test_request_prefix_is_unchanged_when_new_images_fit(tmp_path: Path) -> None:
     runtime = _runtime(tmp_path, _Provider([]), InMemoryEventStore(), _Compactor())
-    first = ModelRequest(model="test", instructions="safe",
-                         items=[_image_result(index) for index in range(5)])
+    first = ModelRequest(
+        model="test", instructions="safe", items=[_image_result(index) for index in range(5)]
+    )
     expanded = first.model_copy(update={"items": [*first.items, _image_result(5)]})
     before = runtime._v2_mask_tool_results(first, uuid4(), 100_000)
     after = runtime._v2_mask_tool_results(expanded, uuid4(), 100_000)
@@ -513,8 +520,9 @@ def test_provider_media_cap_triggers_cleanup_even_with_token_room(tmp_path: Path
             return ContextMediaLimits(max_image_count=3)
 
     runtime = _runtime(tmp_path, _LimitedProvider([]), InMemoryEventStore(), _Compactor())
-    request = ModelRequest(model="test", instructions="safe",
-                           items=[_image_result(index) for index in range(6)])
+    request = ModelRequest(
+        model="test", instructions="safe", items=[_image_result(index) for index in range(6)]
+    )
     assert not runtime._v2_request_fits(request, 100_000)
     masked = runtime._v2_mask_tool_results(request, uuid4(), 100_000)
     assert runtime._v2_request_fits(masked, 100_000)
@@ -530,14 +538,23 @@ def test_media_request_bytes_account_for_base64_and_crop_reencoding() -> None:
 
 
 def test_all_document_images_are_counted_without_a_three_image_estimator_cap() -> None:
-    item = ModelInputItem.tool_result("pages", "read_document", json.dumps({
-        "document_images": [{"page": index, "image_input": {"source_path": f"/{index}"}}
-                            for index in range(7)],
-    }))
+    item = ModelInputItem.tool_result(
+        "pages",
+        "read_document",
+        json.dumps(
+            {
+                "document_images": [
+                    {"page": index, "image_input": {"source_path": f"/{index}"}}
+                    for index in range(7)
+                ],
+            }
+        ),
+    )
     estimator = HeuristicTokenEstimator()
-    assert estimator.estimate_items([item]) - estimator.estimate_items(
-        [item], include_media=False
-    ) == 7 * 8_192
+    assert (
+        estimator.estimate_items([item]) - estimator.estimate_items([item], include_media=False)
+        == 7 * 8_192
+    )
 
 
 def test_untrusted_image_keeps_valid_json_and_untrusted_boundary() -> None:
@@ -556,7 +573,8 @@ def test_image_recovery_locations_survive_repeated_summaries_without_llm_help() 
     )
     second = AgentLoop._v2_image_recovery_summary(
         ModelInputItem.message("user", "Another summary omitted all images"),
-        [first, _image_result(1), _image_result(0)], run_id,
+        [first, _image_result(1), _image_result(0)],
+        run_id,
     )
     assert len(second.context_image_refs) == 2
     assert [location["page"] for location in second.context_image_refs] == [1, 2]
@@ -576,16 +594,24 @@ async def test_summary_keeps_latest_three_user_rounds_not_three_messages(tmp_pat
     assert conversation_id is not None
     results = []
     for index in range(2, 6):
-        results.append(await service.follow_up(
-            conversation_id, f"round-{index}", model="test", instructions="safe"
-        ))
-    events = [event for result in results for event in result.events
-              if event.type == EventType.CONVERSATION_CONTEXT_COMPACTED]
+        results.append(
+            await service.follow_up(
+                conversation_id, f"round-{index}", model="test", instructions="safe"
+            )
+        )
+    events = [
+        event
+        for result in results
+        for event in result.events
+        if event.type == EventType.CONVERSATION_CONTEXT_COMPACTED
+    ]
     assert events
-    assert all(event.payload["source"]["retention"]["kept_recent_rounds"] == 3
-               for event in events)
-    assert all(item.content not in {"round-3", "round-4", "round-5"}
-               for batch in compactor.inputs for item in batch)
+    assert all(event.payload["source"]["retention"]["kept_recent_rounds"] == 3 for event in events)
+    assert all(
+        item.content not in {"round-3", "round-4", "round-5"}
+        for batch in compactor.inputs
+        for item in batch
+    )
     assert {"round-3", "round-4", "round-5"}.issubset(
         {item.content for item in provider.requests[-1].items}
     )
@@ -594,7 +620,9 @@ async def test_summary_keeps_latest_three_user_rounds_not_three_messages(tmp_pat
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("reply_size", "expected_rounds"), [(2300, 2), (4000, 1)])
 async def test_summary_reduces_retained_rounds_only_when_capacity_requires_it(
-    tmp_path: Path, reply_size: int, expected_rounds: int,
+    tmp_path: Path,
+    reply_size: int,
+    expected_rounds: int,
 ) -> None:
     provider = _Provider(["a" * reply_size, "b" * reply_size, "done"])
     compactor, store = _Compactor(), InMemoryEventStore()
@@ -605,11 +633,16 @@ async def test_summary_reduces_retained_rounds_only_when_capacity_requires_it(
     second = await service.follow_up(
         first.state.conversation_id, second_request, model="test", instructions="safe"
     )
-    result = second if expected_rounds == 1 else await service.follow_up(
-        first.state.conversation_id, "round-3", model="test", instructions="safe"
+    result = (
+        second
+        if expected_rounds == 1
+        else await service.follow_up(
+            first.state.conversation_id, "round-3", model="test", instructions="safe"
+        )
     )
-    event = next(event for event in result.events
-                 if event.type == EventType.CONVERSATION_CONTEXT_COMPACTED)
+    event = next(
+        event for event in result.events if event.type == EventType.CONVERSATION_CONTEXT_COMPACTED
+    )
     assert event.payload["source"]["retention"]["kept_recent_rounds"] == expected_rounds
     assert result.state.status.value == "completed"
     assert provider.requests[-1].items[-1].content == (
@@ -622,15 +655,18 @@ async def test_long_current_round_preserves_three_recent_model_tool_cycles(tmp_p
     compactor, store = _Compactor(), InMemoryEventStore()
     runtime = _runtime(tmp_path, _Provider([]), store, compactor, window=65_536)
     run_id = uuid4()
-    await store.append(run_id, EventType.RUN_STARTED,
-                       {"input": "goal", "model": "test", "instructions": "safe"})
+    await store.append(
+        run_id, EventType.RUN_STARTED, {"input": "goal", "model": "test", "instructions": "safe"}
+    )
     items = [ModelInputItem.message("user", "goal")]
     for index in range(5):
-        items.extend([
-            ModelInputItem.reasoning(f"reason-{index}"),
-            ModelInputItem.tool_call(ToolCall(call_id=str(index), name="echo", arguments={})),
-            ModelInputItem.tool_result(str(index), "echo", f"result-{index}"),
-        ])
+        items.extend(
+            [
+                ModelInputItem.reasoning(f"reason-{index}"),
+                ModelInputItem.tool_call(ToolCall(call_id=str(index), name="echo", arguments={})),
+                ModelInputItem.tool_result(str(index), "echo", f"result-{index}"),
+            ]
+        )
     event = await runtime._v2_compact_current(
         run_id, RunState(run_id=run_id, model="test", items=items)
     )
@@ -645,16 +681,21 @@ async def test_latest_user_correction_is_not_summarized_at_the_cut_start(tmp_pat
     compactor, store = _Compactor(), InMemoryEventStore()
     runtime = _runtime(tmp_path, _Provider([]), store, compactor, window=65_536)
     run_id = uuid4()
-    await store.append(run_id, EventType.RUN_STARTED,
-                       {"input": "goal", "model": "test", "instructions": "safe"})
-    items = [ModelInputItem.message("user", "goal"),
-             ModelInputItem.message("user", "correction: never change files")]
+    await store.append(
+        run_id, EventType.RUN_STARTED, {"input": "goal", "model": "test", "instructions": "safe"}
+    )
+    items = [
+        ModelInputItem.message("user", "goal"),
+        ModelInputItem.message("user", "correction: never change files"),
+    ]
     for index in range(5):
-        items.extend([
-            ModelInputItem.reasoning(f"reason-{index}"),
-            ModelInputItem.tool_call(ToolCall(call_id=str(index), name="echo", arguments={})),
-            ModelInputItem.tool_result(str(index), "echo", f"result-{index}"),
-        ])
+        items.extend(
+            [
+                ModelInputItem.reasoning(f"reason-{index}"),
+                ModelInputItem.tool_call(ToolCall(call_id=str(index), name="echo", arguments={})),
+                ModelInputItem.tool_result(str(index), "echo", f"result-{index}"),
+            ]
+        )
     before = [item.model_dump_json() for item in items]
     event = await runtime._v2_compact_current(
         run_id, RunState(run_id=run_id, model="test", items=items)
@@ -662,8 +703,10 @@ async def test_latest_user_correction_is_not_summarized_at_the_cut_start(tmp_pat
     assert event is not None
     assert event.payload["source"]["item_start"] == 2
     assert event.payload["source"]["retention"]["kept_model_cycles"] == 3
-    assert all(item.content not in {"goal", "correction: never change files"}
-               for item in compactor.inputs[0])
+    assert all(
+        item.content not in {"goal", "correction: never change files"}
+        for item in compactor.inputs[0]
+    )
     assert [item.model_dump_json() for item in items] == before
 
 
@@ -672,12 +715,16 @@ async def test_oversized_summary_stops_without_repeated_summarization(tmp_path: 
     class _OversizedCompactor(_UsageCompactor):
         async def compact(self, items: list[ModelInputItem]) -> ContextCompactionResult:
             result = await super().compact(items)
-            return result.model_copy(update={
-                "replacement": ModelInputItem.message("user", "oversized" * 2000),
-            })
+            return result.model_copy(
+                update={
+                    "replacement": ModelInputItem.message("user", "oversized" * 2000),
+                }
+            )
 
-    provider, compactor, store = _Provider(["a" * 2300, "b" * 2300]), _OversizedCompactor(), (
-        InMemoryEventStore()
+    provider, compactor, store = (
+        _Provider(["a" * 2300, "b" * 2300]),
+        _OversizedCompactor(),
+        (InMemoryEventStore()),
     )
     service = AgentService(_runtime(tmp_path, provider, store, compactor), store)
     first = await service.start("first", model="test", instructions="safe")
@@ -689,14 +736,22 @@ async def test_oversized_summary_stops_without_repeated_summarization(tmp_path: 
         first.state.conversation_id, "third", model="test", instructions="safe"
     )
     assert len(compactor.inputs) == 1
-    assert not any(event.type == EventType.CONVERSATION_CONTEXT_COMPACTED
-                   for event in result.events)
-    assert any(event.type == EventType.CONTEXT_COMPACTION_FAILED
-               and event.payload.get("reason") == "no_context_reduction" for event in result.events)
+    assert not any(
+        event.type == EventType.CONVERSATION_CONTEXT_COMPACTED for event in result.events
+    )
+    assert any(
+        event.type == EventType.CONTEXT_COMPACTION_FAILED
+        and event.payload.get("reason") == "no_context_reduction"
+        for event in result.events
+    )
     assert any(event.type == EventType.RUN_BUDGET_EXHAUSTED for event in result.events)
     assert result.state.usage.input_tokens == 80
-    assert measure_context_run(result.events, task_succeeded=False,
-                               elapsed_seconds=0).summary_model_calls == 1
+    assert (
+        measure_context_run(
+            result.events, task_succeeded=False, elapsed_seconds=0
+        ).summary_model_calls
+        == 1
+    )
 
 
 @pytest.mark.asyncio
@@ -723,9 +778,16 @@ async def test_real_image_tool_results_reach_ark_wire_and_can_be_reread_after_cl
             self.requests.append(request)
             self.wire.append(self.adapter._request_arguments(request))
             if len(self.requests) == 1:
-                return ModelResponse(tool_calls=[ToolCall(
-                    call_id=f"view-{index}", name="view_image", arguments={"path": f"{index}.png"}
-                ) for index in range(5)])
+                return ModelResponse(
+                    tool_calls=[
+                        ToolCall(
+                            call_id=f"view-{index}",
+                            name="view_image",
+                            arguments={"path": f"{index}.png"},
+                        )
+                        for index in range(5)
+                    ]
+                )
             return ModelResponse(final_text="done")
 
     class AnyClient:
@@ -736,17 +798,27 @@ async def test_real_image_tool_results_reach_ark_wire_and_can_be_reread_after_cl
     provider, store = _ImageProvider(), InMemoryEventStore()
     registry = ToolRegistry([ViewImageTool()])
     runtime = AgentLoop(
-        provider=provider, context_builder=DefaultContextBuilder(max_output_tokens=512),
-        context_compactor=_Compactor(), registry=registry, executor=DefaultToolExecutor(registry),
-        policy=DefaultPolicyEngine(), event_store=store,
-        options=RunOptions(workspace=tmp_path, model_context_window_tokens=65_536,
-                           max_output_tokens_per_call=512),
+        provider=provider,
+        context_builder=DefaultContextBuilder(max_output_tokens=512),
+        context_compactor=_Compactor(),
+        registry=registry,
+        executor=DefaultToolExecutor(registry),
+        policy=DefaultPolicyEngine(),
+        event_store=store,
+        options=RunOptions(
+            workspace=tmp_path, model_context_window_tokens=65_536, max_output_tokens_per_call=512
+        ),
     )
     result = await AgentService(runtime, store).start("inspect", model="test", instructions="safe")
     assert result.state.output == "done"
     wire_items: Any = provider.wire[-1]["input"]
-    images = [part for item in wire_items if item.get("type") == "function_call_output"
-              for part in item["output"] if part.get("type") == "input_image"]
+    images = [
+        part
+        for item in wire_items
+        if item.get("type") == "function_call_output"
+        for part in item["output"]
+        if part.get("type") == "input_image"
+    ]
     assert len(images) == 5
     decoded = [base64.b64decode(image["image_url"].split(",", 1)[1]) for image in images]
     assert {hashlib.sha256(value).hexdigest() for value in decoded} == {
@@ -754,16 +826,22 @@ async def test_real_image_tool_results_reach_ark_wire_and_can_be_reread_after_cl
     }
     masked = runtime._v2_mask_tool_results(provider.requests[-1], result.state.run_id, 18_000)
     assert len([item for item in masked.items if image_references(item)]) == 1
-    old_result = next(item for item in masked.items if item.call_id == "view-0"
-                      and item.kind == "tool_result")
+    old_result = next(
+        item for item in masked.items if item.call_id == "view-0" and item.kind == "tool_result"
+    )
     location = decode_tool_result(old_result.content or "{}")["image_locations"][0]
     reread = await ViewImageTool().execute(
-        {"path": location["path"]}, ToolExecutionContext(run_id=result.state.run_id,
-                                                        workspace=tmp_path)
+        {"path": location["path"]},
+        ToolExecutionContext(run_id=result.state.run_id, workspace=tmp_path),
     )
-    restored = masked.model_copy(update={"items": [*masked.items,
-        ModelInputItem.tool_result("reread", "view_image", json.dumps(reread)),
-    ]})
+    restored = masked.model_copy(
+        update={
+            "items": [
+                *masked.items,
+                ModelInputItem.tool_result("reread", "view_image", json.dumps(reread)),
+            ]
+        }
+    )
     restored_wire: Any = provider.adapter._request_arguments(restored)["input"]
     fresh = next(item for item in restored_wire if item.get("call_id") == "reread")
     assert any(part.get("type") == "input_image" for part in fresh["output"])

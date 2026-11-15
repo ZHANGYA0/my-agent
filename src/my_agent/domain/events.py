@@ -20,6 +20,7 @@ class EventType(StrEnum):
 
     RUN_STARTED = "run.started"
     RUN_PAUSED = "run.paused"
+    HUMAN_INPUT_RESUMED = "human_input.resumed"
     RUN_COMPLETED = "run.completed"
     RUN_FAILED = "run.failed"
     RUN_CANCELLED = "run.cancelled"
@@ -154,7 +155,7 @@ def correlation_field_error(
     return None
 
 
-CURRENT_EVENT_SCHEMA_VERSION = 21
+CURRENT_EVENT_SCHEMA_VERSION = 22
 MINIMUM_READABLE_EVENT_SCHEMA_VERSION = 1
 
 

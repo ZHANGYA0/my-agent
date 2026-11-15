@@ -23,6 +23,8 @@ from dataclasses import dataclass, field
 from importlib.util import find_spec
 from pathlib import Path
 
+from pydantic import SecretStr
+
 from my_agent.application.service import AgentService
 from my_agent.artifacts.service import ArtifactService
 from my_agent.composition.database import ensure_database_parent, resolve_database_url
@@ -34,25 +36,19 @@ from my_agent.context.instructions import InstructionAssembler
 from my_agent.context.tokens import HeuristicTokenEstimator
 from my_agent.domain.models import ModelPricing
 from my_agent.models.gateway import ModelGateway, ModelGatewayOptions
-from my_agent.models.protocol import ModelProvider
-from my_agent.models.providers.anthropic import AnthropicMessagesProvider
-from my_agent.models.providers.compatible import OpenAICompatibleChatProvider
-from my_agent.models.providers.deepseek import (
-    DeepSeekResponsesProvider,
-    deepseek_model_profile,
-)
-from my_agent.models.providers.demo import DemoProvider, demo_model_profile
-from my_agent.models.providers.openai import OpenAIResponsesProvider
-from my_agent.models.providers.volcengine import (
+from my_agent.models.profiles import (
     VolcengineModelProfile,
-    VolcengineResponsesProvider,
+    deepseek_model_profile,
     volcengine_model_profile,
 )
+from my_agent.models.protocol import ModelProvider
+from my_agent.models.providers.demo import DemoProvider, demo_model_profile
 from my_agent.models.routing import (
     RouteCandidate,
     RoutedModelProvider,
     RouterOptions,
 )
+from my_agent.observability.api_capture import ApiCaptureStore
 from my_agent.observability.protocol import Observability
 from my_agent.observability.recent import RecentSpanStore
 from my_agent.observability.sandbox import ObservedSandboxBackend
@@ -71,6 +67,7 @@ from my_agent.storage.protocol import EventStore
 from my_agent.storage.sqlalchemy_projections import SqlAlchemyProjectionStore
 from my_agent.storage.sqlalchemy_store import SqlAlchemyEventStore
 from my_agent.tools.adapters.arquivo_search import ArquivoSearchClient
+from my_agent.tools.adapters.browser_sessions import BrowserSessions
 from my_agent.tools.adapters.cdp_browser import CdpChromiumBrowser
 from my_agent.tools.adapters.chromium_interaction import SandboxedChromiumInteraction
 from my_agent.tools.adapters.ddgs_bing_search import DdgsBingSearchClient
@@ -78,10 +75,12 @@ from my_agent.tools.adapters.exa_contents import ExaContentsClient
 from my_agent.tools.adapters.exa_search import ExaSearchClient
 from my_agent.tools.adapters.httpx_web import HttpxWebClient
 from my_agent.tools.adapters.searxng_search import SearxngSearchClient
+from my_agent.tools.adapters.session_browser import SessionBrowser
 from my_agent.tools.adapters.stdio_mcp import StdioMcpClient
 from my_agent.tools.builtin.archive import WebArchiveSearchTool
 from my_agent.tools.builtin.audio import TranscribeAudioTool
 from my_agent.tools.builtin.browser import BrowserRenderTool
+from my_agent.tools.builtin.browser_handoff import BrowserHandoffTool
 from my_agent.tools.builtin.browser_interact import BrowserInteractTool
 from my_agent.tools.builtin.calculate import CalculateTool
 from my_agent.tools.builtin.command import RunCommandTool, RunHighRiskCommandTool
@@ -97,6 +96,7 @@ from my_agent.tools.builtin.mcp import McpCallTool, McpListToolsTool
 from my_agent.tools.builtin.pdf_pages import ViewPdfPageTool
 from my_agent.tools.builtin.results import ReadToolResultTool, SearchToolResultTool
 from my_agent.tools.builtin.search import WebSearchTool
+from my_agent.tools.builtin.skills import ListSkillsTool, ReadSkillTool
 from my_agent.tools.builtin.vision import AnalyzeImageTool
 from my_agent.tools.builtin.web import WebFetchTool
 from my_agent.tools.builtin.web_batch import WebBatchCheckTool
@@ -128,10 +128,19 @@ class ApplicationComponents:
     project_service: ProjectService | None = None
     source_service: SourceService | None = None
     telemetry_shutdown: Callable[[], None] | None = None
+    api_capture: ApiCaptureStore | None = None
+    browser_sessions: BrowserSessions | None = None
 
     async def close(self) -> None:
         """按依赖生命周期关闭数据库连接和 Telemetry 后台导出器。"""
 
+        if self.api_capture is not None:
+            for client in self.api_capture.clients:
+                if hasattr(client, "aclose"):
+                    await client.aclose()
+                else:
+                    await asyncio.to_thread(client.close)
+            self.api_capture.close()
         await self.event_store.close()
         if self.telemetry_shutdown is not None:
             await asyncio.to_thread(self.telemetry_shutdown)
@@ -143,7 +152,10 @@ RuntimeContainer = ApplicationComponents
 
 async def build_container(
     settings: Settings | None = None,
-    *, web_search_result_filter: Callable[[WebSearchResult], WebSearchResult] | None = None,
+    *,
+    web_search_result_filter: Callable[[WebSearchResult], WebSearchResult] | None = None,
+    isolated_tools: list[AgentTool] | None = None,
+    shared_browser_sessions: BrowserSessions | None = None,
 ) -> ApplicationComponents:
     """根据配置创建完整可运行对象图。
 
@@ -153,9 +165,16 @@ async def build_container(
 
     # 第一阶段: 解析配置并准备运行目录。后续 adapter 都只读取这个不可变配置快照。
     resolved = settings or Settings()
+    catalog_secrets = resolved.model_catalog.secrets_for(
+        {route.provider for route in resolved.model_routes}
+        if resolved.model_routes
+        else {resolved.provider}
+    )
     model_profile = None
     if not resolved.model_routes:
-        if resolved.provider == "demo":
+        if configured := resolved.catalog_model(resolved.provider, resolved.model):
+            model_profile = configured
+        elif resolved.provider == "demo":
             model_profile = demo_model_profile(resolved.resolved_model)
         elif resolved.provider == "deepseek":
             model_profile = deepseek_model_profile(resolved.resolved_model)
@@ -207,6 +226,18 @@ async def build_container(
         max_attempts=resolved.model_max_attempts,
         timeout_seconds=model_timeout_seconds,
         requests_per_minute=resolved.model_requests_per_minute,
+        transactional_stream=resolved.model_stream_transactional,
+        max_stream_buffer_bytes=resolved.model_stream_buffer_max_bytes,
+    )
+    api_capture = ApiCaptureStore(
+        resolved.api_capture_directory or system_home() / "api-exchanges",
+        secrets=[
+            value.get_secret_value()
+            for value in resolved.__dict__.values()
+            if isinstance(value, SecretStr)
+        ]
+        + [item.value.get_secret_value() for item in resolved.secret_definitions]
+        + catalog_secrets,
     )
 
     # 第三阶段: 创建模型调用链。
@@ -221,14 +252,14 @@ async def build_container(
             "volcengine",
             "anthropic",
             "compatible",
-        }
+        } | resolved.model_catalog.providers.keys()
         for route in resolved.model_routes:
             if route.provider not in supported_providers:
                 raise ValueError(f"Unsupported route provider: {route.provider}.")
-            route_profile = None
-            if route.provider == "deepseek":
+            route_profile = resolved.catalog_model(route.provider, route.model)
+            if route_profile is None and route.provider == "deepseek":
                 route_profile = deepseek_model_profile(route.model)
-            elif route.provider == "volcengine":
+            elif route_profile is None and route.provider == "volcengine":
                 route_profile = volcengine_model_profile(route.model)
             if route_profile is not None:
                 route = route.model_copy(
@@ -244,7 +275,9 @@ async def build_container(
             route_settings = resolved.model_copy(
                 update={"provider": route.provider, "model": route.model}
             )
-            gateway = ModelGateway(build_provider(route_settings), gateway_options)
+            gateway = ModelGateway(
+                build_provider(route_settings, api_capture=api_capture), gateway_options
+            )
             declared = gateway.capabilities
             requested = route.capabilities
             unsupported = [
@@ -258,6 +291,10 @@ async def build_container(
                     + ", ".join(unsupported)
                 )
             candidates.append(RouteCandidate(route, gateway))
+        if resolved.max_output_tokens_per_call is None:
+            output_reservation = max(
+                candidate.route.max_output_tokens or 4_096 for candidate in candidates
+            )
         provider: ModelProvider = RoutedModelProvider(
             candidates,
             RouterOptions(
@@ -269,7 +306,7 @@ async def build_container(
             default_context_window_is_input_only=resolved.model_context_window_is_input_only,
         )
     else:
-        provider = ModelGateway(build_provider(resolved), gateway_options)
+        provider = ModelGateway(build_provider(resolved, api_capture=api_capture), gateway_options)
 
     # 第四阶段: 创建工具执行链。Sandbox 决定命令在哪里运行, ObservedSandboxBackend 只添加
     # 观测, 不改变结果; 工具注册表描述能力, 执行器负责按名称调用具体工具。
@@ -307,6 +344,8 @@ async def build_container(
     )
     tools: list[AgentTool] = [
         EchoTool(),
+        ListSkillsTool(),
+        ReadSkillTool(),
         CalculateTool(),
         InspectFileTool(),
         InspectGitChangesTool(sandbox),
@@ -315,14 +354,18 @@ async def build_container(
         SearchWorkspaceTextTool(),
         WriteTextFileTool(),
         RunCommandTool(
-            sandbox, network_access=(
-                "disabled" if resolved.sandbox_backend in {"container", "wsl_bubblewrap"}
+            sandbox,
+            network_access=(
+                "disabled"
+                if resolved.sandbox_backend in {"container", "wsl_bubblewrap"}
                 else "unknown"
             ),
         ),
         RunHighRiskCommandTool(
-            sandbox, network_access=(
-                "disabled" if resolved.sandbox_backend in {"container", "wsl_bubblewrap"}
+            sandbox,
+            network_access=(
+                "disabled"
+                if resolved.sandbox_backend in {"container", "wsl_bubblewrap"}
                 else "unknown"
             ),
         ),
@@ -332,11 +375,16 @@ async def build_container(
         WebBatchCheckTool(web_client),
         WebDownloadTool(web_client),
         WebArchiveSearchTool(
-            ArquivoSearchClient(allowed_domains=tuple(resolved.network_allowed_domains))
+            ArquivoSearchClient(
+                allow_private_networks=resolved.allow_private_network_tools,
+                allowed_domains=tuple(resolved.network_allowed_domains),
+            )
         ),
     ]
     image_profile = None
-    if resolved.provider == "deepseek":
+    if configured := resolved.catalog_model(resolved.provider, resolved.model):
+        image_profile = configured
+    elif resolved.provider == "deepseek":
         image_profile = deepseek_model_profile(resolved.resolved_model)
     elif resolved.provider == "volcengine":
         image_profile = volcengine_model_profile(resolved.resolved_model)
@@ -344,14 +392,24 @@ async def build_container(
         tools.append(ViewImageTool())
         if find_spec("pypdfium2") is not None:
             tools.append(ViewPdfPageTool())
-            tools.append(ReadDocumentTool(
-                sandbox if resolved.sandbox_backend in {"container", "wsl_bubblewrap"} else None
-            ))
+            tools.append(
+                ReadDocumentTool(
+                    sandbox if resolved.sandbox_backend in {"container", "wsl_bubblewrap"} else None
+                )
+            )
     if find_spec("rapidocr") is not None and find_spec("onnxruntime") is not None:
         tools.append(ReadImageTextTool())
     if resolved.volcengine_api_key is not None:
-        tools.append(TranscribeAudioTool(resolved.volcengine_api_key.get_secret_value()))
-        tools.append(AnalyzeImageTool(resolved.volcengine_api_key.get_secret_value()))
+        tools.append(
+            TranscribeAudioTool(
+                resolved.volcengine_api_key.get_secret_value(), api_capture=api_capture
+            )
+        )
+        tools.append(
+            AnalyzeImageTool(
+                resolved.volcengine_api_key.get_secret_value(), api_capture=api_capture
+            )
+        )
     search_backend = resolved.resolved_web_search_backend
     if search_backend == "searxng":
         assert resolved.web_search_endpoint is not None
@@ -368,7 +426,10 @@ async def build_container(
     elif search_backend == "ddgs_bing":
         tools.append(
             WebSearchTool(
-                DdgsBingSearchClient(allowed_domains=tuple(resolved.network_allowed_domains)),
+                DdgsBingSearchClient(
+                    allow_private_networks=resolved.allow_private_network_tools,
+                    allowed_domains=tuple(resolved.network_allowed_domains),
+                ),
                 result_filter=web_search_result_filter,
             )
         )
@@ -379,6 +440,7 @@ async def build_container(
             WebSearchTool(
                 ExaSearchClient(
                     exa_key,
+                    allow_private_networks=resolved.allow_private_network_tools,
                     allowed_domains=tuple(resolved.network_allowed_domains),
                 ),
                 result_filter=web_search_result_filter,
@@ -388,11 +450,13 @@ async def build_container(
             ExaContentsTool(
                 ExaContentsClient(
                     exa_key,
+                    allow_private_networks=resolved.allow_private_network_tools,
                     allowed_domains=tuple(resolved.network_allowed_domains),
                 )
             )
         )
     browser_executable = _resolve_browser_executable(resolved)
+    browser_sessions: BrowserSessions | None = shared_browser_sessions
     if browser_executable is not None:
         tools.append(
             BrowserRenderTool(
@@ -410,17 +474,28 @@ async def build_container(
                 backend_name="browser_local",
                 observability=telemetry.observability,
             )
-            tools.append(
-                BrowserInteractTool(
-                    SandboxedChromiumInteraction(
-                        browser_sandbox,
-                        browser_executable,
-                        automation_runtime,
-                        allow_private_networks=resolved.allow_private_network_tools,
-                        allowed_domains=tuple(resolved.network_allowed_domains),
-                    ),
-                    secret_resolver,
-                )
+            browser_sessions = shared_browser_sessions or BrowserSessions(
+                browser_executable,
+                allowed_domains=tuple(resolved.network_allowed_domains),
+                allow_private_networks=resolved.allow_private_network_tools,
+            )
+            session_browser = SessionBrowser(
+                browser_sessions,
+                SandboxedChromiumInteraction(
+                    browser_sandbox,
+                    browser_executable,
+                    automation_runtime,
+                    allow_private_networks=resolved.allow_private_network_tools,
+                    allowed_domains=tuple(resolved.network_allowed_domains),
+                ),
+            )
+            # Replace the stateless reader only when the shared action runtime exists.
+            tools[-1] = BrowserRenderTool(session_browser)
+            tools.extend(
+                [
+                    BrowserInteractTool(session_browser, secret_resolver),
+                    BrowserHandoffTool(session_browser),
+                ]
             )
     if resolved.mcp_servers:
         mcp_client = StdioMcpClient(sandbox, secret_resolver)
@@ -430,6 +505,14 @@ async def build_container(
                 McpCallTool(mcp_client, resolved.mcp_servers),
             ]
         )
+    if isolated_tools is not None:
+        # Explicit execution-environment replacement, never additive host access.
+        # Keep standard result recovery, but expose no default host/network tools.
+        tools = [
+            *isolated_tools,
+            ReadToolResultTool(tool_result_store, source_event_store),
+            SearchToolResultTool(tool_result_store, source_event_store),
+        ]
     registry = ToolRegistry(tools)
     token_estimator = HeuristicTokenEstimator()
     executor = DefaultToolExecutor(
@@ -475,8 +558,9 @@ async def build_container(
     input_limit = resolved.model_max_input_tokens
     runtime = AgentLoop(
         provider=provider,
-        context_builder=DefaultContextBuilder(max_output_tokens=output_reservation,
-                                              token_estimator=token_estimator),
+        context_builder=DefaultContextBuilder(
+            max_output_tokens=output_reservation, token_estimator=token_estimator
+        ),
         registry=registry,
         executor=executor,
         policy=DefaultPolicyEngine(
@@ -497,7 +581,8 @@ async def build_container(
             terminal_synthesis_enabled=resolved.terminal_synthesis_enabled,
             terminal_json_output=(
                 model_profile.terminal_json_output
-                if isinstance(model_profile, VolcengineModelProfile) else False
+                if isinstance(model_profile, VolcengineModelProfile)
+                else False
             ),
             max_cost_usd=resolved.max_cost_usd,
             pricing=pricing,
@@ -531,9 +616,14 @@ async def build_container(
             if resolved.compaction_enabled
             else None
         ),
-        instruction_assembler=InstructionAssembler(global_file=system_home() / "AGENTS.md"),
+        instruction_assembler=InstructionAssembler(
+            global_file=system_home() / "AGENTS.md",
+            skill_user_root=system_home() / "skills",
+            skills_enabled=isolated_tools is None,
+        ),
         token_estimator=token_estimator,
         observability=observability,
+        api_capture=api_capture,
     )
 
     # AgentService 只是消费 Runtime 事件流并读取最终投影, 不拥有另一份状态。
@@ -550,16 +640,48 @@ async def build_container(
         project_service=project_service,
         source_service=source_service,
         telemetry_shutdown=telemetry.shutdown,
+        browser_sessions=browser_sessions,
+        api_capture=api_capture,
     )
 
 
-def build_provider(settings: Settings) -> ModelProvider:
+def build_provider(
+    settings: Settings,
+    *,
+    api_capture: ApiCaptureStore | None = None,
+) -> ModelProvider:
     """把字符串配置解析为实现统一 ModelProvider 的厂商 adapter。
 
     这里负责密钥和 endpoint 选择; 重试、超时、限流由外层 ModelGateway 负责, 模型路由由
     RoutedModelProvider 负责, 二者不要混入厂商请求格式适配器。
     """
 
+    if entry := settings.model_catalog.providers.get(settings.provider):
+        profile = entry.model_for(settings.model)
+        key = entry.resolve_api_key()
+        model_aliases = {
+            model.id: model.api_model for model in entry.models if model.api_model is not None
+        }
+        if entry.api == "openai-completions":
+            from my_agent.models.providers.compatible import OpenAICompatibleChatProvider
+
+            return OpenAICompatibleChatProvider(
+                base_url=entry.base_url,
+                api_key=key,
+                provider_name=settings.provider,
+                supports_image_input=profile.supports_image_input,
+                api_capture=api_capture,
+                model_aliases=model_aliases,
+            )
+        from my_agent.models.providers.openai import OpenAIResponsesProvider
+
+        return OpenAIResponsesProvider(
+            base_url=entry.base_url,
+            api_key=key or "local-compatible",
+            provider_name=settings.provider,
+            api_capture=api_capture,
+            model_aliases=model_aliases,
+        )
     if settings.provider == "deepseek":
         # 在创建 SDK client 前失败, 给出明确配置错误且不打印 SecretStr 内容.
         if settings.deepseek_api_key is None:
@@ -567,40 +689,63 @@ def build_provider(settings: Settings) -> ModelProvider:
                 "DeepSeek requires MY_AGENT_DEEPSEEK_API_KEY. "
                 "Keep the key in the environment or an ignored .env file."
             )
-        return DeepSeekResponsesProvider(settings.deepseek_api_key.get_secret_value())
+        from my_agent.models.providers.deepseek import DeepSeekResponsesProvider
+
+        return DeepSeekResponsesProvider(
+            settings.deepseek_api_key.get_secret_value(),
+            api_capture=api_capture,
+            max_retries=(0 if settings.model_stream_transactional else None),
+        )
     if settings.provider == "volcengine":
         if settings.volcengine_api_key is None:
             raise ValueError(
                 "Volcengine Agent Plan requires MY_AGENT_VOLCENGINE_API_KEY. "
                 "Keep the key in the environment or a secret manager."
             )
-        return VolcengineResponsesProvider(settings.volcengine_api_key.get_secret_value())
+        from my_agent.models.providers.volcengine import VolcengineResponsesProvider
+
+        return VolcengineResponsesProvider(
+            settings.volcengine_api_key.get_secret_value(), api_capture=api_capture
+        )
     if settings.provider == "anthropic":
         if settings.anthropic_api_key is None:
             raise ValueError(
                 "Anthropic requires MY_AGENT_ANTHROPIC_API_KEY. "
                 "Keep the key in the environment or an ignored .env file."
             )
-        return AnthropicMessagesProvider(settings.anthropic_api_key.get_secret_value())
+        from my_agent.models.providers.anthropic import AnthropicMessagesProvider
+
+        return AnthropicMessagesProvider(
+            settings.anthropic_api_key.get_secret_value(), api_capture=api_capture
+        )
     if settings.provider == "openai":
         if settings.openai_api_key is None:
             raise ValueError(
                 "OpenAI requires OPENAI_API_KEY. "
                 "Keep the key in the environment or an ignored .env file."
             )
-        return OpenAIResponsesProvider(api_key=settings.openai_api_key.get_secret_value())
+        from my_agent.models.providers.openai import OpenAIResponsesProvider
+
+        return OpenAIResponsesProvider(
+            api_key=settings.openai_api_key.get_secret_value(), api_capture=api_capture
+        )
     if settings.provider == "compatible":
         if settings.compatible_base_url is None:
             raise ValueError("Compatible provider requires MY_AGENT_COMPATIBLE_BASE_URL.")
+        from my_agent.models.providers.compatible import OpenAICompatibleChatProvider
+
         return OpenAICompatibleChatProvider(
             base_url=settings.compatible_base_url,
+            api_capture=api_capture,
             api_key=(
                 settings.compatible_api_key.get_secret_value()
                 if settings.compatible_api_key is not None
                 else None
             ),
         )
-    return DemoProvider()
+    if settings.provider == "demo":
+        return DemoProvider()
+    raise ValueError("Unknown provider; register it in ~/.my-agent/models.json.")
 
 
 def _resolve_browser_executable(settings: Settings) -> str | None:

@@ -110,16 +110,20 @@ async def test_result_search_can_include_surrounding_heading(tmp_path: Path) -> 
     results = LocalToolResultStore(tmp_path / "results")
     run_id = uuid4()
     await events.append(
-        run_id, EventType.RUN_STARTED,
+        run_id,
+        EventType.RUN_STARTED,
         {"input": "question", "model": "test", "instructions": "safe"},
     )
     stored = await results.save_text(
         run_id, "call", "ARTICLE VII" + " " * 150 + "Rule 701. Lay Witnesses"
     )
     await events.append(
-        run_id, EventType.TOOL_COMPLETED,
-        {"call": {"call_id": "call", "name": "run_command", "arguments": {}},
-         "output": '{"stdout_ref":"' + stored.ref + '"}'},
+        run_id,
+        EventType.TOOL_COMPLETED,
+        {
+            "call": {"call_id": "call", "name": "run_command", "arguments": {}},
+            "output": '{"stdout_ref":"' + stored.ref + '"}',
+        },
     )
     searcher = SearchToolResultTool(results, events)
     context = ToolExecutionContext(run_id=run_id, workspace=tmp_path)
@@ -140,14 +144,18 @@ async def test_result_search_ignores_ascii_case_unless_requested(tmp_path: Path)
     results = LocalToolResultStore(tmp_path / "results")
     run_id = uuid4()
     await events.append(
-        run_id, EventType.RUN_STARTED,
+        run_id,
+        EventType.RUN_STARTED,
         {"input": "question", "model": "test", "instructions": "safe"},
     )
     stored = await results.save_text(run_id, "call", "ARTICLE VII: Lay Witnesses")
     await events.append(
-        run_id, EventType.TOOL_COMPLETED,
-        {"call": {"call_id": "call", "name": "run_command", "arguments": {}},
-         "output": '{"stdout_ref":"' + stored.ref + '"}'},
+        run_id,
+        EventType.TOOL_COMPLETED,
+        {
+            "call": {"call_id": "call", "name": "run_command", "arguments": {}},
+            "output": '{"stdout_ref":"' + stored.ref + '"}',
+        },
     )
     searcher = SearchToolResultTool(results, events)
     context = ToolExecutionContext(run_id=run_id, workspace=tmp_path)
@@ -168,13 +176,17 @@ async def test_result_read_preserves_split_utf8_bytes_and_search_offsets(tmp_pat
     content = ("a" * 32_767) + "中needle"
     stored = await results.save_text(run_id, "call", content)
     await events.append(
-        run_id, EventType.RUN_STARTED,
+        run_id,
+        EventType.RUN_STARTED,
         {"input": "question", "model": "test", "instructions": "safe"},
     )
     await events.append(
-        run_id, EventType.TOOL_COMPLETED,
-        {"call": {"call_id": "call", "name": "run_command", "arguments": {}},
-         "output": '{"stdout_ref":"' + stored.ref + '"}'},
+        run_id,
+        EventType.TOOL_COMPLETED,
+        {
+            "call": {"call_id": "call", "name": "run_command", "arguments": {}},
+            "output": '{"stdout_ref":"' + stored.ref + '"}',
+        },
     )
     context = ToolExecutionContext(run_id=run_id, workspace=tmp_path)
     split = await ReadToolResultTool(results, events).execute(
@@ -200,13 +212,9 @@ async def test_workspace_search_results_can_be_paged(tmp_path: Path) -> None:
     (tmp_path / "sample.txt").write_text("hit one\nhit two\nhit three\n", encoding="utf-8")
     tool = SearchWorkspaceTextTool()
     context = ToolExecutionContext(run_id=uuid4(), workspace=tmp_path)
-    first = await tool.execute(
-        {"query": "hit", "max_results": 2}, context
-    )
+    first = await tool.execute({"query": "hit", "max_results": 2}, context)
     assert first["next_offset_results"] == 2
-    second = await tool.execute(
-        {"query": "hit", "max_results": 2, "offset_results": 2}, context
-    )
+    second = await tool.execute({"query": "hit", "max_results": 2, "offset_results": 2}, context)
     assert [item["line"] for item in second["matches"]] == [3]
     assert second["next_offset_results"] is None
 

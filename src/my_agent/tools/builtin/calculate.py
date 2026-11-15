@@ -109,7 +109,7 @@ def _calculate(node: ast.AST) -> Decimal:
             places = values[1] if len(values) == 2 else Decimal(0)
             if places != places.to_integral_value() or not -100 <= places <= 100:
                 raise ValueError("round places must be an integer between -100 and 100.")
-            return _bounded(values[0].quantize(
-                Decimal(1).scaleb(-int(places)), rounding=ROUND_HALF_EVEN
-            ))
+            return _bounded(
+                values[0].quantize(Decimal(1).scaleb(-int(places)), rounding=ROUND_HALF_EVEN)
+            )
     raise ValueError("Only bounded arithmetic is supported; code execution is not allowed.")

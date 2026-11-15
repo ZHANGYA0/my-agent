@@ -9,6 +9,7 @@ from typing import Any, cast
 
 import httpx
 
+from my_agent.observability.http_capture import capture_async_client
 from my_agent.tools.external_protocol import WebSearchHit, WebSearchResult
 from my_agent.tools.failures import PublicToolError, ToolFailureCode, http_failure
 from my_agent.tools.network import validate_http_url, validate_network_target
@@ -26,12 +27,14 @@ class ExaSearchClient:
         self,
         api_key: str,
         *,
+        allow_private_networks: bool = False,
         allowed_domains: tuple[str, ...] = (),
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         if not api_key.strip():
             raise ValueError("Exa search requires an API key.")
         self._api_key = api_key
+        self._allow_private_networks = allow_private_networks
         self._allowed_domains = allowed_domains
         self._transport = transport
 
@@ -48,11 +51,12 @@ class ExaSearchClient:
         del language
         await validate_network_target(
             EXA_SEARCH_URL,
-            allow_private_networks=False,
+            allow_private_networks=self._allow_private_networks,
             allowed_domains=self._allowed_domains,
         )
         try:
-            async with httpx.AsyncClient(
+            async with capture_async_client(
+                provider="exa-search",
                 transport=self._transport,
                 follow_redirects=False,
                 timeout=timeout_seconds,
@@ -79,7 +83,8 @@ class ExaSearchClient:
                             response.status_code,
                             body=raw.decode(response.encoding or "utf-8", errors="replace"),
                             content_type=response.headers.get("content-type", ""),
-                            allow_source_details=True, secret_values=(self._api_key,),
+                            allow_source_details=True,
+                            secret_values=(self._api_key,),
                         )
         except httpx.RequestError as error:
             raise retrieval_transport_error(RetrievalService.EXA, error) from None

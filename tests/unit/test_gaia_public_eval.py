@@ -41,20 +41,33 @@ from scripts.run_gaia_eval import (
     [([], 200, 18000), (["--max-turns", "20", "--max-seconds", "600"], 20, 600)],
 )
 def test_gaia_budget_defaults_and_overrides_reach_runtime(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-    overrides: list[str], expected_turns: int, expected_seconds: float,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    overrides: list[str],
+    expected_turns: int,
+    expected_seconds: float,
 ) -> None:
-    monkeypatch.setattr("sys.argv", [
-        "run_gaia_eval.py", "--dataset-root", str(tmp_path),
-        "--metadata", str(tmp_path / "metadata.parquet"), *overrides,
-    ])
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "run_gaia_eval.py",
+            "--dataset-root",
+            str(tmp_path),
+            "--metadata",
+            str(tmp_path / "metadata.parquet"),
+            *overrides,
+        ],
+    )
     arguments = parse_args()
     settings = Settings(
-        provider="demo", workspace=tmp_path,
-        max_turns=arguments.max_turns, max_wall_time_seconds=arguments.max_seconds,
+        provider="demo",
+        workspace=tmp_path,
+        max_turns=arguments.max_turns,
+        max_wall_time_seconds=arguments.max_seconds,
     )
     options = RunOptions(
-        workspace=tmp_path, max_turns=settings.max_turns,
+        workspace=tmp_path,
+        max_turns=settings.max_turns,
         max_wall_time_seconds=settings.max_wall_time_seconds,
     )
 
@@ -85,12 +98,20 @@ async def test_sandbox_inventory_is_readonly_and_records_actual_package_versions
             assert request.workspace_access == "read"
             assert request.environment == {}
             assert request.timeout_seconds == 10
-            return CommandResult(exit_code=0, stdout=json.dumps({
-                "python": "controlled-python", "packages": {"example-parser": "1.2"},
-            }), stderr="")
+            return CommandResult(
+                exit_code=0,
+                stdout=json.dumps(
+                    {
+                        "python": "controlled-python",
+                        "packages": {"example-parser": "1.2"},
+                    }
+                ),
+                stderr="",
+            )
 
     assert await sandbox_python_inventory(Sandbox(), tmp_path) == {
-        "python": "controlled-python", "packages": {"example-parser": "1.2"},
+        "python": "controlled-python",
+        "packages": {"example-parser": "1.2"},
     }
 
 
@@ -190,15 +211,20 @@ def test_text_only_selection_does_not_require_unselected_attachments(tmp_path: P
 def test_gaia_answer_extraction_and_scoring() -> None:
     assert extract_final_answer("thinking\nFINAL ANSWER: $1,250") == "$1,250"
     assert extract_final_answer("no marker") is None
-    assert extract_final_answer(
-        "inference", structured_final_text='{"final_answer":"inference"}'
-    ) == "inference"
-    assert extract_final_answer(
-        "inference", structured_final_text='{"final_answer":"different"}'
-    ) is None
-    assert extract_final_answer(
-        "inference", structured_final_text='{"final_answer":"inference","tool":"x"}'
-    ) is None
+    assert (
+        extract_final_answer("inference", structured_final_text='{"final_answer":"inference"}')
+        == "inference"
+    )
+    assert (
+        extract_final_answer("inference", structured_final_text='{"final_answer":"different"}')
+        is None
+    )
+    assert (
+        extract_final_answer(
+            "inference", structured_final_text='{"final_answer":"inference","tool":"x"}'
+        )
+        is None
+    )
     assert gaia_answer_matches("$1,250", "1250")
     assert gaia_answer_matches("New York", "new-york")
     assert gaia_answer_matches("Paris; 2", "paris,2")
@@ -291,20 +317,29 @@ def test_benchmark_web_approval_is_narrowly_scoped() -> None:
     assert reviewed_web_read_digest(view, web_search_backend="exa") is None
 
 
-@pytest.mark.parametrize("original", [
-    "http://example.org/old/reference.pdf", "https://example.org/old/reference.pdf",
-])
+@pytest.mark.parametrize(
+    "original",
+    [
+        "http://example.org/old/reference.pdf",
+        "https://example.org/old/reference.pdf",
+    ],
+)
 def test_archive_identity_is_not_the_network_destination(original: str) -> None:
     arguments = {"url": original, "from_date": "2019"}
     call = SimpleNamespace(name="web_archive_search", arguments=arguments)
     preview = SimpleNamespace(
-        details={"tool": call.name, "arguments": arguments,
-                 "resource_scopes": ["network:http:read"]},
+        details={
+            "tool": call.name,
+            "arguments": arguments,
+            "resource_scopes": ["network:http:read"],
+        },
         action_digest="a" * 64,
     )
     state = SimpleNamespace(
-        status=SimpleNamespace(value="paused"), pending_approval_stage="approval",
-        pending_tool_call=call, pending_action_preview=preview,
+        status=SimpleNamespace(value="paused"),
+        pending_approval_stage="approval",
+        pending_tool_call=call,
+        pending_action_preview=preview,
     )
     view = cast(RunView, SimpleNamespace(state=state))
     assert reviewed_web_read_digest(view) == "a" * 64
@@ -313,22 +348,39 @@ def test_archive_identity_is_not_the_network_destination(original: str) -> None:
     assert reviewed_web_read_digest(view) is None
 
 
-@pytest.mark.parametrize("original", [
-    "file:///etc/passwd", "ftp://example.org/report", "http://user:secret@example.org/report",
-    "http://@example.org/report", "http://[invalid", "http://example.org:bad/report",
-    "relative/report", "http:///missing-host",
-])
+@pytest.mark.parametrize(
+    "original",
+    [
+        "file:///etc/passwd",
+        "ftp://example.org/report",
+        "http://user:secret@example.org/report",
+        "http://@example.org/report",
+        "http://[invalid",
+        "http://example.org:bad/report",
+        "relative/report",
+        "http:///missing-host",
+    ],
+)
 def test_archive_approval_rejects_invalid_original_identities(original: str) -> None:
     arguments = {"url": original}
-    view = cast(RunView, SimpleNamespace(state=SimpleNamespace(
-        status=SimpleNamespace(value="paused"), pending_approval_stage="approval",
-        pending_tool_call=SimpleNamespace(name="web_archive_search", arguments=arguments),
-        pending_action_preview=SimpleNamespace(
-            details={"tool": "web_archive_search", "arguments": arguments,
-                     "resource_scopes": ["network:http:read"]},
-            action_digest="a" * 64,
+    view = cast(
+        RunView,
+        SimpleNamespace(
+            state=SimpleNamespace(
+                status=SimpleNamespace(value="paused"),
+                pending_approval_stage="approval",
+                pending_tool_call=SimpleNamespace(name="web_archive_search", arguments=arguments),
+                pending_action_preview=SimpleNamespace(
+                    details={
+                        "tool": "web_archive_search",
+                        "arguments": arguments,
+                        "resource_scopes": ["network:http:read"],
+                    },
+                    action_digest="a" * 64,
+                ),
+            )
         ),
-    )))
+    )
     assert reviewed_web_read_digest(view) is None
 
 
@@ -644,8 +696,12 @@ async def test_gaia_runner_stops_partial_batch_on_provider_quota(
         task_id = case.task_id
         attempted.append(task_id)
         return (
-            {"task_id": task_id, "status": "failed", "correct": False,
-             "external_blocker": "provider_quota"},
+            {
+                "task_id": task_id,
+                "status": "failed",
+                "correct": False,
+                "external_blocker": "provider_quota",
+            },
             {"task_id": task_id, "model_answer": ""},
         )
 
