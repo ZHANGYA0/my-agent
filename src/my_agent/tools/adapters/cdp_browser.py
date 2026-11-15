@@ -217,7 +217,7 @@ class CdpChromiumBrowser:
         ]
         if os.name != "nt" and not os.environ.get("DISPLAY"):
             arguments.insert(0, "--headless=new")
-        creationflags = int(getattr(subprocess, "CREATE_NO_WINDOW", 0)) if os.name == "nt" else 0
+        creationflags = int(getattr(subprocess, "CREATE_NO_WINDOW", 0))
         return await asyncio.create_subprocess_exec(
             self._executable,
             *arguments,

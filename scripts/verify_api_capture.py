@@ -6,6 +6,7 @@ import argparse
 import asyncio
 import hashlib
 import json
+import sys
 from pathlib import Path
 from time import perf_counter
 from typing import Any
@@ -22,7 +23,7 @@ from my_agent.observability.api_capture import ApiCaptureStore, SecretFilter, ap
 async def verify(output: Path, *, stream: bool = False) -> None:
     settings = Settings(provider="deepseek", model="deepseek-v4.1-flash")
     key = settings.deepseek_api_key
-    if key is None:
+    if key is None and sys.platform == "win32":
         # Windows user environment need not have been inherited by this shell.
         import winreg
 
@@ -30,6 +31,8 @@ async def verify(output: Path, *, stream: bool = False) -> None:
 
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as environment:
             key = SecretStr(str(winreg.QueryValueEx(environment, "MY_AGENT_DEEPSEEK_API_KEY")[0]))
+    if key is None:
+        raise ValueError("A DeepSeek API key is required for real-model capture verification.")
     store = ApiCaptureStore(
         settings.api_capture_directory or system_home() / "api-exchanges",
         secrets=[key.get_secret_value()],
