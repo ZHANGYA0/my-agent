@@ -561,6 +561,7 @@ async def build_container(
             max_repeated_tool_calls=resolved.max_repeated_tool_calls,
             compaction_threshold_tokens=resolved.compaction_threshold_tokens,
             compaction_keep_recent_items=resolved.compaction_keep_recent_items,
+            context_recovery_index_max_tokens=resolved.context_recovery_index_max_tokens,
             conversation_history_max_messages=resolved.conversation_history_max_messages,
             conversation_summary_segment_messages=(resolved.conversation_summary_segment_messages),
             conversation_summary_max_segments=resolved.conversation_summary_max_segments,

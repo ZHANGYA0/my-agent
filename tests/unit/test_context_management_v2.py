@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
@@ -638,6 +639,46 @@ async def test_long_current_round_preserves_three_recent_model_tool_cycles(tmp_p
     assert event.payload["source"]["retention"]["kept_model_cycles"] == 3
     assert {item.call_id for item in compactor.inputs[0] if item.kind == "tool_call"} == {"0", "1"}
     assert all(item.content != "goal" for item in compactor.inputs[0])
+
+
+@pytest.mark.parametrize("notice_budget", [128, 2048])
+async def test_current_compaction_preserves_sources_or_keeps_original_history(
+    tmp_path: Path, notice_budget: int,
+) -> None:
+    compactor, store, run_id = _Compactor(), InMemoryEventStore(), uuid4()
+    runtime = _runtime(tmp_path, _Provider([]), store, compactor, window=65_536)
+    runtime._options = replace(runtime._options, context_recovery_index_max_tokens=notice_budget)
+    await store.append(run_id, EventType.RUN_STARTED,
+                       {"input": "goal", "model": "test", "instructions": "safe"})
+    items = [ModelInputItem.message("user", "goal")]
+    for index in range(5):
+        call = ToolCall(call_id=str(index), name="read_text_file",
+                        arguments={"path": f"guide-{index}.md"})
+        output = f"EXACT-SOURCE-{index}\n" * 500
+        await store.append(run_id, EventType.TOOL_COMPLETED, {
+            "call": call.model_dump(mode="json"), "output": output,
+            "output_format": "complete-v1",
+        })
+        items.extend([ModelInputItem.tool_call(call),
+                      ModelInputItem.tool_result(call.call_id, call.name, output)])
+    before = [item.model_dump_json() for item in items]
+    event = await runtime._v2_compact_current(
+        run_id, RunState(run_id=run_id, model="test", items=items))
+    if notice_budget == 128:
+        assert event is None
+        failure = (await store.load(run_id))[-1]
+        assert failure.type == EventType.CONTEXT_COMPACTION_FAILED
+        assert "entry point" in failure.payload["error"]
+        assert not any("recovery_manifest" in e.payload for e in await store.load(run_id))
+    else:
+        assert event is not None
+        manifest = event.payload["recovery_manifest"]
+        assert {entry["call_id"] for entry in manifest["entries"]} == {"0", "1"}
+        assert "EXACT-SOURCE" not in event.payload["replacement"]["content"]
+        assert event.payload["recovery"]["estimated_notice_tokens"] <= notice_budget
+        assert (event.payload["recovery"]["estimated_replacement_tokens"]
+                < event.payload["recovery"]["estimated_source_tokens"])
+    assert [item.model_dump_json() for item in items] == before
 
 
 @pytest.mark.asyncio

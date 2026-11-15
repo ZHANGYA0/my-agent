@@ -45,7 +45,14 @@ from my_agent.context.media import (
 from my_agent.context.protocol import ContextBuilder, ContextCompactor, TokenEstimator
 from my_agent.context.tokens import HeuristicTokenEstimator
 from my_agent.context.tool_delivery import project_tool_result
+from my_agent.context.tool_result_recovery import (
+    REREAD_GUIDANCE,
+    attach_notice,
+    collect_manifest,
+    source_labels,
+)
 from my_agent.context.tool_text import decode_tool_result, render_tool_result
+from my_agent.domain.context_recovery import ToolResultRecoveryManifest
 from my_agent.domain.events import AgentEvent, EventType, SensitivityLevel
 from my_agent.domain.models import (
     INVALID_TOOL_ARGUMENTS_KEY,
@@ -263,6 +270,7 @@ class RunOptions:
     max_repeated_tool_calls: int = 3
     compaction_threshold_tokens: int | None = 8_000
     compaction_keep_recent_items: int = 4
+    context_recovery_index_max_tokens: int = 2_048
     conversation_history_max_messages: int = 20
     conversation_summary_segment_messages: int = 20
     conversation_summary_max_segments: int = 20
@@ -274,6 +282,8 @@ class RunOptions:
     def __post_init__(self) -> None:
         if self.max_turns < 1:
             raise ValueError("max_turns must be at least 1.")
+        if not 128 <= self.context_recovery_index_max_tokens <= 10_000:
+            raise ValueError("context_recovery_index_max_tokens must be between 128 and 10,000.")
         if self.max_total_tokens is not None and self.max_total_tokens < 1:
             raise ValueError("max_total_tokens must be at least 1 when configured.")
         if self.model_call_timeout_seconds <= 0:
@@ -3383,6 +3393,10 @@ class AgentLoop:
             return request
         items = [item.model_copy(deep=True) for item in request.items]
         cleared = 0
+        arguments_by_call = {
+            (item.source_run_id or run_id, item.call_id): item.arguments or {}
+            for item in items if item.kind == "tool_call"
+        }
         for item in items:
             if item.kind != "tool_result" or not item.content:
                 continue
@@ -3390,10 +3404,13 @@ class AgentLoop:
             ref: str | None = None
             recoverable = True
             stream_refs: dict[str, str] = {}
+            arguments = arguments_by_call.get((source_run, item.call_id), {})
+            source = source_labels(item.name or "", arguments, {})
             try:
                 envelope = decode_tool_result(item.content)
                 if isinstance(envelope, dict):
                     typed_envelope = cast(dict[str, Any], envelope)
+                    source = source_labels(item.name or "", arguments, typed_envelope)
                     if typed_envelope.get("old_tool_result_cleared") is True:
                         continue
                     if (
@@ -3421,6 +3438,7 @@ class AgentLoop:
                     "total_bytes_in_event": len(item.content.encode("utf-8")),
                     "result_ref": ref,
                     "stream_refs": stream_refs,
+                    "source": source,
                     "recoverable": recoverable,
                     **({
                         "image_locations": image_locations,
@@ -3431,7 +3449,7 @@ class AgentLoop:
                         "with image_locations to inspect them again; reading result text "
                         "alone does not restore visual evidence."
                         if image_locations else
-                        "Read the original result if its exact content is needed."
+                        REREAD_GUIDANCE
                         if recoverable
                         else "Original capture failed; omitted content is unavailable."
                     ),
@@ -3618,6 +3636,12 @@ class AgentLoop:
         ends = [index for index in starts if 0 < index <= eligible_end]
         if eligible_end:
             ends.append(eligible_end)
+        # A Run-local summary can already cover some projected messages. Their
+        # explicitly empty groups must not become an empty compaction batch.
+        ends = [end for end in ends if any(
+            history.items_by_message_id.get(message.event_id) != []
+            for message in history.raw_messages[:end]
+        )]
         if not ends:
             return None
         source_end = max((end for end in ends if end <= 4), default=min(ends))
@@ -3680,16 +3704,22 @@ class AgentLoop:
                 "reason": "capacity_pressure" if keep_recent_rounds else "explicit_compaction",
             },
         }
+        result = None
         try:
+            manifest = await collect_manifest(source_items, run_id, self._event_store.load)
             result = await self._compact_with_capture(run_id, bounded.items)
+            replacement, recovery_payload = self._v2_recovery_replacement(
+                result.replacement, source_items, run_id, manifest,
+            )
         except Exception as error:
             await self._record(
                 run_id, EventType.CONTEXT_COMPACTION_FAILED,
                 {"scope": "conversation", "source": source,
-                 "error": f"{type(error).__name__}: {error}", "fallback": "capacity_error"},
+                 "error": f"{type(error).__name__}: {error}", "fallback": "capacity_error",
+                 "usage": (result.usage.model_dump(mode="json")
+                           if result and result.usage else None)},
             )
             return None
-        replacement = self._v2_image_recovery_summary(result.replacement, source_items, run_id)
         if not await self._v2_summary_reduces_context(
             run_id, source_items, replacement, source, result.usage
         ):
@@ -3704,6 +3734,7 @@ class AgentLoop:
              "compactor": {"name": result.compactor, "model": result.model,
                            "prompt_version": result.prompt_version},
              "summary": result.summary, "replacement": replacement.model_dump(mode="json"),
+             **recovery_payload,
              "usage": result.usage.model_dump(mode="json") if result.usage else None,
              "validation": result.validation, "trust_level": result.trust_level,
              "nesting_depth": 1},
@@ -3806,16 +3837,22 @@ class AgentLoop:
             "retention": {"preferred_model_cycles": 3, "kept_model_cycles": kept_cycles,
                           "current_user_request_preserved": True},
         }
+        result = None
         try:
+            manifest = await collect_manifest(source_items, run_id, self._event_store.load)
             result = await self._compact_with_capture(run_id, bounded.items)
+            replacement, recovery_payload = self._v2_recovery_replacement(
+                result.replacement, source_items, run_id, manifest,
+            )
         except Exception as error:
             await self._record(
                 run_id, EventType.CONTEXT_COMPACTION_FAILED,
                 {"scope": "run", "source": source,
-                 "error": f"{type(error).__name__}: {error}", "fallback": "capacity_error"},
+                 "error": f"{type(error).__name__}: {error}", "fallback": "capacity_error",
+                 "usage": (result.usage.model_dump(mode="json")
+                           if result and result.usage else None)},
             )
             return None
-        replacement = self._v2_image_recovery_summary(result.replacement, source_items, run_id)
         if not await self._v2_summary_reduces_context(
             run_id, source_items, replacement, source, result.usage
         ):
@@ -3830,10 +3867,30 @@ class AgentLoop:
              "compactor": {"name": result.compactor, "model": result.model,
                            "prompt_version": result.prompt_version},
              "summary": result.summary, "replacement": replacement.model_dump(mode="json"),
+             **recovery_payload,
              "usage": result.usage.model_dump(mode="json") if result.usage else None,
              "validation": result.validation, "trust_level": result.trust_level,
              "nesting_depth": 1},
         )
+
+    def _v2_recovery_replacement(
+        self, replacement: ModelInputItem, source_items: list[ModelInputItem], run_id: UUID,
+        manifest: ToolResultRecoveryManifest | None,
+    ) -> tuple[ModelInputItem, dict[str, Any]]:
+        replacement = self._v2_image_recovery_summary(replacement, source_items, run_id)
+        if manifest is None:
+            return replacement, {}
+        source_tokens = self._token_estimator.estimate_items(source_items)
+        available = source_tokens - self._token_estimator.estimate_items([replacement]) - 1
+        replacement, diagnostics = attach_notice(
+            replacement, manifest, self._token_estimator,
+            min(self._options.context_recovery_index_max_tokens, available),
+        )
+        diagnostics["estimated_source_tokens"] = source_tokens
+        diagnostics["estimated_replacement_tokens"] = self._token_estimator.estimate_items(
+            [replacement])
+        return replacement, {"recovery_manifest": manifest.model_dump(mode="json"),
+                             "recovery": diagnostics}
 
     async def _v2_summary_reduces_context(
         self, run_id: UUID, source_items: list[ModelInputItem],
@@ -4171,7 +4228,7 @@ class AgentLoop:
             message for message in projection.messages
             if message.run_id in prior_run_ids and message.run_id != state.retry_of_run_id
         ]
-        grouped = _history_items_by_message(events, selected)
+        grouped = _history_items_by_message(events, selected, preserve_compaction=True)
         active_ids = [message.event_id for message in selected]
         summary: ModelInputItem | None = None
         covered: list[UUID] = []
@@ -4429,9 +4486,10 @@ class AgentLoop:
 
 
 def _history_items_by_message(
-    events: list[AgentEvent], selected: list[ConversationMessage]
+    events: list[AgentEvent], selected: list[ConversationMessage],
+    *, preserve_compaction: bool = False,
 ) -> dict[UUID, list[ModelInputItem]]:
-    """把先前 Run 的原始模型项按会话消息切开, 使工具调用紧挨对应助手回复."""
+    """Group prior Run views; V2 retains committed Run-local summaries and pointers."""
 
     items_by_message_id: dict[UUID, list[ModelInputItem]] = {}
     messages_by_run: dict[UUID, list[ConversationMessage]] = {}
@@ -4441,9 +4499,12 @@ def _history_items_by_message(
     for event in events:
         events_by_run.setdefault(event.run_id, []).append(event)
     for run_id, run_messages in messages_by_run.items():
+        run_events = events_by_run.get(run_id, [])
         grouped = _group_items_by_conversation_messages(
-            _original_history_items_for_run(events_by_run.get(run_id, []), run_id),
+            (reduce_run(run_events, run_id=run_id).items if preserve_compaction
+             else _original_history_items_for_run(run_events, run_id)),
             run_messages,
+            preserve_compaction=preserve_compaction,
         )
         for message, items in grouped:
             items_by_message_id[message.event_id] = items
@@ -4459,7 +4520,7 @@ def _flatten_history_items(
     items: list[ModelInputItem] = []
     for message in messages:
         group = items_by_message_id.get(message.event_id)
-        if group:
+        if group is not None:
             items.extend(item.model_copy(deep=True) for item in group)
         else:
             items.append(ModelInputItem.message(message.role, message.content))
@@ -4467,7 +4528,7 @@ def _flatten_history_items(
 
 
 def _original_history_items_for_run(events: list[AgentEvent], run_id: UUID) -> list[ModelInputItem]:
-    """重放一轮 Run 的原文模型项, 跳过 Run 内压缩以免工具历史被摘要替换."""
+    """Legacy V1 replay only; V2 must retain Run-local compaction replacements."""
 
     ordered = sorted(events, key=lambda event: event.sequence)
     if not ordered:
@@ -4490,10 +4551,13 @@ def _original_history_items_for_run(events: list[AgentEvent], run_id: UUID) -> l
 def _group_items_by_conversation_messages(
     items: list[ModelInputItem],
     messages: list[ConversationMessage],
+    *, preserve_compaction: bool = False,
 ) -> list[tuple[ConversationMessage, list[ModelInputItem]]]:
     """把 user 消息单独成组, 把 reasoning/tool_call/tool_result 归到随后的助手消息."""
 
     groups: list[tuple[ConversationMessage, list[ModelInputItem]]] = []
+    compacted = preserve_compaction and any(
+        item.context_origin == "compacted_summary" for item in items)
     cursor = 0
     for message in messages:
         group: list[ModelInputItem] = []
@@ -4503,6 +4567,7 @@ def _group_items_by_conversation_messages(
             if (
                 item.kind == "message"
                 and item.phase != "commentary"
+                and item.context_origin != "compacted_summary"
                 and item.role == message.role
                 and item.content == message.content
                 and not matched
@@ -4513,14 +4578,18 @@ def _group_items_by_conversation_messages(
                 if message.role == "user":
                     break
                 continue
-            if item.kind == "message" and item.phase != "commentary":
+            if (item.kind == "message" and item.phase != "commentary"
+                    and item.context_origin != "compacted_summary"):
                 break
             if matched and message.role == "user":
                 break
             group.append(item)
             cursor += 1
         if not matched:
-            groups.append((message, [ModelInputItem.message(message.role, message.content)]))
+            # Missing messages were consumed by this Run's summary. Preserve its
+            # items (including the recovery pointer), never reconstruct their bodies.
+            groups.append((message, group if compacted else [
+                ModelInputItem.message(message.role, message.content)]))
             continue
         groups.append((message, group))
     if groups and cursor < len(items):
