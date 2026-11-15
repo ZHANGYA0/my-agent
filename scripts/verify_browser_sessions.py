@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import shutil
 import sys
 import threading
@@ -155,26 +156,41 @@ async def verify(output: Path) -> dict[str, Any]:
         except ValueError as error:
             assert "Unknown page_id" in str(error)
         results["conversation_isolation"] = True
-        control = await handoff.execute(
-            {"page_id": page_id, "reason": "Local manual fixture"}, context
-        )
-        save("after-handoff", control)
-        try:
-            await read.execute({"page_id": page_id}, context)
-            raise AssertionError("Agent accessed page during human control")
-        except ValueError as error:
-            assert "human control" in str(error)
-        results["human_exclusive_control"] = True
-        # Simulated user action on OUR LOCAL FIXTURE only, never website CAPTCHA automation.
-        async with sessions.lease(context, page_id=page_id, human=True) as lease:
-            async with connect(lease["page_endpoint"], max_size=None) as socket:
-                await CdpClient(socket).send(
-                    "Runtime.evaluate", {"expression": "document.querySelector('#manual').click()"}
+        if os.name == "nt" or os.environ.get("DISPLAY"):
+            control = await handoff.execute(
+                {"page_id": page_id, "reason": "Local manual fixture"}, context
+            )
+            save("after-handoff", control)
+            try:
+                await read.execute({"page_id": page_id}, context)
+                raise AssertionError("Agent accessed page during human control")
+            except ValueError as error:
+                assert "human control" in str(error)
+            results["human_exclusive_control"] = True
+            # Simulated user action on OUR LOCAL FIXTURE only, never website CAPTCHA automation.
+            async with sessions.lease(context, page_id=page_id, human=True) as lease:
+                async with connect(lease["page_endpoint"], max_size=None) as socket:
+                    await CdpClient(socket).send(
+                        "Runtime.evaluate",
+                        {"expression": "document.querySelector('#manual').click()"},
+                    )
+            resumed = await handoff.resume_human({"page_id": page_id}, context)
+            save("after-resume", resumed)
+            assert 'data-count="1"' in resumed["html"] and 'data-manual="done"' in resumed["html"]
+            results["resume_reads_without_replay"] = True
+        else:
+            try:
+                await handoff.execute(
+                    {"page_id": page_id, "reason": "Headless capability check"}, context
                 )
-        resumed = await handoff.resume_human({"page_id": page_id}, context)
-        save("after-resume", resumed)
-        assert 'data-count="1"' in resumed["html"] and 'data-manual="done"' in resumed["html"]
-        results["resume_reads_without_replay"] = True
+            except PublicToolError as error:
+                assert "visible desktop" in str(error)
+            else:
+                raise AssertionError("Headless human takeover was accepted")
+            results["headless_handoff_rejected"] = True
+            results["human_exclusive_control"] = None
+            results["resume_reads_without_replay"] = None
+            results["human_handoff_unavailable_reason"] = "No visible desktop"
         shot = await interact.execute(
             {
                 "page_id": page_id,
