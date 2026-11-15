@@ -61,6 +61,8 @@ def storage_guard_snapshot(paths: list[Path]) -> dict[str, Any]:
 
 def linux_path(path: Path) -> str:
     path = path.resolve()
+    if not path.drive:
+        return path.as_posix()
     return "/mnt/" + path.drive[0].lower() + path.as_posix()[2:]
 
 

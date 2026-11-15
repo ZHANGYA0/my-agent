@@ -15,6 +15,17 @@ from scripts.prepare_terminal_bench import (
     source_snapshot,
     task_inventory,
 )
+from scripts.run_terminal_bench import linux_path
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="native Linux path contract")
+def test_linux_path_preserves_native_absolute_paths() -> None:
+    assert linux_path(Path("/tmp/agent-native-evaluation")) == "/tmp/agent-native-evaluation"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows-to-WSL path contract")
+def test_linux_path_maps_windows_drive_and_preserves_spaces() -> None:
+    assert linux_path(Path("C:/agent evaluation")) == "/mnt/c/agent evaluation"
 
 
 def test_inventory_uses_config_not_reference_solution(tmp_path: Path) -> None:
