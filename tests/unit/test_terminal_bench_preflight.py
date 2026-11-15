@@ -22,7 +22,8 @@ def test_inventory_uses_config_not_reference_solution(tmp_path: Path) -> None:
     directory.mkdir(parents=True)
     (directory / "task.toml").write_text(
         '[task]\nname="example/unrelated"\n[metadata]\ncategory="debugging"\n'
-        '[agent]\ntimeout_sec=900\n[environment]\ngpus=0\n', encoding="utf-8",
+        "[agent]\ntimeout_sec=900\n[environment]\ngpus=0\n",
+        encoding="utf-8",
     )
     (directory / "solution").mkdir()
     (directory / "solution" / "solve.sh").write_bytes(b"not included in metadata")
@@ -50,8 +51,9 @@ def test_snapshot_retains_sources_and_excludes_local_configuration(tmp_path: Pat
 def test_failed_commands_preserve_output_and_readonly_replay(tmp_path: Path, capsys) -> None:
     path = tmp_path / "commands.db"
     journal = CommandJournal(path)
-    result = journal.run("failure", [sys.executable, "-c",
-                                    "import sys; print('visible'); sys.exit(7)"])
+    result = journal.run(
+        "failure", [sys.executable, "-c", "import sys; print('visible'); sys.exit(7)"]
+    )
     assert result["exit_code"] == 7 and result["stdout"].strip() == "visible"
     before = path.read_bytes()
     replay(path)
@@ -62,17 +64,21 @@ def test_failed_commands_preserve_output_and_readonly_replay(tmp_path: Path, cap
 
 def test_diagnostic_timeout_is_not_success(tmp_path: Path) -> None:
     journal = CommandJournal(tmp_path / "commands.db")
-    result = journal.run("bounded", [sys.executable, "-u", "-c",
-                                    "import time; print('before wait'); time.sleep(10)"],
-                         timeout=0.5)
+    result = journal.run(
+        "bounded",
+        [sys.executable, "-u", "-c", "import time; print('before wait'); time.sleep(10)"],
+        timeout=0.5,
+    )
     assert result["timed_out"] is True and result["exit_code"] is None
     assert "before wait" in result["stdout"]
 
 
 def test_startup_excerpt_excludes_unrelated_lines_and_preserves_source(tmp_path: Path) -> None:
     source = tmp_path / "source.log"
-    raw = ("unrelated account telemetry must not be copied\n"
-           "starting services: initializing Ingest server: socket unavailable\n")
+    raw = (
+        "unrelated account telemetry must not be copied\n"
+        "starting services: initializing Ingest server: socket unavailable\n"
+    )
     source.write_text(raw, encoding="utf-8")
     target = tmp_path / "excerpt.txt"
     record = capture_startup_evidence(source, target)
@@ -100,9 +106,15 @@ def test_unavailable_engine_is_not_a_zero_benchmark_score(tmp_path: Path, monkey
         return value
 
     monkeypatch.setattr(CommandJournal, "run", recorded_probe)
-    result = prepare(Namespace(project=tmp_path, dataset=directory.parents[1],
-                               output=tmp_path / "workspace/public-benchmarks/terminal-bench/run",
-                               distribution="unused", harbor_python="not-executed",
-                               docker_log=None))
+    result = prepare(
+        Namespace(
+            project=tmp_path,
+            dataset=directory.parents[1],
+            output=tmp_path / "workspace/public-benchmarks/terminal-bench/run",
+            distribution="unused",
+            harbor_python="not-executed",
+            docker_log=None,
+        )
+    )
     assert result["status"] == "preflight_blocked" and result["benchmark_score"] is None
     assert result["model_calls"] == 0 and result["custom_agent_adapter_implemented"] is False

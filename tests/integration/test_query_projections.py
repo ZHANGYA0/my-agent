@@ -182,7 +182,8 @@ async def test_eval_record_is_an_event_backed_projection(tmp_path: Path) -> None
 
 
 async def test_startup_skips_projected_history_with_one_query(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     source, projections, store = await _projection_store(
         f"sqlite+aiosqlite:///{(tmp_path / 'incremental.db').as_posix()}"
@@ -214,10 +215,12 @@ async def test_startup_catches_up_partial_and_new_runs_and_is_idempotent(tmp_pat
     try:
         await _append_run(store)
         partial, fresh = uuid4(), uuid4()
-        await store.append(partial, EventType.RUN_STARTED,
-                           {"input": "partial", "model": "demo"})
-        await source.append(partial, EventType.MESSAGE_COMPLETED,
-                            {"role": "assistant", "content": "caught up partial"})
+        await store.append(partial, EventType.RUN_STARTED, {"input": "partial", "model": "demo"})
+        await source.append(
+            partial,
+            EventType.MESSAGE_COMPLETED,
+            {"role": "assistant", "content": "caught up partial"},
+        )
         await source.append(partial, EventType.RUN_COMPLETED, {"output": "caught up partial"})
         await source.append(fresh, EventType.RUN_STARTED, {"input": "new", "model": "demo"})
         await source.append(fresh, EventType.RUN_FAILED, {"error": "fixture"})
@@ -258,12 +261,16 @@ async def test_incremental_sync_rejects_event_gaps_and_keeps_dirty_status(tmp_pa
         run_id = uuid4()
         await source.append(run_id, EventType.RUN_STARTED, {"input": "fixture", "model": "demo"})
         await source.append(run_id, EventType.MESSAGE_DELTA, {"delta": "lost"})
-        await source.append(run_id, EventType.MESSAGE_COMPLETED,
-                            {"role": "assistant", "content": "later"})
+        await source.append(
+            run_id, EventType.MESSAGE_COMPLETED, {"role": "assistant", "content": "later"}
+        )
         async with source.engine.begin() as connection:
-            await connection.execute(delete(agent_events).where(
-                agent_events.c.run_id == str(run_id), agent_events.c.sequence == 2,
-            ))
+            await connection.execute(
+                delete(agent_events).where(
+                    agent_events.c.run_id == str(run_id),
+                    agent_events.c.sequence == 2,
+                )
+            )
         with pytest.raises(ProjectionGapError):
             await store.synchronize_projections()
         assert store.projection_status.dirty

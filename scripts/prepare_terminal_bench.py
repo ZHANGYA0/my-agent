@@ -31,18 +31,28 @@ def task_inventory(dataset: Path) -> list[dict[str, Any]]:
     records: list[dict[str, Any]] = []
     for path in sorted((dataset / "tasks").glob("*/task.toml")):
         data = tomllib.loads(path.read_text(encoding="utf-8"))
-        records.append({
-            "directory": path.parent.name,
-            "name": data.get("task", {}).get("name", path.parent.name),
-            "configuration_sha256": digest(path),
-            "category": data.get("metadata", {}).get("category"),
-            "difficulty": data.get("metadata", {}).get("difficulty"),
-            "agent_timeout_sec": data.get("agent", {}).get("timeout_sec"),
-            "verifier_timeout_sec": data.get("verifier", {}).get("timeout_sec"),
-            "environment": {key: data.get("environment", {}).get(key) for key in (
-                "docker_image", "cpus", "memory_mb", "storage_mb", "gpus", "allow_internet",
-            )},
-        })
+        records.append(
+            {
+                "directory": path.parent.name,
+                "name": data.get("task", {}).get("name", path.parent.name),
+                "configuration_sha256": digest(path),
+                "category": data.get("metadata", {}).get("category"),
+                "difficulty": data.get("metadata", {}).get("difficulty"),
+                "agent_timeout_sec": data.get("agent", {}).get("timeout_sec"),
+                "verifier_timeout_sec": data.get("verifier", {}).get("timeout_sec"),
+                "environment": {
+                    key: data.get("environment", {}).get(key)
+                    for key in (
+                        "docker_image",
+                        "cpus",
+                        "memory_mb",
+                        "storage_mb",
+                        "gpus",
+                        "allow_internet",
+                    )
+                },
+            }
+        )
     if not records:
         raise ValueError("No official task configurations found.")
     if len({item["name"] for item in records}) != len(records):
@@ -51,9 +61,12 @@ def task_inventory(dataset: Path) -> list[dict[str, Any]]:
 
 
 def source_snapshot(project: Path, target: Path) -> dict[str, Any]:
-    paths = [path for directory in ("src", "scripts", "integrations")
-             for path in (project / directory).rglob("*")
-             if path.is_file() and path.suffix in {".py", ".md"}]
+    paths = [
+        path
+        for directory in ("src", "scripts", "integrations")
+        for path in (project / directory).rglob("*")
+        if path.is_file() and path.suffix in {".py", ".md"}
+    ]
     paths += [project / "pyproject.toml", project / "uv.lock"]
     before = {path.relative_to(project).as_posix(): digest(path) for path in sorted(paths)}
     target.mkdir(exist_ok=False)
@@ -61,8 +74,9 @@ def source_snapshot(project: Path, target: Path) -> dict[str, Any]:
         destination = target / path.relative_to(project)
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(path, destination)
-    consistent = all(digest(project / name) == sha == digest(target / name)
-                     for name, sha in before.items())
+    consistent = all(
+        digest(project / name) == sha == digest(target / name) for name, sha in before.items()
+    )
     payload = {"files_sha256": before, "source_unchanged_during_copy": consistent}
     (target / "manifest.json").write_text(json.dumps(payload, indent=2), encoding="utf-8")
     return {"path": str(target), "files": len(before), "consistent": consistent}
@@ -70,15 +84,23 @@ def source_snapshot(project: Path, target: Path) -> dict[str, Any]:
 
 def capture_startup_evidence(source: Path, target: Path) -> dict[str, Any]:
     """Keep the specific startup-failure lines, not unrelated Docker account telemetry."""
-    markers = ("backend cancelling with error", "backend crashed, dumping error",
-               "starting services: initializing Ingest server")
+    markers = (
+        "backend cancelling with error",
+        "backend crashed, dumping error",
+        "starting services: initializing Ingest server",
+    )
     with source.open(encoding="utf-8", errors="replace") as stream:
-        lines = deque((line for line in stream if any(value in line for value in markers)),
-                      maxlen=20)
+        lines = deque(
+            (line for line in stream if any(value in line for value in markers)), maxlen=20
+        )
     target.write_text("".join(lines), encoding="utf-8")
-    return {"source": str(source), "saved_excerpt": str(target), "matching_lines": len(lines),
-            "excerpt_sha256": digest(target),
-            "boundary": "Selected matching lines, not the complete log or a proved OS root cause."}
+    return {
+        "source": str(source),
+        "saved_excerpt": str(target),
+        "matching_lines": len(lines),
+        "excerpt_sha256": digest(target),
+        "boundary": "Selected matching lines, not the complete log or a proved OS root cause.",
+    }
 
 
 class CommandJournal:
@@ -113,14 +135,29 @@ class CommandJournal:
         with sqlite3.connect(self.path) as db:
             cursor = db.execute(
                 "INSERT INTO commands VALUES(NULL,?,?,?,?,?,?,?,?,?)",
-                (name, started, duration, json.dumps(argv), code, int(timed_out),
-                 stdout, stderr, error_type),
+                (
+                    name,
+                    started,
+                    duration,
+                    json.dumps(argv),
+                    code,
+                    int(timed_out),
+                    stdout,
+                    stderr,
+                    error_type,
+                ),
             )
             sequence = cursor.lastrowid
-        return {"sequence": sequence, "name": name, "exit_code": code,
-                "timed_out": timed_out, "error_type": error_type,
-                "stdout": stdout.decode("utf-8", "replace"),
-                "stderr": stderr.decode("utf-8", "replace"), "duration_seconds": duration}
+        return {
+            "sequence": sequence,
+            "name": name,
+            "exit_code": code,
+            "timed_out": timed_out,
+            "error_type": error_type,
+            "stdout": stdout.decode("utf-8", "replace"),
+            "stderr": stderr.decode("utf-8", "replace"),
+            "duration_seconds": duration,
+        }
 
 
 def replay(database: Path) -> None:
@@ -146,14 +183,18 @@ def prepare(args: argparse.Namespace) -> dict[str, Any]:
     dataset = args.dataset.resolve()
     inventory = task_inventory(dataset)
     (output / "task-inventory.json").write_text(
-        json.dumps(inventory, indent=2), encoding="utf-8",
+        json.dumps(inventory, indent=2),
+        encoding="utf-8",
     )
-    git_commit = journal.run("official_dataset_commit", ["git", "-C", str(dataset),
-                                                             "rev-parse", "HEAD"])
-    git_status = journal.run("official_dataset_status", ["git", "-C", str(dataset),
-                                                             "status", "--porcelain"])
-    docker = journal.run("docker_engine", ["docker", "info", "--format",
-                                            "{{json .ServerVersion}}"], timeout=15)
+    git_commit = journal.run(
+        "official_dataset_commit", ["git", "-C", str(dataset), "rev-parse", "HEAD"]
+    )
+    git_status = journal.run(
+        "official_dataset_status", ["git", "-C", str(dataset), "status", "--porcelain"]
+    )
+    docker = journal.run(
+        "docker_engine", ["docker", "info", "--format", "{{json .ServerVersion}}"], timeout=15
+    )
     probe = (
         "import importlib.metadata,json,pathlib,tomllib; "
         "from harbor.models.task.config import TaskConfig; "
@@ -165,8 +206,16 @@ def prepare(args: argparse.Namespace) -> dict[str, Any]:
     task_path = dataset / "tasks"
     if os.name == "nt":
         task_path_text = "/mnt/" + task_path.drive[0].lower() + task_path.as_posix()[2:]
-        command = ["wsl", "-d", args.distribution, "--", args.harbor_python,
-                   "-c", probe, task_path_text]
+        command = [
+            "wsl",
+            "-d",
+            args.distribution,
+            "--",
+            args.harbor_python,
+            "-c",
+            probe,
+            task_path_text,
+        ]
     else:
         command = [args.harbor_python, "-c", probe, str(task_path)]
     harbor = journal.run("harbor_schema_validation", command, timeout=45)
@@ -175,47 +224,70 @@ def prepare(args: argparse.Namespace) -> dict[str, Any]:
         "print(json.dumps({'python':platform.python_version(),'platform':platform.platform(),"
         "'packages':{d.metadata['Name']:d.version for d in importlib.metadata.distributions()}}))"
     )
-    package_command = (["wsl", "-d", args.distribution, "--", args.harbor_python]
-                       if os.name == "nt" else [args.harbor_python])
-    packages = journal.run("harbor_environment_versions",
-                           [*package_command, "-c", package_probe], timeout=20)
+    package_command = (
+        ["wsl", "-d", args.distribution, "--", args.harbor_python]
+        if os.name == "nt"
+        else [args.harbor_python]
+    )
+    packages = journal.run(
+        "harbor_environment_versions", [*package_command, "-c", package_probe], timeout=20
+    )
     schema = None
     if harbor["exit_code"] == 0:
         schema = json.loads(harbor["stdout"])
     snapshot = source_snapshot(project, output / "source-snapshot")
     startup_evidence = None
     if args.docker_log is not None:
-        startup_evidence = capture_startup_evidence(args.docker_log,
-                                                    output / "docker-startup-excerpt.txt")
-    ready = (docker["exit_code"] == 0 and bool(docker["stdout"].strip('"\r\n '))
-             and schema is not None and schema["validated_tasks"] == len(inventory)
-             and git_status["exit_code"] == 0 and not git_status["stdout"].strip()
-             and snapshot["consistent"])
+        startup_evidence = capture_startup_evidence(
+            args.docker_log, output / "docker-startup-excerpt.txt"
+        )
+    ready = (
+        docker["exit_code"] == 0
+        and bool(docker["stdout"].strip('"\r\n '))
+        and schema is not None
+        and schema["validated_tasks"] == len(inventory)
+        and git_status["exit_code"] == 0
+        and not git_status["stdout"].strip()
+        and snapshot["consistent"]
+    )
     result = {
-        "schema_version": 1, "benchmark": "Terminal-Bench 2.1",
+        "schema_version": 1,
+        "benchmark": "Terminal-Bench 2.1",
         "status": "environment_ready_adapter_pending" if ready else "preflight_blocked",
         "created_at": datetime.now(UTC).isoformat(),
         "official_dataset_commit": git_commit["stdout"].strip(),
-        "official_dataset_clean": git_status["exit_code"] == 0
-                                  and not git_status["stdout"].strip(),
-        "tasks_discovered": len(inventory), "harbor_validation": schema,
-        "model_provider_intended": "deepseek", "model_intended": "deepseek-v4.1-flash",
-        "model_calls": 0, "oracle_trials_executed": 0, "my_agent_trials_executed": 0,
-        "benchmark_score": None, "official_leaderboard_submission": False,
-        "docker_engine_ready": docker["exit_code"] == 0
-                               and bool(docker["stdout"].strip('"\r\n ')),
+        "official_dataset_clean": git_status["exit_code"] == 0 and not git_status["stdout"].strip(),
+        "tasks_discovered": len(inventory),
+        "harbor_validation": schema,
+        "model_provider_intended": "deepseek",
+        "model_intended": "deepseek-v4.1-flash",
+        "model_calls": 0,
+        "oracle_trials_executed": 0,
+        "my_agent_trials_executed": 0,
+        "benchmark_score": None,
+        "official_leaderboard_submission": False,
+        "docker_engine_ready": docker["exit_code"] == 0 and bool(docker["stdout"].strip('"\r\n ')),
         "custom_agent_adapter_implemented": False,
-        "source_snapshot": snapshot, "command_journal": str(journal.path),
+        "source_snapshot": snapshot,
+        "command_journal": str(journal.path),
         "checks": [git_commit, git_status, docker, harbor, packages],
         "docker_startup_evidence": startup_evidence,
         "disk_free_bytes": shutil.disk_usage(output).free,
         "replay_semantics": "Read-only diagnostic event display, not re-execution.",
     }
     (output / "manifest.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
-    return {key: result[key] for key in (
-        "status", "tasks_discovered", "harbor_validation", "docker_engine_ready",
-        "model_calls", "benchmark_score", "custom_agent_adapter_implemented",
-    )}
+    return {
+        key: result[key]
+        for key in (
+            "status",
+            "tasks_discovered",
+            "harbor_validation",
+            "docker_engine_ready",
+            "model_calls",
+            "benchmark_score",
+            "custom_agent_adapter_implemented",
+        )
+    }
 
 
 def main() -> None:

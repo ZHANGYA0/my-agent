@@ -27,8 +27,7 @@ def _completed_tools(events: list[AgentEvent]) -> list[str]:
     return [
         str(cast(dict[str, Any], event.payload["call"])["name"])
         for event in events
-        if event.type == EventType.TOOL_COMPLETED
-        and isinstance(event.payload.get("call"), dict)
+        if event.type == EventType.TOOL_COMPLETED and isinstance(event.payload.get("call"), dict)
     ]
 
 

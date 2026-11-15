@@ -61,17 +61,32 @@ class _Container:
 
 
 def test_tui_launch_passes_model_directory_without_credentials(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from my_agent.apps import tui
 
     config = tmp_path / "models.json"
-    config.write_text(json.dumps({"providers": {
-        "deepseek": {"api": "openai-responses", "baseUrl": "https://api.example.test",
-                     "apiKey": "KEY-MUST-NOT-REACH-TUI", "models": [{"id": "deepseek-flash"}]},
-        "coding-plan": {"api": "openai-completions", "baseUrl": "https://ark.example.test",
-                        "models": [{"id": "kimi-k3"}]},
-    }}), encoding="utf-8")
+    config.write_text(
+        json.dumps(
+            {
+                "providers": {
+                    "deepseek": {
+                        "api": "openai-responses",
+                        "baseUrl": "https://api.example.test",
+                        "apiKey": "KEY-MUST-NOT-REACH-TUI",
+                        "models": [{"id": "deepseek-flash"}],
+                    },
+                    "coding-plan": {
+                        "api": "openai-completions",
+                        "baseUrl": "https://ark.example.test",
+                        "models": [{"id": "kimi-k3"}],
+                    },
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
     monkeypatch.setattr("my_agent.composition.model_catalog.models_file", lambda: config)
     seen: dict[str, Any] = {}
 
@@ -91,7 +106,8 @@ def test_tui_launch_passes_model_directory_without_credentials(
     cli._launch_tui(tmp_path, "deepseek", "deepseek-flash")
     assert seen["provider"] == "deepseek"
     assert {(item.provider, item.model) for item in seen["models"]} == {
-        ("deepseek", "deepseek-flash"), ("coding-plan", "kimi-k3"),
+        ("deepseek", "deepseek-flash"),
+        ("coding-plan", "kimi-k3"),
     }
     assert "KEY-MUST-NOT-REACH-TUI" not in repr(seen)
     assert seen["closed"] is True

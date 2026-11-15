@@ -89,7 +89,7 @@ async def test_first_lazy_sdk_requests_keep_model_aliases_and_capture(
                 "created_at": 0,
                 "status": "completed",
                 "model": "deepseek-flash",
-                    "usage": {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2},
+                "usage": {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2},
                 "output": [
                     {
                         "type": "message",

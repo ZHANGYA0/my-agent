@@ -40,13 +40,22 @@ class DeepSeekResponsesProvider(OpenAIResponsesProvider):
     推理和正文直接复用父类的流式交付; 推理阶段断线由 Runtime 的有界重试处理.
     """
 
-    def __init__(self, api_key: str, *, client: AsyncOpenAI | None = None,
-                 api_capture: ApiCaptureStore | None = None,
-                 max_retries: int | None = None) -> None:
+    def __init__(
+        self,
+        api_key: str,
+        *,
+        client: AsyncOpenAI | None = None,
+        api_capture: ApiCaptureStore | None = None,
+        max_retries: int | None = None,
+    ) -> None:
         # 只复用官方 OpenAI Python client 的传输和数据模型, 不复用 Agents SDK 循环.
         super().__init__(
-            client, provider_name="deepseek", api_key=api_key, base_url=DEEPSEEK_BASE_URL,
-            api_capture=api_capture, max_retries=max_retries,
+            client,
+            provider_name="deepseek",
+            api_key=api_key,
+            base_url=DEEPSEEK_BASE_URL,
+            api_capture=api_capture,
+            max_retries=max_retries,
         )
 
     @property

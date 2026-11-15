@@ -12,8 +12,9 @@ def isolate_user_settings(
     config = tmp_path_factory.mktemp("user-settings") / "settings.json"
     monkeypatch.setattr("my_agent.composition.settings.settings_file", lambda: config)
     monkeypatch.setattr("my_agent.composition.user_config.settings_file", lambda: config)
-    monkeypatch.setattr("my_agent.composition.model_catalog.models_file",
-                        lambda: config.with_name("models.json"))
+    monkeypatch.setattr(
+        "my_agent.composition.model_catalog.models_file", lambda: config.with_name("models.json")
+    )
     # Synthetic SDK/API fixtures must never enter the developer's real archive.
     monkeypatch.setenv(
         "MY_AGENT_API_CAPTURE_DIRECTORY",

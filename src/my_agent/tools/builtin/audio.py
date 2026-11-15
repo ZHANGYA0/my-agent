@@ -23,8 +23,9 @@ _TRANSCRIPTION_MODEL = "doubao-seed-2.0-mini"
 class TranscribeAudioTool:
     """Transcribe local speech with an audio-capable model, independent of the main model."""
 
-    def __init__(self, api_key: str, *, client: Any | None = None,
-                 api_capture: ApiCaptureStore | None = None) -> None:
+    def __init__(
+        self, api_key: str, *, client: Any | None = None, api_capture: ApiCaptureStore | None = None
+    ) -> None:
         self._client: Any = client
         self._api_key = api_key
         self._api_capture = api_capture
@@ -37,10 +38,18 @@ class TranscribeAudioTool:
             from arkruntime import Ark  # pyright: ignore[reportMissingTypeStubs]
 
             self._client = Ark(
-                api_key=self._api_key, base_url=VOLCENGINE_AGENT_PLAN_BASE_URL,
-                http_client=(capture_sync_client(self._api_capture, provider="volcengine-audio",
-                                                timeout=600, follow_redirects=True)
-                             if self._api_capture is not None else None),
+                api_key=self._api_key,
+                base_url=VOLCENGINE_AGENT_PLAN_BASE_URL,
+                http_client=(
+                    capture_sync_client(
+                        self._api_capture,
+                        provider="volcengine-audio",
+                        timeout=600,
+                        follow_redirects=True,
+                    )
+                    if self._api_capture is not None
+                    else None
+                ),
             )
             return self._client
 

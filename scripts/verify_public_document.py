@@ -68,8 +68,12 @@ async def run(args: argparse.Namespace) -> None:
                 allowed_domains=("*",),
             )
         ).execute(
-            {"url": args.url, "path": destination,
-             "max_bytes": args.max_bytes, "timeout_seconds": 60},
+            {
+                "url": args.url,
+                "path": destination,
+                "max_bytes": args.max_bytes,
+                "timeout_seconds": 60,
+            },
             context,
         )
         if args.image_only:
@@ -121,8 +125,9 @@ def main() -> None:
     parser.add_argument("--discovery-query")
     parser.add_argument("--document-query")
     parser.add_argument("--image-only", action="store_true")
-    parser.add_argument("--max-bytes", type=int, choices=(25_000_000, 50_000_000),
-                        default=25_000_000)
+    parser.add_argument(
+        "--max-bytes", type=int, choices=(25_000_000, 50_000_000), default=25_000_000
+    )
     args = parser.parse_args()
     if not args.image_only and not args.document_query:
         parser.error("PDF inspection requires --document-query.")

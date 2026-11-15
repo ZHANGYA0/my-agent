@@ -20,25 +20,36 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
 def _reasoning_row(
-    sequence: int, kind: str, payload: dict[str, Any], call: str | None = None,
+    sequence: int,
+    kind: str,
+    payload: dict[str, Any],
+    call: str | None = None,
 ) -> dict[str, Any]:
-    return {"sequence": sequence, "type": kind, "payload": json.dumps(payload),
-            "model_call_id": call}
+    return {
+        "sequence": sequence,
+        "type": kind,
+        "payload": json.dumps(payload),
+        "model_call_id": call,
+    }
 
 
 def test_stream_recovery_correlates_turns_without_public_text_or_source_mutation() -> None:
     rows = [
         _reasoning_row(1, "model.started", {"turn_id": "turn-1"}, "model-1"),
-        _reasoning_row(2, "message.delta", {
-            "turn_id": "turn-1", "kind": "reasoning", "delta": "recorded "}),
+        _reasoning_row(
+            2, "message.delta", {"turn_id": "turn-1", "kind": "reasoning", "delta": "recorded "}
+        ),
         _reasoning_row(3, "message.delta", {"turn_id": "turn-1", "delta": "public answer"}),
-        _reasoning_row(4, "message.delta", {
-            "turn_id": "turn-1", "kind": "reasoning", "delta": "text"}),
-        _reasoning_row(5, "model.completed", {
-            "reasoning": None, "reasoning_id": "rs_1"}, "model-1"),
+        _reasoning_row(
+            4, "message.delta", {"turn_id": "turn-1", "kind": "reasoning", "delta": "text"}
+        ),
+        _reasoning_row(
+            5, "model.completed", {"reasoning": None, "reasoning_id": "rs_1"}, "model-1"
+        ),
         _reasoning_row(6, "model.started", {"turn_id": "turn-2"}, "model-2"),
-        _reasoning_row(7, "message.delta", {
-            "turn_id": "turn-2", "kind": "reasoning", "delta": "incomplete"}),
+        _reasoning_row(
+            7, "message.delta", {"turn_id": "turn-2", "kind": "reasoning", "delta": "incomplete"}
+        ),
         _reasoning_row(8, "model.failed", {}, "model-2"),
     ]
     original = json.dumps(rows)
@@ -73,12 +84,16 @@ def test_stream_recovery_rejects_failed_or_ambiguous_completed_calls(
 ) -> None:
     rows = [
         _reasoning_row(1, "model.started", {"turn_id": "turn-1"}, "model-1"),
-        _reasoning_row(2, "message.delta", {
-            "turn_id": "turn-1", "kind": "reasoning", "delta": "not safely attributable"}),
+        _reasoning_row(
+            2,
+            "message.delta",
+            {"turn_id": "turn-1", "kind": "reasoning", "delta": "not safely attributable"},
+        ),
     ]
     rows.append(
         _reasoning_row(3, "model.started", {"turn_id": "turn-1"}, "model-2")
-        if ambiguous_turn else _reasoning_row(3, "model.failed", {}, "model-1")
+        if ambiguous_turn
+        else _reasoning_row(3, "model.failed", {}, "model-1")
     )
     rows.append(_reasoning_row(4, "model.completed", {"reasoning": None}, "model-1"))
     with pytest.raises(ValueError, match="ambiguous or failed"):
@@ -87,8 +102,11 @@ def test_stream_recovery_rejects_failed_or_ambiguous_completed_calls(
 
 def test_rebind_handles_embedded_json_without_changing_other_content(tmp_path: Path) -> None:
     source, target = tmp_path / "source", tmp_path / "copy"
-    original = {"output": json.dumps({"image": str(source / "page.png"), "value": 17}),
-                "url": "https://example.org/report.pdf", "relative": "page.png"}
+    original = {
+        "output": json.dumps({"image": str(source / "page.png"), "value": 17}),
+        "url": "https://example.org/report.pdf",
+        "relative": "page.png",
+    }
     result = rebind(original, source, target)
     assert json.loads(result["output"])["image"] == str(target / "page.png")
     assert json.loads(result["output"])["value"] == 17
@@ -102,7 +120,9 @@ def test_rebind_handles_embedded_json_without_changing_other_content(tmp_path: P
 @pytest.mark.parametrize("model_override", [None, "deepseek-v4.1-flash"])
 @pytest.mark.parametrize("provider_override", [None, "deepseek"])
 async def test_checkpoint_copy_preserves_source_and_resumes_before_forced_answer(
-    tmp_path: Path, relocate_source: bool, model_override: str | None,
+    tmp_path: Path,
+    relocate_source: bool,
+    model_override: str | None,
     provider_override: str | None,
 ) -> None:
     source, output = tmp_path / "source", tmp_path / "continuation"
@@ -114,27 +134,46 @@ async def test_checkpoint_copy_preserves_source_and_resumes_before_forced_answer
     store = SqlAlchemyEventStore(f"sqlite+aiosqlite:///{database.as_posix()}")
     await store.initialize()
     try:
-        await store.append(run_id, EventType.RUN_STARTED, {
-            "input": "Original question", "model": "deepseek-v4.1-flash",
-            "provider": "volcengine", "instructions": "Original rules",
-            "workspace_path": ".", "workspace_key": workspace_binding_key(workspace),
-            "workspace_root": str(workspace),
-            "budget": RunBudget(max_wall_time_seconds=300,
-                                max_output_tokens_per_call=131072).model_dump(mode="json"),
-        })
-        await store.append(run_id, EventType.TOOL_COMPLETED, {
-            "call": {"call_id": "read-1", "name": "read", "arguments": {}},
-            "output": json.dumps({"path": str(workspace / "evidence.txt"), "value": 17}),
-        })
-        await store.append(run_id, EventType.MODEL_FAILED,
-                           {"category": "terminal_reserve"}, model_call_id=uuid4())
+        await store.append(
+            run_id,
+            EventType.RUN_STARTED,
+            {
+                "input": "Original question",
+                "model": "deepseek-v4.1-flash",
+                "provider": "volcengine",
+                "instructions": "Original rules",
+                "workspace_path": ".",
+                "workspace_key": workspace_binding_key(workspace),
+                "workspace_root": str(workspace),
+                "budget": RunBudget(
+                    max_wall_time_seconds=300, max_output_tokens_per_call=131072
+                ).model_dump(mode="json"),
+            },
+        )
+        await store.append(
+            run_id,
+            EventType.TOOL_COMPLETED,
+            {
+                "call": {"call_id": "read-1", "name": "read", "arguments": {}},
+                "output": json.dumps({"path": str(workspace / "evidence.txt"), "value": 17}),
+            },
+        )
+        await store.append(
+            run_id, EventType.MODEL_FAILED, {"category": "terminal_reserve"}, model_call_id=uuid4()
+        )
         await store.append(run_id, EventType.RUN_COMPLETED, {"output": "forced answer"})
     finally:
         await store.close()
-    (source / "manifest.json").write_text(json.dumps({"selected_task_ids": [task_id],
-                                                     "provider": "volcengine",
-                                                     "model": "deepseek-v4.1-flash"}),
-                                          encoding="utf-8")
+    (source / "manifest.json").write_text(
+        json.dumps(
+            {
+                "selected_task_ids": [task_id],
+                "provider": "volcengine",
+                "model": "deepseek-v4.1-flash",
+            }
+        ),
+        encoding="utf-8",
+    )
     digest = sha(database)
     if relocate_source:
         relocated_source = tmp_path / "source-relocated"
@@ -145,7 +184,11 @@ async def test_checkpoint_copy_preserves_source_and_resumes_before_forced_answer
         await prepare(source, tmp_path / "invalid-model", 1800, model_override="unknown-model")
     assert not (tmp_path / "invalid-model").exists()
     manifest, copied_id, copied_workspace = await prepare(
-        source, output, 1800, model_override=model_override, provider_override=provider_override,
+        source,
+        output,
+        1800,
+        model_override=model_override,
+        provider_override=provider_override,
     )
 
     assert copied_id == run_id
@@ -180,19 +223,19 @@ async def test_checkpoint_copy_preserves_source_and_resumes_before_forced_answer
         65536 if model_override or provider_override else 131072
     )
     if model_override or provider_override:
-        assert "authorized model override and verified model output budget" in (
-            manifest["modifications_to_imported_events"]
+        assert (
+            "authorized model override and verified model output budget"
+            in (manifest["modifications_to_imported_events"])
         )
     else:
         assert manifest["modifications_to_imported_events"] == [
-            "workspace path rebinding", "new hard run budget"
+            "workspace path rebinding",
+            "new hard run budget",
         ]
     assert state.budget.deadline_at is not None and state.budget.deadline_at > datetime.now(UTC)
     assert state.workspace_key == workspace_binding_key(copied_workspace)
     assert "forced answer" not in json.dumps([event.payload for event in events])
-    assert json.loads(events[1].payload["output"])["path"] == str(
-        copied_workspace / "evidence.txt"
-    )
+    assert json.loads(events[1].payload["output"])["path"] == str(copied_workspace / "evidence.txt")
 
 
 @pytest.mark.asyncio
@@ -203,41 +246,80 @@ async def test_explicit_checkpoint_keeps_pending_approval_not_later_denial(tmp_p
     workspace.mkdir(parents=True)
     database = workspace.parent / "events.db"
     store = SqlAlchemyEventStore(f"sqlite+aiosqlite:///{database.as_posix()}")
-    call = ToolCall(call_id="archive", name="web_archive_search",
-                    arguments={"url": "http://example.org/report"})
-    preview = ActionPreview(summary="Query archive", action_digest="a" * 64,
-                            details={"tool": call.name, "arguments": call.arguments,
-                                     "resource_scopes": ["network:http:read"]})
+    call = ToolCall(
+        call_id="archive", name="web_archive_search", arguments={"url": "http://example.org/report"}
+    )
+    preview = ActionPreview(
+        summary="Query archive",
+        action_digest="a" * 64,
+        details={
+            "tool": call.name,
+            "arguments": call.arguments,
+            "resource_scopes": ["network:http:read"],
+        },
+    )
     await store.initialize()
     try:
-        await store.append(run_id, EventType.RUN_STARTED, {
-            "input": "Original task", "model": "test", "instructions": "Original rules",
-            "workspace_key": workspace_binding_key(workspace), "workspace_root": str(workspace),
-            "budget": RunBudget().model_dump(mode="json"),
-        })
-        await store.append(run_id, EventType.TOOL_ACTION_PREVIEWED, {
-            "call": call.model_dump(mode="json"),
-            "action_digest": preview.action_digest,
-            "preview": preview.model_dump(mode="json"),
-        })
-        await store.append(run_id, EventType.TOOL_APPROVAL_REQUIRED, {
-            "call": call.model_dump(mode="json"), "stage": "approval",
-            "action_digest": preview.action_digest,
-            "preview": preview.model_dump(mode="json"),
-        }, approval_id=approval_id)
-        await store.append(run_id, EventType.RUN_PAUSED, {"reason": "tool_approval_required"},
-                           approval_id=approval_id)
-        await store.append(run_id, EventType.TOOL_DENIED, {
-            "call": call.model_dump(mode="json"), "reason": "old harness denial",
-            "action_digest": preview.action_digest, "stage": "approval",
-        }, approval_id=approval_id)
+        await store.append(
+            run_id,
+            EventType.RUN_STARTED,
+            {
+                "input": "Original task",
+                "model": "test",
+                "instructions": "Original rules",
+                "workspace_key": workspace_binding_key(workspace),
+                "workspace_root": str(workspace),
+                "budget": RunBudget().model_dump(mode="json"),
+            },
+        )
+        await store.append(
+            run_id,
+            EventType.TOOL_ACTION_PREVIEWED,
+            {
+                "call": call.model_dump(mode="json"),
+                "action_digest": preview.action_digest,
+                "preview": preview.model_dump(mode="json"),
+            },
+        )
+        await store.append(
+            run_id,
+            EventType.TOOL_APPROVAL_REQUIRED,
+            {
+                "call": call.model_dump(mode="json"),
+                "stage": "approval",
+                "action_digest": preview.action_digest,
+                "preview": preview.model_dump(mode="json"),
+            },
+            approval_id=approval_id,
+        )
+        await store.append(
+            run_id,
+            EventType.RUN_PAUSED,
+            {"reason": "tool_approval_required"},
+            approval_id=approval_id,
+        )
+        await store.append(
+            run_id,
+            EventType.TOOL_DENIED,
+            {
+                "call": call.model_dump(mode="json"),
+                "reason": "old harness denial",
+                "action_digest": preview.action_digest,
+                "stage": "approval",
+            },
+            approval_id=approval_id,
+        )
     finally:
         await store.close()
-    (source / "manifest.json").write_text(json.dumps({"selected_task_ids": [task_id]}),
-                                          encoding="utf-8")
+    (source / "manifest.json").write_text(
+        json.dumps({"selected_task_ids": [task_id]}), encoding="utf-8"
+    )
     digest = sha(database)
     manifest, copied_id, copied_workspace = await prepare(
-        source, output, 18000, checkpoint_sequence=4,
+        source,
+        output,
+        18000,
+        checkpoint_sequence=4,
     )
     copied_store = SqlAlchemyEventStore(
         f"sqlite+aiosqlite:///{(copied_workspace.parent / 'events.db').as_posix()}"

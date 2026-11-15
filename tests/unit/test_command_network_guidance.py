@@ -10,7 +10,8 @@ from my_agent.tools.builtin.command import RunCommandTool, RunHighRiskCommandToo
 
 @pytest.mark.parametrize("tool_class", [RunCommandTool, RunHighRiskCommandTool])
 def test_command_hints_do_not_change_approval_or_network_boundary(
-    tmp_path: Path, tool_class: type[RunCommandTool] | type[RunHighRiskCommandTool],
+    tmp_path: Path,
+    tool_class: type[RunCommandTool] | type[RunHighRiskCommandTool],
 ) -> None:
     sandbox = LocalProcessSandbox(tmp_path)
     default = tool_class(sandbox).spec
@@ -28,13 +29,18 @@ def test_command_hints_do_not_change_approval_or_network_boundary(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("backend", ["local", "container", "wsl_bubblewrap"])
 async def test_bootstrap_declares_actual_command_network_capability(
-    tmp_path: Path, backend: str,
+    tmp_path: Path,
+    backend: str,
 ) -> None:
-    components = await build_container(Settings(
-        provider="demo", workspace=tmp_path,
-        database_url=f"sqlite+aiosqlite:///{(tmp_path / 'events.db').as_posix()}",
-        sandbox_backend=backend, exa_api_key=None,
-    ))
+    components = await build_container(
+        Settings(
+            provider="demo",
+            workspace=tmp_path,
+            database_url=f"sqlite+aiosqlite:///{(tmp_path / 'events.db').as_posix()}",
+            sandbox_backend=backend,
+            exa_api_key=None,
+        )
+    )
     try:
         specs = {s.name: s for s in components.runtime.tool_specs}
         for name in ("run_command", "run_high_risk_command"):

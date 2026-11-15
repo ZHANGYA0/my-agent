@@ -38,10 +38,12 @@ def build_agent():
 
     # 3. 模型节点只返回新消息；MessagesState 会将它追加到已有消息中。
     def call_model(state: MessagesState):
-        reply = model.invoke([
-            SystemMessage(content="遇到加法必须调用 add 工具，不要心算。用中文简短回答。"),
-            *state["messages"],
-        ])
+        reply = model.invoke(
+            [
+                SystemMessage(content="遇到加法必须调用 add 工具，不要心算。用中文简短回答。"),
+                *state["messages"],
+            ]
+        )
         return {"messages": [reply]}
 
     # 4. 图里只有两个节点：调用模型，以及执行模型选中的工具。

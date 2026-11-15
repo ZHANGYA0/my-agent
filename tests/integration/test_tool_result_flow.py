@@ -56,9 +56,16 @@ async def test_real_process_large_output_is_preserved_and_readable(tmp_path: Pat
         context,
     )
     assert decode_tool_result(output)["stdout"].endswith("END-MARKER\r\n") or (
-        decode_tool_result(output)["stdout"].endswith("END-MARKER\n"))
-    envelope = decode_tool_result(project_tool_result(ModelInputItem.tool_result(
-        "real-large-command", "run_command", output), run_id, command.spec).content or "{}")
+        decode_tool_result(output)["stdout"].endswith("END-MARKER\n")
+    )
+    envelope = decode_tool_result(
+        project_tool_result(
+            ModelInputItem.tool_result("real-large-command", "run_command", output),
+            run_id,
+            command.spec,
+        ).content
+        or "{}"
+    )
 
     assert [item.completed for item in progress] == [0, 1]
     assert envelope["delivery_status"] == "partial"
@@ -67,13 +74,18 @@ async def test_real_process_large_output_is_preserved_and_readable(tmp_path: Pat
     assert envelope["result_ref"] == f"tool-event://{run_id}/real-large-command"
 
     await events.append(
-        run_id, EventType.RUN_STARTED,
+        run_id,
+        EventType.RUN_STARTED,
         {"input": "inspect", "model": "test", "instructions": "safe"},
     )
     await events.append(
-        run_id, EventType.TOOL_COMPLETED,
-        {"call": {"call_id": "real-large-command", "name": "run_command", "arguments": {}},
-         "output": output, "output_format": "complete-v1"},
+        run_id,
+        EventType.TOOL_COMPLETED,
+        {
+            "call": {"call_id": "real-large-command", "name": "run_command", "arguments": {}},
+            "output": output,
+            "output_format": "complete-v1",
+        },
     )
 
     tail = await reader.execute(
@@ -113,19 +125,24 @@ async def test_command_streams_directly_to_result_store(tmp_path: Path) -> None:
     assert result["truncated"] is False
     assert "TAIL-SAVED" in result["stdout"]
     assert len(outcome) > 1_000_000  # No hidden 4K stream preview in tool output.
-    delivered = project_tool_result(ModelInputItem.tool_result(
-        "direct-stream", "run_command", outcome), run_id, command.spec)
+    delivered = project_tool_result(
+        ModelInputItem.tool_result("direct-stream", "run_command", outcome), run_id, command.spec
+    )
     assert len(delivered.content or "") < 40_000
     events = InMemoryEventStore()
     await events.append(
-        run_id, EventType.RUN_STARTED,
+        run_id,
+        EventType.RUN_STARTED,
         {"input": "inspect", "model": "test", "instructions": "safe"},
         expected_sequence=0,
     )
     await events.append(
-        run_id, EventType.TOOL_COMPLETED,
-        {"call": {"call_id": "direct-stream", "name": "run_command", "arguments": {}},
-         "output": outcome},
+        run_id,
+        EventType.TOOL_COMPLETED,
+        {
+            "call": {"call_id": "direct-stream", "name": "run_command", "arguments": {}},
+            "output": outcome,
+        },
         expected_sequence=1,
     )
     tail = await ReadToolResultTool(result_store, events).execute(

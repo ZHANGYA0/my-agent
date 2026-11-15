@@ -164,7 +164,7 @@ def apply_run_event(state: RunState, event: AgentEvent) -> None:
             state.output_continuation_text = join_continuation(
                 previous, public_text if isinstance(public_text, str) else ""
             )
-            progressed = bool(state.output_continuation_text[len(previous):].strip())
+            progressed = bool(state.output_continuation_text[len(previous) :].strip())
             state.output_limit_no_progress = 0 if progressed else state.output_limit_no_progress + 1
             state.output_limit_calls += 1
             state.output_continuation_pending = True
@@ -172,12 +172,19 @@ def apply_run_event(state: RunState, event: AgentEvent) -> None:
             # trail of synthetic user turns. Both are reconstructed from this event.
             state.items = [item for item in state.items if not item.output_continuation]
             if state.output_continuation_text:
-                state.items.append(ModelInputItem.message(
-                    "assistant", state.output_continuation_text, phase="commentary",
-                ).model_copy(update={"output_continuation": True}))
-            state.items.append(ModelInputItem.message(
-                "user", str(payload["continuation_prompt"]),
-            ).model_copy(update={"output_continuation": True}))
+                state.items.append(
+                    ModelInputItem.message(
+                        "assistant",
+                        state.output_continuation_text,
+                        phase="commentary",
+                    ).model_copy(update={"output_continuation": True})
+                )
+            state.items.append(
+                ModelInputItem.message(
+                    "user",
+                    str(payload["continuation_prompt"]),
+                ).model_copy(update={"output_continuation": True})
+            )
             raw_calls = []  # Never project incomplete calls as executable work.
         else:
             state.output_continuation_pending = False
@@ -273,9 +280,13 @@ def apply_run_event(state: RunState, event: AgentEvent) -> None:
         trust = (
             "untrusted_external"
             if call.name in {"tool_result_read", "tool_result_search"}
-            or ((event.type == EventType.TOOL_COMPLETED
-                or isinstance(payload.get("source_response"), dict))
-                and side_effect_type in {"network_read", "network_write", "browser", "mcp"})
+            or (
+                (
+                    event.type == EventType.TOOL_COMPLETED
+                    or isinstance(payload.get("source_response"), dict)
+                )
+                and side_effect_type in {"network_read", "network_write", "browser", "mcp"}
+            )
             else "original"
         )
         # 网络、浏览器和 MCP 返回值属于外部不可信数据。ContextBuilder 后续会给这些内容加
@@ -292,15 +303,23 @@ def apply_run_event(state: RunState, event: AgentEvent) -> None:
         if state.pending_tool_call and state.pending_tool_call.call_id == call.call_id:
             state.pending_tool_call = None
         if event.type == EventType.TOOL_COMPLETED and payload.get("human_input_request"):
-            state.pending_human_input = {**payload["human_input_request"],
-                                         "event_id": str(event.id)}
+            state.pending_human_input = {
+                **payload["human_input_request"],
+                "event_id": str(event.id),
+            }
             state.status = RunStatus.WAITING_USER
     elif event.type == EventType.HUMAN_INPUT_RESUMED:
         call = ToolCall.model_validate(payload["call"])
         state.items.append(ModelInputItem.tool_call(call))
-        state.items.append(ModelInputItem.tool_result(
-            call.call_id, call.name, str(payload["output"]),
-            is_error=bool(payload.get("is_error")), context_trust="untrusted_external"))
+        state.items.append(
+            ModelInputItem.tool_result(
+                call.call_id,
+                call.name,
+                str(payload["output"]),
+                is_error=bool(payload.get("is_error")),
+                context_trust="untrusted_external",
+            )
+        )
         state.pending_human_input = None
         state.status = RunStatus.RUNNING
     elif event.type == EventType.CONTEXT_COMPACTED:
@@ -317,7 +336,8 @@ def apply_run_event(state: RunState, event: AgentEvent) -> None:
         state.items[start:end] = [replacement]
         _add_compaction_usage(state, payload)
     elif event.type in {
-        EventType.CONVERSATION_CONTEXT_COMPACTED, EventType.CONTEXT_COMPACTION_FAILED,
+        EventType.CONVERSATION_CONTEXT_COMPACTED,
+        EventType.CONTEXT_COMPACTION_FAILED,
     }:
         _add_compaction_usage(state, payload)
     elif event.type == EventType.RUN_PAUSED:

@@ -53,7 +53,7 @@ def fields(data: bytes) -> dict[int, list[bytes]]:
             length, offset = varint(data, offset)
             if length > len(data) - offset:
                 raise ValueError("Truncated protobuf field")
-            result.setdefault(tag >> 3, []).append(data[offset:offset + length])
+            result.setdefault(tag >> 3, []).append(data[offset : offset + length])
             offset += length
         elif wire == 0:
             _, offset = varint(data, offset)
@@ -76,7 +76,7 @@ def inspect_package(data: bytes) -> dict[str, Any]:
     version, size = struct.unpack_from("<II", data, 4)
     if version != 3 or size > 1024 * 1024 or 12 + size >= len(data):
         raise ValueError("Invalid/unsupported CRX3 header")
-    header = fields(data[12:12 + size])
+    header = fields(data[12 : 12 + size])
     signed_header = header[10000]
     if len(signed_header) != 1:
         raise ValueError("Ambiguous signed header")
@@ -86,7 +86,7 @@ def inspect_package(data: bytes) -> dict[str, Any]:
         raise ValueError("Invalid signed extension ID")
     if extension_id(declared_id[0]) != EXTENSION_ID:
         raise ValueError("Wrong extension ID")
-    archive = data[12 + size:]
+    archive = data[12 + size :]
     message = b"CRX3 SignedData\x00" + struct.pack("<I", len(signed_data)) + signed_data + archive
     developer = False
     publisher = False
@@ -116,41 +116,61 @@ def inspect_package(data: bytes) -> dict[str, Any]:
         package_version = manifest.get("version")
         if not isinstance(package_version, str) or not re.fullmatch(r"[0-9.]+", package_version):
             raise ValueError("Invalid extension version")
-        return {"extension_id": EXTENSION_ID, "package_version": package_version,
-                "manifest_name": manifest.get("name"),
-                "manifest_version": manifest.get("manifest_version"),
-                "minimum_chrome_version": manifest.get("minimum_chrome_version"),
-                "archive_file_count": len(zipped.infolist()),
-                "verified_signatures": verified, "developer_signature_verified": developer,
-                "google_store_signature_verified": publisher, "bytes": len(data),
-                "sha256": hashlib.sha256(data).hexdigest()}
+        return {
+            "extension_id": EXTENSION_ID,
+            "package_version": package_version,
+            "manifest_name": manifest.get("name"),
+            "manifest_version": manifest.get("manifest_version"),
+            "minimum_chrome_version": manifest.get("minimum_chrome_version"),
+            "archive_file_count": len(zipped.infolist()),
+            "verified_signatures": verified,
+            "developer_signature_verified": developer,
+            "google_store_signature_verified": publisher,
+            "bytes": len(data),
+            "sha256": hashlib.sha256(data).hexdigest(),
+        }
 
 
 def main() -> None:
     OUTPUT.mkdir(parents=True, exist_ok=True)
     timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     report_path = OUTPUT / f"chatgpt-chrome-download-{timestamp}.json"
-    report: dict[str, Any] = {"time_utc": datetime.now(UTC).isoformat(),
-                              "source": "Google public Chrome Web Store update service",
-                              "requests": [], "installed": False, "browser_settings_changed": False}
+    report: dict[str, Any] = {
+        "time_utc": datetime.now(UTC).isoformat(),
+        "source": "Google public Chrome Web Store update service",
+        "requests": [],
+        "installed": False,
+        "browser_settings_changed": False,
+    }
     try:
-        target = str(httpx.URL(UPDATE_URL, params={
-            "response": "redirect", "prodversion": "155.0.0.0", "acceptformat": "crx3",
-            "x": f"id={EXTENSION_ID}&uc",
-        }))
+        target = str(
+            httpx.URL(
+                UPDATE_URL,
+                params={
+                    "response": "redirect",
+                    "prodversion": "155.0.0.0",
+                    "acceptformat": "crx3",
+                    "x": f"id={EXTENSION_ID}&uc",
+                },
+            )
+        )
         data = b""
         with httpx.Client(timeout=45, trust_env=False, follow_redirects=False) as client:
             for _ in range(4):
                 parsed = urlsplit(target)
                 if parsed.scheme != "https" or parsed.hostname not in {
-                    "clients2.google.com", "clients2.googleusercontent.com",
+                    "clients2.google.com",
+                    "clients2.googleusercontent.com",
                 }:
                     raise ValueError("Redirect outside declared official Google distribution hosts")
                 with client.stream("GET", target) as response:
-                    report["requests"].append({
-                        "url": target, "status": response.status_code,
-                        "content_type": response.headers.get("content-type"),
-                    })
+                    report["requests"].append(
+                        {
+                            "url": target,
+                            "status": response.status_code,
+                            "content_type": response.headers.get("content-type"),
+                        }
+                    )
                     if response.is_redirect:
                         target = str(response.url.join(response.headers["location"]))
                         continue

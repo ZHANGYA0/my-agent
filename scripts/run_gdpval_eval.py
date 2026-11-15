@@ -17,23 +17,31 @@ import sys
 import time
 import traceback
 from collections import Counter
-from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from collections.abc import AsyncIterator
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import TYPE_CHECKING, Any, cast
+from uuid import UUID
+
+if TYPE_CHECKING:
+    from my_agent.application.service import RunView
+    from my_agent.domain.events import AgentEvent
+    from my_agent.tools.external_protocol import WebSearchResult
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def read(p):
+def read(p: str | Path) -> Any:
     return json.loads(Path(p).read_text(encoding="utf-8-sig"))
 
 
-def save(p, value):
+def save(p: str | Path, value: Any) -> None:
     with Path(p).open("x", encoding="utf-8") as stream:
         json.dump(value, stream, ensure_ascii=False, indent=2, default=str)
 
 
-def append(p, value):
+def append(p: str | Path, value: dict[str, Any]) -> None:
     with Path(p).open("a", encoding="utf-8") as stream:
         stream.write(
             json.dumps(
@@ -43,7 +51,7 @@ def append(p, value):
         )
 
 
-def arguments():
+def arguments() -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("mode", choices=["prepare", "run", "worker"])
     p.add_argument("--output-directory", type=Path, required=True)
@@ -59,7 +67,7 @@ def arguments():
     return p.parse_args()
 
 
-def verify_snapshot(out):
+def verify_snapshot(out: Path) -> dict[str, Any]:
     from my_agent.evals.gdpval import digest
 
     plan = read(out / "batch-plan.json")
@@ -69,7 +77,7 @@ def verify_snapshot(out):
     return plan
 
 
-def prepare(args):
+def prepare(args: argparse.Namespace) -> None:
     from my_agent.evals.gdpval import digest, public_case, task_prompt
 
     out = args.output_directory.resolve()
@@ -79,7 +87,7 @@ def prepare(args):
     inputs = read(args.input_root / "input-manifest.json")
     assert inputs["dataset_revision"] == selection["revision"]
     expected = {x["path"]: x["sha256"] for x in inputs["files"]}
-    files = {}
+    files: dict[str, str] = {}
     for source in (ROOT / "src").rglob("*"):
         if (
             source.is_file()
@@ -110,13 +118,13 @@ def prepare(args):
             "Agent_changes_for_this_baseline": False,
         },
     )
-    rows = []
+    rows: list[dict[str, Any]] = []
     for raw in selection["rows"]:
         case = public_case(raw)
         case_root = out / "cases" / case["task_id"]
         workspace = case_root / "workspace"
         (workspace / "output_files").mkdir(parents=True, exist_ok=False)
-        refs = {}
+        refs: dict[str, str] = {}
         for name in case["reference_files"]:
             source = args.input_root / name
             assert digest(source) == expected[name]
@@ -169,7 +177,7 @@ def prepare(args):
     print(json.dumps({"prepared": len(rows), "runtime_files": len(files), "models": 0}))
 
 
-async def worker(out, task_id):
+async def worker(out: Path, task_id: str) -> None:
     from my_agent.composition.bootstrap import build_container
     from my_agent.composition.settings import Settings
     from my_agent.domain.models import ApprovalDecision
@@ -216,7 +224,7 @@ async def worker(out, task_id):
         auto_approve_workspace_writes=True,
     )
 
-    def search_filter(result):
+    def search_filter(result: WebSearchResult) -> WebSearchResult:
         retained = [
             x
             for x in result.results
@@ -263,23 +271,23 @@ async def worker(out, task_id):
         },
     )
     run_id = None
-    events = []
+    events: list[AgentEvent] = []
 
-    async def consume(stream):
+    async def consume(stream: AsyncIterator[AgentEvent]) -> RunView:
         nonlocal run_id
         async for event in stream:
             run_id = event.run_id
             events.append(event)
             with (directory / "events.jsonl").open("a", encoding="utf-8") as log:
                 log.write(event.model_dump_json() + "\n")
-        return await components.service.get(run_id)
+        return await components.service.get(cast(UUID, run_id))
 
     started = time.monotonic()
     wall = datetime.now(UTC).isoformat()
     view = None
     stop = None
     error = None
-    approvals = Counter()
+    approvals: Counter[str] = Counter()
     try:
         async with asyncio.timeout(900):
             view = await consume(
@@ -335,7 +343,7 @@ async def worker(out, task_id):
                 )
                 view = await consume(
                     components.service.stream_resume(
-                        run_id,
+                        cast(UUID, run_id),
                         decision,
                         action_digest=chosen,
                         denial_reason=None
@@ -410,7 +418,7 @@ async def worker(out, task_id):
     )
 
 
-def dispatch(out):
+def dispatch(out: Path) -> None:
     from my_agent.evals.gdpval import digest, exclusive_claim, provider_blocker
 
     plan = verify_snapshot(out)
@@ -426,9 +434,9 @@ def dispatch(out):
             "no_auto_retry": True,
         },
     )
-    rows = []
+    rows: list[dict[str, Any]] = []
 
-    def launch(row):
+    def launch(row: dict[str, Any]) -> dict[str, Any]:
         verify_snapshot(out)
         task_id = row["task_id"]
         directory = out / "cases" / task_id
@@ -499,7 +507,7 @@ def dispatch(out):
         }
 
     pending = iter(plan["rows"])
-    active = {}
+    active: dict[Future[dict[str, Any]], str] = {}
     stop = False
     exhausted = False
     with ThreadPoolExecutor(max_workers=plan["concurrency"]) as pool:
@@ -572,7 +580,7 @@ def dispatch(out):
     )
 
 
-def main():
+def main() -> None:
     args = arguments()
     out = args.output_directory.resolve()
     if args.mode == "prepare":

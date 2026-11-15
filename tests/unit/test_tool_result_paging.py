@@ -39,8 +39,9 @@ def test_cursor_binds_source_view_and_search_query() -> None:
         view.position("original", "malformed")
     page = search_page(view, "original", "i", result_fits("tool_result_search"), max_matches=1)
     with pytest.raises(ValueError, match="changed query"):
-        search_page(view, "original", "e", result_fits("tool_result_search"),
-                    cursor=page["next_cursor"])
+        search_page(
+            view, "original", "e", result_fits("tool_result_search"), cursor=page["next_cursor"]
+        )
 
 
 def test_read_budget_cannot_cause_empty_cursor_loop() -> None:
@@ -84,9 +85,12 @@ def test_read_page_uses_extended_budget_without_hidden_16k_character_cap() -> No
     assert not page["has_more"]
     assert page["next_cursor"] is None
     assert fits(page)
-    tokens = HeuristicTokenEstimator().estimate_items([
-        ModelInputItem.tool_result("result-page", "tool_result_read", json.dumps(page)),
-    ], include_media=False)
+    tokens = HeuristicTokenEstimator().estimate_items(
+        [
+            ModelInputItem.tool_result("result-page", "tool_result_read", json.dumps(page)),
+        ],
+        include_media=False,
+    )
     assert 2_000 < tokens <= 10_000
 
 
@@ -129,8 +133,9 @@ async def test_bounded_tool_contract_violation_is_not_spooled(tmp_path: Path) ->
         bounded_output = True
 
     store = CountingStore(tmp_path / "results")
-    executor = DefaultToolExecutor(ToolRegistry([BrokenPagingTool("x" * 60000)]),
-                                   result_store=store)
+    executor = DefaultToolExecutor(
+        ToolRegistry([BrokenPagingTool("x" * 60000)]), result_store=store
+    )
     with pytest.raises(ToolOutputError, match="not recursively stored"):
         await executor.execute(
             ToolCall(call_id="broken", name="fixture_result", arguments={}),
@@ -145,11 +150,17 @@ async def test_cached_view_still_checks_permissions_and_source_integrity(tmp_pat
     store = CountingStore(tmp_path / "results")
     run = uuid4()
     stored = await store.save_text(run, "source", "line\n" * 500)
-    await events.append(run, EventType.RUN_STARTED,
-                        {"input": "test", "model": "none", "instructions": "test"})
-    await events.append(run, EventType.TOOL_COMPLETED,
-                        {"call": {"call_id": "source", "name": "run_command", "arguments": {}},
-                         "output": json.dumps({"stdout_ref": stored.ref})})
+    await events.append(
+        run, EventType.RUN_STARTED, {"input": "test", "model": "none", "instructions": "test"}
+    )
+    await events.append(
+        run,
+        EventType.TOOL_COMPLETED,
+        {
+            "call": {"call_id": "source", "name": "run_command", "arguments": {}},
+            "output": json.dumps({"stdout_ref": stored.ref}),
+        },
+    )
     reader = ReadToolResultTool(store, events)
     context = ToolExecutionContext(run_id=run, workspace=tmp_path)
     await reader.execute({"ref": stored.ref}, context)
@@ -172,13 +183,15 @@ async def test_mixed_modes_are_rejected(tmp_path: Path) -> None:
         await reader.execute({"ref": "unused", "cursor": "cursor", "start_line": 1}, context)
     searcher = SearchToolResultTool(CountingStore(tmp_path), InMemoryEventStore())
     with pytest.raises(ValueError, match="not mix"):
-        await searcher.execute({"ref": "unused", "query": "x", "cursor": "cursor",
-                               "offset_bytes": 0}, context)
+        await searcher.execute(
+            {"ref": "unused", "query": "x", "cursor": "cursor", "offset_bytes": 0}, context
+        )
 
 
 @pytest.mark.asyncio
 async def test_concurrent_view_builds_count_cache_entry_once(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from my_agent.tools.builtin.results import _ResultAccessor
 
@@ -186,9 +199,11 @@ async def test_concurrent_view_builds_count_cache_entry_once(
     store = CountingStore(tmp_path / "results")
     run = uuid4()
     stored = await store.save_text(run, "source", "same\n" * 150_000)
-    await events.append(run, EventType.TOOL_COMPLETED,
-                        {"call": {"name": "run_command"},
-                         "output": json.dumps({"stdout_ref": stored.ref})})
+    await events.append(
+        run,
+        EventType.TOOL_COMPLETED,
+        {"call": {"name": "run_command"}, "output": json.dumps({"stdout_ref": stored.ref})},
+    )
     barrier = threading.Barrier(4, timeout=10)
     original = ResultView.from_text
 

@@ -55,7 +55,8 @@ class ExaSearchClient:
             allowed_domains=self._allowed_domains,
         )
         try:
-            async with capture_async_client(provider="exa-search",
+            async with capture_async_client(
+                provider="exa-search",
                 transport=self._transport,
                 follow_redirects=False,
                 timeout=timeout_seconds,
@@ -82,7 +83,8 @@ class ExaSearchClient:
                             response.status_code,
                             body=raw.decode(response.encoding or "utf-8", errors="replace"),
                             content_type=response.headers.get("content-type", ""),
-                            allow_source_details=True, secret_values=(self._api_key,),
+                            allow_source_details=True,
+                            secret_values=(self._api_key,),
                         )
         except httpx.RequestError as error:
             raise retrieval_transport_error(RetrievalService.EXA, error) from None

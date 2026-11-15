@@ -145,20 +145,29 @@ class WebBatchCheckTool:
                         "snippets": {},
                         "error": type(error).__name__,
                         "guidance": (
-                            error.public_summary if isinstance(error, PublicToolError) else
-                            "This page could not be checked; see error for the exception type."
+                            error.public_summary
+                            if isinstance(error, PublicToolError)
+                            else "This page could not be checked; see error for the exception type."
                         ),
-                        **({"source_response": error.source_response.model_dump(mode="json")}
-                           if isinstance(error, PublicToolError)
-                           and error.source_response is not None else {}),
+                        **(
+                            {"source_response": error.source_response.model_dump(mode="json")}
+                            if isinstance(error, PublicToolError)
+                            and error.source_response is not None
+                            else {}
+                        ),
                     }
                 failure = (
-                    http_failure(page.status_code, body=page.body,
-                                 content_type=page.content_type, allow_source_details=True,
-                                 truncated=page.truncated)
+                    http_failure(
+                        page.status_code,
+                        body=page.body,
+                        content_type=page.content_type,
+                        allow_source_details=True,
+                        truncated=page.truncated,
+                    )
                     if not 200 <= page.status_code < 300
                     else PublicToolError(ToolFailureCode.SOURCE_RESPONSE_TRUNCATED)
-                    if page.truncated else None
+                    if page.truncated
+                    else None
                 )
                 if failure is not None:
                     return index, {
@@ -170,8 +179,11 @@ class WebBatchCheckTool:
                         "snippets": {},
                         "error": failure.code.value,
                         "guidance": failure.public_summary,
-                        **({"source_response": failure.source_response.model_dump(mode="json")}
-                           if failure.source_response is not None else {}),
+                        **(
+                            {"source_response": failure.source_response.model_dump(mode="json")}
+                            if failure.source_response is not None
+                            else {}
+                        ),
                     }
                 folded = page.body.casefold()
                 matches: list[str] = []
@@ -202,9 +214,7 @@ class WebBatchCheckTool:
             for needle in needles
         }
         status_codes = Counter(
-            str(result["status_code"])
-            for result in results
-            if result["status_code"] is not None
+            str(result["status_code"]) for result in results if result["status_code"] is not None
         )
         matched_any = sum(bool(result["matches"]) for result in successful)
         summary = {
@@ -214,12 +224,21 @@ class WebBatchCheckTool:
             "unmatched": len(successful) - matched_any,
             "matches_by_needle": matches_by_needle,
             "status_codes": dict(sorted(status_codes.items())),
-            "failures_by_error": dict(sorted(Counter(
-                str(result["error"]) for result in results if result["error"] is not None
-            ).items())),
+            "failures_by_error": dict(
+                sorted(
+                    Counter(
+                        str(result["error"]) for result in results if result["error"] is not None
+                    ).items()
+                )
+            ),
         }
-        coverage = ("complete" if len(successful) == len(results)
-                    else "partial" if successful else "unavailable")
+        coverage = (
+            "complete"
+            if len(successful) == len(results)
+            else "partial"
+            if successful
+            else "unavailable"
+        )
         guidance = (
             "Counts cover literal strings in successful, untruncated responses to these "
             "URLs only. Failed responses are excluded from match and unmatched counts; "
@@ -229,8 +248,13 @@ class WebBatchCheckTool:
         await context.report_progress(
             ToolProgress(completed=len(urls), total=len(urls), unit="page", message="checked")
         )
-        return {"checked": len(urls), "summary": summary, "request_coverage": coverage,
-                "guidance": guidance, "results": results}
+        return {
+            "checked": len(urls),
+            "summary": summary,
+            "request_coverage": coverage,
+            "guidance": guidance,
+            "results": results,
+        }
 
     def source_references(self, result: Any) -> list[SourceReference]:
         payload = cast(dict[str, Any], result) if isinstance(result, dict) else {}

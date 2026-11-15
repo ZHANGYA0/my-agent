@@ -12,9 +12,16 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError, m
 
 from my_agent.composition.user_config import models_file
 
-BUILTIN_PROVIDERS = frozenset({
-    "demo", "openai", "deepseek", "volcengine", "anthropic", "compatible",
-})
+BUILTIN_PROVIDERS = frozenset(
+    {
+        "demo",
+        "openai",
+        "deepseek",
+        "volcengine",
+        "anthropic",
+        "compatible",
+    }
+)
 
 
 class CatalogModel(BaseModel):
@@ -67,9 +74,14 @@ class CatalogProvider(BaseModel):
     def validate_provider(self) -> Self:
         try:
             parsed = urlsplit(self.base_url)
-            valid = (parsed.scheme in {"http", "https"} and bool(parsed.hostname)
-                     and parsed.username is None and parsed.password is None
-                     and not parsed.query and not parsed.fragment)
+            valid = (
+                parsed.scheme in {"http", "https"}
+                and bool(parsed.hostname)
+                and parsed.username is None
+                and parsed.password is None
+                and not parsed.query
+                and not parsed.fragment
+            )
             _ = parsed.port
         except ValueError:
             valid = False
@@ -95,7 +107,8 @@ class CatalogProvider(BaseModel):
             return None
         value = self.api_key.get_secret_value()
         match = re.fullmatch(
-            r"\$(?:([A-Za-z_][A-Za-z0-9_]*)|\{([A-Za-z_][A-Za-z0-9_]*)\})", value,
+            r"\$(?:([A-Za-z_][A-Za-z0-9_]*)|\{([A-Za-z_][A-Za-z0-9_]*)\})",
+            value,
         )
         if match:
             name = match.group(1) or match.group(2)
@@ -153,6 +166,4 @@ def load_model_catalog(path: Path | None = None) -> ModelCatalog:
             f"{'.'.join(str(part) for part in item['loc']) or 'root'}: {item['msg']}"
             for item in error.errors(include_input=False, include_context=False)
         ]
-        raise ValueError(
-            f"Invalid models.json at {source}; {'; '.join(problems)}."
-        ) from None
+        raise ValueError(f"Invalid models.json at {source}; {'; '.join(problems)}.") from None

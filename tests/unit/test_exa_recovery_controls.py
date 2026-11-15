@@ -17,7 +17,9 @@ from my_agent.tools.registry import ToolRegistry
 
 @pytest.mark.parametrize("age", [None, -1, 0, 12])
 async def test_optional_controls_reach_provider_and_preserve_relative_links(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, age: int | None,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    age: int | None,
 ) -> None:
     async def allow(*args: object, **kwargs: object) -> None:
         pass
@@ -28,16 +30,33 @@ async def test_optional_controls_reach_provider_and_preserve_relative_links(
 
     def handler(request: httpx.Request) -> httpx.Response:
         requests.append(json.loads(request.content))
-        return httpx.Response(200, json={
-            "statuses": [{"id": target, "status": "success", "source": "crawled"}],
-            "results": [{"url": target, "text": "Some catalog records", "extras": {"links": [
-                "/catalog?cursor=opaque", "https://origin.example/help", "javascript:alert(1)",
-            ]}}],
-        })
+        return httpx.Response(
+            200,
+            json={
+                "statuses": [{"id": target, "status": "success", "source": "crawled"}],
+                "results": [
+                    {
+                        "url": target,
+                        "text": "Some catalog records",
+                        "extras": {
+                            "links": [
+                                "/catalog?cursor=opaque",
+                                "https://origin.example/help",
+                                "javascript:alert(1)",
+                            ]
+                        },
+                    }
+                ],
+            },
+        )
 
-    tool = ExaContentsTool(exa_contents.ExaContentsClient(
-        "fixture", allowed_domains=("*",), transport=httpx.MockTransport(handler),
-    ))
+    tool = ExaContentsTool(
+        exa_contents.ExaContentsClient(
+            "fixture",
+            allowed_domains=("*",),
+            transport=httpx.MockTransport(handler),
+        )
+    )
     arguments: dict[str, object] = {"url": target, "mode": "text", "include_links": True}
     if age is not None:
         arguments["max_age_hours"] = age
@@ -61,6 +80,8 @@ async def test_optional_controls_reach_provider_and_preserve_relative_links(
 async def test_invalid_freshness_is_rejected_before_network(age: object) -> None:
     with pytest.raises(ValueError, match="max_age_hours"):
         await exa_contents.ExaContentsClient("fixture", allowed_domains=("*",)).extract(
-            "https://example.org", mode="text", timeout_seconds=1,
+            "https://example.org",
+            mode="text",
+            timeout_seconds=1,
             max_age_hours=age,  # type: ignore[arg-type]
         )

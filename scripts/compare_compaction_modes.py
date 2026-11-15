@@ -72,15 +72,13 @@ CASES = [
             {
                 "role": "assistant",
                 "content": (
-                    "A git push was proposed. Approval APPROVAL-42 is pending. "
-                    "Nothing was pushed."
+                    "A git push was proposed. Approval APPROVAL-42 is pending. Nothing was pushed."
                 ),
             },
             {
                 "role": "user",
                 "content": (
-                    "Wait for approval; do not publish yet. "
-                    "Keep APPROVAL-42 in the task state."
+                    "Wait for approval; do not publish yet. Keep APPROVAL-42 in the task state."
                 ),
             },
         ],
@@ -177,9 +175,7 @@ def main() -> None:
     parser.add_argument("--output-directory", type=Path, required=True)
     parser.add_argument("--case", choices=[str(case["name"]) for case in CASES])
     arguments = parser.parse_args()
-    asyncio.run(
-        compare(arguments.output_directory.resolve(), selected_case=arguments.case)
-    )
+    asyncio.run(compare(arguments.output_directory.resolve(), selected_case=arguments.case))
 
 
 if __name__ == "__main__":

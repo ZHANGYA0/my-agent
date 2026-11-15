@@ -135,7 +135,7 @@ def heredocs(command: str) -> list[tuple[str, str]]:
     return result
 
 
-def recover(rows: list[tuple[int, str, str | None]], target: str) -> tuple[bytes, dict]:
+def recover(rows: list[tuple[int, str, str | None]], target: str) -> tuple[bytes, dict[str, Any]]:
     if not PurePosixPath(target).is_absolute() or ".." in PurePosixPath(target).parts:
         raise ValueError("Target must be an absolute container path without traversal")
     text: str | None = None
@@ -143,7 +143,7 @@ def recover(rows: list[tuple[int, str, str | None]], target: str) -> tuple[bytes
     checksum: tuple[int, str] | None = None
     for rpc_id, request_json, result_json in rows:
         command = json.loads(request_json).get("command", "")
-        response = json.loads(result_json) if result_json else {}
+        response: dict[str, Any] = json.loads(result_json) if result_json else {}
         if target in command and result_json is None:
             raise UnsupportedEdit("Target-related command has no observed result")
         for header, body in heredocs(command):

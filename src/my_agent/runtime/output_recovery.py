@@ -17,7 +17,7 @@ def join_continuation(prefix: str, fragment: str) -> str:
 def continuation_prompt(state: RunState, response: ModelResponse) -> str:
     partial = response.final_text or ""
     combined = join_continuation(state.output_continuation_text, partial)
-    stalled = not combined[len(state.output_continuation_text):].strip()
+    stalled = not combined[len(state.output_continuation_text) :].strip()
     prompt = (
         "The previous response reached its single-call output limit. Continue the unfinished "
         "task from the exact stopping point. Do not apologize, recap, or repeat completed "

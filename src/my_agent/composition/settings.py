@@ -171,9 +171,13 @@ class Settings(BaseSettings):
 
     def with_model(self, provider: str, model: str) -> Self:
         """Validate a model selection while retaining the startup configuration snapshot."""
-        selected = self.model_copy(update={
-            "provider": provider, "model": model, "model_routes": [],
-        })
+        selected = self.model_copy(
+            update={
+                "provider": provider,
+                "model": model,
+                "model_routes": [],
+            }
+        )
         return type(self).model_validate(selected)
 
     def catalog_model(self, provider: str, model: str | None) -> CatalogModel | None:
@@ -188,16 +192,22 @@ class Settings(BaseSettings):
         if self.model_routes:
             for route in self.model_routes:
                 profile = self.catalog_model(route.provider, route.model)
-                if (profile is not None and route.max_output_tokens is not None
-                        and route.max_output_tokens > profile.max_output_tokens):
+                if (
+                    profile is not None
+                    and route.max_output_tokens is not None
+                    and route.max_output_tokens > profile.max_output_tokens
+                ):
                     raise ValueError("Route output token setting exceeds the model's maxTokens.")
         else:
             profile = self.catalog_model(self.provider, self.model)
             if profile is not None:
                 for field in ("max_output_tokens_per_call", "compaction_max_output_tokens"):
                     value = getattr(self, field)
-                    if (field in self.model_fields_set and value is not None
-                            and value > profile.max_output_tokens):
+                    if (
+                        field in self.model_fields_set
+                        and value is not None
+                        and value > profile.max_output_tokens
+                    ):
                         raise ValueError(
                             "Output token setting exceeds the selected model's maxTokens."
                         )

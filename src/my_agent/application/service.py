@@ -166,7 +166,10 @@ class AgentService:
     ) -> AsyncIterator[AgentEvent]:
         if denial_reason is not None:
             return self._runtime.resume(
-                run_id, decision, action_digest=action_digest, scope=scope,
+                run_id,
+                decision,
+                action_digest=action_digest,
+                scope=scope,
                 denial_reason=denial_reason,
             )
         return self._runtime.resume(

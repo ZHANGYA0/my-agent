@@ -25,8 +25,8 @@ MINIMUM_FREE_BYTES = 8 * 1024**3
 
 def storage_guard_snapshot(paths: list[Path]) -> dict[str, Any]:
     """Apply the existing free-space floor to every explicitly scoped storage path."""
-    checks = []
-    seen = set()
+    checks: list[dict[str, Any]] = []
+    seen: set[str] = set()
     for path in paths:
         resolved = str(path.resolve())
         if resolved in seen:

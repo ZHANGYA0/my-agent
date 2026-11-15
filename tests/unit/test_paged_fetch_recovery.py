@@ -41,36 +41,58 @@ async def test_large_source_page_errors_then_smaller_pages_are_complete(tmp_path
         requested.append(count)
         return httpx.Response(200, json={"rows": ["long-data" * 5] * count})
 
-    tool = WebFetchTool(HttpxWebClient(
-        allow_private_networks=True, allowed_domains=("test.local",),
-        transport=httpx.MockTransport(handler),
-    ))
+    tool = WebFetchTool(
+        HttpxWebClient(
+            allow_private_networks=True,
+            allowed_domains=("test.local",),
+            transport=httpx.MockTransport(handler),
+        )
+    )
     executor = DefaultToolExecutor(ToolRegistry([tool]))
     context = ToolExecutionContext(run_id=uuid4(), workspace=tmp_path)
     with pytest.raises(ToolExecutionError) as error:
-        await executor.execute(ToolCall(call_id="large", name="web_fetch", arguments={
-            "url": "https://test.local/data?per_page=2000", "max_bytes": 30000,
-        }), context)
+        await executor.execute(
+            ToolCall(
+                call_id="large",
+                name="web_fetch",
+                arguments={
+                    "url": "https://test.local/data?per_page=2000",
+                    "max_bytes": 30000,
+                },
+            ),
+            context,
+        )
     summary = error.value.public_summary
     assert "source_response_truncated" in summary
     assert "reduce" in summary and "normally 500 records" in summary
     assert "not local display pagination" in summary
     assert "not captured" in summary
-    result = json.loads(await executor.execute(ToolCall(
-        call_id="smaller", name="web_fetch", arguments={
-            "url": "https://test.local/data?per_page=500", "max_bytes": 30000,
-        },
-    ), context))
+    result = json.loads(
+        await executor.execute(
+            ToolCall(
+                call_id="smaller",
+                name="web_fetch",
+                arguments={
+                    "url": "https://test.local/data?per_page=500",
+                    "max_bytes": 30000,
+                },
+            ),
+            context,
+        )
+    )
     assert not result["truncated"]
     assert len(json.loads(result["body"])["rows"]) == 500
     assert requested == [2000, 500]
 
 
-@pytest.mark.parametrize("code", [
-    ToolFailureCode.RESPONSE_TOO_LARGE,
-    ToolFailureCode.SOURCE_RESPONSE_TRUNCATED,
-    ToolFailureCode.DOWNLOAD_BYTE_LIMIT,
-])
+@pytest.mark.parametrize(
+    "code",
+    [
+        ToolFailureCode.RESPONSE_TOO_LARGE,
+        ToolFailureCode.SOURCE_RESPONSE_TRUNCATED,
+        ToolFailureCode.DOWNLOAD_BYTE_LIMIT,
+    ],
+)
 def test_size_errors_follow_current_page_policy(code: ToolFailureCode) -> None:
     summary = PublicToolError(code).public_summary
     assert "normally 500 records" in summary
@@ -86,10 +108,13 @@ def test_http_413_is_size_error_with_next_action_not_generic_rejection() -> None
 
 @pytest.mark.asyncio
 async def test_web_fetch_413_surfaces_actionable_failure(tmp_path: Path) -> None:
-    tool = WebFetchTool(HttpxWebClient(
-        allow_private_networks=True, allowed_domains=("test.local",),
-        transport=httpx.MockTransport(lambda request: httpx.Response(413, text="PRIVATE")),
-    ))
+    tool = WebFetchTool(
+        HttpxWebClient(
+            allow_private_networks=True,
+            allowed_domains=("test.local",),
+            transport=httpx.MockTransport(lambda request: httpx.Response(413, text="PRIVATE")),
+        )
+    )
     with pytest.raises(Exception) as error:
         await tool.execute(
             {"url": "https://test.local/data"},
@@ -100,11 +125,18 @@ async def test_web_fetch_413_surfaces_actionable_failure(tmp_path: Path) -> None
     assert "reduce" in str(error.value)
 
 
-@pytest.mark.parametrize("error", [
-    RuntimeError("PRIVATE"), TimeoutError("PRIVATE"), FileNotFoundError("PRIVATE"),
-    PermissionError("PRIVATE"), IsADirectoryError("PRIVATE"), NotADirectoryError("PRIVATE"),
-    OSError("PRIVATE"),
-])
+@pytest.mark.parametrize(
+    "error",
+    [
+        RuntimeError("PRIVATE"),
+        TimeoutError("PRIVATE"),
+        FileNotFoundError("PRIVATE"),
+        PermissionError("PRIVATE"),
+        IsADirectoryError("PRIVATE"),
+        NotADirectoryError("PRIVATE"),
+        OSError("PRIVATE"),
+    ],
+)
 def test_fallback_errors_have_safe_failure_facts(error: Exception) -> None:
     summary = _public_error_summary(error)
     assert "PRIVATE" not in summary
@@ -120,14 +152,20 @@ def test_fallback_errors_have_safe_failure_facts(error: Exception) -> None:
 async def test_batch_failed_capture_is_not_negative_evidence(tmp_path: Path, mode: str) -> None:
     class Client:
         async def fetch(
-            self, url: str, *, timeout_seconds: float, max_bytes: int,
+            self,
+            url: str,
+            *,
+            timeout_seconds: float,
+            max_bytes: int,
             headers: dict[str, str] | None = None,
         ) -> WebFetchResult:
             if mode == "exception":
                 raise RuntimeError("PRIVATE")
             return WebFetchResult(
-                url=url, status_code=413 if mode == "rejected" else 200,
-                content_type="text/plain", body="partial body",
+                url=url,
+                status_code=413 if mode == "rejected" else 200,
+                content_type="text/plain",
+                body="partial body",
                 truncated=mode == "truncated",
             )
 
@@ -157,16 +195,27 @@ async def test_batch_failed_capture_is_not_negative_evidence(tmp_path: Path, mod
 async def test_mixed_batch_preserves_unknowns_without_hiding_error_statuses(tmp_path: Path) -> None:
     class Client:
         async def fetch(
-            self, url: str, *, timeout_seconds: float, max_bytes: int,
+            self,
+            url: str,
+            *,
+            timeout_seconds: float,
+            max_bytes: int,
             headers: dict[str, str] | None = None,
         ) -> WebFetchResult:
-            return WebFetchResult(url=url, status_code=404 if url.endswith("failed") else 200,
-                                  content_type="text/plain", body="matched")
+            return WebFetchResult(
+                url=url,
+                status_code=404 if url.endswith("failed") else 200,
+                content_type="text/plain",
+                body="matched",
+            )
 
-    result = await WebBatchCheckTool(Client()).execute({
-        "urls": ["https://test.local/matched", "https://test.local/failed"],
-        "needles": ["matched"],
-    }, ToolExecutionContext(run_id=uuid4(), workspace=tmp_path))
+    result = await WebBatchCheckTool(Client()).execute(
+        {
+            "urls": ["https://test.local/matched", "https://test.local/failed"],
+            "needles": ["matched"],
+        },
+        ToolExecutionContext(run_id=uuid4(), workspace=tmp_path),
+    )
     assert result["request_coverage"] == "partial"
     assert result["summary"]["matched_any"] == 1
     assert result["summary"]["unmatched"] == 0
@@ -182,15 +231,27 @@ async def test_successful_empty_literal_check_is_not_promoted_to_semantic_absenc
 ) -> None:
     class Client:
         async def fetch(
-            self, url: str, *, timeout_seconds: float, max_bytes: int,
+            self,
+            url: str,
+            *,
+            timeout_seconds: float,
+            max_bytes: int,
             headers: dict[str, str] | None = None,
         ) -> WebFetchResult:
-            return WebFetchResult(url=url, status_code=200, content_type="text/html",
-                                  body="No selected string on this particular page")
+            return WebFetchResult(
+                url=url,
+                status_code=200,
+                content_type="text/html",
+                body="No selected string on this particular page",
+            )
 
-    result = await WebBatchCheckTool(Client()).execute({
-        "urls": ["https://test.local/page"], "needles": ["scarlet"],
-    }, ToolExecutionContext(run_id=uuid4(), workspace=tmp_path))
+    result = await WebBatchCheckTool(Client()).execute(
+        {
+            "urls": ["https://test.local/page"],
+            "needles": ["scarlet"],
+        },
+        ToolExecutionContext(run_id=uuid4(), workspace=tmp_path),
+    )
     assert result["request_coverage"] == "complete"
     assert result["summary"]["unmatched"] == 1
     assert result["summary"]["failures_by_error"] == {}
@@ -202,22 +263,34 @@ async def test_successful_empty_literal_check_is_not_promoted_to_semantic_absenc
 async def test_large_batch_keeps_failure_guidance_in_first_model_delivery(tmp_path: Path) -> None:
     class Client:
         async def fetch(
-            self, url: str, *, timeout_seconds: float, max_bytes: int,
+            self,
+            url: str,
+            *,
+            timeout_seconds: float,
+            max_bytes: int,
             headers: dict[str, str] | None = None,
         ) -> WebFetchResult:
-            return WebFetchResult(url=url, status_code=404, content_type="text/plain",
-                                  body="not found")
+            return WebFetchResult(
+                url=url, status_code=404, content_type="text/plain", body="not found"
+            )
 
     tool = WebBatchCheckTool(Client())
     run_id = uuid4()
-    output = await DefaultToolExecutor(ToolRegistry([tool])).execute(ToolCall(
-        call_id="many-failures", name=tool.spec.name,
-        arguments={"urls": [f"https://test.local/document/{number}" for number in range(100)],
-                   "needles": ["riverstone"]},
-    ), ToolExecutionContext(run_id=run_id, workspace=tmp_path))
+    output = await DefaultToolExecutor(ToolRegistry([tool])).execute(
+        ToolCall(
+            call_id="many-failures",
+            name=tool.spec.name,
+            arguments={
+                "urls": [f"https://test.local/document/{number}" for number in range(100)],
+                "needles": ["riverstone"],
+            },
+        ),
+        ToolExecutionContext(run_id=run_id, workspace=tmp_path),
+    )
     assert len(json.loads(output)["results"]) == 100
-    projected = project_tool_result(ModelInputItem.tool_result(
-        "many-failures", tool.spec.name, output), run_id, tool.spec)
+    projected = project_tool_result(
+        ModelInputItem.tool_result("many-failures", tool.spec.name, output), run_id, tool.spec
+    )
     first = decode_tool_result(projected.content or "{}")
     assert first["delivery_status"] == "partial"
     assert first["recoverable"] is True

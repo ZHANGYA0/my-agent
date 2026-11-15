@@ -1,4 +1,5 @@
 """Local-only integration: real browser + worker + shared tool interfaces."""
+
 from __future__ import annotations
 
 import shutil

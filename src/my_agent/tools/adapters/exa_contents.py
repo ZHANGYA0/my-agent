@@ -56,15 +56,26 @@ class ExaContentsClient:
         self._transport = transport
 
     async def extract(
-        self, url: str, *, mode: str, timeout_seconds: float, include_images: bool = False,
-        include_links: bool = False, max_age_hours: int | None = None,
+        self,
+        url: str,
+        *,
+        mode: str,
+        timeout_seconds: float,
+        include_images: bool = False,
+        include_links: bool = False,
+        max_age_hours: int | None = None,
     ) -> dict[str, Any]:
         host, _ = validate_http_url(url)
         if not domain_is_allowed(host, self._allowed_domains):
-            raise PublicNetworkPermissionError(ToolFailureCode.NETWORK_DOMAIN_DENIED, {
-                **network_target_diagnostics(url), "stage": "local_network_policy",
-                "rule": "network_allowed_domains", "allowed_domains": list(self._allowed_domains),
-            })
+            raise PublicNetworkPermissionError(
+                ToolFailureCode.NETWORK_DOMAIN_DENIED,
+                {
+                    **network_target_diagnostics(url),
+                    "stage": "local_network_policy",
+                    "rule": "network_allowed_domains",
+                    "allowed_domains": list(self._allowed_domains),
+                },
+            )
         normalized_host = host.casefold().rstrip(".")
         local_target = normalized_host == "localhost" or normalized_host.endswith(".local")
         try:
@@ -72,11 +83,16 @@ class ExaContentsClient:
         except ValueError:
             pass
         if not self._allow_private_networks and local_target:
-            raise PublicNetworkPermissionError(ToolFailureCode.NETWORK_ADDRESS_DENIED, {
-                **network_target_diagnostics(url), "stage": "local_network_policy",
-                "rule": "allow_private_network_tools=false", "resolved_addresses": [],
-                "reason": "The Exa source URL is a local hostname or non-public literal IP.",
-            })
+            raise PublicNetworkPermissionError(
+                ToolFailureCode.NETWORK_ADDRESS_DENIED,
+                {
+                    **network_target_diagnostics(url),
+                    "stage": "local_network_policy",
+                    "rule": "allow_private_network_tools=false",
+                    "resolved_addresses": [],
+                    "reason": "The Exa source URL is a local hostname or non-public literal IP.",
+                },
+            )
         if mode not in {"highlights", "text"}:
             raise ValueError("Exa contents mode must be highlights or text.")
         request: dict[str, Any] = {
@@ -101,7 +117,8 @@ class ExaContentsClient:
             allowed_domains=self._allowed_domains,
         )
         try:
-            async with capture_async_client(provider="exa-contents",
+            async with capture_async_client(
+                provider="exa-contents",
                 transport=self._transport,
                 follow_redirects=False,
                 timeout=timeout_seconds,
@@ -122,8 +139,10 @@ class ExaContentsClient:
                     response_content_type = response.headers.get("content-type", "")
                     if response.status_code != 200:
                         raise http_failure(
-                            response.status_code, body=response_body,
-                            content_type=response_content_type, allow_source_details=True,
+                            response.status_code,
+                            body=response_body,
+                            content_type=response_content_type,
+                            allow_source_details=True,
                             secret_values=(self._api_key,),
                         )
         except httpx.RequestError as error:
@@ -131,9 +150,13 @@ class ExaContentsClient:
 
         def invalid_response() -> PublicToolError:
             return PublicHttpToolError(
-                ToolFailureCode.INVALID_RESPONSE, 200,
-                external_error_evidence(response_body, content_type=response_content_type,
-                                        secret_values=(self._api_key,)),
+                ToolFailureCode.INVALID_RESPONSE,
+                200,
+                external_error_evidence(
+                    response_body,
+                    content_type=response_content_type,
+                    secret_values=(self._api_key,),
+                ),
             )
 
         try:
@@ -157,10 +180,13 @@ class ExaContentsClient:
             raw_error = matching_status.get("error")
             details = cast(dict[str, Any], raw_error) if isinstance(raw_error, dict) else {}
             raise PublicRetrievalError(
-                RetrievalService.EXA, RetrievalStage.EXTRACTION,
-                tag=details.get("tag"), provider_status=details.get("httpStatusCode"),
+                RetrievalService.EXA,
+                RetrievalStage.EXTRACTION,
+                tag=details.get("tag"),
+                provider_status=details.get("httpStatusCode"),
                 evidence=external_error_evidence(
-                    response_body, content_type=response_content_type,
+                    response_body,
+                    content_type=response_content_type,
                     secret_values=(self._api_key,),
                 ),
             )
@@ -183,8 +209,9 @@ class ExaContentsClient:
             image_links: list[dict[str, str]] = []
             extras: object = item.get("extras")
             page_links: list[str] = []
-            raw_links = (cast(dict[str, object], extras).get("links")
-                         if isinstance(extras, dict) else None)
+            raw_links = (
+                cast(dict[str, object], extras).get("links") if isinstance(extras, dict) else None
+            )
             if include_links and isinstance(raw_links, list):
                 for link in cast(list[object], raw_links)[:40]:
                     if not isinstance(link, str) or not link or len(link) > 4_096:
@@ -197,7 +224,8 @@ class ExaContentsClient:
                     page_links.append(link)
             images: object = (
                 cast(dict[str, object], extras).get("richImageLinks")
-                if isinstance(extras, dict) else None
+                if isinstance(extras, dict)
+                else None
             )
             if include_images and isinstance(images, list):
                 for raw_image in cast(list[object], images)[:40]:
@@ -212,9 +240,9 @@ class ExaContentsClient:
                     except (ValueError, PermissionError):
                         continue
                     alt = image.get("alt", "")
-                    image_links.append({
-                        "url": image_url, "alt": alt[:500] if isinstance(alt, str) else ""
-                    })
+                    image_links.append(
+                        {"url": image_url, "alt": alt[:500] if isinstance(alt, str) else ""}
+                    )
             return {
                 "url": url,
                 "mode": mode,

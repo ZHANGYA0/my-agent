@@ -74,10 +74,23 @@ select = ["E", "F", "I", "UP", "B", "ASYNC", "RUF"]
 # Archived benchmark runner: byte identity is part of its evidence contract.
 "scripts/run_terminal_bench_authorized_envfix_v1.py" = ["E501", "RUF001"]
 
+[tool.ruff.format]
+# Historical replay verifies these exact bytes; their interfaces are typed in .pyi.
+exclude = [
+  "scripts/run_terminal_bench_authorized_envfix_v1.py",
+  "scripts/terminal_bench_verifier_env.py",
+]
+
 [tool.pyright]
 pythonVersion = "3.13"
 venvPath = "."
 venv = ".venv"
 typeCheckingMode = "strict"
 include = ["src", "scripts"]
+# Check typed interfaces/callers while preserving hash-bound historical sources.
+# Unit tests also verify that both callers' pinned hashes still match these bytes.
+exclude = [
+  "scripts/run_terminal_bench_authorized_envfix_v1.py",
+  "scripts/terminal_bench_verifier_env.py",
+]
 reportUnusedFunction = false

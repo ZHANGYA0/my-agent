@@ -44,14 +44,19 @@ async def test_pdf_page_view_renders_bounded_image_for_model(tmp_path: Path) -> 
         await ViewPdfPageTool().execute({"path": "pages.pdf", "page": 0}, context)
 
     detailed = await ViewPdfPageTool().execute(
-        {"path": "pages.pdf", "page": 2, "dpi": 240, "rotate_degrees": 90}, context,
+        {"path": "pages.pdf", "page": 2, "dpi": 240, "rotate_degrees": 90},
+        context,
     )
     assert detailed["image_input"]["width"] == 1000
     assert detailed["image_input"]["height"] == 667
     assert detailed["dpi"] == 240
     assert detailed["rotate_degrees"] == 90
-    for arguments in ({"dpi": 241}, {"dpi": True}, {"rotate_degrees": 45},
-                      {"rotate_degrees": True}):
+    for arguments in (
+        {"dpi": 241},
+        {"dpi": True},
+        {"rotate_degrees": 45},
+        {"rotate_degrees": True},
+    ):
         with pytest.raises(ValueError):
             await ViewPdfPageTool().execute({"path": "pages.pdf", "page": 2, **arguments}, context)
 

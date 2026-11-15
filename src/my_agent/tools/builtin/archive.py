@@ -74,7 +74,9 @@ class WebArchiveSearchTool:
                                 "text_url": {"type": ["string", "null"]},
                                 "captured_at": {"type": "string"},
                                 "archived_http_status": {
-                                    "type": ["integer", "null"], "minimum": 100, "maximum": 599,
+                                    "type": ["integer", "null"],
+                                    "minimum": 100,
+                                    "maximum": 599,
                                 },
                                 "snippet": {"type": "string"},
                             },

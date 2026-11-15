@@ -15,18 +15,23 @@ from my_agent.domain.events import EventType
 
 @pytest.mark.asyncio
 async def test_midnight_does_not_change_running_or_retried_snapshot_but_followup_refreshes(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     zone = timezone(timedelta(hours=8), "Asia/Shanghai")
     clock = [datetime(2031, 12, 31, 23, 59, tzinfo=zone)]
     assembler = InstructionAssembler(now=lambda: clock[0])
     monkeypatch.setattr(
-        "my_agent.composition.bootstrap.InstructionAssembler", lambda **_: assembler,
+        "my_agent.composition.bootstrap.InstructionAssembler",
+        lambda **_: assembler,
     )
-    container = await build_container(Settings(
-        provider="demo", workspace=tmp_path,
-        database_url=f"sqlite+aiosqlite:///{(tmp_path / 'dates.db').as_posix()}",
-    ))
+    container = await build_container(
+        Settings(
+            provider="demo",
+            workspace=tmp_path,
+            database_url=f"sqlite+aiosqlite:///{(tmp_path / 'dates.db').as_posix()}",
+        )
+    )
     try:
         stream = container.runtime.start("first", model="demo", instructions="")
         first = await anext(stream)
@@ -35,15 +40,22 @@ async def test_midnight_does_not_change_running_or_retried_snapshot_but_followup
         events = [event async for event in stream]
         requests = [e for e in events if e.type == EventType.MODEL_STARTED]
         assert requests
-        assert all("Current date: 2031-12-31" in e.payload["request"]["instructions"]
-                   for e in requests)
+        assert all(
+            "Current date: 2031-12-31" in e.payload["request"]["instructions"] for e in requests
+        )
         retried = [event async for event in container.runtime.retry(first.run_id)]
         retry_start = next(e for e in retried if e.type == EventType.RUN_STARTED)
         assert retry_start.payload["instructions"] == first.payload["instructions"]
         assert retry_start.payload["instruction_snapshot"] == first.payload["instruction_snapshot"]
-        followup = [event async for event in container.runtime.follow_up(
-            first.run_id, "next", model="demo", instructions="",
-        )]
+        followup = [
+            event
+            async for event in container.runtime.follow_up(
+                first.run_id,
+                "next",
+                model="demo",
+                instructions="",
+            )
+        ]
         next_start = next(e for e in followup if e.type == EventType.RUN_STARTED)
         assert "Current date: 2032-01-01" in next_start.payload["instructions"]
         assert "Current date: 2031-12-31" not in next_start.payload["instructions"]
@@ -67,7 +79,8 @@ async def test_new_run_reloads_instruction_files_but_old_run_keeps_snapshot(
     database = (tmp_path / "events.db").as_posix()
     container = await build_container(
         Settings(
-            provider="demo", workspace=workspace,
+            provider="demo",
+            workspace=workspace,
             database_url=f"sqlite+aiosqlite:///{database}",
         )
     )
@@ -80,9 +93,7 @@ async def test_new_run_reloads_instruction_files_but_old_run_keeps_snapshot(
         source_kinds = [
             item["kind"] for item in first_started.payload["instruction_snapshot"]["sources"]
         ]
-        assert source_kinds == [
-            "core", "global", "workspace", "run", "runtime"
-        ]
+        assert source_kinds == ["core", "global", "workspace", "run", "runtime"]
         assert "Global preference A." in first_started.payload["instructions"]
         assert "Project instruction A." in first_started.payload["instructions"]
         assert "Current date:" in first_started.payload["instructions"]
@@ -114,9 +125,7 @@ async def test_new_run_reloads_instruction_files_but_old_run_keeps_snapshot(
         assert "Project instruction B." in model_started.payload["request"]["instructions"]
         assert "Project instruction C." not in model_started.payload["request"]["instructions"]
         retry_events = [event async for event in container.runtime.retry(third_started.run_id)]
-        retry_started = next(
-            event for event in retry_events if event.type == EventType.RUN_STARTED
-        )
+        retry_started = next(event for event in retry_events if event.type == EventType.RUN_STARTED)
         assert retry_started.payload["instructions"] == third_started.payload["instructions"]
         assert (
             retry_started.payload["instruction_snapshot"]
@@ -140,7 +149,8 @@ async def test_api_uses_same_instruction_assembler_and_reports_invalid_file(
     database = (tmp_path / "api.db").as_posix()
     app = create_app(
         Settings(
-            provider="demo", workspace=workspace,
+            provider="demo",
+            workspace=workspace,
             database_url=f"sqlite+aiosqlite:///{database}",
         )
     )
@@ -153,7 +163,8 @@ async def test_api_uses_same_instruction_assembler_and_reports_invalid_file(
             )
             assert response.status_code == 200
             started = next(
-                event for event in response.json()["events"]
+                event
+                for event in response.json()["events"]
                 if event["type"] == EventType.RUN_STARTED.value
             )
             assert "Use the project conventions." in started["payload"]["instructions"]

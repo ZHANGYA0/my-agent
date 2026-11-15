@@ -259,12 +259,14 @@ def write_report(runs: list[Path], output: Path, reviews: dict[str, Any]) -> Non
             "",
         ]
         if row.get("reward_source") or row.get("observer_error_type"):
-            details.extend([
-                f"- 判分来源：{row.get('reward_source') or '原始 Harbor 结果'}",
-                f"- 观察者异常标记：{row.get('observer_error_type') or '无'}",
-                "- 上述来源/标记不代表已补写缺失的 Harbor trial result。",
-                "",
-            ])
+            details.extend(
+                [
+                    f"- 判分来源：{row.get('reward_source') or '原始 Harbor 结果'}",
+                    f"- 观察者异常标记：{row.get('observer_error_type') or '无'}",
+                    "- 上述来源/标记不代表已补写缺失的 Harbor trial result。",
+                    "",
+                ]
+            )
         for label, key in [
             ("问题现象", "phenomenon"),
             ("问题原因", "cause"),

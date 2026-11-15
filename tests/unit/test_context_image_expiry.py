@@ -20,10 +20,12 @@ def test_repeated_image_inspection_leaves_observation_choice_to_model() -> None:
         ModelInputItem.tool_result(
             f"image-{index}",
             "view_image",
-            json.dumps({
-                "path": "board.png",
-                "image_input": {"source_path": "C:/workspace/board.png"},
-            }),
+            json.dumps(
+                {
+                    "path": "board.png",
+                    "image_input": {"source_path": "C:/workspace/board.png"},
+                }
+            ),
         )
         for index in range(2)
     ]
@@ -46,18 +48,22 @@ def test_independent_observation_is_not_forced_again_after_an_attempt() -> None:
             ModelInputItem.tool_result(
                 f"image-{index}",
                 "view_image",
-                json.dumps({
-                    "path": "board.png",
-                    "image_input": {"source_path": "C:/workspace/board.png"},
-                }),
+                json.dumps(
+                    {
+                        "path": "board.png",
+                        "image_input": {"source_path": "C:/workspace/board.png"},
+                    }
+                ),
             )
             for index in range(2)
         ],
-        ModelInputItem.tool_call(ToolCall(
-            call_id="analysis",
-            name="analyze_image",
-            arguments={"path": "board.png", "question": "positions"},
-        )),
+        ModelInputItem.tool_call(
+            ToolCall(
+                call_id="analysis",
+                name="analyze_image",
+                arguments={"path": "board.png", "question": "positions"},
+            )
+        ),
     ]
     request = DefaultContextBuilder().build(
         RunState(run_id=uuid4(), model="test", instructions="test", items=items),
@@ -74,10 +80,14 @@ def test_independent_observation_is_not_forced_again_after_an_attempt() -> None:
 def test_independent_observation_does_not_inject_a_fixed_solver_workflow() -> None:
     items = [
         ModelInputItem.tool_result(
-            "image-before", "view_image", json.dumps({
-                "path": "board.png",
-                "image_input": {"source_path": "C:/workspace/board.png"},
-            })
+            "image-before",
+            "view_image",
+            json.dumps(
+                {
+                    "path": "board.png",
+                    "image_input": {"source_path": "C:/workspace/board.png"},
+                }
+            ),
         ),
         ModelInputItem.tool_result(
             "analysis",
@@ -86,29 +96,32 @@ def test_independent_observation_does_not_inject_a_fixed_solver_workflow() -> No
             context_trust="untrusted_external",
         ),
         ModelInputItem.tool_result(
-            "image-after", "view_image", json.dumps({
-                "path": "board.png",
-                "image_input": {"source_path": "C:/workspace/board.png"},
-            })
+            "image-after",
+            "view_image",
+            json.dumps(
+                {
+                    "path": "board.png",
+                    "image_input": {"source_path": "C:/workspace/board.png"},
+                }
+            ),
         ),
     ]
     request = DefaultContextBuilder().build(
         RunState(run_id=uuid4(), model="test", instructions="test", items=items),
         [
             _analyze_image_spec(),
-            ToolSpec(
-                name="view_image", description="view", input_schema={"type": "object"}
-            ),
-            ToolSpec(
-                name="read_image_text", description="ocr", input_schema={"type": "object"}
-            ),
+            ToolSpec(name="view_image", description="view", input_schema={"type": "object"}),
+            ToolSpec(name="read_image_text", description="ocr", input_schema={"type": "object"}),
             ToolSpec(name="echo", description="echo", input_schema={"type": "object"}),
         ],
     )
 
     assert request.tool_choice == "auto"
     assert [tool.name for tool in request.tools] == [
-        "analyze_image", "view_image", "read_image_text", "echo"
+        "analyze_image",
+        "view_image",
+        "read_image_text",
+        "echo",
     ]
     assert "Round-trip the generated representation" not in request.instructions
     assert "stop seeking equivalent tools and answer" not in request.instructions
@@ -121,14 +134,16 @@ def test_all_image_pixels_stay_in_request_until_runtime_budget_cleanup() -> None
         ModelInputItem.tool_result(
             f"image-{index}",
             "view_image",
-            json.dumps({
-                "path": f"attachment/image-{index}.png",
-                "image_input": {
-                    "source_path": f"C:/workspace/image-{index}.png",
-                    "sha256": "a" * 64,
-                    "region": {"x": index, "y": 0, "width": 10, "height": 10},
-                },
-            }),
+            json.dumps(
+                {
+                    "path": f"attachment/image-{index}.png",
+                    "image_input": {
+                        "source_path": f"C:/workspace/image-{index}.png",
+                        "sha256": "a" * 64,
+                        "region": {"x": index, "y": 0, "width": 10, "height": 10},
+                    },
+                }
+            ),
         )
         for index in range(5)
     ]
@@ -149,12 +164,14 @@ def test_old_pdf_page_pixels_and_page_reference_remain_visible() -> None:
         ModelInputItem.tool_result(
             f"pdf-{index}",
             "view_pdf_page",
-            json.dumps({
-                "path": "book.pdf",
-                "page": index + 1,
-                "rendered_path": f"pdf-page-{index}.png",
-                "image_input": {"source_path": f"C:/workspace/pdf-page-{index}.png"},
-            }),
+            json.dumps(
+                {
+                    "path": "book.pdf",
+                    "page": index + 1,
+                    "rendered_path": f"pdf-page-{index}.png",
+                    "image_input": {"source_path": f"C:/workspace/pdf-page-{index}.png"},
+                }
+            ),
         )
         for index in range(4)
     ]
@@ -173,15 +190,20 @@ def test_full_image_and_all_crops_are_preserved_without_special_anchor_selection
         ModelInputItem.tool_result(
             f"image-{index}",
             "view_image",
-            json.dumps({
-                "path": "attachment/board.png",
-                "image_input": {
-                    "source_path": "C:/workspace/board.png",
-                    "sha256": "a" * 64,
-                    **({"region": {"x": index, "y": 0, "width": 10, "height": 10}}
-                       if index else {}),
-                },
-            }),
+            json.dumps(
+                {
+                    "path": "attachment/board.png",
+                    "image_input": {
+                        "source_path": "C:/workspace/board.png",
+                        "sha256": "a" * 64,
+                        **(
+                            {"region": {"x": index, "y": 0, "width": 10, "height": 10}}
+                            if index
+                            else {}
+                        ),
+                    },
+                }
+            ),
         )
         for index in range(5)
     ]
@@ -189,8 +211,7 @@ def test_full_image_and_all_crops_are_preserved_without_special_anchor_selection
     request = DefaultContextBuilder().build(state, [])
 
     retained = [
-        index for index, item in enumerate(request.items)
-        if "image_input" in (item.content or "")
+        index for index, item in enumerate(request.items) if "image_input" in (item.content or "")
     ]
     assert retained == [0, 1, 2, 3, 4]
     assert all("image_input" in (item.content or "") for item in state.items)
@@ -202,15 +223,20 @@ def test_full_image_anchor_does_not_evict_another_image_source() -> None:
         ModelInputItem.tool_result(
             f"image-{index}",
             "view_image",
-            json.dumps({
-                "path": f"attachment/{source}.png",
-                "image_input": {
-                    "source_path": f"C:/workspace/{source}.png",
-                    "sha256": "a" * 64,
-                    **({"region": {"x": index, "y": 0, "width": 10, "height": 10}}
-                       if cropped else {}),
-                },
-            }),
+            json.dumps(
+                {
+                    "path": f"attachment/{source}.png",
+                    "image_input": {
+                        "source_path": f"C:/workspace/{source}.png",
+                        "sha256": "a" * 64,
+                        **(
+                            {"region": {"x": index, "y": 0, "width": 10, "height": 10}}
+                            if cropped
+                            else {}
+                        ),
+                    },
+                }
+            ),
         )
         for index, (source, cropped) in enumerate(sources)
     ]
@@ -218,8 +244,7 @@ def test_full_image_anchor_does_not_evict_another_image_source() -> None:
     request = DefaultContextBuilder().build(state, [])
 
     retained = [
-        index for index, item in enumerate(request.items)
-        if "image_input" in (item.content or "")
+        index for index, item in enumerate(request.items) if "image_input" in (item.content or "")
     ]
     assert retained == [0, 1, 2, 3, 4]
 
@@ -230,14 +255,19 @@ def test_full_image_anchor_survives_saved_detail_images() -> None:
         ModelInputItem.tool_result(
             f"image-{index}",
             "view_image",
-            json.dumps({
-                "path": path,
-                "image_input": {
-                    "source_path": f"C:/workspace/{path}",
-                    **({"region": {"x": index, "y": 0, "width": 10, "height": 10}}
-                       if index in {1, 2} else {}),
-                },
-            }),
+            json.dumps(
+                {
+                    "path": path,
+                    "image_input": {
+                        "source_path": f"C:/workspace/{path}",
+                        **(
+                            {"region": {"x": index, "y": 0, "width": 10, "height": 10}}
+                            if index in {1, 2}
+                            else {}
+                        ),
+                    },
+                }
+            ),
         )
         for index, path in enumerate(paths)
     ]
@@ -246,8 +276,7 @@ def test_full_image_anchor_survives_saved_detail_images() -> None:
     )
 
     retained = [
-        index for index, item in enumerate(request.items)
-        if "image_input" in (item.content or "")
+        index for index, item in enumerate(request.items) if "image_input" in (item.content or "")
     ]
     assert retained == [0, 1, 2, 3, 4, 5]
 
@@ -258,14 +287,19 @@ def test_image_anchor_follows_latest_region_source() -> None:
         ModelInputItem.tool_result(
             f"image-{index}",
             "view_image",
-            json.dumps({
-                "path": path,
-                "image_input": {
-                    "source_path": f"C:/workspace/{path}",
-                    **({"region": {"x": index, "y": 0, "width": 10, "height": 10}}
-                       if index in {1, 3} else {}),
-                },
-            }),
+            json.dumps(
+                {
+                    "path": path,
+                    "image_input": {
+                        "source_path": f"C:/workspace/{path}",
+                        **(
+                            {"region": {"x": index, "y": 0, "width": 10, "height": 10}}
+                            if index in {1, 3}
+                            else {}
+                        ),
+                    },
+                }
+            ),
         )
         for index, path in enumerate(paths)
     ]
@@ -274,7 +308,6 @@ def test_image_anchor_follows_latest_region_source() -> None:
     )
 
     retained = [
-        index for index, item in enumerate(request.items)
-        if "image_input" in (item.content or "")
+        index for index, item in enumerate(request.items) if "image_input" in (item.content or "")
     ]
     assert retained == [0, 1, 2, 3, 4, 5]

@@ -3,6 +3,7 @@
 Every download/cache hit is checked against a digest obtained from Docker Hub.
 Existing local tags with different content are never silently overwritten.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -36,7 +37,8 @@ def hub_reference(reference: str) -> tuple[str, str]:
 
 def verified_identity(data: dict[str, Any], digest: str) -> bool:
     return (
-        data.get("Architecture") == "amd64" and data.get("Os") == "linux"
+        data.get("Architecture") == "amd64"
+        and data.get("Os") == "linux"
         and any(value.endswith("@" + digest) for value in data.get("RepoDigests", []))
     )
 
@@ -47,30 +49,60 @@ def cache_image(task: Path, output: Path) -> dict[str, Any]:
     repository, tag = hub_reference(original)
     output.mkdir(parents=True, exist_ok=False)
     journal = CommandJournal(output / "commands.db")
-    metadata = journal.run("canonical_hub_metadata", [
-        "curl.exe", "-sS", "--fail", "--retry", "1", "--max-time", "30",
-        f"https://hub.docker.com/v2/repositories/{quote(repository, safe='/')}/tags/"
-        f"{quote(tag, safe='')}/",
-    ], timeout=65)
+    metadata = journal.run(
+        "canonical_hub_metadata",
+        [
+            "curl.exe",
+            "-sS",
+            "--fail",
+            "--retry",
+            "1",
+            "--max-time",
+            "30",
+            f"https://hub.docker.com/v2/repositories/{quote(repository, safe='/')}/tags/"
+            f"{quote(tag, safe='')}/",
+        ],
+        timeout=65,
+    )
     if metadata["exit_code"] != 0:
         raise RuntimeError("Cannot verify canonical image identity; mirror not used")
     payload = json.loads(metadata["stdout"])
-    if not any(item.get("architecture") == "amd64" and item.get("os") == "linux"
-               for item in payload["images"]):
+    if not any(
+        item.get("architecture") == "amd64" and item.get("os") == "linux"
+        for item in payload["images"]
+    ):
         raise RuntimeError("Official image has no linux/amd64 entry")
     digest = str(payload["digest"])
     if not digest.startswith("sha256:") or len(digest) != 71:
         raise ValueError("Invalid official image digest")
     mirrored = f"m.daocloud.io/docker.io/{repository}@{digest}"
-    receipt: dict[str, Any] = {"original_reference": original, "mirror_reference": mirrored,
-                              "canonical_digest": digest, "status": "checking_local_cache",
-                              "started_at": datetime.now(UTC).isoformat()}
+    receipt: dict[str, Any] = {
+        "original_reference": original,
+        "mirror_reference": mirrored,
+        "canonical_digest": digest,
+        "status": "checking_local_cache",
+        "started_at": datetime.now(UTC).isoformat(),
+    }
     record_path = output / "manifest.json"
     record_path.write_text(json.dumps(receipt, indent=2), encoding="utf-8")
 
     def inspect(reference: str, name: str) -> dict[str, Any] | None:
-        probe = journal.run(name, ["wsl", "-d", "Ubuntu", "--exec", "docker",
-            "image", "inspect", reference, "--format", "{{json .}}"], timeout=20)
+        probe = journal.run(
+            name,
+            [
+                "wsl",
+                "-d",
+                "Ubuntu",
+                "--exec",
+                "docker",
+                "image",
+                "inspect",
+                reference,
+                "--format",
+                "{{json .}}",
+            ],
+            timeout=20,
+        )
         if probe["exit_code"] == 0:
             return json.loads(probe["stdout"])
         # Only a definitive cache miss may lead to pulling/tagging. Engine and
@@ -82,14 +114,20 @@ def cache_image(task: Path, output: Path) -> dict[str, Any]:
     cached = inspect(original, "existing_original_identity")
     if cached is not None:
         if not verified_identity(cached, digest):
-            receipt.update(status="local_identity_mismatch",
-                           finished_at=datetime.now(UTC).isoformat())
+            receipt.update(
+                status="local_identity_mismatch", finished_at=datetime.now(UTC).isoformat()
+            )
             record_path.write_text(json.dumps(receipt, indent=2), encoding="utf-8")
             raise RuntimeError(
-                "Existing original image identity/platform not verified; not overwritten")
-        receipt.update(status="verified_cached", source="verified_local_original",
-                       image_id=cached["Id"], exit_code=0,
-                       finished_at=datetime.now(UTC).isoformat())
+                "Existing original image identity/platform not verified; not overwritten"
+            )
+        receipt.update(
+            status="verified_cached",
+            source="verified_local_original",
+            image_id=cached["Id"],
+            exit_code=0,
+            finished_at=datetime.now(UTC).isoformat(),
+        )
         record_path.write_text(json.dumps(receipt, indent=2), encoding="utf-8")
         return receipt
 
@@ -106,14 +144,31 @@ def cache_image(task: Path, output: Path) -> dict[str, Any]:
             if remaining <= 0:
                 break
             prefix = "pull" if index == 0 else "canonical-pull"
-            attempt: dict[str, Any] = {"reference": source,
-                "started_at": datetime.now(UTC).isoformat(), "timeout_seconds": remaining}
+            attempt: dict[str, Any] = {
+                "reference": source,
+                "started_at": datetime.now(UTC).isoformat(),
+                "timeout_seconds": remaining,
+            }
             receipt["pull_attempts"].append(attempt)
-            with (output / (prefix + ".stdout.txt")).open("xb") as stdout, \
-                 (output / (prefix + ".stderr.txt")).open("xb") as stderr:
-                process = subprocess.Popen(["wsl", "-d", "Ubuntu", "--exec", "docker", "pull",
-                                            "--platform", "linux/amd64", source],
-                                           stdout=stdout, stderr=stderr)
+            with (
+                (output / (prefix + ".stdout.txt")).open("xb") as stdout,
+                (output / (prefix + ".stderr.txt")).open("xb") as stderr,
+            ):
+                process = subprocess.Popen(
+                    [
+                        "wsl",
+                        "-d",
+                        "Ubuntu",
+                        "--exec",
+                        "docker",
+                        "pull",
+                        "--platform",
+                        "linux/amd64",
+                        source,
+                    ],
+                    stdout=stdout,
+                    stderr=stderr,
+                )
                 receipt["pid"] = process.pid
                 attempt["pid"] = process.pid
                 record_path.write_text(json.dumps(receipt, indent=2), encoding="utf-8")
@@ -135,15 +190,33 @@ def cache_image(task: Path, output: Path) -> dict[str, Any]:
                 raise RuntimeError("Downloaded image identity/platform not verified")
     receipt.update(exit_code=code, finished_at=datetime.now(UTC).isoformat())
     if code == 0 and data is not None:
-        old = journal.run("existing_original_tag", ["wsl", "-d", "Ubuntu", "--exec",
-            "docker", "image", "inspect", original, "--format", "{{json .Id}}"], timeout=20)
+        old = journal.run(
+            "existing_original_tag",
+            [
+                "wsl",
+                "-d",
+                "Ubuntu",
+                "--exec",
+                "docker",
+                "image",
+                "inspect",
+                original,
+                "--format",
+                "{{json .Id}}",
+            ],
+            timeout=20,
+        )
         if old["exit_code"] == 0 and json.loads(old["stdout"]) != data["Id"]:
             raise RuntimeError("Existing original tag has different content; not overwritten")
         if old["exit_code"] != 0 and not (
-                old["exit_code"] == 1 and "No such image" in old["stderr"]):
+            old["exit_code"] == 1 and "No such image" in old["stderr"]
+        ):
             raise RuntimeError("Cannot recheck original tag before tagging")
-        result = journal.run("tag_original_reference", ["wsl", "-d", "Ubuntu", "--exec",
-            "docker", "tag", source, original], timeout=20)
+        result = journal.run(
+            "tag_original_reference",
+            ["wsl", "-d", "Ubuntu", "--exec", "docker", "tag", source, original],
+            timeout=20,
+        )
         receipt["status"] = "verified_cached" if result["exit_code"] == 0 else "tag_failed"
         receipt["image_id"] = data["Id"]
         receipt["source"] = source

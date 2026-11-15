@@ -52,8 +52,7 @@ class WebFetchTool:
                 "properties": {
                     "url": {"type": "string", "minLength": 1},
                     "timeout_seconds": {"type": "number", "minimum": 0.1, "maximum": 60},
-                    "max_bytes": {"type": "integer", "minimum": 1_024,
-                                  "maximum": 64 * 1024 * 1024},
+                    "max_bytes": {"type": "integer", "minimum": 1_024, "maximum": 64 * 1024 * 1024},
                     "secret_headers": {
                         "type": "object",
                         "additionalProperties": {
@@ -79,8 +78,15 @@ class WebFetchTool:
                     "source_coverage": {"const": "not_verified_by_tool"},
                     "coverage_guidance": {"type": "string"},
                 },
-                "required": ["url", "status_code", "content_type", "body", "truncated",
-                             "source_coverage", "coverage_guidance"],
+                "required": [
+                    "url",
+                    "status_code",
+                    "content_type",
+                    "body",
+                    "truncated",
+                    "source_coverage",
+                    "coverage_guidance",
+                ],
                 "additionalProperties": False,
             },
             risk_level=RiskLevel.R2_EXTERNAL_OR_COMMAND,
@@ -113,15 +119,20 @@ class WebFetchTool:
         )
         if not 200 <= result.status_code < 300:
             raise http_failure(
-                result.status_code, body=result.body, content_type=result.content_type,
-                allow_source_details=True, secret_values=tuple(headers.values()),
+                result.status_code,
+                body=result.body,
+                content_type=result.content_type,
+                allow_source_details=True,
+                secret_values=tuple(headers.values()),
                 truncated=result.truncated,
             )
         if result.truncated:
             error = PublicToolError(ToolFailureCode.SOURCE_RESPONSE_TRUNCATED)
             error.source_response = external_error_evidence(
-                result.body, content_type=result.content_type,
-                secret_values=tuple(headers.values()), truncated=True,
+                result.body,
+                content_type=result.content_type,
+                secret_values=tuple(headers.values()),
+                truncated=True,
             )
             raise error
         await context.report_progress(

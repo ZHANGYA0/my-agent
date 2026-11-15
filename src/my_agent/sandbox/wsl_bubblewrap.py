@@ -16,10 +16,15 @@ from my_agent.sandbox.capture import capture_process_output
 from my_agent.sandbox.protocol import CommandRequest, CommandResult
 from my_agent.tools.results import LocalToolResultStore
 
-_OFFICE_EXECUTABLES = frozenset({
-    "libreoffice", "/usr/bin/libreoffice", "soffice", "/usr/bin/soffice",
-    "/usr/lib/libreoffice/program/soffice.bin",
-})
+_OFFICE_EXECUTABLES = frozenset(
+    {
+        "libreoffice",
+        "/usr/bin/libreoffice",
+        "soffice",
+        "/usr/bin/soffice",
+        "/usr/lib/libreoffice/program/soffice.bin",
+    }
+)
 
 # Desktop libraries need a resolvable uid and writable home even when headless.
 # Supply synthetic identity files from anonymous, read-only FDs; never expose the
@@ -151,15 +156,21 @@ class WslBubblewrapSandbox:
             self.workspace_path(cwd),
         ]
         if self._python_environment is not None:
-            command.extend([
-                "--ro-bind", self._python_environment, "/opt/my-agent-python",
-            ])
+            command.extend(
+                [
+                    "--ro-bind",
+                    self._python_environment,
+                    "/opt/my-agent-python",
+                ]
+            )
         if is_office:
             # Ubuntu's LibreOffice registry/font resources link outside /usr.
             # Bind only these non-secret runtime resources, read-only; never /etc
             # as a whole, the host home, or a shared network namespace.
             for runtime_path in (
-                "/etc/libreoffice", "/etc/fonts", "/var/lib/libreoffice",
+                "/etc/libreoffice",
+                "/etc/fonts",
+                "/var/lib/libreoffice",
                 "/var/cache/fontconfig",
             ):
                 command.extend(["--ro-bind-try", runtime_path, runtime_path])
@@ -169,14 +180,20 @@ class WslBubblewrapSandbox:
         if executable.casefold() in {"python", "python.exe", "py", "python3"}:
             executable = (
                 "/opt/my-agent-python/bin/python"
-                if self._python_environment is not None else "/usr/bin/python3"
+                if self._python_environment is not None
+                else "/usr/bin/python3"
             )
         command.extend(["--", executable, *request.arguments])
         if is_office:
             # Bootstrap creates only anonymous identity data. The application
             # still executes under the original prlimit and Bubblewrap options.
-            command = [*command[:4], "/usr/bin/python3", "-c",
-                       _OFFICE_IDENTITY_LAUNCHER, *command[4:]]
+            command = [
+                *command[:4],
+                "/usr/bin/python3",
+                "-c",
+                _OFFICE_IDENTITY_LAUNCHER,
+                *command[4:],
+            ]
         process = await asyncio.create_subprocess_exec(
             *command,
             stdin=asyncio.subprocess.PIPE if request.stdin is not None else None,

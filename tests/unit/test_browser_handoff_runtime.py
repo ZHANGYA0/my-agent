@@ -213,9 +213,11 @@ async def test_fresh_handoff_snapshot_is_fully_pageable_and_searchable(
     # The small fixture window may evict the whole result via FIFO (the call still
     # carries page_id). Independently verify bounded delivery before that cleanup.
     projected = DefaultContextBuilder().build(reduce_run(await store.load(run_id)), [])
-    delivered = next(item for item in projected.items
-                     if item.kind == "tool_result"
-                     and item.call_id == resumed.payload["call"]["call_id"])
+    delivered = next(
+        item
+        for item in projected.items
+        if item.kind == "tool_result" and item.call_id == resumed.payload["call"]["call_id"]
+    )
     assert ref in (delivered.content or "")
     assert "test-page" in (delivered.content or "")
     context = ToolExecutionContext(run_id=run_id, workspace=tmp_path)

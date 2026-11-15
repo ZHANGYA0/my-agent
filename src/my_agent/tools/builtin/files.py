@@ -260,9 +260,7 @@ class InspectFileTool:
         suffix = target.suffix.casefold()
         if suffix not in self._TEXT_SUFFIXES | self._OFFICE_SUFFIXES | {".pdf"}:
             raise PublicToolValueError(ToolFailureCode.UNSUPPORTED_FILE_FORMAT)
-        source_limit = (
-            self.MAX_PDF_SOURCE_BYTES if suffix == ".pdf" else self._MAX_SOURCE_BYTES
-        )
+        source_limit = self.MAX_PDF_SOURCE_BYTES if suffix == ".pdf" else self._MAX_SOURCE_BYTES
         limit_message = (
             "PDF inspection is limited to 64 MiB source files."
             if suffix == ".pdf"
@@ -318,7 +316,10 @@ class InspectFileTool:
                 content, metadata, page_truncated = self._read_docx(raw, start, limit)
             elif suffix == ".xlsx":
                 content, metadata, page_truncated = self._read_xlsx(
-                    raw, str(section) if section is not None else None, start, limit,
+                    raw,
+                    str(section) if section is not None else None,
+                    start,
+                    limit,
                     include_styles=include_styles,
                 )
             else:
@@ -363,25 +364,35 @@ class InspectFileTool:
         return {
             "path": requested,
             "file_type": file_type,
-            **({"structure_warning": STRUCTURE_LOSS_WARNING}
-               if suffix in self._OFFICE_SUFFIXES | {".pdf"} else {}),
-            **({"visual_verification": {
-                "required": True,
-                "scope": "structure_dependent_conclusions",
-                "performed_by_this_tool": False,
-                "next_action": (
-                    "After text screening, actively choose read_document or view_pdf_page "
-                    "to inspect relevant source pages for structure-dependent conclusions, "
-                    "including "
-                    "applicable headers and footnotes, before relying on extracted content."
-                    if suffix == ".pdf" else
-                    "After text screening, actively choose read_document to render and inspect "
-                    "relevant source pages/sheets/slides for structure-dependent conclusions. "
-                    "This tool extracts content only; it does not render Office documents. "
-                    "If no renderer or source images are available, report incomplete "
-                    "visual verification; do not present text-only findings as verified."
-                ),
-            }} if suffix in self._OFFICE_SUFFIXES | {".pdf"} else {}),
+            **(
+                {"structure_warning": STRUCTURE_LOSS_WARNING}
+                if suffix in self._OFFICE_SUFFIXES | {".pdf"}
+                else {}
+            ),
+            **(
+                {
+                    "visual_verification": {
+                        "required": True,
+                        "scope": "structure_dependent_conclusions",
+                        "performed_by_this_tool": False,
+                        "next_action": (
+                            "After text screening, actively choose read_document or view_pdf_page "
+                            "to inspect relevant source pages for structure-dependent conclusions, "
+                            "including "
+                            "applicable headers and footnotes, before relying on extracted content."
+                            if suffix == ".pdf"
+                            else "After text screening, actively choose read_document to render "
+                            "and inspect relevant source pages/sheets/slides for "
+                            "structure-dependent conclusions. "
+                            "This tool extracts content only; it does not render Office documents. "
+                            "If no renderer or source images are available, report incomplete "
+                            "visual verification; do not present text-only findings as verified."
+                        ),
+                    }
+                }
+                if suffix in self._OFFICE_SUFFIXES | {".pdf"}
+                else {}
+            ),
             "media_type": media_type,
             "sha256": hashlib.sha256(raw).hexdigest(),
             "total_bytes": len(raw),

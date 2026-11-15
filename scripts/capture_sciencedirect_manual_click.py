@@ -35,7 +35,8 @@ SECRET_KEY = re.compile(
     r"^(cookie|cookieLine|set-cookie|authorization|proxy-authorization|x-api-key|"
     r"cf-turnstile-response|g-recaptcha-response|h-captcha-response|token|"
     r"access_token|refresh_token|password|secret|__cf_chl_tk|__cf_chl_rt_tk|"
-    r"cf-chl-out|cf-chl-out-s)$", re.I
+    r"cf-chl-out|cf-chl-out-s)$",
+    re.I,
 )
 POINTER_SCRIPT = """(() => {
   if (globalThis.__agentPassivePointerObserver) return;
@@ -87,12 +88,14 @@ def clean(value: Any, key: str = "") -> Any:
         value = re.sub(
             r"(?i)((?:[?&]|^)(?:__cf_chl_tk|__cf_chl_rt_tk|cf-turnstile-response|"
             r"access_token|refresh_token|api_key|token)=)[^&\s\"<>]+",
-            r"\1[REDACTED credential]", value,
+            r"\1[REDACTED credential]",
+            value,
         )
         return re.sub(
             r"(/cdn-cgi/challenge-platform/[^/\s]+/[^/\s]+/(?:fo|flow|i|pat|ci)/)"
             r"[^\s\"<>]+",
-            r"\1[REDACTED verification path suffix]", value,
+            r"\1[REDACTED verification path suffix]",
+            value,
         )
     return value
 
@@ -112,9 +115,13 @@ class Capture:
         self.stream = (output / "events.jsonl").open("a", encoding="utf-8")
 
     def record(self, event: str, data: Any, session: str = "") -> None:
-        self.stream.write(json.dumps(clean({"utc": utc(), "event": event,
-                                          "session": session, "data": data}),
-                                     ensure_ascii=False) + "\n")
+        self.stream.write(
+            json.dumps(
+                clean({"utc": utc(), "event": event, "session": session, "data": data}),
+                ensure_ascii=False,
+            )
+            + "\n"
+        )
         self.stream.flush()
 
     def launch(self, coro: Any) -> None:
@@ -144,21 +151,34 @@ class Capture:
             await self.send("Network.enable", {}, session)
             await self.send("Page.enable", {}, session)
             if self.network_only:
-                self.record("observer.configured", {
-                    **self.sessions[session], "mode": "network_only",
-                    "console_observation": False, "script_injection": False,
-                    "child_target_autoattach": False,
-                }, session)
+                self.record(
+                    "observer.configured",
+                    {
+                        **self.sessions[session],
+                        "mode": "network_only",
+                        "console_observation": False,
+                        "script_injection": False,
+                        "child_target_autoattach": False,
+                    },
+                    session,
+                )
                 return
             await self.send("Runtime.enable", {}, session)
             await self.send("Runtime.addBinding", {"name": "agentDiagnosticPointer"}, session)
-            script = await self.send("Page.addScriptToEvaluateOnNewDocument",
-                                     {"source": POINTER_SCRIPT}, session)
+            script = await self.send(
+                "Page.addScriptToEvaluateOnNewDocument", {"source": POINTER_SCRIPT}, session
+            )
             self.scripts[session] = script["identifier"]
             await self.send("Runtime.evaluate", {"expression": POINTER_SCRIPT}, session)
-            await self.send("Target.setAutoAttach", {
-                "autoAttach": True, "waitForDebuggerOnStart": False, "flatten": True,
-            }, session)
+            await self.send(
+                "Target.setAutoAttach",
+                {
+                    "autoAttach": True,
+                    "waitForDebuggerOnStart": False,
+                    "flatten": True,
+                },
+                session,
+            )
             self.record("observer.configured", self.sessions[session], session)
         except Exception as error:
             self.record("observer.configure_error", {"error": str(error)}, session)
@@ -176,8 +196,12 @@ class Capture:
             body = result.get("body", "")
             if result.get("base64Encoded"):
                 body = base64.b64decode(body).decode("utf-8", errors="replace")
-            details: dict[str, Any] = {"request_id": request, "url": entry.get("url"),
-                                       "chars": len(body), "type": kind}
+            details: dict[str, Any] = {
+                "request_id": request,
+                "url": entry.get("url"),
+                "chars": len(body),
+                "type": kind,
+            }
             # Challenge code/responses can carry live validation credentials.
             # Preserve protocol/status/timing/headers, not opaque challenge payloads.
             if "challenge-platform" in entry.get("url", "") or "turnstile" in entry.get("url", ""):
@@ -197,8 +221,9 @@ class Capture:
                         details["body"] = clean(body)
             self.record("response.body", details, session)
         except Exception as error:
-            self.record("response.body_unavailable", {"request_id": request,
-                                                       "error": str(error)}, session)
+            self.record(
+                "response.body_unavailable", {"request_id": request, "error": str(error)}, session
+            )
 
     async def receive(self) -> None:
         async for raw in self.socket:
@@ -222,8 +247,10 @@ class Capture:
                 self.requests[(session, data["requestId"])] = entry
                 # Never persist opaque challenge POST payloads or auth form data.
                 if "postData" in request:
-                    request["postData"] = {"omitted": "Potential credentials/verification tokens",
-                                           "chars": len(request["postData"])}
+                    request["postData"] = {
+                        "omitted": "Potential credentials/verification tokens",
+                        "chars": len(request["postData"]),
+                    }
                 request.pop("postDataEntries", None)
                 self.record(method, {**data, "request": request}, session)
             elif method == "Network.responseReceived":
@@ -234,41 +261,74 @@ class Capture:
                 if not self.network_only:
                     self.launch(self.body(data["requestId"], session))
             elif method == "Runtime.bindingCalled" and data.get("name") == "agentDiagnosticPointer":
-                click = {"received_utc": utc(), "session": session,
-                         "pointer": json.loads(data["payload"])}
+                click = {
+                    "received_utc": utc(),
+                    "session": session,
+                    "pointer": json.loads(data["payload"]),
+                }
                 self.clicks.append(click)
                 self.record("human.trusted_pointerdown", click, session)
-                print(json.dumps({"event": "HUMAN_POINTER", "utc": utc(),
-                                  "frame_type": self.sessions.get(session, {}).get("type")}),
-                      flush=True)
-            elif method in {"Network.loadingFailed", "Network.requestWillBeSentExtraInfo",
-                            "Network.responseReceivedExtraInfo", "Page.frameNavigated",
-                            "Page.frameDetached", "Page.loadEventFired",
-                            "Runtime.consoleAPICalled", "Runtime.exceptionThrown",
-                            "Target.detachedFromTarget"}:
+                print(
+                    json.dumps(
+                        {
+                            "event": "HUMAN_POINTER",
+                            "utc": utc(),
+                            "frame_type": self.sessions.get(session, {}).get("type"),
+                        }
+                    ),
+                    flush=True,
+                )
+            elif method in {
+                "Network.loadingFailed",
+                "Network.requestWillBeSentExtraInfo",
+                "Network.responseReceivedExtraInfo",
+                "Page.frameNavigated",
+                "Page.frameDetached",
+                "Page.loadEventFired",
+                "Runtime.consoleAPICalled",
+                "Runtime.exceptionThrown",
+                "Target.detachedFromTarget",
+            }:
                 # associatedCookies contains Cookie objects; keep blocked reasons only.
                 if "associatedCookies" in data:
-                    data = {**data, "associatedCookies": [
-                        {"blockedReasons": c.get("blockedReasons", []),
-                         "cookie": "[REDACTED credential]"}
-                        for c in data["associatedCookies"]]}
+                    data = {
+                        **data,
+                        "associatedCookies": [
+                            {
+                                "blockedReasons": c.get("blockedReasons", []),
+                                "cookie": "[REDACTED credential]",
+                            }
+                            for c in data["associatedCookies"]
+                        ],
+                    }
                 if "blockedCookies" in data:
-                    data = {**data, "blockedCookies": [
-                        {"blockedReasons": c.get("blockedReasons", []),
-                         "cookieLine": "[REDACTED credential]"}
-                        for c in data["blockedCookies"]]}
+                    data = {
+                        **data,
+                        "blockedCookies": [
+                            {
+                                "blockedReasons": c.get("blockedReasons", []),
+                                "cookieLine": "[REDACTED credential]",
+                            }
+                            for c in data["blockedCookies"]
+                        ],
+                    }
                 # Raw response headersText would duplicate secret Set-Cookie values.
                 data = {k: v for k, v in data.items() if k != "headersText"}
                 self.record(method, data, session)
 
     async def snapshot(self, label: str) -> None:
         try:
-            result = await self.send("Runtime.evaluate", {
-                "expression": STATE_SCRIPT, "returnByValue": True,
-            })
+            result = await self.send(
+                "Runtime.evaluate",
+                {
+                    "expression": STATE_SCRIPT,
+                    "returnByValue": True,
+                },
+            )
             state = json.loads(result["result"]["value"])
             (self.output / f"{label}.json").write_text(
-                json.dumps(clean(state), ensure_ascii=False, indent=2), "utf-8")
+                json.dumps(clean(state), ensure_ascii=False, indent=2), "utf-8"
+            )
             self.record("page.snapshot", state)
             shot = await self.send("Page.captureScreenshot", {"format": "png"})
             (self.output / f"{label}.png").write_bytes(base64.b64decode(shot["data"]))
@@ -278,25 +338,38 @@ class Capture:
     async def cleanup(self) -> None:
         for session, identifier in list(self.scripts.items()):
             try:
-                await self.send("Page.removeScriptToEvaluateOnNewDocument",
-                                {"identifier": identifier}, session)
-                await self.send("Runtime.evaluate", {"expression": """
+                await self.send(
+                    "Page.removeScriptToEvaluateOnNewDocument", {"identifier": identifier}, session
+                )
+                await self.send(
+                    "Runtime.evaluate",
+                    {
+                        "expression": """
                   document.removeEventListener('pointerdown',
                     globalThis.__agentPassivePointerObserver, true);
                   delete globalThis.__agentPassivePointerObserver;
-                """}, session)
-                await self.send("Runtime.removeBinding",
-                                {"name": "agentDiagnosticPointer"}, session)
+                """
+                    },
+                    session,
+                )
+                await self.send(
+                    "Runtime.removeBinding", {"name": "agentDiagnosticPointer"}, session
+                )
             except Exception as error:
                 self.record("observer.cleanup_unavailable", {"error": str(error)}, session)
 
     async def environment(self, label: str) -> dict[str, Any]:
-        result = await self.send("Runtime.evaluate", {
-            "expression": ENVIRONMENT_SCRIPT, "returnByValue": True,
-        })
+        result = await self.send(
+            "Runtime.evaluate",
+            {
+                "expression": ENVIRONMENT_SCRIPT,
+                "returnByValue": True,
+            },
+        )
         value = json.loads(result["result"]["value"])
         (self.output / f"{label}-environment.json").write_text(
-            json.dumps(clean(value), ensure_ascii=False, indent=2), "utf-8")
+            json.dumps(clean(value), ensure_ascii=False, indent=2), "utf-8"
+        )
         return value
 
 
@@ -304,10 +377,16 @@ async def main(*, new_window: bool = False, network_only: bool = False) -> None:
     output = WORKSPACE / ("manual-click-" + datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ"))
     output.mkdir(parents=True)
     identities = json.loads((WORKSPACE / "context.json").read_text("utf-8"))
-    context = ToolExecutionContext(workspace=WORKSPACE, run_id=UUID(identities["run_id"]),
-                                   conversation_id=UUID(identities["conversation_id"]))
-    sessions = BrowserSessions(r"C:\Program Files\Google\Chrome\Application\chrome.exe",
-                               allowed_domains=("*",), allow_private_networks=True)
+    context = ToolExecutionContext(
+        workspace=WORKSPACE,
+        run_id=UUID(identities["run_id"]),
+        conversation_id=UUID(identities["conversation_id"]),
+    )
+    sessions = BrowserSessions(
+        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+        allowed_domains=("*",),
+        allow_private_networks=True,
+    )
     try:
         async with sessions.lease(context, page_id=identities["page_id"], human=True) as lease:
             endpoint, page_id = lease["page_endpoint"], lease["page_id"]
@@ -323,9 +402,14 @@ async def main(*, new_window: bool = False, network_only: bool = False) -> None:
         # Explicit user-requested new window, same dedicated profile. Existing tabs stay intact.
         async with sessions.lease(context, page_id=page_id, human=True) as lease:
             async with connect(lease["endpoint"], max_size=None) as browser_socket:
-                target = await CdpClient(browser_socket).send("Target.createTarget", {
-                    "url": "about:blank", "newWindow": True, "background": False,
-                })
+                target = await CdpClient(browser_socket).send(
+                    "Target.createTarget",
+                    {
+                        "url": "about:blank",
+                        "newWindow": True,
+                        "background": False,
+                    },
+                )
             page_id = str(uuid4())
             lease["state"].setdefault("pages", {})[page_id] = target["targetId"]
             # Register the diagnostic target atomically under the existing session lease lock.
@@ -339,7 +423,8 @@ async def main(*, new_window: bool = False, network_only: bool = False) -> None:
             endpoint = lease["page_endpoint"]
     (output / "context.json").write_text(json.dumps(identities, indent=2), "utf-8")
     (WORKSPACE / "active-manual-capture.json").write_text(
-        json.dumps({"output": str(output), "page_id": page_id}, indent=2), "utf-8")
+        json.dumps({"output": str(output), "page_id": page_id}, indent=2), "utf-8"
+    )
     async with connect(endpoint, max_size=None) as socket:
         capture = Capture(socket, output, network_only=network_only)
         receiver = asyncio.create_task(capture.receive())
@@ -350,14 +435,19 @@ async def main(*, new_window: bool = False, network_only: bool = False) -> None:
             async with sessions.lease(context, page_id=page_id, human=True) as lease:
                 async with connect(lease["endpoint"], max_size=None) as browser_socket:
                     client = CdpClient(browser_socket)
-                    window = await client.send("Browser.getWindowForTarget",
-                                               {"targetId": lease["target_id"]})
-                    await client.send("Browser.setWindowBounds", {
-                        "windowId": window["windowId"],
-                        "bounds": {"left": 60, "top": 60, "width": 1200, "height": 850},
-                    })
-                    confirmed = await client.send("Browser.getWindowBounds",
-                                                  {"windowId": window["windowId"]})
+                    window = await client.send(
+                        "Browser.getWindowForTarget", {"targetId": lease["target_id"]}
+                    )
+                    await client.send(
+                        "Browser.setWindowBounds",
+                        {
+                            "windowId": window["windowId"],
+                            "bounds": {"left": 60, "top": 60, "width": 1200, "height": 850},
+                        },
+                    )
+                    confirmed = await client.send(
+                        "Browser.getWindowBounds", {"windowId": window["windowId"]}
+                    )
                     capture.record("browser.window_bounds", confirmed)
             await capture.send("Page.bringToFront")
             tree = await capture.send("Page.getFrameTree")
@@ -370,12 +460,21 @@ async def main(*, new_window: bool = False, network_only: bool = False) -> None:
             environment = await capture.environment("before-click")
             await sessions.handoff(context, page_id)
             capture.record("capture.ready_for_user", {"page_id": page_id})
-            print(json.dumps({"event": "READY_FOR_MANUAL_CLICK", "output": str(output),
-                              "page_id": page_id, "utc": utc(),
-                              "mode": "network_only" if network_only else "full_diagnostic",
-                              "webdriver": environment.get("webdriver"),
-                              "title": environment.get("title"),
-                              "observed_child_targets": len(capture.sessions) - 1}), flush=True)
+            print(
+                json.dumps(
+                    {
+                        "event": "READY_FOR_MANUAL_CLICK",
+                        "output": str(output),
+                        "page_id": page_id,
+                        "utc": utc(),
+                        "mode": "network_only" if network_only else "full_diagnostic",
+                        "webdriver": environment.get("webdriver"),
+                        "title": environment.get("title"),
+                        "observed_child_targets": len(capture.sessions) - 1,
+                    }
+                ),
+                flush=True,
+            )
             deadline = time.monotonic() + 1800
             ticks = 0
             while time.monotonic() < deadline and not (output / "stop.json").exists():
@@ -390,24 +489,31 @@ async def main(*, new_window: bool = False, network_only: bool = False) -> None:
             await capture.environment("after-click")
             if capture.tasks:
                 await asyncio.wait(capture.tasks, timeout=15)
-            report = {"ended_utc": utc(), "page_id": page_id,
-                      "responses_observed": capture.response_count,
-                      "trusted_pointer_events": capture.clicks,
-                      "pointer_observation_enabled": not network_only,
-                      "mode": "network_only" if network_only else "full_diagnostic",
-                      "child_frame_network_coverage": not network_only,
-                      "sessions_observed": clean(capture.sessions),
-                      "stop_reason": "user_diagnostic_stop" if (output / "stop.json").exists()
-                      else "recording_deadline_or_browser_disconnect",
-                      "captcha_actions": 0, "llm_calls": 0,
-                      "credential_policy": (
-                          "Auth/Cookie headers and verification payloads omitted; "
-                          "omissions explicit."
-                      )}
+            report = {
+                "ended_utc": utc(),
+                "page_id": page_id,
+                "responses_observed": capture.response_count,
+                "trusted_pointer_events": capture.clicks,
+                "pointer_observation_enabled": not network_only,
+                "mode": "network_only" if network_only else "full_diagnostic",
+                "child_frame_network_coverage": not network_only,
+                "sessions_observed": clean(capture.sessions),
+                "stop_reason": "user_diagnostic_stop"
+                if (output / "stop.json").exists()
+                else "recording_deadline_or_browser_disconnect",
+                "captcha_actions": 0,
+                "llm_calls": 0,
+                "credential_policy": (
+                    "Auth/Cookie headers and verification payloads omitted; omissions explicit."
+                ),
+            }
             (output / "report.json").write_text(
-                json.dumps(report, ensure_ascii=False, indent=2), "utf-8")
-            print(json.dumps({"event": "CAPTURE_FINISHED", "report": str(output / "report.json")}),
-                  flush=True)
+                json.dumps(report, ensure_ascii=False, indent=2), "utf-8"
+            )
+            print(
+                json.dumps({"event": "CAPTURE_FINISHED", "report": str(output / "report.json")}),
+                flush=True,
+            )
         finally:
             await capture.cleanup()
             for task in capture.tasks:
@@ -438,15 +544,25 @@ def redact_evidence(directory: Path) -> None:
         if after != before:
             path.write_text(after, "utf-8")
             changed.append(path.name)
-    print(json.dumps({"redacted_directory": str(directory), "files_rewritten": changed,
-                      "events_preserved": event_count}))
+    print(
+        json.dumps(
+            {
+                "redacted_directory": str(directory),
+                "files_rewritten": changed,
+                "events_preserved": event_count,
+            }
+        )
+    )
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--new-window", action="store_true")
-    parser.add_argument("--network-only", action="store_true",
-                        help="Network metadata only; no console observation or injected scripts")
+    parser.add_argument(
+        "--network-only",
+        action="store_true",
+        help="Network metadata only; no console observation or injected scripts",
+    )
     parser.add_argument("--redact-existing", type=Path)
     arguments = parser.parse_args()
     if arguments.redact_existing:

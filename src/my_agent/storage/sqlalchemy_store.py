@@ -321,13 +321,15 @@ class SqlAlchemyEventStore:
         return row_to_event(row) if row is not None else None
 
     async def load_for_state(
-        self, run_id: UUID, *, after_sequence: int = 0,
+        self,
+        run_id: UUID,
+        *,
+        after_sequence: int = 0,
     ) -> list[AgentEvent]:
         """Derived reducer view; full request archives stay in normal audit reads."""
         statement = (
             select(*_state_projection_columns())
-            .where(agent_events.c.run_id == str(run_id),
-                   agent_events.c.sequence > after_sequence)
+            .where(agent_events.c.run_id == str(run_id), agent_events.c.sequence > after_sequence)
             .order_by(agent_events.c.sequence)
         )
         async with self.engine.connect() as connection:

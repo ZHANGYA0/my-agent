@@ -24,12 +24,17 @@ class ListSkillsTool:
             risk_level=RiskLevel.R0_READ_ONLY,
         )
 
-    async def execute(self, arguments: dict[str, Any],
-                      context: ToolExecutionContext) -> dict[str, Any]:
+    async def execute(
+        self, arguments: dict[str, Any], context: ToolExecutionContext
+    ) -> dict[str, Any]:
         del arguments
-        return {"skills": [{k: v for k, v in skill.items() if k != "content"}
-                           for skill in context.skill_snapshot.get("skills", [])],
-                "diagnostics": context.skill_snapshot.get("diagnostics", [])}
+        return {
+            "skills": [
+                {k: v for k, v in skill.items() if k != "content"}
+                for skill in context.skill_snapshot.get("skills", [])
+            ],
+            "diagnostics": context.skill_snapshot.get("diagnostics", []),
+        }
 
 
 class ReadSkillTool:
@@ -37,21 +42,27 @@ class ReadSkillTool:
     def spec(self) -> ToolSpec:
         return ToolSpec(
             name="skill_read",
-            description=("Read a skill's instructions from this run's snapshot. Optional path "
-                         "reads a UTF-8 reference or script relative to that skill's directory; "
-                         "scripts are returned as text and never executed."),
+            description=(
+                "Read a skill's instructions from this run's snapshot. Optional path "
+                "reads a UTF-8 reference or script relative to that skill's directory; "
+                "scripts are returned as text and never executed."
+            ),
             input_schema={
                 "type": "object",
-                "properties": {"name": {"type": "string", "minLength": 1},
-                               "path": {"type": "string", "minLength": 1}},
-                "required": ["name"], "additionalProperties": False,
+                "properties": {
+                    "name": {"type": "string", "minLength": 1},
+                    "path": {"type": "string", "minLength": 1},
+                },
+                "required": ["name"],
+                "additionalProperties": False,
             },
             risk_level=RiskLevel.R0_READ_ONLY,
             resource_scopes=["skills:read"],
         )
 
-    async def execute(self, arguments: dict[str, Any],
-                      context: ToolExecutionContext) -> dict[str, Any]:
+    async def execute(
+        self, arguments: dict[str, Any], context: ToolExecutionContext
+    ) -> dict[str, Any]:
         try:
             return await asyncio.to_thread(self._read, arguments, context)
         except (SkillLoadError, OSError, RuntimeError) as error:
@@ -62,8 +73,9 @@ class ReadSkillTool:
     @staticmethod
     def _read(arguments: dict[str, Any], context: ToolExecutionContext) -> dict[str, Any]:
         name = str(arguments["name"])
-        skill = next((s for s in context.skill_snapshot.get("skills", [])
-                      if s["name"] == name), None)
+        skill = next(
+            (s for s in context.skill_snapshot.get("skills", []) if s["name"] == name), None
+        )
         if skill is None:
             raise PublicToolValueError(ToolFailureCode.SKILL_UNAVAILABLE)
         requested = str(arguments.get("path", "SKILL.md"))
@@ -80,8 +92,9 @@ class ReadSkillTool:
         resolved_root, resolved_target = root.resolve(), target.resolve()
         if not resolved_target.is_relative_to(resolved_root):
             raise SkillLoadError("Skill resource path escapes its directory.")
-        if (is_sensitive_workspace_path(root, target)
-                or is_sensitive_workspace_path(resolved_root, resolved_target)):
+        if is_sensitive_workspace_path(root, target) or is_sensitive_workspace_path(
+            resolved_root, resolved_target
+        ):
             raise SkillLoadError("Sensitive files cannot be read as skill resources.")
         # Prevent replacing a package directory with a link after Run creation.
         if resolved_root != root:
@@ -89,5 +102,10 @@ class ReadSkillTool:
         if resolved_target == (root / "SKILL.md").resolve():
             return {**skill, "snapshot": True}
         content, raw = read_skill_text(target, root)
-        return {"name": name, "path": str(target), "content": content,
-                "sha256": hashlib.sha256(raw).hexdigest(), "snapshot": False}
+        return {
+            "name": name,
+            "path": str(target),
+            "content": content,
+            "sha256": hashlib.sha256(raw).hexdigest(),
+            "snapshot": False,
+        }

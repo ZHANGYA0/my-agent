@@ -43,7 +43,8 @@ def _event_owns_stored_ref(event: AgentEvent, ref: str) -> bool:
         return False
     call_data = cast(dict[str, Any], call)
     return call_data.get("name") in {"run_command", "run_high_risk_command"} and ref in {
-        payload.get("stdout_ref"), payload.get("stderr_ref")
+        payload.get("stdout_ref"),
+        payload.get("stderr_ref"),
     }
 
 
@@ -61,8 +62,11 @@ class _ResultAccessor:
             self._views.move_to_end(ref)
             return self._views[ref]
         rest = await self.read(ref, context, 0, head.total_bytes)
-        raw = (base64.b64decode(rest.content_base64) if rest.content_base64 is not None
-               else rest.content.encode("utf-8"))
+        raw = (
+            base64.b64decode(rest.content_base64)
+            if rest.content_base64 is not None
+            else rest.content.encode("utf-8")
+        )
         view = await asyncio.to_thread(ResultView.from_text, raw.decode("utf-8", errors="replace"))
         # Concurrent readers can finish building the same view during the await above.
         # Reuse the winner rather than counting one cache entry multiple times.
@@ -117,9 +121,10 @@ class _ResultAccessor:
         assert event_match is not None
         event = next(
             (
-                item for item in source_events
-                if item.type in {EventType.TOOL_COMPLETED, EventType.TOOL_FAILED,
-                                 EventType.HUMAN_INPUT_RESUMED}
+                item
+                for item in source_events
+                if item.type
+                in {EventType.TOOL_COMPLETED, EventType.TOOL_FAILED, EventType.HUMAN_INPUT_RESUMED}
                 and isinstance(item.payload.get("call"), dict)
                 and item.payload["call"].get("call_id") == event_match.group("call")
             ),
@@ -132,9 +137,11 @@ class _ResultAccessor:
             envelope = json.loads(output)
         except (TypeError, ValueError):
             envelope = None
-        if (event.payload.get("output_format") != "complete-v1"
-                and isinstance(envelope, dict)
-                and cast(dict[str, Any], envelope).get("truncated") is True):
+        if (
+            event.payload.get("output_format") != "complete-v1"
+            and isinstance(envelope, dict)
+            and cast(dict[str, Any], envelope).get("truncated") is True
+        ):
             stored_ref = cast(dict[str, Any], envelope).get("result_ref")
             # Command output is already a bounded metadata envelope: its stdout/stderr
             # streams have separate immutable refs. Return that envelope so callers can
@@ -268,9 +275,14 @@ class ReadToolResultTool:
         if not legacy:
             ref = str(arguments["ref"])
             view = await self._accessor.view(ref, context)
-            return read_page(view, ref, fits, start_line=int(arguments.get("start_line", 1)),
-                             limit=int(arguments.get("limit", 100)),
-                             cursor=arguments.get("cursor"))
+            return read_page(
+                view,
+                ref,
+                fits,
+                start_line=int(arguments.get("start_line", 1)),
+                limit=int(arguments.get("limit", 100)),
+                cursor=arguments.get("cursor"),
+            )
         ref = str(arguments["ref"])
         limit_bytes = int(arguments.get("tail_bytes", arguments.get("limit_bytes", 4_096)))
         offset_bytes = int(arguments.get("offset_bytes", 0))
@@ -278,8 +290,11 @@ class ReadToolResultTool:
             head = await self._accessor.read(ref, context, 0, 1)
             offset_bytes = max(0, head.total_bytes - limit_bytes)
         result = await self._accessor.read(ref, context, offset_bytes, limit_bytes)
-        raw = (base64.b64decode(result.content_base64) if result.content_base64 is not None
-               else result.content.encode("utf-8"))
+        raw = (
+            base64.b64decode(result.content_base64)
+            if result.content_base64 is not None
+            else result.content.encode("utf-8")
+        )
 
         def build(count: int) -> dict[str, Any]:
             part = raw[:count]
@@ -289,11 +304,16 @@ class ReadToolResultTool:
                 content = part.decode("utf-8", errors="replace")
                 encoded = base64.b64encode(part).decode("ascii")
             end = offset_bytes + count
-            return {"ref": ref, "offset_bytes": offset_bytes, "returned_bytes": count,
-                    "total_bytes": result.total_bytes, "has_more": end < result.total_bytes,
-                    "content": content,
-                    "next_offset_bytes": end if end < result.total_bytes else None,
-                    **({"content_base64": encoded} if encoded is not None else {})}
+            return {
+                "ref": ref,
+                "offset_bytes": offset_bytes,
+                "returned_bytes": count,
+                "total_bytes": result.total_bytes,
+                "has_more": end < result.total_bytes,
+                "content": content,
+                "next_offset_bytes": end if end < result.total_bytes else None,
+                **({"content_base64": encoded} if encoded is not None else {}),
+            }
 
         low, high = 0, len(raw)
         while low < high:
@@ -335,23 +355,33 @@ class SearchToolResultTool:
                     "query": {"type": "string", "minLength": 1, "maxLength": 200},
                     "case_sensitive": {"type": "boolean", "default": False},
                     "cursor": {"type": "string", "minLength": 1, "maxLength": 2048},
-                    "context_chars": {"type": "integer", "minimum": 0, "maximum": 2048,
-                                      "description": "Maximum surrounding characters per side; "
-                                                     "may be reduced to fit dense hits."},
-                    "max_scan_chars": {"type": "integer", "minimum": 1,
-                                       "maximum": 4 * 1024 * 1024},
+                    "context_chars": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 2048,
+                        "description": "Maximum surrounding characters per side; "
+                        "may be reduced to fit dense hits.",
+                    },
+                    "max_scan_chars": {"type": "integer", "minimum": 1, "maximum": 4 * 1024 * 1024},
                     "offset_bytes": {"type": "integer", "minimum": 0},
                     "max_matches": {"type": "integer", "minimum": 1, "maximum": 20},
                     "max_results": {
-                        "type": "integer", "minimum": 1, "maximum": 20,
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 20,
                         "description": "Alias of max_matches for consistency with search tools.",
                     },
                     "context_bytes": {
-                        "type": "integer", "minimum": 40, "maximum": 2_048, "default": 400,
+                        "type": "integer",
+                        "minimum": 40,
+                        "maximum": 2_048,
+                        "default": 400,
                     },
                     "max_scan_bytes": {
-                        "type": "integer", "minimum": 32_768,
-                        "maximum": 4 * 1024 * 1024, "default": 1024 * 1024,
+                        "type": "integer",
+                        "minimum": 32_768,
+                        "maximum": 4 * 1024 * 1024,
+                        "default": 1024 * 1024,
                     },
                 },
                 "required": ["ref", "query"],
@@ -376,13 +406,16 @@ class SearchToolResultTool:
             ref = str(arguments["ref"])
             view = await self._accessor.view(ref, context)
             return search_page(
-                view, ref, str(arguments["query"]), fits,
+                view,
+                ref,
+                str(arguments["query"]),
+                fits,
                 cursor=arguments.get("cursor"),
                 case_sensitive=bool(arguments.get("case_sensitive", False)),
                 max_matches=int(arguments.get("max_matches", arguments.get("max_results", 10))),
-                context_chars=int(arguments.get(
-                    "context_chars", arguments.get("context_bytes", 200)
-                )),
+                context_chars=int(
+                    arguments.get("context_chars", arguments.get("context_bytes", 200))
+                ),
                 max_scan_chars=int(arguments.get("max_scan_chars", 1024 * 1024)),
             )
         result = await self._search_raw(arguments, context)
@@ -396,7 +429,9 @@ class SearchToolResultTool:
         return result
 
     async def _search_raw(
-        self, arguments: dict[str, Any], context: ToolExecutionContext,
+        self,
+        arguments: dict[str, Any],
+        context: ToolExecutionContext,
     ) -> dict[str, Any]:
         ref = str(arguments["ref"])
         query = str(arguments["query"])
@@ -419,7 +454,8 @@ class SearchToolResultTool:
             scanned_bytes += chunk.returned_bytes
             haystack = (
                 base64.b64decode(chunk.content_base64)
-                if chunk.content_base64 is not None else chunk.content.encode("utf-8")
+                if chunk.content_base64 is not None
+                else chunk.content.encode("utf-8")
             )
             search_haystack = haystack if case_sensitive else haystack.lower()
             total_bytes = chunk.total_bytes

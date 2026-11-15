@@ -26,9 +26,12 @@ def _events(path: Path) -> list[AgentEvent]:
         database.row_factory = sqlite3.Row
         rows = database.execute("SELECT * FROM agent_events ORDER BY sequence").fetchall()
     return [
-        AgentEvent.model_validate({
-            **dict(row), "payload": json.loads(row["payload"]),
-        })
+        AgentEvent.model_validate(
+            {
+                **dict(row),
+                "payload": json.loads(row["payload"]),
+            }
+        )
         for row in rows
     ]
 
@@ -88,7 +91,10 @@ def inspect(run_directory: Path, task_id: str | None) -> dict[str, Any]:
     failures: list[dict[str, Any]] = []
     for event in events:
         if event.type.value not in {
-            "context.compaction_failed", "model.failed", "run.failed", "run.budget_exhausted"
+            "context.compaction_failed",
+            "model.failed",
+            "run.failed",
+            "run.budget_exhausted",
         }:
             continue
         detail: dict[str, Any] = {

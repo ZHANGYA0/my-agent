@@ -19,23 +19,40 @@ class Browser:
         self.page = page
 
     async def render(
-        self, url: str, *, timeout_seconds: float, context: ToolExecutionContext,
+        self,
+        url: str,
+        *,
+        timeout_seconds: float,
+        context: ToolExecutionContext,
     ) -> BrowserPage:
         return self.page
 
 
-@pytest.mark.parametrize("url", [
-    "chrome-error://chromewebdata/", "edge-error://edgewebdata/", "about:blank",
-])
+@pytest.mark.parametrize(
+    "url",
+    [
+        "chrome-error://chromewebdata/",
+        "edge-error://edgewebdata/",
+        "about:blank",
+    ],
+)
 async def test_browser_internal_page_is_not_a_successful_fetch(tmp_path: Path, url: str) -> None:
-    tool = BrowserRenderTool(Browser(BrowserPage(
-        url=url, html="<h1>SECRET ERR_CONNECTION_RESET</h1>",
-    )))
+    tool = BrowserRenderTool(
+        Browser(
+            BrowserPage(
+                url=url,
+                html="<h1>SECRET ERR_CONNECTION_RESET</h1>",
+            )
+        )
+    )
     executor = DefaultToolExecutor(ToolRegistry([tool]))
     with pytest.raises(ToolExecutionError) as caught:
         await executor.execute_with_artifacts(
-            ToolCall(call_id="failed-nav", name="browser_render",
-                     arguments={"url": "https://example.org/catalog"}),
+            ToolCall(
+                call_id="failed-nav",
+                name="browser_render",
+                arguments={"url": "https://example.org/catalog"},
+            ),
             ToolExecutionContext(run_id=uuid4(), workspace=tmp_path),
         )
     assert "connection_failed" in caught.value.public_summary
@@ -48,13 +65,17 @@ async def test_browser_internal_page_is_not_a_successful_fetch(tmp_path: Path, u
 
 @pytest.mark.parametrize("url", ["https://example.org/catalog", "http://example.org/catalog"])
 async def test_http_document_is_preserved_without_claiming_content_correctness(
-    tmp_path: Path, url: str,
+    tmp_path: Path,
+    url: str,
 ) -> None:
     html = "<h1>Are you a robot?</h1><p>A page can describe a challenge.</p>"
     tool = BrowserRenderTool(Browser(BrowserPage(url=url, html=html)))
     output = await DefaultToolExecutor(ToolRegistry([tool])).execute(
-        ToolCall(call_id="http-page", name="browser_render",
-                 arguments={"url": "https://example.org/catalog"}),
+        ToolCall(
+            call_id="http-page",
+            name="browser_render",
+            arguments={"url": "https://example.org/catalog"},
+        ),
         ToolExecutionContext(run_id=uuid4(), workspace=tmp_path),
     )
     assert json.loads(output)["html"] == html
@@ -62,15 +83,25 @@ async def test_http_document_is_preserved_without_claiming_content_correctness(
 
 
 async def test_render_source_limit_keeps_partial_body_and_stderr(tmp_path: Path) -> None:
-    tool = BrowserRenderTool(Browser(BrowserPage(
-        url="https://example.org/catalog", html="captured partial body",
-        stderr="original browser diagnostic", truncated=True,
-    )))
+    tool = BrowserRenderTool(
+        Browser(
+            BrowserPage(
+                url="https://example.org/catalog",
+                html="captured partial body",
+                stderr="original browser diagnostic",
+                truncated=True,
+            )
+        )
+    )
     with pytest.raises(ToolExecutionError) as caught:
-        await DefaultToolExecutor(ToolRegistry([tool])).execute(ToolCall(
-            call_id="source-limit", name="browser_render",
-            arguments={"url": "https://example.org/catalog"},
-        ), ToolExecutionContext(run_id=uuid4(), workspace=tmp_path))
+        await DefaultToolExecutor(ToolRegistry([tool])).execute(
+            ToolCall(
+                call_id="source-limit",
+                name="browser_render",
+                arguments={"url": "https://example.org/catalog"},
+            ),
+            ToolExecutionContext(run_id=uuid4(), workspace=tmp_path),
+        )
     assert "not local display pagination" in caught.value.public_summary
     assert caught.value.source_response and caught.value.source_response.truncated
     diagnostics = json.loads(caught.value.source_response.excerpt)

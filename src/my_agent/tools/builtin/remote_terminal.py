@@ -31,13 +31,21 @@ class RemoteTerminalTool:
                 "Long output is saved; use tool_result_read/search when delivery is partial. "
                 "No access to the host project, credentials or Docker socket is granted."
             ),
-            input_schema={"type": "object", "additionalProperties": False,
-                          "properties": {
-                              "command": {"type": "string", "minLength": 1},
-                              "cwd": {"type": "string", "pattern": "^/"},
-                              "timeout_seconds": {"type": "integer", "minimum": 1,
-                                                  "maximum": 590, "default": 120},
-                          }, "required": ["command"]},
+            input_schema={
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "command": {"type": "string", "minLength": 1},
+                    "cwd": {"type": "string", "pattern": "^/"},
+                    "timeout_seconds": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 590,
+                        "default": 120,
+                    },
+                },
+                "required": ["command"],
+            },
             risk_level=RiskLevel.R2_EXTERNAL_OR_COMMAND,
             side_effect_type=ToolSideEffect.PROCESS,
             resource_scopes=["terminal:assigned_environment"],
@@ -45,11 +53,15 @@ class RemoteTerminalTool:
             max_result_bytes=65_536,
         )
 
-    async def execute(self, arguments: dict[str, Any],
-                      context: ToolExecutionContext) -> dict[str, Any]:
-        return await self._execute({
-            "command": arguments["command"], "cwd": arguments.get("cwd"),
-            "timeout_seconds": arguments.get("timeout_seconds", 120),
-            "run_id": str(context.run_id),
-            "idempotency_key": context.idempotency_key,
-        })
+    async def execute(
+        self, arguments: dict[str, Any], context: ToolExecutionContext
+    ) -> dict[str, Any]:
+        return await self._execute(
+            {
+                "command": arguments["command"],
+                "cwd": arguments.get("cwd"),
+                "timeout_seconds": arguments.get("timeout_seconds", 120),
+                "run_id": str(context.run_id),
+                "idempotency_key": context.idempotency_key,
+            }
+        )

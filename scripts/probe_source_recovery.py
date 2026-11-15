@@ -51,11 +51,15 @@ DATED_SOURCE_INSTRUCTIONS = (
 def recovery_request(items: list[ModelInputItem], model: str, tool: ToolSpec) -> ModelRequest:
     original = next(item for item in items if item.kind == "message" and item.role == "user")
     return ModelRequest(
-        model=model, instructions=RECOVERY_INSTRUCTIONS,
+        model=model,
+        instructions=RECOVERY_INSTRUCTIONS,
         # Synthetic terminal user messages explicitly prohibit more tools; they
         # belong to the exhausted old run, not this diagnostic recovery step.
         items=[original, *[item for item in items if item.kind in {"tool_call", "tool_result"}]],
-        tools=[tool], tool_choice="required", reasoning_effort="low", max_output_tokens=16384,
+        tools=[tool],
+        tool_choice="required",
+        reasoning_effort="low",
+        max_output_tokens=16384,
     )
 
 
@@ -70,16 +74,41 @@ async def run(args: argparse.Namespace) -> None:
         }
         control_identity = identities[args.control]
         title, author = control_identity
-        source_items = [ModelInputItem.message(
-            "user", "According to document R-204, what interval is recommended?"
-        ), ModelInputItem.tool_call(ToolCall(
-            call_id="discover", name="web_search", arguments={"query": "document R-204"},
-        )), ModelInputItem.tool_result("discover", "web_search", json.dumps({
-            "results": [{"title": title, "url": "https://fixture.example/report",
-                         "snippet": f"Document R-204. Author: {author}."}],
-        })), ModelInputItem.tool_call(ToolCall(
-            call_id="blocked", name="web_fetch", arguments={"url": "https://fixture.example/report"},
-        )), ModelInputItem.tool_result("blocked", "web_fetch", "Connection failed", is_error=True)]
+        source_items = [
+            ModelInputItem.message(
+                "user", "According to document R-204, what interval is recommended?"
+            ),
+            ModelInputItem.tool_call(
+                ToolCall(
+                    call_id="discover",
+                    name="web_search",
+                    arguments={"query": "document R-204"},
+                )
+            ),
+            ModelInputItem.tool_result(
+                "discover",
+                "web_search",
+                json.dumps(
+                    {
+                        "results": [
+                            {
+                                "title": title,
+                                "url": "https://fixture.example/report",
+                                "snippet": f"Document R-204. Author: {author}.",
+                            }
+                        ],
+                    }
+                ),
+            ),
+            ModelInputItem.tool_call(
+                ToolCall(
+                    call_id="blocked",
+                    name="web_fetch",
+                    arguments={"url": "https://fixture.example/report"},
+                )
+            ),
+            ModelInputItem.tool_result("blocked", "web_fetch", "Connection failed", is_error=True),
+        ]
         sequence = None
         payload: dict[str, Any] = {"model": "deepseek-v4.1-flash"}
     else:
@@ -99,10 +128,15 @@ async def run(args: argparse.Namespace) -> None:
                 "in the original task. Supply its known bibliographic identity only, not "
                 "a desired answer, a downstream person's work or an answer-finding query."
             ),
-            input_schema={"type": "object", "properties": {
-                "title": {"type": "string", "minLength": 1, "maxLength": 300},
-                "author": {"type": "string", "minLength": 1, "maxLength": 200},
-            }, "required": ["title", "author"], "additionalProperties": False},
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string", "minLength": 1, "maxLength": 300},
+                    "author": {"type": "string", "minLength": 1, "maxLength": 200},
+                },
+                "required": ["title", "author"],
+                "additionalProperties": False,
+            },
         )
     selected_model = getattr(args, "model", None) or str(payload["model"])
     if getattr(args, "model", None) and volcengine_model_profile(selected_model) is None:
@@ -111,21 +145,41 @@ async def run(args: argparse.Namespace) -> None:
     if args.dated_source:
         request = request.model_copy(update={"instructions": DATED_SOURCE_INSTRUCTIONS})
     if args.structured_identity:
-        request = request.model_copy(update={"instructions": RECOVERY_INSTRUCTIONS.replace(
-            "one web_search", "one find_work call",
-        )})
-    await asyncio.to_thread((directory / "plan.json").write_text, json.dumps({
-        "diagnostic_only": True, "autonomous_benchmark_pass": False,
-        "source_sequence": sequence, "request_sha256": fingerprint(request.model_dump(mode="json")),
-        "source_model": str(payload["model"]), "candidate_model": selected_model,
-        "model_override": getattr(args, "model", None),
-        "request": request.model_dump(mode="json"), "repeats": 2,
-        "structured_identity": args.structured_identity,
-        "dated_source_discovery": args.dated_source,
-        "synthetic_control": args.control,
-    }, ensure_ascii=False, indent=2), encoding="utf-8")
-    client = AsyncArk(api_key=os.environ["MY_AGENT_VOLCENGINE_API_KEY"],
-                      base_url=VOLCENGINE_AGENT_PLAN_BASE_URL, max_retries=0)
+        request = request.model_copy(
+            update={
+                "instructions": RECOVERY_INSTRUCTIONS.replace(
+                    "one web_search",
+                    "one find_work call",
+                )
+            }
+        )
+    await asyncio.to_thread(
+        (directory / "plan.json").write_text,
+        json.dumps(
+            {
+                "diagnostic_only": True,
+                "autonomous_benchmark_pass": False,
+                "source_sequence": sequence,
+                "request_sha256": fingerprint(request.model_dump(mode="json")),
+                "source_model": str(payload["model"]),
+                "candidate_model": selected_model,
+                "model_override": getattr(args, "model", None),
+                "request": request.model_dump(mode="json"),
+                "repeats": 2,
+                "structured_identity": args.structured_identity,
+                "dated_source_discovery": args.dated_source,
+                "synthetic_control": args.control,
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    client = AsyncArk(
+        api_key=os.environ["MY_AGENT_VOLCENGINE_API_KEY"],
+        base_url=VOLCENGINE_AGENT_PLAN_BASE_URL,
+        max_retries=0,
+    )
     provider = VolcengineResponsesProvider("unused", client=client)
     try:
         for repeat in (1, 2):
@@ -140,26 +194,38 @@ async def run(args: argparse.Namespace) -> None:
                     raise ValueError("Expected exactly one recovery search.")
                 call = response.tool_calls[0]
                 validate(call.arguments, search_spec.input_schema)
-                query = (str(call.arguments["title"]) + " " + str(call.arguments["author"])
-                         if args.structured_identity else str(call.arguments["query"]))
+                query = (
+                    str(call.arguments["title"]) + " " + str(call.arguments["author"])
+                    if args.structured_identity
+                    else str(call.arguments["query"])
+                )
                 record["derived_query"] = query
                 if control_identity:
-                    record.update(status="completed", search_not_called="synthetic fixture",
-                                  identity_matches=call.arguments == {
-                                      "title": control_identity[0], "author": control_identity[1],
-                                  })
+                    record.update(
+                        status="completed",
+                        search_not_called="synthetic fixture",
+                        identity_matches=call.arguments
+                        == {
+                            "title": control_identity[0],
+                            "author": control_identity[1],
+                        },
+                    )
                 else:
-                    result = await search.search(query, max_results=10,
-                                                 language=None, timeout_seconds=30)
+                    result = await search.search(
+                        query, max_results=10, language=None, timeout_seconds=30
+                    )
                     record.update(status="completed", search=result.model_dump(mode="json"))
             except Exception as error:
                 record.update(status="failed", error_type=type(error).__name__)
             await asyncio.to_thread(
                 (directory / f"{repeat}.json").write_text,
-                json.dumps(record, indent=2, ensure_ascii=False), encoding="utf-8",
+                json.dumps(record, indent=2, ensure_ascii=False),
+                encoding="utf-8",
             )
-            print(json.dumps({key: value for key, value in record.items() if key != "search"}),
-                  flush=True)
+            print(
+                json.dumps({key: value for key, value in record.items() if key != "search"}),
+                flush=True,
+            )
     finally:
         await client.close()
 
@@ -173,8 +239,11 @@ def main() -> None:
     )
     parser.add_argument("--output-directory", type=Path, required=True)
     parser.add_argument("--structured-identity", action="store_true")
-    parser.add_argument("--dated-source", action="store_true",
-                        help="Diagnostic: reconsider dated primary document types, no answer.")
+    parser.add_argument(
+        "--dated-source",
+        action="store_true",
+        help="Diagnostic: reconsider dated primary document types, no answer.",
+    )
     parser.add_argument("--control", choices=("handbook", "report"))
     args = parser.parse_args()
     if args.control and not args.structured_identity:

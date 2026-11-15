@@ -40,16 +40,26 @@ _STREAM_CLOSE_GRACE_SECONDS = 0.25
 class VolcengineResponsesProvider(OpenAIResponsesProvider):
     """Use the official Ark SDK on the Agent Plan subscription endpoint."""
 
-    def __init__(self, api_key: str, *, client: AsyncArk | AsyncOpenAI | None = None,
-                 api_capture: ApiCaptureStore | None = None) -> None:
+    def __init__(
+        self,
+        api_key: str,
+        *,
+        client: AsyncArk | AsyncOpenAI | None = None,
+        api_capture: ApiCaptureStore | None = None,
+    ) -> None:
         def create_client() -> AsyncArk:
             from arkruntime import AsyncArk  # pyright: ignore[reportMissingTypeStubs]
 
             return AsyncArk(
-                api_key=api_key, base_url=VOLCENGINE_AGENT_PLAN_BASE_URL,
-                http_client=(capture_async_client(api_capture, provider="volcengine",
-                                                 timeout=600, follow_redirects=True)
-                             if api_capture is not None else None),
+                api_key=api_key,
+                base_url=VOLCENGINE_AGENT_PLAN_BASE_URL,
+                http_client=(
+                    capture_async_client(
+                        api_capture, provider="volcengine", timeout=600, follow_redirects=True
+                    )
+                    if api_capture is not None
+                    else None
+                ),
             )
 
         resolved_client = client if client is not None else LazyClient(create_client)
@@ -77,7 +87,9 @@ class VolcengineResponsesProvider(OpenAIResponsesProvider):
         if len(json.dumps(arguments, ensure_ascii=True).encode("utf-8")) >= 64_000_000:
             raise ModelProviderError(
                 "Ark request body exceeds the 64 MB limit.",
-                kind=ProviderErrorKind.CONTEXT_WINDOW, retryable=False, attempts=0,
+                kind=ProviderErrorKind.CONTEXT_WINDOW,
+                retryable=False,
+                attempts=0,
             )
         return arguments
 
@@ -116,7 +128,8 @@ class VolcengineResponsesProvider(OpenAIResponsesProvider):
                     "response.reasoning_summary_text.delta",
                 }:
                     target = (
-                        reasoning_text if event_type == "response.reasoning_text.delta"
+                        reasoning_text
+                        if event_type == "response.reasoning_text.delta"
                         else reasoning_summary
                     )
                     target.append(delta)
@@ -133,9 +146,7 @@ class VolcengineResponsesProvider(OpenAIResponsesProvider):
             if callable(raw_close):
                 close = cast(Callable[[], Coroutine[Any, Any, None]], raw_close)
                 close_task: asyncio.Task[None] = asyncio.create_task(close())
-                done, _ = await asyncio.wait(
-                    {close_task}, timeout=_STREAM_CLOSE_GRACE_SECONDS
-                )
+                done, _ = await asyncio.wait({close_task}, timeout=_STREAM_CLOSE_GRACE_SECONDS)
                 if close_task in done:
                     close_task.result()
                 else:

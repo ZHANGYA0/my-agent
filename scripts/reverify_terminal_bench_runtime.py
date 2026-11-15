@@ -12,10 +12,17 @@ import json
 import re
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any, Protocol
 
 from scripts import reverify_terminal_bench as original
 from scripts.prepare_terminal_bench import CommandJournal
+
+
+class JournalRun(Protocol):
+    def __call__(self, name: str, argv: list[str], *, timeout: float = 20) -> dict[str, Any]: ...
+
 
 RUNTIME = "/tmp/tb-verifier-bootstrap-runtime"
 RUNTIME_PATH = RUNTIME + "/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
@@ -28,13 +35,19 @@ PROBE = (
 )
 
 
-def prepare_runtime(run, docker: str, container: str, budget: float, clock=time.monotonic):
+def prepare_runtime(
+    run: JournalRun,
+    docker: str,
+    container: str,
+    budget: float,
+    clock: Callable[[], float] = time.monotonic,
+) -> float:
     """Only isolated verifier containers; no shell text comes from task outputs."""
     if not re.fullmatch(r"tb-verifier-envfix-[a-z0-9-]+", container):
         raise ValueError("Runtime preparation is restricted to owned verifier containers")
     start = clock()
 
-    def execute(label, command, *, allowed=(0,)):
+    def execute(label: str, command: str, *, allowed: tuple[int, ...] = (0,)) -> dict[str, Any]:
         remaining = budget - (clock() - start)
         if remaining <= 0:
             raise TimeoutError("Official verifier budget exhausted by bootstrap runtime")
@@ -73,7 +86,7 @@ def prepare_runtime(run, docker: str, container: str, budget: float, clock=time.
 
 
 class RuntimeJournal(CommandJournal):
-    def run(self, name, argv, *, timeout=20):
+    def run(self, name: str, argv: list[str], *, timeout: float = 20) -> dict[str, Any]:
         if not name.endswith("-prepare-dependencies"):
             return super().run(name, argv, timeout=timeout)
         if len(argv) < 5 or argv[1] != "exec" or argv[3:5] != ["python", "/verifier_env.py"]:
@@ -103,7 +116,7 @@ class RuntimeJournal(CommandJournal):
         return result
 
 
-def main():
+def main() -> None:
     if "--output" not in sys.argv:
         raise ValueError("Explicit independent output required")
     output = Path(sys.argv[sys.argv.index("--output") + 1]).resolve()

@@ -22,8 +22,9 @@ class DefaultContextBuilder:
     发出的 ModelRequest 不共享 RunState 内部可变对象, 并给外部数据增加不可信边界。
     """
 
-    def __init__(self, *, max_output_tokens: int | None = None,
-                 token_estimator: TokenEstimator | None = None) -> None:
+    def __init__(
+        self, *, max_output_tokens: int | None = None, token_estimator: TokenEstimator | None = None
+    ) -> None:
         self._max_output_tokens = max_output_tokens
         self._token_estimator = token_estimator
 
@@ -38,15 +39,15 @@ class DefaultContextBuilder:
         # 每个 item 都创建副本。Provider adapter 可以自由转换或规范化请求, 而不会反向污染
         # reducer 得到的状态; 不可信外部结果额外包上一段显式数据边界。
         specs = {tool.name: tool for tool in tools}
-        delivered = [project_tool_result(item, state.run_id, specs.get(item.name or ""),
-                                         self._token_estimator) for item in state.items]
+        delivered = [
+            project_tool_result(
+                item, state.run_id, specs.get(item.name or ""), self._token_estimator
+            )
+            for item in state.items
+        ]
         items = [
             (
-                item.model_copy(
-                    update={
-                        "content": wrap_tool_data(item.content or "")
-                    }
-                )
+                item.model_copy(update={"content": wrap_tool_data(item.content or "")})
                 if item.context_trust == "untrusted_external" and not image_references(item)
                 else item.model_copy(deep=True)
             )

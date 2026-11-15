@@ -197,11 +197,14 @@ def capture_async_client(
     # This small HTTPX-0.28 integration seam is covered by transport tests.
     internals = cast(Any, client)
     internals._transport = CapturingAsyncTransport(
-        internals._transport, store=store, provider=provider,
+        internals._transport,
+        store=store,
+        provider=provider,
     )
     internals._mounts = {
         pattern: CapturingAsyncTransport(transport, store=store, provider=provider)
-        if transport is not None else None
+        if transport is not None
+        else None
         for pattern, transport in internals._mounts.items()
     }
     if store is not None:
@@ -218,11 +221,14 @@ def capture_sync_client(
     client = httpx.Client(**kwargs)
     internals = cast(Any, client)
     internals._transport = CapturingTransport(
-        internals._transport, store=store, provider=provider,
+        internals._transport,
+        store=store,
+        provider=provider,
     )
     internals._mounts = {
         pattern: CapturingTransport(transport, store=store, provider=provider)
-        if transport is not None else None
+        if transport is not None
+        else None
         for pattern, transport in internals._mounts.items()
     }
     if store is not None:

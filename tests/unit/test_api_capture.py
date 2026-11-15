@@ -408,7 +408,9 @@ async def test_real_deepseek_sdk_buffered_reasoning_survives_gateway_timeout(
             gateway = ModelGateway(
                 DeepSeekResponsesProvider("test-credential", client=client),
                 ModelGatewayOptions(
-                    timeout_seconds=0.25, max_attempts=2, initial_backoff_seconds=0,
+                    timeout_seconds=0.25,
+                    max_attempts=2,
+                    initial_backoff_seconds=0,
                     transactional_stream=True,
                 ),
             )

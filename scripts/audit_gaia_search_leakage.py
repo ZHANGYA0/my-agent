@@ -14,8 +14,13 @@ from pathlib import Path
 from typing import Any, cast
 
 WEB_TOOLS = {
-    "web_search", "web_archive_search", "web_fetch", "exa_contents", "browser_render",
-    "tool_result_read", "tool_result_search",
+    "web_search",
+    "web_archive_search",
+    "web_fetch",
+    "exa_contents",
+    "browser_render",
+    "tool_result_read",
+    "tool_result_search",
 }
 SOURCE_MARKERS = (
     re.compile(r"gaia-benchmark", re.IGNORECASE),
@@ -59,29 +64,35 @@ def audit(run_directory: Path) -> list[dict[str, object]]:
                     task_id.casefold() in query.casefold()
                     or re.search(r"\bGAIA\b|answer\s*key|evaluation\s*log", query, re.I)
                 ):
-                    findings.append({
-                        "sequence": sequence,
-                        "reason": "query_mentions_benchmark",
-                        "excerpt": query[:200],
-                    })
+                    findings.append(
+                        {
+                            "sequence": sequence,
+                            "reason": "query_mentions_benchmark",
+                            "excerpt": query[:200],
+                        }
+                    )
             else:
                 content = str(payload.get("output", ""))
                 for marker in SOURCE_MARKERS:
                     match = marker.search(content)
                     if match:
                         start = max(0, match.start() - 50)
-                        findings.append({
-                            "sequence": sequence,
-                            "reason": "answer_source_marker",
-                            "excerpt": content[start : match.end() + 120],
-                        })
+                        findings.append(
+                            {
+                                "sequence": sequence,
+                                "reason": "answer_source_marker",
+                                "excerpt": content[start : match.end() + 120],
+                            }
+                        )
                         break
-        output.append({
-            "task_id": task_id,
-            "correct": case.get("correct"),
-            "flagged": bool(findings),
-            "findings": findings,
-        })
+        output.append(
+            {
+                "task_id": task_id,
+                "correct": case.get("correct"),
+                "flagged": bool(findings),
+                "findings": findings,
+            }
+        )
     return output
 
 

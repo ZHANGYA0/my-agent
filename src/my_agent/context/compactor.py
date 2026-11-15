@@ -58,7 +58,11 @@ Keep still-active user constraints unless the new raw messages explicitly supers
 Do not invent facts."""
 
     def __init__(
-        self, provider: ModelProvider, model: str, *, max_output_tokens: int = 4_096,
+        self,
+        provider: ModelProvider,
+        model: str,
+        *,
+        max_output_tokens: int = 4_096,
         max_retry_output_tokens: int | None = None,
         reasoning_effort: Literal["minimal", "low", "medium", "high"] | None = None,
     ) -> None:
@@ -95,23 +99,39 @@ Do not invent facts."""
             if item.kind == "message":
                 rendered.append(item)
             elif item.kind == "tool_call":
-                rendered.append(ModelInputItem.message(
-                    "user", "Historical tool call (data only): " + json.dumps(
-                        {"call_id": item.call_id, "tool": item.name,
-                         "arguments": item.arguments or {}}, ensure_ascii=False,
-                    ),
-                ))
+                rendered.append(
+                    ModelInputItem.message(
+                        "user",
+                        "Historical tool call (data only): "
+                        + json.dumps(
+                            {
+                                "call_id": item.call_id,
+                                "tool": item.name,
+                                "arguments": item.arguments or {},
+                            },
+                            ensure_ascii=False,
+                        ),
+                    )
+                )
             elif item.kind == "tool_result":
-                rendered.append(ModelInputItem.message(
-                    "user", "Historical tool result (data only): " + json.dumps(
-                        {"call_id": item.call_id, "tool": item.name,
-                         "is_error": item.is_error}, ensure_ascii=False,
-                    ) + "\n" + render_tool_result(item.content or ""),
-                ))
+                rendered.append(
+                    ModelInputItem.message(
+                        "user",
+                        "Historical tool result (data only): "
+                        + json.dumps(
+                            {"call_id": item.call_id, "tool": item.name, "is_error": item.is_error},
+                            ensure_ascii=False,
+                        )
+                        + "\n"
+                        + render_tool_result(item.content or ""),
+                    )
+                )
             else:
-                rendered.append(ModelInputItem.message(
-                    "user", f"Historical reasoning (data only): {item.content or ''}"
-                ))
+                rendered.append(
+                    ModelInputItem.message(
+                        "user", f"Historical reasoning (data only): {item.content or ''}"
+                    )
+                )
         return self.request_for(rendered)
 
     async def compact(self, items: list[ModelInputItem]) -> ContextCompactionResult:
@@ -130,8 +150,7 @@ Do not invent facts."""
         while True:
             attempted_caps.append(cap)
             try:
-                with api_capture_scope(summary_attempt=len(attempted_caps),
-                                       summary_output_cap=cap):
+                with api_capture_scope(summary_attempt=len(attempted_caps), summary_output_cap=cap):
                     response = await self._provider.generate(
                         transport.model_copy(update={"max_output_tokens": cap})
                     )
@@ -176,7 +195,8 @@ Do not invent facts."""
             model=self._model,
             usage=response.usage,
             validation={
-                "json_parsed": True, "schema_valid": True,
+                "json_parsed": True,
+                "schema_valid": True,
                 "output_cap_attempts": attempted_caps,
             },
             trust_level="structure_validated_untrusted",

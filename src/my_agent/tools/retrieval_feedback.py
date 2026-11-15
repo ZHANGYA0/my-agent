@@ -23,26 +23,40 @@ class RetrievalStage(StrEnum):
 
 
 # Only controls trusted automatic explanations, never retention of source data.
-_EXPLAINED_TAGS = frozenset({
-    "CRAWL_UNKNOWN_ERROR", "CONTENT_NOT_CACHED", "CRAWL_LIVECRAWL_TIMEOUT", "CRAWL_NOT_FOUND",
-})
+_EXPLAINED_TAGS = frozenset(
+    {
+        "CRAWL_UNKNOWN_ERROR",
+        "CONTENT_NOT_CACHED",
+        "CRAWL_LIVECRAWL_TIMEOUT",
+        "CRAWL_NOT_FOUND",
+    }
+)
 
 
 class PublicRetrievalError(PublicToolError):
     def __init__(
-        self, service: RetrievalService, stage: RetrievalStage,
-        *, tag: object = None, provider_status: object = None,
+        self,
+        service: RetrievalService,
+        stage: RetrievalStage,
+        *,
+        tag: object = None,
+        provider_status: object = None,
         evidence: HttpErrorEvidence | None = None,
     ) -> None:
         self.service = RetrievalService(service)
         self.stage = RetrievalStage(stage)
         self.tag = tag if isinstance(tag, str) and tag in _EXPLAINED_TAGS else "unknown"
-        self.provider_status = (provider_status if type(provider_status) is int
-                                and 100 <= provider_status <= 599 else None)
+        self.provider_status = (
+            provider_status
+            if type(provider_status) is int and 100 <= provider_status <= 599
+            else None
+        )
         self.source_response = evidence
-        super().__init__(ToolFailureCode.EXTRACTION_UNAVAILABLE
-                         if self.stage == RetrievalStage.EXTRACTION
-                         else ToolFailureCode.CONNECTION_FAILED)
+        super().__init__(
+            ToolFailureCode.EXTRACTION_UNAVAILABLE
+            if self.stage == RetrievalStage.EXTRACTION
+            else ToolFailureCode.CONNECTION_FAILED
+        )
 
     @property
     def public_summary(self) -> str:
@@ -54,8 +68,10 @@ class PublicRetrievalError(PublicToolError):
             details += f"Exa API HTTP 200; per-URL status=non-success; provider_tag={tag}. "
             status = self.provider_status
             if type(status) is int and 100 <= status <= 599:
-                details += (f"Provider-reported httpStatusCode={status}; "
-                            "this is not a verified origin HTTP status. ")
+                details += (
+                    f"Provider-reported httpStatusCode={status}; "
+                    "this is not a verified origin HTTP status. "
+                )
         elif stage == RetrievalStage.CONNECT_TIMEOUT:
             details += "Connection setup timed out; no HTTP response was received. "
         elif stage == RetrievalStage.READ_TIMEOUT:
@@ -68,7 +84,8 @@ class PublicRetrievalTimeoutError(PublicRetrievalError, TimeoutError):
 
 
 def retrieval_transport_error(
-    service: RetrievalService, error: httpx.RequestError,
+    service: RetrievalService,
+    error: httpx.RequestError,
 ) -> PublicRetrievalError:
     if isinstance(error, httpx.ConnectTimeout):
         stage = RetrievalStage.CONNECT_TIMEOUT
@@ -78,6 +95,9 @@ def retrieval_transport_error(
         stage = RetrievalStage.OTHER_TIMEOUT
     else:
         stage = RetrievalStage.TRANSPORT
-    error_type = (PublicRetrievalTimeoutError if isinstance(error, httpx.TimeoutException)
-                  else PublicRetrievalError)
+    error_type = (
+        PublicRetrievalTimeoutError
+        if isinstance(error, httpx.TimeoutException)
+        else PublicRetrievalError
+    )
     return error_type(service, stage)

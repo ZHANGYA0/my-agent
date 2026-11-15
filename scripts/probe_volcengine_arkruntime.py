@@ -22,9 +22,7 @@ async def probe(*, with_tool: bool) -> dict[str, Any]:
     options: dict[str, Any] = {
         "model": MODEL,
         "input": (
-            "Call echo with text hello. Do not answer directly."
-            if with_tool
-            else "Reply with OK."
+            "Call echo with text hello. Do not answer directly." if with_tool else "Reply with OK."
         ),
         "max_output_tokens": 2048,
         "store": False,

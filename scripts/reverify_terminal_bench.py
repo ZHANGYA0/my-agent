@@ -14,6 +14,7 @@ import time
 import tomllib
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
+from typing import Any, cast
 
 from scripts.prepare_terminal_bench import CommandJournal
 from scripts.run_terminal_bench import DATASET_COMMIT, storage_guard_snapshot
@@ -28,7 +29,7 @@ def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def pytest_evidence(stdout: str, raw_reward: str | None) -> dict:
+def pytest_evidence(stdout: str, raw_reward: str | None) -> dict[str, Any]:
     counts = re.findall(r"collected (\d+) items?", stdout)
     collected = int(counts[-1]) if counts else None
     collection_error = "ERROR collecting" in stdout or "error during collection" in stdout
@@ -43,7 +44,7 @@ def pytest_evidence(stdout: str, raw_reward: str | None) -> dict:
     }
 
 
-def report_text(manifest: dict) -> str:
+def report_text(manifest: dict[str, Any]) -> str:
     lines = [
         "# Terminal-Bench 验证环境修复后独立复验",
         "",
@@ -56,7 +57,7 @@ def report_text(manifest: dict) -> str:
         "| --- | --- | --- | --- | --- | --- |",
     ]
     for row in manifest.get("results", []):
-        original = (row.get("original_reward") or {}).get("reward")
+        original = cast(dict[str, Any], row.get("original_reward") or {}).get("reward")
         lines.append(
             f"| {row['task']} | {original} | {row.get('original_exception')} | "
             f"{row.get('original_script_reward')} | {row.get('correctness_tests_started')} | "
@@ -75,7 +76,7 @@ def report_text(manifest: dict) -> str:
     return "\n".join(lines)
 
 
-def validate_artifacts(files: list[dict]) -> None:
+def validate_artifacts(files: list[dict[str, Any]]) -> None:
     if not files:
         raise ValueError(
             "Cannot replay a task without observed/reliably recovered original artifacts"
@@ -162,7 +163,7 @@ def main() -> None:
         validate_artifacts(task["artifacts"])
     output.mkdir(parents=True, exist_ok=False)
     journal = CommandJournal(output / "commands.db")
-    manifest = {
+    manifest: dict[str, Any] = {
         "mode": "verifier_only_environment_reverification",
         "original_scores_modified": False,
         "model_calls": 0,
@@ -172,11 +173,11 @@ def main() -> None:
         "results": [],
     }
 
-    def save():
+    def save() -> None:
         (output / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
         (output / "README.md").write_text(report_text(manifest), encoding="utf-8")
 
-    def checked(label, argv, timeout=20):
+    def checked(label: str, argv: list[str], timeout: float = 20) -> dict[str, Any]:
         response = journal.run(label, argv, timeout=timeout)
         if response["exit_code"] != 0 or response["timed_out"]:
             raise RuntimeError(f"Verifier environment operation failed: {label}")
@@ -224,11 +225,15 @@ def main() -> None:
         (scope / "logs/verifier").mkdir(parents=True)
         container = f"tb-verifier-envfix-{output.name[-12:].lower()}-{ordinal}"
         budget = float(config["verifier"]["timeout_sec"])
-        record = {
+        record: dict[str, Any] = {
             "task": name,
             "original_trial": task["original_trial"],
-            "original_reward": (original.get("verifier_result") or {}).get("rewards"),
-            "original_exception": (original.get("exception_info") or {}).get("exception_type"),
+            "original_reward": cast(dict[str, Any], original.get("verifier_result") or {}).get(
+                "rewards"
+            ),
+            "original_exception": cast(dict[str, Any], original.get("exception_info") or {}).get(
+                "exception_type"
+            ),
             "status": "preparing",
             "container": container,
             "official_verifier_budget_seconds_including_repair": budget,

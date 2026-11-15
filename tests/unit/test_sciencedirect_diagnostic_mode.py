@@ -27,7 +27,8 @@ def test_verification_path_suffix_is_not_exposed(operation: str) -> None:
 
 @pytest.mark.asyncio
 async def test_network_only_does_not_enable_console_or_inject_scripts(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     capture = Capture(None, tmp_path, network_only=True)
     calls: list[str] = []
@@ -50,7 +51,8 @@ async def test_network_only_does_not_enable_console_or_inject_scripts(
 
 @pytest.mark.asyncio
 async def test_network_configuration_failure_is_not_reported_as_ready(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     capture = Capture(None, tmp_path, network_only=True)
 

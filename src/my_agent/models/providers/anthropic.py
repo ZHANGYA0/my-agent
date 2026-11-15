@@ -40,9 +40,13 @@ class AnthropicMessagesProvider:
 
             return AsyncAnthropic(
                 api_key=api_key,
-                http_client=(capture_async_client(api_capture, provider="anthropic",
-                                                 timeout=600, follow_redirects=True)
-                             if api_capture is not None else None),
+                http_client=(
+                    capture_async_client(
+                        api_capture, provider="anthropic", timeout=600, follow_redirects=True
+                    )
+                    if api_capture is not None
+                    else None
+                ),
             )
 
         self._client = (

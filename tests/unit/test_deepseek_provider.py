@@ -152,20 +152,25 @@ async def test_deepseek_delivers_reasoning_before_read_error_without_gateway_rep
 
 @pytest.mark.asyncio
 async def test_runtime_recovers_deepseek_after_streamed_reasoning(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     client = _Client()
     provider = DeepSeekResponsesProvider("unused", client=cast(AsyncOpenAI, cast(object, client)))
     monkeypatch.setattr("my_agent.composition.bootstrap.build_provider", lambda *a, **kw: provider)
     settings = Settings(
-        provider="demo", workspace=tmp_path,
+        provider="demo",
+        workspace=tmp_path,
         database_url=f"sqlite+aiosqlite:///{(tmp_path / 'events.db').as_posix()}",
     )
     container = await build_container(settings)
     try:
         events = [
-            event async for event in container.service.stream_start(
-                "hello", model="deepseek-flash", instructions="test",
+            event
+            async for event in container.service.stream_start(
+                "hello",
+                model="deepseek-flash",
+                instructions="test",
             )
         ]
         view = await container.service.get(events[0].run_id)

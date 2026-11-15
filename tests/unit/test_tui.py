@@ -100,13 +100,17 @@ class RecordingTerminal:
         self.user_messages.append(value)
 
     async def choose_conversation(
-        self, rows: list[tuple[str, str, str, str]], current: UUID | None,
+        self,
+        rows: list[tuple[str, str, str, str]],
+        current: UUID | None,
     ) -> UUID | None:
         self.conversations.extend(rows)
         return self.selected_conversation
 
     async def choose_model(
-        self, models: tuple[ModelOption, ...], current: ModelOption | None,
+        self,
+        models: tuple[ModelOption, ...],
+        current: ModelOption | None,
     ) -> ModelOption | None:
         self.model_choices = models
         self.current_model = current
@@ -148,8 +152,12 @@ class SizedOutput(DummyOutput):
 def test_output_limit_warns_once_and_keeps_one_streaming_answer(tmp_path: Path) -> None:
     terminal = RecordingTerminal()
     agent = TerminalAgent(
-        cast(Any, None), terminal, NoopObservability(), workspace=tmp_path,
-        model="test", instructions="test",
+        cast(Any, None),
+        terminal,
+        NoopObservability(),
+        workspace=tmp_path,
+        model="test",
+        instructions="test",
     )
     run_id = uuid4()
     sequence = [
@@ -175,16 +183,24 @@ def test_output_limit_warns_once_and_keeps_one_streaming_answer(tmp_path: Path) 
 async def test_model_command_lists_all_providers_and_marks_current_model(tmp_path: Path) -> None:
     terminal = RecordingTerminal()
     agent = TerminalAgent(
-        cast(Any, None), terminal, NoopObservability(), workspace=tmp_path,
-        model="deepseek-flash", provider="deepseek", instructions="test",
-        models=(ModelOption("coding-plan", "kimi-k3"),
-                ModelOption("deepseek", "deepseek-flash"),
-                ModelOption("deepseek", "deepseek-v4.1-flash")),
+        cast(Any, None),
+        terminal,
+        NoopObservability(),
+        workspace=tmp_path,
+        model="deepseek-flash",
+        provider="deepseek",
+        instructions="test",
+        models=(
+            ModelOption("coding-plan", "kimi-k3"),
+            ModelOption("deepseek", "deepseek-flash"),
+            ModelOption("deepseek", "deepseek-v4.1-flash"),
+        ),
     )
     await agent.handle_input("/model")
     assert terminal.current_model == ModelOption("deepseek", "deepseek-flash")
     assert terminal.model_choices == (
-        ModelOption("coding-plan", "kimi-k3"), ModelOption("deepseek", "deepseek-flash"),
+        ModelOption("coding-plan", "kimi-k3"),
+        ModelOption("deepseek", "deepseek-flash"),
         ModelOption("deepseek", "deepseek-v4.1-flash"),
     )
     assert terminal.context is None  # Cancelling preserves the current selection.
@@ -196,11 +212,18 @@ async def test_model_command_validates_selection_and_never_sends_foreign_provide
 ) -> None:
     terminal = RecordingTerminal()
     agent = TerminalAgent(
-        cast(Any, None), terminal, NoopObservability(), workspace=tmp_path,
-        model="deepseek-flash", provider="deepseek", instructions="test",
-        models=(ModelOption("coding-plan", "kimi-k3"),
-                ModelOption("deepseek", "deepseek-flash"),
-                ModelOption("deepseek", "deepseek-v4.1-flash")),
+        cast(Any, None),
+        terminal,
+        NoopObservability(),
+        workspace=tmp_path,
+        model="deepseek-flash",
+        provider="deepseek",
+        instructions="test",
+        models=(
+            ModelOption("coding-plan", "kimi-k3"),
+            ModelOption("deepseek", "deepseek-flash"),
+            ModelOption("deepseek", "deepseek-v4.1-flash"),
+        ),
     )
     await agent.handle_input("/model deepseek/deepseek-v4.1-flash")
     assert terminal.context == (tmp_path, "deepseek/deepseek-v4.1-flash")
@@ -217,8 +240,13 @@ async def test_model_command_validates_selection_and_never_sends_foreign_provide
 async def test_model_command_without_catalog_explains_manual_selection(tmp_path: Path) -> None:
     terminal = RecordingTerminal()
     agent = TerminalAgent(
-        cast(Any, None), terminal, NoopObservability(), workspace=tmp_path,
-        model="demo-model", provider="demo", instructions="test",
+        cast(Any, None),
+        terminal,
+        NoopObservability(),
+        workspace=tmp_path,
+        model="demo-model",
+        provider="demo",
+        instructions="test",
     )
     await agent.handle_input("/model")
     assert "models.json 尚未配置模型目录" in "".join(terminal.output)
@@ -241,10 +269,19 @@ async def test_model_picker_switches_binding_and_keeps_original_on_error(tmp_pat
         return ModelBinding(new_service, NoopObservability())
 
     agent = TerminalAgent(
-        old_service, terminal, NoopObservability(), workspace=tmp_path,
-        model="deepseek-flash", provider="deepseek", instructions="test",
-        models=(ModelOption("deepseek", "deepseek-flash"), target,
-                ModelOption("unavailable", "test")), select_model=select,
+        old_service,
+        terminal,
+        NoopObservability(),
+        workspace=tmp_path,
+        model="deepseek-flash",
+        provider="deepseek",
+        instructions="test",
+        models=(
+            ModelOption("deepseek", "deepseek-flash"),
+            target,
+            ModelOption("unavailable", "test"),
+        ),
+        select_model=select,
     )
     terminal.selected_model = target
     await agent.handle_input("/model")
@@ -325,9 +362,12 @@ async def test_history_picker_scrolls_selects_and_cancels_without_losing_draft(
                     screen_rows = app.renderer.last_rendered_screen.data_buffer
                     row = screen_rows[window.render_info._y_offset]
                     assert all("frame" not in cell.style for cell in row.values())
-                    assert cast(Any, terminal)._style.get_attrs_for_style_str(
-                        "class:command-menu.selected"
-                    ).bgcolor == ""
+                    assert (
+                        cast(Any, terminal)
+                        ._style.get_attrs_for_style_str("class:command-menu.selected")
+                        .bgcolor
+                        == ""
+                    )
                     output.rows = 30
                     app._redraw()
                     assert window.render_info.window_height == output.rows - 7
@@ -363,7 +403,8 @@ async def test_exact_model_argument_is_not_replaced_by_another_providers_complet
     tmp_path: Path,
 ) -> None:
     terminal = PromptToolkitTerminal(
-        tmp_path, model_names=("coding-plan/shared-model", "deepseek/shared-model"),
+        tmp_path,
+        model_names=("coding-plan/shared-model", "deepseek/shared-model"),
     )
     with create_pipe_input() as pipe_input:
         with create_app_session(input=pipe_input, output=DummyOutput()):
@@ -399,8 +440,14 @@ async def test_model_selection_is_blocked_while_approval_is_pending(tmp_path: Pa
         raise AssertionError("Pending runs cannot switch provider.")
 
     agent = TerminalAgent(
-        cast(Any, SimpleNamespace(get=get)), terminal, NoopObservability(), workspace=tmp_path,
-        provider="deepseek", model="deepseek-flash", instructions="test", models=(target,),
+        cast(Any, SimpleNamespace(get=get)),
+        terminal,
+        NoopObservability(),
+        workspace=tmp_path,
+        provider="deepseek",
+        model="deepseek-flash",
+        instructions="test",
+        models=(target,),
         select_model=select,
     )
     cast(Any, agent)._latest_run_id = uuid4()
@@ -413,7 +460,8 @@ async def test_model_selection_is_blocked_while_approval_is_pending(tmp_path: Pa
 @pytest.mark.asyncio
 @pytest.mark.parametrize("operation", ["retry", "recover"])
 async def test_existing_run_controls_rebind_original_provider_even_for_same_model_id(
-    tmp_path: Path, operation: str,
+    tmp_path: Path,
+    operation: str,
 ) -> None:
     terminal = RecordingTerminal()
     run_id = uuid4()
@@ -423,8 +471,14 @@ async def test_existing_run_controls_rebind_original_provider_even_for_same_mode
     async def get(_run_id: UUID) -> Any:
         return SimpleNamespace(
             state=SimpleNamespace(model="shared-model", status=RunStatus.COMPLETED),
-            events=[AgentEvent(run_id=run_id, sequence=1, type=EventType.RUN_STARTED,
-                               payload={"provider": "deepseek", "model": "shared-model"})],
+            events=[
+                AgentEvent(
+                    run_id=run_id,
+                    sequence=1,
+                    type=EventType.RUN_STARTED,
+                    payload={"provider": "deepseek", "model": "shared-model"},
+                )
+            ],
         )
 
     async def stream(_run_id: UUID) -> Any:
@@ -438,8 +492,14 @@ async def test_existing_run_controls_rebind_original_provider_even_for_same_mode
         return ModelBinding(saved_service, NoopObservability())
 
     agent = TerminalAgent(
-        cast(Any, SimpleNamespace(get=get)), terminal, NoopObservability(), workspace=tmp_path,
-        provider="coding-plan", model="shared-model", instructions="test", select_model=select,
+        cast(Any, SimpleNamespace(get=get)),
+        terminal,
+        NoopObservability(),
+        workspace=tmp_path,
+        provider="coding-plan",
+        model="shared-model",
+        instructions="test",
+        select_model=select,
     )
     cast(Any, agent)._latest_run_id = run_id
     await agent.handle_input("/retry" if operation == "retry" else f"/recover {run_id}")
@@ -450,7 +510,8 @@ async def test_existing_run_controls_rebind_original_provider_even_for_same_mode
 
 def test_model_argument_completion_filters_current_provider_models(tmp_path: Path) -> None:
     terminal = PromptToolkitTerminal(
-        tmp_path, model_names=("deepseek-flash", "deepseek-v4.1-flash"),
+        tmp_path,
+        model_names=("deepseek-flash", "deepseek-v4.1-flash"),
     )
     completer = cast(Any, terminal)._input.buffer.completer
     document = Document("/model v4.1", cursor_position=len("/model v4.1"))
@@ -523,8 +584,7 @@ def test_transcript_shows_content_without_redundant_labels(tmp_path: Path) -> No
 
     fragments = cast(Any, terminal)._output_fragments
     assert "".join(text for _, text in fragments) == (
-        "let me think\nthen verify\n\n✓ web_search\nanswer\n"
-        "unfinished reasoning\n\n已取消\n"
+        "let me think\nthen verify\n\n✓ web_search\nanswer\nunfinished reasoning\n\n已取消\n"
     )
     assert ("class:reasoning", "let me think") in fragments
     assert ("", "answer") in fragments
@@ -535,8 +595,12 @@ def test_parallel_tool_rows_update_their_own_status_and_keep_failure_details(
 ) -> None:
     terminal = PromptToolkitTerminal(tmp_path)
     agent = TerminalAgent(
-        cast(Any, None), terminal, NoopObservability(),
-        workspace=tmp_path, model="test", instructions="safe",
+        cast(Any, None),
+        terminal,
+        NoopObservability(),
+        workspace=tmp_path,
+        model="test",
+        instructions="safe",
     )
     run_id = uuid4()
     events: list[tuple[EventType, str, dict[str, Any]]] = [
@@ -546,10 +610,14 @@ def test_parallel_tool_rows_update_their_own_status_and_keep_failure_details(
         (EventType.TOOL_FAILED, "first", {"error_summary": "Request timed out."}),
     ]
     for sequence, (event_type, call_id, details) in enumerate(events, start=1):
-        cast(Any, agent)._render_event(AgentEvent(
-            run_id=run_id, sequence=sequence, type=event_type,
-            payload={"call": {"name": "web_search", "call_id": call_id}, **details},
-        ))
+        cast(Any, agent)._render_event(
+            AgentEvent(
+                run_id=run_id,
+                sequence=sequence,
+                type=event_type,
+                payload={"call": {"name": "web_search", "call_id": call_id}, **details},
+            )
+        )
     assert cast(Any, terminal)._output_text == (
         "✗ web_search failed: Request timed out.\n✓ web_search\n"
     )
@@ -595,11 +663,7 @@ def test_markdown_table_wraps_long_cells_without_losing_content(width: int) -> N
         "二等座票价900至940元",
         "优先选择准点率高班次充足并且全部说明都应该显示",
     ]
-    source = (
-        "| " + " | ".join(headers) + " |\n"
-        "|---|---|---|---|\n"
-        "| " + " | ".join(cells) + " |\n"
-    )
+    source = "| " + " | ".join(headers) + " |\n|---|---|---|---|\n| " + " | ".join(cells) + " |\n"
     rendered = "".join(fragment[1] for fragment in _markdown_fragments(source, width))
     expected = Counter(character for character in "".join(headers + cells) if character.isalnum())
     assert Counter(character for character in rendered if character.isalnum()) == expected
@@ -607,10 +671,13 @@ def test_markdown_table_wraps_long_cells_without_losing_content(width: int) -> N
     assert "…" not in rendered
 
 
-@pytest.mark.parametrize("source", [
-    "**温差10℃以上**",
-    "| 温度 |\n|---|\n| 10℃以上 |",
-])
+@pytest.mark.parametrize(
+    "source",
+    [
+        "**温差10℃以上**",
+        "| 温度 |\n|---|\n| 10℃以上 |",
+    ],
+)
 def test_celsius_display_does_not_overlap_following_text(tmp_path: Path, source: str) -> None:
     terminal = PromptToolkitTerminal(tmp_path)
     terminal.stream_answer(source)
@@ -624,7 +691,8 @@ def test_celsius_display_does_not_overlap_following_text(tmp_path: Path, source:
 
 @pytest.mark.asyncio
 async def test_markdown_link_shows_only_label_and_opens_on_click(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     terminal = PromptToolkitTerminal(tmp_path)
     opened: asyncio.Queue[str] = asyncio.Queue()
@@ -645,7 +713,9 @@ async def test_markdown_link_shows_only_label_and_opens_on_click(
                     app._redraw()
                     rows = app.renderer.last_rendered_screen.data_buffer
                     x, y = next(
-                        (x, y) for y, row in rows.items() for x, cell in row.items()
+                        (x, y)
+                        for y, row in rows.items()
+                        for x, cell in row.items()
                         if cell.char == "官" and "underline" in cell.style.split()
                     )
                 assert opened.empty()
@@ -673,7 +743,9 @@ def test_slash_opens_filtered_command_completions(tmp_path: Path) -> None:
     [("short", 1), ("x" * 100, 3), ("中文" * 30, 4), ("a\nb\nc", 3), ("x" * 500, 6)],
 )
 async def test_input_height_follows_wrapped_content(
-    tmp_path: Path, text: str, height: int,
+    tmp_path: Path,
+    text: str,
+    height: int,
 ) -> None:
     terminal = PromptToolkitTerminal(tmp_path)
     editor = cast(Any, terminal)._input
@@ -719,8 +791,9 @@ async def test_command_menu_renders_flat_rows_below_editor(tmp_path: Path) -> No
                         "Open settings menu"
                     )
                     assert "class:command-menu.selected" in rows[first_row][0].style
-                    assert all("completion-menu" not in cell.style
-                               for cell in rows[first_row].values())
+                    assert all(
+                        "completion-menu" not in cell.style for cell in rows[first_row].values()
+                    )
                     assert "".join(rows[first_row + 5][x].char for x in range(8)).strip() == (
                         f"(1/{total})"
                     )
@@ -785,7 +858,8 @@ async def test_settings_opens_choices_in_editor_without_submitting(tmp_path: Pat
                 for _ in range(100):
                     state = cast(Any, terminal)._input.buffer.complete_state
                     if state is not None and {c.text for c in state.completions} == {
-                        "/model", "/permissions",
+                        "/model",
+                        "/permissions",
                     }:
                         break
                     await asyncio.sleep(0.01)
@@ -1096,11 +1170,16 @@ async def test_terminal_surfaces_stream_producer_failure_instead_of_waiting_fore
 async def test_approval_prompt_accepts_session_scope(tmp_path: Path, risk: RiskLevel) -> None:
     terminal = SequencedTerminal(["s"])
     agent = TerminalAgent(
-        cast(Any, None), terminal, NoopObservability(),
-        workspace=tmp_path, model="test", instructions="safe",
+        cast(Any, None),
+        terminal,
+        NoopObservability(),
+        workspace=tmp_path,
+        model="test",
+        instructions="safe",
     )
     preview = ActionPreview(
-        summary="Use this tool.", details={"risk_level": risk.value, "tool": "example"},
+        summary="Use this tool.",
+        details={"risk_level": risk.value, "tool": "example"},
         action_digest="0" * 64,
     )
     decision, scope = await cast(Any, agent)._read_approval_choice(preview)
@@ -1141,7 +1220,9 @@ async def test_r3_approval_prompt_rejects_session_scope(tmp_path: Path) -> None:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("revoke_target", ["write_text_file", "all"])
 async def test_session_permissions_can_be_listed_reused_revoked_and_reset(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, revoke_target: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    revoke_target: str,
 ) -> None:
     from my_agent.domain.models import ModelRequest, ModelResponse, ToolCall
 
@@ -1149,10 +1230,15 @@ async def test_session_permissions_can_be_listed_reused_revoked_and_reset(
         response
         for index in range(1, 4)
         for response in (
-            ModelResponse(tool_calls=[ToolCall(
-                call_id=f"write-{index}", name="write_text_file",
-                arguments={"path": f"note-{index}.txt", "content": str(index)},
-            )]),
+            ModelResponse(
+                tool_calls=[
+                    ToolCall(
+                        call_id=f"write-{index}",
+                        name="write_text_file",
+                        arguments={"path": f"note-{index}.txt", "content": str(index)},
+                    )
+                ]
+            ),
             ModelResponse(final_text="done"),
         )
     ]
@@ -1179,14 +1265,20 @@ async def test_session_permissions_can_be_listed_reused_revoked_and_reset(
         "my_agent.composition.bootstrap.build_provider", lambda *a, **kw: Provider()
     )
     settings = Settings(
-        provider="demo", workspace=tmp_path, auto_approve_workspace_writes=False,
+        provider="demo",
+        workspace=tmp_path,
+        auto_approve_workspace_writes=False,
         database_url=f"sqlite+aiosqlite:///{(tmp_path / 'events.db').as_posix()}",
     )
     container = await build_container(settings)
     terminal = ApprovalTerminal()
     agent = TerminalAgent(
-        container.service, terminal, container.observability,
-        workspace=tmp_path, model=settings.resolved_model, instructions="test",
+        container.service,
+        terminal,
+        container.observability,
+        workspace=tmp_path,
+        model=settings.resolved_model,
+        instructions="test",
     )
     try:
         await agent.handle_input("first")
@@ -1254,25 +1346,44 @@ def test_tool_failure_renders_safe_structured_reason_without_raw_output(tmp_path
     ],
 )
 def test_terminal_failure_shows_provider_reason_and_guidance(
-    tmp_path: Path, category: str, status: int, message: str, guidance: str,
+    tmp_path: Path,
+    category: str,
+    status: int,
+    message: str,
+    guidance: str,
 ) -> None:
     terminal = RecordingTerminal()
     agent = TerminalAgent(
-        cast(Any, None), terminal, NoopObservability(),
-        workspace=tmp_path, model="test-model", instructions="test",
+        cast(Any, None),
+        terminal,
+        NoopObservability(),
+        workspace=tmp_path,
+        model="test-model",
+        instructions="test",
     )
     run_id = uuid4()
-    error = f"ModelProviderError: APIStatusError: Error code: {status} - " + str({
-        "error": {"message": message, "request_id": "request-fixture"},
-    })
-    cast(Any, agent)._render_event(AgentEvent(
-        run_id=run_id, sequence=1, type=EventType.MODEL_FAILED,
-        payload={"error": error, "category": category, "attempts": 1},
-    ))
+    error = f"ModelProviderError: APIStatusError: Error code: {status} - " + str(
+        {
+            "error": {"message": message, "request_id": "request-fixture"},
+        }
+    )
+    cast(Any, agent)._render_event(
+        AgentEvent(
+            run_id=run_id,
+            sequence=1,
+            type=EventType.MODEL_FAILED,
+            payload={"error": error, "category": category, "attempts": 1},
+        )
+    )
     assert not terminal.output  # A failed attempt can still be retried by the runtime.
-    cast(Any, agent)._render_event(AgentEvent(
-        run_id=run_id, sequence=2, type=EventType.RUN_FAILED, payload={"error": error},
-    ))
+    cast(Any, agent)._render_event(
+        AgentEvent(
+            run_id=run_id,
+            sequence=2,
+            type=EventType.RUN_FAILED,
+            payload={"error": error},
+        )
+    )
     output = "".join(terminal.output)
     assert f"HTTP {status}" in output
     assert message in output
@@ -1286,28 +1397,51 @@ def test_terminal_failure_shows_provider_reason_and_guidance(
 def test_terminal_failure_displays_run_error_without_model_failure(tmp_path: Path) -> None:
     terminal = RecordingTerminal()
     agent = TerminalAgent(
-        cast(Any, None), terminal, NoopObservability(),
-        workspace=tmp_path, model="test", instructions="test",
+        cast(Any, None),
+        terminal,
+        NoopObservability(),
+        workspace=tmp_path,
+        model="test",
+        instructions="test",
     )
-    cast(Any, agent)._render_event(AgentEvent(
-        run_id=uuid4(), sequence=1, type=EventType.RUN_FAILED,
-        payload={"error": "Model returned neither a final answer nor a tool call."},
-    ))
+    cast(Any, agent)._render_event(
+        AgentEvent(
+            run_id=uuid4(),
+            sequence=1,
+            type=EventType.RUN_FAILED,
+            payload={"error": "Model returned neither a final answer nor a tool call."},
+        )
+    )
     assert "Model returned neither a final answer nor a tool call." in "".join(terminal.output)
 
 
 def test_terminal_failure_bounds_text_and_removes_credentials_and_controls(tmp_path: Path) -> None:
     terminal = RecordingTerminal()
     agent = TerminalAgent(
-        cast(Any, None), terminal, NoopObservability(),
-        workspace=tmp_path, model="test", instructions="test",
+        cast(Any, None),
+        terminal,
+        NoopObservability(),
+        workspace=tmp_path,
+        model="test",
+        instructions="test",
     )
-    cast(Any, agent)._render_event(AgentEvent(
-        run_id=uuid4(), sequence=1, type=EventType.RUN_FAILED,
-        payload={"error": '\x1b[31mBad request\x1b[0m ' + str({
-            "api_key": "fixture-secret", "Authorization": "Bearer fixture-token",
-        }) + " x" * 5000},
-    ))
+    cast(Any, agent)._render_event(
+        AgentEvent(
+            run_id=uuid4(),
+            sequence=1,
+            type=EventType.RUN_FAILED,
+            payload={
+                "error": "\x1b[31mBad request\x1b[0m "
+                + str(
+                    {
+                        "api_key": "fixture-secret",
+                        "Authorization": "Bearer fixture-token",
+                    }
+                )
+                + " x" * 5000
+            },
+        )
+    )
     output = "".join(terminal.output)
     assert "Bad request" in output
     assert "fixture-secret" not in output
@@ -1319,17 +1453,29 @@ def test_terminal_failure_bounds_text_and_removes_credentials_and_controls(tmp_p
 def test_model_failure_from_another_run_does_not_change_failure_reason(tmp_path: Path) -> None:
     terminal = RecordingTerminal()
     agent = TerminalAgent(
-        cast(Any, None), terminal, NoopObservability(),
-        workspace=tmp_path, model="test", instructions="test",
+        cast(Any, None),
+        terminal,
+        NoopObservability(),
+        workspace=tmp_path,
+        model="test",
+        instructions="test",
     )
-    cast(Any, agent)._render_event(AgentEvent(
-        run_id=uuid4(), sequence=1, type=EventType.MODEL_FAILED,
-        payload={"error": "old quota error", "category": "account_quota"},
-    ))
-    cast(Any, agent)._render_event(AgentEvent(
-        run_id=uuid4(), sequence=1, type=EventType.RUN_FAILED,
-        payload={"error": "Current stream ended unexpectedly."},
-    ))
+    cast(Any, agent)._render_event(
+        AgentEvent(
+            run_id=uuid4(),
+            sequence=1,
+            type=EventType.MODEL_FAILED,
+            payload={"error": "old quota error", "category": "account_quota"},
+        )
+    )
+    cast(Any, agent)._render_event(
+        AgentEvent(
+            run_id=uuid4(),
+            sequence=1,
+            type=EventType.RUN_FAILED,
+            payload={"error": "Current stream ended unexpectedly."},
+        )
+    )
     output = "".join(terminal.output)
     assert "Current stream ended unexpectedly." in output
     assert "余额" not in output
@@ -1338,7 +1484,8 @@ def test_model_failure_from_another_run_does_not_change_failure_reason(tmp_path:
 
 @pytest.mark.asyncio
 async def test_provider_failure_visible_live_and_after_restoring_conversation(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from my_agent.domain.models import ModelRequest, ModelResponse
     from my_agent.models.errors import ModelProviderError, ProviderErrorKind
@@ -1349,21 +1496,30 @@ async def test_provider_failure_visible_live_and_after_restoring_conversation(
         async def generate(self, request: ModelRequest) -> ModelResponse:
             raise ModelProviderError(
                 "APIStatusError: Error code: 402 - Insufficient Balance (request_id: fixture-id)",
-                kind=ProviderErrorKind.ACCOUNT_QUOTA, retryable=False, attempts=1,
+                kind=ProviderErrorKind.ACCOUNT_QUOTA,
+                retryable=False,
+                attempts=1,
             )
 
     def provider_factory(*_args: Any, **_kwargs: Any) -> Provider:
         return Provider()
 
     monkeypatch.setattr("my_agent.composition.bootstrap.build_provider", provider_factory)
-    container = await build_container(Settings(
-        provider="demo", workspace=tmp_path,
-        database_url=f"sqlite+aiosqlite:///{(tmp_path / 'events.db').as_posix()}",
-    ))
+    container = await build_container(
+        Settings(
+            provider="demo",
+            workspace=tmp_path,
+            database_url=f"sqlite+aiosqlite:///{(tmp_path / 'events.db').as_posix()}",
+        )
+    )
     terminal = RecordingTerminal()
     agent = TerminalAgent(
-        container.service, terminal, container.observability,
-        workspace=tmp_path, model="fixture", instructions="test",
+        container.service,
+        terminal,
+        container.observability,
+        workspace=tmp_path,
+        model="fixture",
+        instructions="test",
     )
     try:
         await agent.handle_input("hi")
@@ -1445,7 +1601,8 @@ async def test_terminal_agent_streams_and_follows_up_without_http(tmp_path: Path
 
 @pytest.mark.asyncio
 async def test_terminal_cancels_active_tool_and_allows_follow_up(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from my_agent.domain.models import ModelRequest, ModelResponse, ToolCall
     from my_agent.tools.builtin.files import ReadTextFileTool
@@ -1461,10 +1618,15 @@ async def test_terminal_cancels_active_tool_and_allows_follow_up(
         async def generate(self, request: ModelRequest) -> ModelResponse:
             self.calls += 1
             if self.calls == 1:
-                return ModelResponse(tool_calls=[
-                    ToolCall(call_id="blocking-read", name="read_text_file",
-                             arguments={"path": "fixture.txt"}),
-                ])
+                return ModelResponse(
+                    tool_calls=[
+                        ToolCall(
+                            call_id="blocking-read",
+                            name="read_text_file",
+                            arguments={"path": "fixture.txt"},
+                        ),
+                    ]
+                )
             return ModelResponse(final_text="Follow-up accepted.")
 
     async def read_file(self: ReadTextFileTool, arguments: Any, context: Any) -> str:
@@ -1481,19 +1643,25 @@ async def test_terminal_cancels_active_tool_and_allows_follow_up(
 
     provider = Provider()
     monkeypatch.setattr(
-        "my_agent.composition.bootstrap.build_provider", lambda *_a, **_kw: provider,
+        "my_agent.composition.bootstrap.build_provider",
+        lambda *_a, **_kw: provider,
     )
     monkeypatch.setattr(ReadTextFileTool, "execute", read_file)
     (tmp_path / "fixture.txt").write_text("local fixture", encoding="utf-8")
     settings = Settings(
-        provider="demo", workspace=tmp_path,
+        provider="demo",
+        workspace=tmp_path,
         database_url=f"sqlite+aiosqlite:///{(tmp_path / 'events.db').as_posix()}",
     )
     container = await build_container(settings)
     terminal = LiveTerminal()
     agent = TerminalAgent(
-        container.service, terminal, container.observability,
-        workspace=tmp_path, model=settings.resolved_model, instructions=settings.instructions,
+        container.service,
+        terminal,
+        container.observability,
+        workspace=tmp_path,
+        model=settings.resolved_model,
+        instructions=settings.instructions,
     )
     turn = asyncio.create_task(agent.handle_input("read the fixture"))
     try:
@@ -1525,7 +1693,9 @@ async def test_terminal_cancels_active_tool_and_allows_follow_up(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("delivery", ["streamed", "completed-only", "silent"])
 async def test_terminal_shows_tool_batch_preamble_once_before_tool_labels(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, delivery: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    delivery: str,
 ) -> None:
     from collections.abc import AsyncIterator
 
@@ -1548,29 +1718,38 @@ async def test_terminal_shows_tool_batch_preamble_once_before_tool_labels(
             if delivery == "streamed":
                 yield ModelStreamEvent.text_delta(note[:10])
                 yield ModelStreamEvent.text_delta(note[10:])
-            yield ModelStreamEvent.completed(ModelResponse(
-                final_text=None if delivery == "silent" else note,
-                tool_calls=[
-                    ToolCall(
-                        call_id=f"read-{filename}", name="read_text_file",
-                        arguments={"path": filename},
-                    )
-                    for filename in ("defaults.toml", "local.toml")
-                ],
-            ))
+            yield ModelStreamEvent.completed(
+                ModelResponse(
+                    final_text=None if delivery == "silent" else note,
+                    tool_calls=[
+                        ToolCall(
+                            call_id=f"read-{filename}",
+                            name="read_text_file",
+                            arguments={"path": filename},
+                        )
+                        for filename in ("defaults.toml", "local.toml")
+                    ],
+                )
+            )
 
     monkeypatch.setattr(
-        "my_agent.composition.bootstrap.build_provider", lambda *a, **kw: Provider(),
+        "my_agent.composition.bootstrap.build_provider",
+        lambda *a, **kw: Provider(),
     )
     settings = Settings(
-        provider="demo", workspace=tmp_path,
+        provider="demo",
+        workspace=tmp_path,
         database_url=f"sqlite+aiosqlite:///{(tmp_path / 'events.db').as_posix()}",
     )
     container = await build_container(settings)
     terminal = RecordingTerminal()
     agent = TerminalAgent(
-        container.service, terminal, container.observability,
-        workspace=tmp_path, model=settings.resolved_model, instructions=settings.instructions,
+        container.service,
+        terminal,
+        container.observability,
+        workspace=tmp_path,
+        model=settings.resolved_model,
+        instructions=settings.instructions,
     )
     try:
         await agent.handle_input("比较默认和本地配置")
@@ -1589,7 +1768,8 @@ async def test_terminal_shows_tool_batch_preamble_once_before_tool_labels(
 
 @pytest.mark.asyncio
 async def test_terminal_displays_deepseek_reasoning_and_text_before_completion(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from my_agent.domain.models import ModelRequest, ModelResponse, ModelStreamEvent
     from my_agent.models.providers.openai import OpenAIResponsesProvider
@@ -1605,9 +1785,7 @@ async def test_terminal_displays_deepseek_reasoning_and_text_before_completion(
         await release_text.wait()
         yield ModelStreamEvent.text_delta(answer)
         await release_completion.wait()
-        yield ModelStreamEvent.completed(
-            ModelResponse(reasoning="thinking now", final_text=answer)
-        )
+        yield ModelStreamEvent.completed(ModelResponse(reasoning="thinking now", final_text=answer))
 
     class LiveTerminal(RecordingTerminal):
         def write(self, value: str = "", *, end: str = "\n", style: str | None = None) -> None:
@@ -1622,14 +1800,20 @@ async def test_terminal_displays_deepseek_reasoning_and_text_before_completion(
 
     monkeypatch.setattr(OpenAIResponsesProvider, "stream", raw_stream)
     settings = Settings(
-        provider="deepseek", deepseek_api_key="unused", workspace=tmp_path,
+        provider="deepseek",
+        deepseek_api_key="unused",
+        workspace=tmp_path,
         database_url=f"sqlite+aiosqlite:///{(tmp_path / 'events.db').as_posix()}",
     )
     container = await build_container(settings)
     terminal = LiveTerminal()
     agent = TerminalAgent(
-        container.service, terminal, container.observability,
-        workspace=tmp_path, model=settings.resolved_model, instructions="test",
+        container.service,
+        terminal,
+        container.observability,
+        workspace=tmp_path,
+        model=settings.resolved_model,
+        instructions="test",
     )
     turn = asyncio.create_task(agent.handle_input("hello"))
     try:
@@ -1648,8 +1832,12 @@ async def test_terminal_displays_deepseek_reasoning_and_text_before_completion(
         assert conversation_id is not None
         restored_terminal = PromptToolkitTerminal(tmp_path)
         restored_agent = TerminalAgent(
-            container.service, restored_terminal, container.observability,
-            workspace=tmp_path, model=settings.resolved_model, instructions="test",
+            container.service,
+            restored_terminal,
+            container.observability,
+            workspace=tmp_path,
+            model=settings.resolved_model,
+            instructions="test",
         )
         await restored_agent.handle_input(f"/resume {conversation_id}")
         fragments = cast(Any, restored_terminal)._output_formatted_text()

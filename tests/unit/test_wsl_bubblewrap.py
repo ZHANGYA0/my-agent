@@ -26,11 +26,22 @@ async def test_wsl_bubblewrap_rejects_command_cwd_escape(tmp_path: Path) -> None
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("executable", ["python", "libreoffice", "/usr/bin/libreoffice",
-    "soffice", "/usr/bin/soffice", "/usr/lib/libreoffice/program/soffice.bin",
-    "libreoffice-untrusted-name"])
+@pytest.mark.parametrize(
+    "executable",
+    [
+        "python",
+        "libreoffice",
+        "/usr/bin/libreoffice",
+        "soffice",
+        "/usr/bin/soffice",
+        "/usr/lib/libreoffice/program/soffice.bin",
+        "libreoffice-untrusted-name",
+    ],
+)
 async def test_office_runtime_mounts_remain_narrow_read_only_and_networkless(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, executable: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    executable: str,
 ) -> None:
     import my_agent.sandbox.wsl_bubblewrap as module
 
@@ -46,16 +57,24 @@ async def test_office_runtime_mounts_remain_narrow_read_only_and_networkless(
     monkeypatch.setattr(WslBubblewrapSandbox, "_wsl_path", mapped)
     monkeypatch.setattr(module.asyncio, "create_subprocess_exec", capture)
     with pytest.raises(RuntimeError, match="captured without executing"):
-        await WslBubblewrapSandbox(tmp_path).execute(CommandRequest(
-            executable=executable, cwd=tmp_path,
-        ))
+        await WslBubblewrapSandbox(tmp_path).execute(
+            CommandRequest(
+                executable=executable,
+                cwd=tmp_path,
+            )
+        )
     assert "--unshare-all" in captured
     assert "--clearenv" in captured
     assert "--share-net" not in captured
     assert "/etc" not in captured
     assert "--fsize=67108864" in captured
-    if executable in {"libreoffice", "/usr/bin/libreoffice", "soffice",
-                       "/usr/bin/soffice", "/usr/lib/libreoffice/program/soffice.bin"}:
+    if executable in {
+        "libreoffice",
+        "/usr/bin/libreoffice",
+        "soffice",
+        "/usr/bin/soffice",
+        "/usr/lib/libreoffice/program/soffice.bin",
+    }:
         assert "--as=1073741824" in captured
         position = captured.index("/etc/libreoffice")
         assert captured[position - 1] == "--ro-bind-try"

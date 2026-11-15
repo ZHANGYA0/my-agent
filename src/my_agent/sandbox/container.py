@@ -115,11 +115,13 @@ class DockerContainerSandbox:
         )
         stdout_writer = (
             self._result_store.open_capture(request.capture_run_id, "stdout.txt")
-            if self._result_store is not None and request.capture_run_id is not None else None
+            if self._result_store is not None and request.capture_run_id is not None
+            else None
         )
         stderr_writer = (
             self._result_store.open_capture(request.capture_run_id, "stderr.txt")
-            if self._result_store is not None and request.capture_run_id is not None else None
+            if self._result_store is not None and request.capture_run_id is not None
+            else None
         )
         try:
             stdout, stderr, timed_out = await capture_process_output(
@@ -151,11 +153,13 @@ class DockerContainerSandbox:
             stderr_total_bytes=(stderr_writer.total_bytes if stderr_writer is not None else None),
             capture_error=(
                 stdout_writer.error or stderr_writer.error
-                if stdout_writer is not None and stderr_writer is not None else None
+                if stdout_writer is not None and stderr_writer is not None
+                else None
             ),
             recoverable=(
                 stdout_writer.error is None and stderr_writer.error is None
-                if stdout_writer is not None and stderr_writer is not None else True
+                if stdout_writer is not None and stderr_writer is not None
+                else True
             ),
         )
 

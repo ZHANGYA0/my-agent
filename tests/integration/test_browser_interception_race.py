@@ -29,12 +29,16 @@ class CancelBeforeContinueSandbox(LocalProcessSandbox):
         script = request.stdin or ""
         anchor = "  const requestUrl = message.params.request.url;"
         assert script.count(anchor) == 1
-        script = script.replace(anchor, anchor + """
+        script = script.replace(
+            anchor,
+            anchor
+            + """
   if(requestUrl.endsWith('/cancel-me')) {
     await client.send('Fetch.failRequest',{
       requestId:message.params.requestId,errorReason:'Aborted'});
   }
-""")
+""",
+        )
         if self.old_behavior:
             # Same real canceled request, but retain the pre-fix fatal behavior.
             anchor = (
@@ -75,23 +79,35 @@ def cancellation_page():
         worker.join(timeout=5)
 
 
-@pytest.mark.skipif(_browser_executable() is None or shutil.which("node") is None,
-                    reason="requires Chromium and Node")
+@pytest.mark.skipif(
+    _browser_executable() is None or shutil.which("node") is None,
+    reason="requires Chromium and Node",
+)
 @pytest.mark.parametrize("old_behavior", [True, False])
 @pytest.mark.asyncio
 async def test_real_canceled_interception_before_continue(
-    tmp_path: Path, cancellation_page: str, old_behavior: bool,
+    tmp_path: Path,
+    cancellation_page: str,
+    old_behavior: bool,
 ) -> None:
     browser, node = _browser_executable(), shutil.which("node")
     assert browser and node
-    tool = BrowserInteractTool(SandboxedChromiumInteraction(
-        CancelBeforeContinueSandbox(tmp_path, old_behavior=old_behavior), browser, node,
-        allow_private_networks=True, allowed_domains=("127.0.0.1",),
-    ))
+    tool = BrowserInteractTool(
+        SandboxedChromiumInteraction(
+            CancelBeforeContinueSandbox(tmp_path, old_behavior=old_behavior),
+            browser,
+            node,
+            allow_private_networks=True,
+            allowed_domains=("127.0.0.1",),
+        )
+    )
     arguments = {
-        "url": cancellation_page, "timeout_seconds": 30,
-        "steps": [{"action": "wait", "wait_ms": 2000},
-                  {"action": "screenshot", "destination": "page.png"}],
+        "url": cancellation_page,
+        "timeout_seconds": 30,
+        "steps": [
+            {"action": "wait", "wait_ms": 2000},
+            {"action": "screenshot", "destination": "page.png"},
+        ],
     }
     context = ToolExecutionContext(run_id=uuid4(), workspace=tmp_path)
     if old_behavior:

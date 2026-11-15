@@ -83,8 +83,11 @@ class BlockingReadTool:
 
 
 def build_loop(
-    tmp_path: Path, provider: ScriptedProvider, tools: list[Any],
-    *, instruction_assembler: InstructionAssembler | None = None,
+    tmp_path: Path,
+    provider: ScriptedProvider,
+    tools: list[Any],
+    *,
+    instruction_assembler: InstructionAssembler | None = None,
 ) -> tuple[AgentLoop, InMemoryEventStore]:
     store = InMemoryEventStore()
     registry = ToolRegistry(tools)
@@ -109,13 +112,24 @@ async def collect(generator: Any) -> list[Any]:
 async def test_approval_resume_after_midnight_keeps_original_date_snapshot(tmp_path: Path) -> None:
     zone = timezone(timedelta(hours=8), "Asia/Shanghai")
     clock = [datetime(2034, 6, 1, 23, 59, tzinfo=zone)]
-    provider = ScriptedProvider([
-        ModelResponse(tool_calls=[ToolCall(
-            call_id="date-risk", name="high_risk_echo", arguments={"text": "test"},
-        )]), ModelResponse(final_text="finished"),
-    ])
+    provider = ScriptedProvider(
+        [
+            ModelResponse(
+                tool_calls=[
+                    ToolCall(
+                        call_id="date-risk",
+                        name="high_risk_echo",
+                        arguments={"text": "test"},
+                    )
+                ]
+            ),
+            ModelResponse(final_text="finished"),
+        ]
+    )
     runtime, store = build_loop(
-        tmp_path, provider, [HighRiskEcho()],
+        tmp_path,
+        provider,
+        [HighRiskEcho()],
         instruction_assembler=InstructionAssembler(now=lambda: clock[0]),
     )
     emitted = await collect(runtime.start("lookup", model="test", instructions="safe"))
@@ -178,26 +192,34 @@ async def test_loop_calls_tool_and_returns_final_answer(tmp_path: Path) -> None:
 @pytest.mark.asyncio
 async def test_tool_turn_public_text_survives_next_request_and_replay(tmp_path: Path) -> None:
     checkpoint = "Selected candidate B from the verified source; next check its timestamp."
-    provider = ScriptedProvider([
-        ModelResponse(
-            final_text=checkpoint,
-            reasoning="compare the recorded candidates",
-            tool_calls=[ToolCall(call_id="next-1", name="echo", arguments={"text": "record"})],
-        ),
-        ModelResponse(final_text="finished"),
-    ])
+    provider = ScriptedProvider(
+        [
+            ModelResponse(
+                final_text=checkpoint,
+                reasoning="compare the recorded candidates",
+                tool_calls=[ToolCall(call_id="next-1", name="echo", arguments={"text": "record"})],
+            ),
+            ModelResponse(final_text="finished"),
+        ]
+    )
     runtime, store = build_loop(tmp_path, provider, [EchoTool()])
     emitted = await collect(runtime.start("multi-step lookup", model="test", instructions="safe"))
     next_items = provider.requests[1].items
     assert [item.kind for item in next_items] == [
-        "message", "reasoning", "message", "tool_call", "tool_result",
+        "message",
+        "reasoning",
+        "message",
+        "tool_call",
+        "tool_result",
     ]
     assert next_items[2].content == checkpoint
     assert next_items[2].phase == "commentary"
     replay = reduce_run(await store.load(emitted[0].run_id))
     assert replay.output == "finished"
     assert [item.content for item in replay.items if item.kind == "message"] == [
-        "multi-step lookup", checkpoint, "finished",
+        "multi-step lookup",
+        checkpoint,
+        "finished",
     ]
     assert len([event for event in emitted if event.type == EventType.MESSAGE_COMPLETED]) == 1
 
@@ -207,12 +229,21 @@ async def test_tool_turn_public_text_survives_pause_resume_without_becoming_outp
     tmp_path: Path,
 ) -> None:
     checkpoint = "The source selection is complete; this action requires approval."
-    provider = ScriptedProvider([
-        ModelResponse(final_text=checkpoint, tool_calls=[ToolCall(
-            call_id="risk-1", name="high_risk_echo", arguments={"text": "allowed"},
-        )]),
-        ModelResponse(final_text="finished"),
-    ])
+    provider = ScriptedProvider(
+        [
+            ModelResponse(
+                final_text=checkpoint,
+                tool_calls=[
+                    ToolCall(
+                        call_id="risk-1",
+                        name="high_risk_echo",
+                        arguments={"text": "allowed"},
+                    )
+                ],
+            ),
+            ModelResponse(final_text="finished"),
+        ]
+    )
     runtime, store = build_loop(tmp_path, provider, [HighRiskEcho()])
     emitted = await collect(runtime.start("lookup", model="test", instructions="safe"))
     paused = reduce_run(await store.load(emitted[0].run_id))

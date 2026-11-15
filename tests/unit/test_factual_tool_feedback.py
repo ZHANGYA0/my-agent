@@ -15,12 +15,15 @@ from my_agent.tools.protocol import ToolExecutionContext
 from my_agent.tools.result_paging import ResultView, read_page, result_fits
 
 
-@pytest.mark.parametrize("body", [
-    "This submission was withdrawn.",
-    "No document for this ID.",
-    "PS Unavailable: pre-1996 submission which cannot be processed.",
-    "Source-to-PDF conversion failed; retryAfter=60.",
-])
+@pytest.mark.parametrize(
+    "body",
+    [
+        "This submission was withdrawn.",
+        "No document for this ID.",
+        "PS Unavailable: pre-1996 submission which cannot be processed.",
+        "Source-to-PDF conversion failed; retryAfter=60.",
+    ],
+)
 def test_same_http_status_preserves_different_source_errors_without_guessing(body: str) -> None:
     error = http_failure(404, body=body, content_type="text/plain", allow_source_details=True)
     assert "HTTP 404" in error.public_summary
@@ -37,7 +40,11 @@ async def test_batch_failure_does_not_hide_original_or_include_failed_hit(tmp_pa
 
     class Client:
         async def fetch(
-            self, url: str, *, timeout_seconds: float, max_bytes: int,
+            self,
+            url: str,
+            *,
+            timeout_seconds: float,
+            max_bytes: int,
             headers: dict[str, str] | None = None,
         ) -> WebFetchResult:
             return WebFetchResult(url=url, status_code=404, content_type="text/html", body=body)

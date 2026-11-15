@@ -78,7 +78,8 @@ class ArquivoSearchClient:
         if upper:
             params["to"] = upper
         try:
-            async with capture_async_client(provider="arquivo-search",
+            async with capture_async_client(
+                provider="arquivo-search",
                 transport=self._transport,
                 follow_redirects=False,
                 timeout=timeout_seconds,
@@ -115,7 +116,8 @@ class ArquivoSearchClient:
             item = cast(dict[str, Any], raw_item)
             original_url = item.get("originalURL")
             archive_url = (
-                item.get("linkToNoFrame") or item.get("linkToOriginalFile")
+                item.get("linkToNoFrame")
+                or item.get("linkToOriginalFile")
                 or item.get("linkToArchive")
             )
             captured_at = item.get("tstamp")
@@ -142,8 +144,9 @@ class ArquivoSearchClient:
                     text_url = None
             title = _plain_text(item.get("title"), maximum=500) or cast(str, original_url)[:500]
             raw_status = item.get("statusCode")
-            archived_status = (raw_status if type(raw_status) is int
-                               and 100 <= raw_status <= 599 else None)
+            archived_status = (
+                raw_status if type(raw_status) is int and 100 <= raw_status <= 599 else None
+            )
             hits.append(
                 WebArchiveHit(
                     title=title,
@@ -158,9 +161,7 @@ class ArquivoSearchClient:
             if len(hits) >= max_results:
                 break
         raw_total = document.get("estimated_nr_results", document.get("total_items"))
-        estimated_total = (
-            int(str(raw_total)) if re.fullmatch(r"\d{1,12}", str(raw_total)) else None
-        )
+        estimated_total = int(str(raw_total)) if re.fullmatch(r"\d{1,12}", str(raw_total)) else None
         next_offset = None
         next_page = document.get("next_page")
         if isinstance(next_page, str) and raw_results:
@@ -172,7 +173,9 @@ class ArquivoSearchClient:
                     if estimated_total is None or candidate_offset < estimated_total:
                         next_offset = candidate_offset
         return WebArchiveSearchResult(
-            query=url or query, results=hits, next_offset=next_offset,
+            query=url or query,
+            results=hits,
+            next_offset=next_offset,
             estimated_total=estimated_total,
         )
 

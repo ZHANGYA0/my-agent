@@ -111,9 +111,10 @@ async def test_stream_active_progress_can_exceed_old_total_deadline(kind: str) -
             if event.type == "completed":
                 assert event.response is not None
                 assert event.response.final_text == "done"
-                assert event.response.provider_metadata["gateway_attempts"][0][
-                    "timeout_mode"
-                ] == "stream_idle"
+                assert (
+                    event.response.provider_metadata["gateway_attempts"][0]["timeout_mode"]
+                    == "stream_idle"
+                )
                 break
     await stream.aclose()
     assert monotonic() - started > 0.08

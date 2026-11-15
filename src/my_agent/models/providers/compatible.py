@@ -41,10 +41,15 @@ class OpenAICompatibleChatProvider:
             from openai import AsyncOpenAI
 
             return AsyncOpenAI(
-                base_url=base_url, api_key=api_key or "local-compatible",
-                http_client=(capture_async_client(api_capture, provider=provider_name,
-                                                 timeout=600, follow_redirects=True)
-                             if api_capture is not None else None),
+                base_url=base_url,
+                api_key=api_key or "local-compatible",
+                http_client=(
+                    capture_async_client(
+                        api_capture, provider=provider_name, timeout=600, follow_redirects=True
+                    )
+                    if api_capture is not None
+                    else None
+                ),
             )
 
         self._client = (
@@ -98,10 +103,14 @@ class OpenAICompatibleChatProvider:
                 output_tokens=usage.get("completion_tokens", 0),
                 total_tokens=usage.get("total_tokens", 0),
             ),
-            provider_metadata={"provider": self.name, **(
-                {"truncated_tool_calls": True}
-                if output_limit and message.get("tool_calls") else {}
-            )},
+            provider_metadata={
+                "provider": self.name,
+                **(
+                    {"truncated_tool_calls": True}
+                    if output_limit and message.get("tool_calls")
+                    else {}
+                ),
+            },
         )
 
     def _request_arguments(self, request: ModelRequest) -> dict[str, Any]:
@@ -111,8 +120,12 @@ class OpenAICompatibleChatProvider:
                 if request.instructions
                 else []
             ),
-            *[message for item in request.items if item.kind != "reasoning"
-              for message in self._messages(item)],
+            *[
+                message
+                for item in request.items
+                if item.kind != "reasoning"
+                for message in self._messages(item)
+            ],
         ]
         arguments: dict[str, Any] = {
             "model": self._model_aliases.get(request.model, request.model),
@@ -149,16 +162,26 @@ class OpenAICompatibleChatProvider:
         if not self._supports_image_input or item.kind != "tool_result" or item.is_error:
             return [message]
         parts = tool_result_image_parts(item) or []
-        images = [{"type": "image_url", "image_url": {"url": part["image_url"]}}
-                  for part in parts if part.get("type") == "input_image"]
+        images = [
+            {"type": "image_url", "image_url": {"url": part["image_url"]}}
+            for part in parts
+            if part.get("type") == "input_image"
+        ]
         texts = [str(part["text"]) for part in parts if part.get("type") == "input_text"]
         if texts:
             message["content"] = "\n".join(texts)
         # Chat Completions accepts image parts on user messages, not tool messages.
         if images:
-            return [message, {"role": "user", "content": [
-                {"type": "text", "text": f"Images from tool result {item.call_id}."}, *images,
-            ]}]
+            return [
+                message,
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": f"Images from tool result {item.call_id}."},
+                        *images,
+                    ],
+                },
+            ]
         return [message]
 
     @staticmethod

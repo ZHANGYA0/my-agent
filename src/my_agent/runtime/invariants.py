@@ -111,22 +111,26 @@ def _validate_correlations(events: list[AgentEvent]) -> None:
     pending_human: str | None = None
     for event in events:
         if pending_human is not None and event.type not in {
-            EventType.HUMAN_INPUT_RESUMED, EventType.RUN_CANCELLED,
+            EventType.HUMAN_INPUT_RESUMED,
+            EventType.RUN_CANCELLED,
             EventType.RUN_BUDGET_EXHAUSTED,
         }:
             raise EventStreamInvariantError("Waiting for human input; model/tools cannot run.")
         if event.type == EventType.HUMAN_INPUT_RESUMED:
             if pending_human is None or event.payload.get("request_event_id") != pending_human:
                 raise EventStreamInvariantError(
-                    "Human continuation must match its pending request.")
+                    "Human continuation must match its pending request."
+                )
             if not isinstance(event.payload.get("output"), str):
                 raise EventStreamInvariantError("Human continuation requires a fresh page result.")
             call = event.payload.get("call")
             if not isinstance(call, dict):
                 raise EventStreamInvariantError("Human continuation requires its bound page read.")
             call = cast(dict[str, Any], call)
-            if (call.get("call_id") != f"human-read-{pending_human}"
-                    or call.get("name") != "browser_render"):
+            if (
+                call.get("call_id") != f"human-read-{pending_human}"
+                or call.get("name") != "browser_render"
+            ):
                 raise EventStreamInvariantError("Human continuation requires its bound page read.")
             pending_human = None
         if event.type in {EventType.RUN_CANCELLED, EventType.RUN_BUDGET_EXHAUSTED}:
@@ -138,8 +142,9 @@ def _validate_correlations(events: list[AgentEvent]) -> None:
             request = cast(dict[str, Any], request)
             if not isinstance(request.get("request"), dict):
                 raise EventStreamInvariantError("Invalid human input request.")
-            if (request.get("tool_name") != event.payload.get("call", {}).get("name")
-                    or not isinstance(request["request"].get("page_id"), str)):
+            if request.get("tool_name") != event.payload.get("call", {}).get(
+                "name"
+            ) or not isinstance(request["request"].get("page_id"), str):
                 raise EventStreamInvariantError("Human input request must bind its tool and page.")
             pending_human = str(event.id)
         if event.schema_version >= 17 and (
@@ -505,10 +510,9 @@ def _validate_correlations(events: list[AgentEvent]) -> None:
                 event.payload.get("dropped_items"),
             )
             if event.payload.get("strategy") not in {
-                "segmented_summary_recent_raw_v1", "budgeted_context_v2"
-            } or any(
-                not isinstance(value, int) or value < 0 for value in counts
-            ):
+                "segmented_summary_recent_raw_v1",
+                "budgeted_context_v2",
+            } or any(not isinstance(value, int) or value < 0 for value in counts):
                 raise EventStreamInvariantError(
                     "context.window_selected requires consistent bounded item counts."
                 )

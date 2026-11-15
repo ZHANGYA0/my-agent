@@ -24,14 +24,19 @@ from my_agent.tools.registry import ToolRegistry
 def write_skill(root: Path, name: str = "summarize", body: str = "BODY-V1") -> Path:
     path = root / name / "SKILL.md"
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(f"---\nname: {name}\ndescription: Summarize project changes.\n---\n{body}\n",
-                    encoding="utf-8")
+    path.write_text(
+        f"---\nname: {name}\ndescription: Summarize project changes.\n---\n{body}\n",
+        encoding="utf-8",
+    )
     return path
 
 
 def context_for(workspace: Path) -> ToolExecutionContext:
-    return ToolExecutionContext(run_id=uuid4(), workspace=workspace,
-                                skill_snapshot=discover_skills(workspace).event_payload())
+    return ToolExecutionContext(
+        run_id=uuid4(),
+        workspace=workspace,
+        skill_snapshot=discover_skills(workspace).event_payload(),
+    )
 
 
 def test_workspace_precedence_and_progressive_prompt(tmp_path: Path) -> None:
@@ -54,13 +59,19 @@ def test_workspace_precedence_and_progressive_prompt(tmp_path: Path) -> None:
     assert snapshot.event_payload()["skills"] == snapshot.skills
 
 
-@pytest.mark.parametrize("content", [
-    "No header", "---\nname: summarize\n", "---\n[invalid\n---\nbody",
-    "---\n- list\n---\nbody", "---\nname: other\ndescription: test\n---\nbody",
-    "---\nname: summarize\ndescription: 1\n---\nbody",
-    "---\nname: summarize\ndescription: test\n---\n  ",
-    "---\nname: summarize\ndescription: !!python/object:os.system {}\n---\nbody",
-])
+@pytest.mark.parametrize(
+    "content",
+    [
+        "No header",
+        "---\nname: summarize\n",
+        "---\n[invalid\n---\nbody",
+        "---\n- list\n---\nbody",
+        "---\nname: other\ndescription: test\n---\nbody",
+        "---\nname: summarize\ndescription: 1\n---\nbody",
+        "---\nname: summarize\ndescription: test\n---\n  ",
+        "---\nname: summarize\ndescription: !!python/object:os.system {}\n---\nbody",
+    ],
+)
 def test_bad_skill_is_reported_without_blocking_healthy_skill(tmp_path: Path, content: str) -> None:
     root = tmp_path / ".agents" / "skills"
     path = write_skill(root)
@@ -74,15 +85,19 @@ def test_bad_skill_is_reported_without_blocking_healthy_skill(tmp_path: Path, co
 
 def test_utf8_bom_multiline_yaml_and_extra_metadata(tmp_path: Path) -> None:
     path = write_skill(tmp_path / ".agents" / "skills")
-    path.write_text("---\nname: summarize\ndescription: >-\n  First line\n  second line\n"
-                    "metadata:\n  author: demo\n---\n正文\n", encoding="utf-8-sig")
-    skill, = discover_skills(tmp_path).skills
+    path.write_text(
+        "---\nname: summarize\ndescription: >-\n  First line\n  second line\n"
+        "metadata:\n  author: demo\n---\n正文\n",
+        encoding="utf-8-sig",
+    )
+    (skill,) = discover_skills(tmp_path).skills
     assert skill.description == "First line second line"
     assert skill.content == "正文"
 
 
-@pytest.mark.parametrize("raw", [b"\xff", b"x" * (MAX_SKILL_BYTES + 1)],
-                         ids=["invalid-utf8", "over-limit"])
+@pytest.mark.parametrize(
+    "raw", [b"\xff", b"x" * (MAX_SKILL_BYTES + 1)], ids=["invalid-utf8", "over-limit"]
+)
 def test_invalid_encoding_and_oversized_skill_are_diagnostics(tmp_path: Path, raw: bytes) -> None:
     write_skill(tmp_path / ".agents" / "skills").write_bytes(raw)
     catalog = discover_skills(tmp_path)
@@ -140,10 +155,20 @@ async def test_reads_frozen_body_and_live_reference_with_hash(tmp_path: Path) ->
     assert (await tool.execute({"name": "summarize"}, context))["content"] == "BODY-V1"
 
 
-@pytest.mark.parametrize("path", [
-    "../secret.txt", "references/../../secret.txt", "/etc/passwd", "C:\\secret.txt",
-    "C:secret.txt", "\\\\host\\share\\file", ".env", ".ssh/id_rsa", "credentials.json",
-])
+@pytest.mark.parametrize(
+    "path",
+    [
+        "../secret.txt",
+        "references/../../secret.txt",
+        "/etc/passwd",
+        "C:\\secret.txt",
+        "C:secret.txt",
+        "\\\\host\\share\\file",
+        ".env",
+        ".ssh/id_rsa",
+        "credentials.json",
+    ],
+)
 async def test_resource_path_guards(tmp_path: Path, path: str) -> None:
     write_skill(tmp_path / ".agents" / "skills")
     with pytest.raises(PublicToolValueError, match="skill_resource_rejected"):
@@ -192,19 +217,22 @@ async def test_large_resource_is_not_silently_truncated(tmp_path: Path) -> None:
     path = write_skill(tmp_path / ".agents" / "skills")
     (path.parent / "large.txt").write_bytes(b"x" * (MAX_SKILL_BYTES + 1))
     with pytest.raises(PublicToolValueError, match="skill_resource_rejected"):
-        await ReadSkillTool().execute({"name": "summarize", "path": "large.txt"},
-                                      context_for(tmp_path))
+        await ReadSkillTool().execute(
+            {"name": "summarize", "path": "large.txt"}, context_for(tmp_path)
+        )
 
 
 def test_cli_lists_and_inspects_without_initializing_runtime(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from my_agent.apps import cli
 
     write_skill(tmp_path / ".agents" / "skills")
     monkeypatch.setattr("my_agent.composition.user_config.system_home", lambda: tmp_path / "user")
-    monkeypatch.setattr(cli, "build_container",
-                        lambda *_: pytest.fail("Unexpected runtime startup"))
+    monkeypatch.setattr(
+        cli, "build_container", lambda *_: pytest.fail("Unexpected runtime startup")
+    )
     runner = CliRunner()
     result = runner.invoke(cli.app, ["skills", "--workspace", str(tmp_path)])
     assert result.exit_code == 0, result.output
@@ -222,12 +250,13 @@ async def test_skill_results_use_normal_result_paging(tmp_path: Path) -> None:
     context = context_for(tmp_path)
     registry = ToolRegistry([ReadSkillTool()])
     output = await DefaultToolExecutor(registry).execute(
-        ToolCall(call_id="read", name="skill_read", arguments={"name": "summarize"}), context,
+        ToolCall(call_id="read", name="skill_read", arguments={"name": "summarize"}),
+        context,
     )
     assert json.loads(output)["content"].startswith("instruction ")
-    state = RunState(run_id=context.run_id, items=[
-        ModelInputItem.tool_result("read", "skill_read", output)
-    ])
+    state = RunState(
+        run_id=context.run_id, items=[ModelInputItem.tool_result("read", "skill_read", output)]
+    )
     # A smaller public delivery budget must keep the normal event-recovery cursor.
     spec = registry.specs()[0].model_copy(update={"max_result_bytes": 2048})
     request = DefaultContextBuilder().build(state, [spec])

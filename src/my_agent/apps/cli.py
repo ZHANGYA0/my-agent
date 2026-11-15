@@ -29,7 +29,9 @@ if TYPE_CHECKING:
 
 
 async def build_container(
-    settings: Settings | None = None, *, shared_browser_sessions: BrowserSessions | None = None,
+    settings: Settings | None = None,
+    *,
+    shared_browser_sessions: BrowserSessions | None = None,
 ) -> ApplicationComponents:
     """Load the application implementation only for commands that need it."""
     from my_agent.composition.bootstrap import build_container as build
@@ -37,6 +39,7 @@ async def build_container(
     if shared_browser_sessions is not None:
         return await build(settings, shared_browser_sessions=shared_browser_sessions)
     return await build(settings)
+
 
 app = typer.Typer(
     help="Transparent self-developed local Agent.",
@@ -81,7 +84,8 @@ def _launch_tui(workspace: Path | None, provider: str | None, model: str | None)
                 selected_settings = settings.with_model(option.provider, option.model)
                 if container.browser_sessions is not None:
                     selected = await build_container(
-                        selected_settings, shared_browser_sessions=container.browser_sessions,
+                        selected_settings,
+                        shared_browser_sessions=container.browser_sessions,
                     )
                 else:
                     selected = await build_container(selected_settings)
@@ -215,8 +219,10 @@ def list_skills(
     from my_agent.composition.user_config import system_home
     from my_agent.skills.catalog import discover_skills
 
-    catalog = discover_skills(resolve_workspace_root(workspace or Settings().workspace),
-                              user_root=system_home() / "skills")
+    catalog = discover_skills(
+        resolve_workspace_root(workspace or Settings().workspace),
+        user_root=system_home() / "skills",
+    )
     for diagnostic in catalog.diagnostics:
         typer.echo(f"Skipped: {diagnostic}", err=True)
     if name is not None:
@@ -243,9 +249,11 @@ def list_models() -> None:
     for name, entry in catalog.providers.items():
         typer.echo(f"{name} ({entry.api})")
         for model in entry.models:
-            typer.echo(f"  {model.id}  input={','.join(model.input)}  "
-                       f"context={model.context_window_tokens}  "
-                       f"maxTokens={model.max_output_tokens}")
+            typer.echo(
+                f"  {model.id}  input={','.join(model.input)}  "
+                f"context={model.context_window_tokens}  "
+                f"maxTokens={model.max_output_tokens}"
+            )
 
 
 @app.command()
@@ -389,10 +397,13 @@ def browser_control(run_id: UUID, action: str = typer.Option("show")) -> None:
             sessions = container.browser_sessions
             if sessions is None:
                 raise ValueError(
-                    "Shared browser backend is unavailable (requires Chrome and Node).")
+                    "Shared browser backend is unavailable (requires Chrome and Node)."
+                )
             context = ToolExecutionContext(
-                run_id=run_id, conversation_id=view.state.conversation_id,
-                workspace=(container.settings.workspace / view.state.workspace_path).resolve())
+                run_id=run_id,
+                conversation_id=view.state.conversation_id,
+                workspace=(container.settings.workspace / view.state.workspace_path).resolve(),
+            )
             request = view.state.pending_human_input
             if action in {"show", "continue", "cancel"} and request is None:
                 raise ValueError("Run is not waiting for browser handoff.")
@@ -411,10 +422,13 @@ def browser_control(run_id: UUID, action: str = typer.Option("show")) -> None:
                 typer.echo("已取消运行并关闭专用浏览器. 配置目录保留.")
             else:
                 if view.state.status not in {
-                    RunStatus.COMPLETED, RunStatus.FAILED, RunStatus.CANCELLED,
+                    RunStatus.COMPLETED,
+                    RunStatus.FAILED,
+                    RunStatus.CANCELLED,
                 }:
                     raise ValueError(
-                        "Close requires a terminal run; cancel a pending handoff first.")
+                        "Close requires a terminal run; cancel a pending handoff first."
+                    )
                 await sessions.close(context)
                 typer.echo("浏览器已关闭. 配置目录保留.")
         finally:

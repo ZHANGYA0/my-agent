@@ -234,7 +234,8 @@ class ModelGateway:
                 await self._sleep(delay)
 
     async def _transactional_stream(
-        self, request: ModelRequest,
+        self,
+        request: ModelRequest,
     ) -> AsyncIterator[ModelStreamEvent]:
         """Retry discarded attempts, never concatenate partial responses.
 
@@ -261,7 +262,8 @@ class ModelGateway:
                         except StopAsyncIteration as error:
                             raise ModelProviderError(
                                 "Model stream ended before a completed response",
-                                kind=ProviderErrorKind.TRANSIENT, retryable=True,
+                                kind=ProviderErrorKind.TRANSIENT,
+                                retryable=True,
                                 attempts=attempt,
                             ) from error
                         if event.type in {"text_delta", "reasoning_delta"} and event.delta:
@@ -271,7 +273,8 @@ class ModelGateway:
                         if buffered_bytes > self._options.max_stream_buffer_bytes:
                             raise ModelProviderError(
                                 "Transactional model stream exceeded its buffer limit",
-                                kind=ProviderErrorKind.INVALID_REQUEST, retryable=False,
+                                kind=ProviderErrorKind.INVALID_REQUEST,
+                                retryable=False,
                                 attempts=attempt,
                             )
                         buffered.append(event)
@@ -279,28 +282,38 @@ class ModelGateway:
                             if event.response is None:
                                 raise ValueError("Completed model stream omitted response")
                             snapshot = activity.snapshot("completed")
-                            snapshot.update(buffered_event_counts=dict(counts),
-                                            buffered_bytes=buffered_bytes)
-                            buffered[-1] = event.model_copy(update={
-                                "response": event.response.model_copy(update={
-                                    "provider_metadata": {
-                                        **event.response.provider_metadata,
-                                        "gateway_attempts": [*diagnostics, snapshot],
-                                        "stream_recovery": {
-                                            "mode": "transactional",
-                                            "discarded_attempts": len(diagnostics),
-                                            "incomplete_attempt_usage_unknown": bool(diagnostics),
-                                        },
-                                    },
-                                }),
-                            })
+                            snapshot.update(
+                                buffered_event_counts=dict(counts), buffered_bytes=buffered_bytes
+                            )
+                            buffered[-1] = event.model_copy(
+                                update={
+                                    "response": event.response.model_copy(
+                                        update={
+                                            "provider_metadata": {
+                                                **event.response.provider_metadata,
+                                                "gateway_attempts": [*diagnostics, snapshot],
+                                                "stream_recovery": {
+                                                    "mode": "transactional",
+                                                    "discarded_attempts": len(diagnostics),
+                                                    "incomplete_attempt_usage_unknown": bool(
+                                                        diagnostics
+                                                    ),
+                                                },
+                                            },
+                                        }
+                                    ),
+                                }
+                            )
                             break
                 # Close/exit the provider before committing even one buffered event.
             except Exception as error:
                 classified = classify_provider_error(error, attempts=attempt)
                 snapshot = activity.snapshot(classified.kind.value)
-                snapshot.update(buffered_event_counts=dict(counts),
-                                buffered_bytes=buffered_bytes, discarded=True)
+                snapshot.update(
+                    buffered_event_counts=dict(counts),
+                    buffered_bytes=buffered_bytes,
+                    discarded=True,
+                )
                 diagnostics.append(snapshot)
                 buffered.clear()
                 classified.attempts = attempt
@@ -320,7 +333,9 @@ class ModelGateway:
             return
 
     async def _next_stream_event(
-        self, stream: AsyncIterator[ModelStreamEvent], activity: StreamAttemptActivity,
+        self,
+        stream: AsyncIterator[ModelStreamEvent],
+        activity: StreamAttemptActivity,
         attempt: int,
     ) -> ModelStreamEvent:
         """One read owns its timeout; adapter-only argument deltas extend it too.

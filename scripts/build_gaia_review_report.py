@@ -36,10 +36,7 @@ def build(args: argparse.Namespace) -> dict[str, Any]:
     if not output.is_relative_to(root.parent) or output.is_relative_to(root):
         raise ValueError("Report must remain local to benchmark workspace, outside dataset.")
     notes = json.loads(args.notes.read_text(encoding="utf-8"))
-    cases = {
-        c.task_id: c
-        for c in load_gaia_cases(args.metadata, root, require_attachments=False)
-    }
+    cases = {c.task_id: c for c in load_gaia_cases(args.metadata, root, require_attachments=False)}
     attempts: dict[str, list[tuple[dict[str, Any], Path]]] = {}
     reviewed = {item["task_id"]: item for item in notes["cases"]}
     sources = {
@@ -59,11 +56,7 @@ def build(args: argparse.Namespace) -> dict[str, Any]:
         prediction_lines = prediction_text.splitlines()
         predictions = {
             row["task_id"]: row["model_answer"]
-            for row in (
-                json.loads(line)
-                for line in prediction_lines
-                if line.strip()
-            )
+            for row in (json.loads(line) for line in prediction_lines if line.strip())
         }
         for row in batch["cases"]:
             task_id = row["task_id"]

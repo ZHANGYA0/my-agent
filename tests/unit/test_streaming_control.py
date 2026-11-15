@@ -46,9 +46,7 @@ class ManyTinyDeltasProvider(StreamingProvider):
         for _ in range(5_000):
             yield ModelStreamEvent.reasoning_delta("x")
         yield ModelStreamEvent.text_delta("answer")
-        yield ModelStreamEvent.completed(
-            ModelResponse(reasoning="x" * 5_000, final_text="answer")
-        )
+        yield ModelStreamEvent.completed(ModelResponse(reasoning="x" * 5_000, final_text="answer"))
 
 
 class TransientAfterReasoningProvider(StreamingProvider):
@@ -164,16 +162,22 @@ async def test_tiny_stream_deltas_are_batched_without_losing_text(tmp_path: Path
     deltas = [event for event in emitted if event.type == EventType.MESSAGE_DELTA]
 
     assert len(deltas) < 100
-    assert "".join(
-        str(event.payload["delta"])
-        for event in deltas
-        if event.payload.get("kind") == "reasoning"
-    ) == "x" * 5_000
-    assert "".join(
-        str(event.payload["delta"])
-        for event in deltas
-        if event.payload.get("kind") != "reasoning"
-    ) == "answer"
+    assert (
+        "".join(
+            str(event.payload["delta"])
+            for event in deltas
+            if event.payload.get("kind") == "reasoning"
+        )
+        == "x" * 5_000
+    )
+    assert (
+        "".join(
+            str(event.payload["delta"])
+            for event in deltas
+            if event.payload.get("kind") != "reasoning"
+        )
+        == "answer"
+    )
     state = reduce_run(await store.load(emitted[0].run_id))
     assert state.status == RunStatus.COMPLETED
     assert state.output == "answer"
@@ -182,7 +186,8 @@ async def test_tiny_stream_deltas_are_batched_without_losing_text(tmp_path: Path
 @pytest.mark.asyncio
 @pytest.mark.parametrize("error_kind", [ProviderErrorKind.TRANSIENT, ProviderErrorKind.TIMEOUT])
 async def test_transient_error_after_reasoning_retries_one_logical_turn(
-    tmp_path: Path, error_kind: ProviderErrorKind,
+    tmp_path: Path,
+    error_kind: ProviderErrorKind,
 ) -> None:
     provider = TransientAfterReasoningProvider()
     provider.error_kind = error_kind
@@ -196,8 +201,7 @@ async def test_transient_error_after_reasoning_retries_one_logical_turn(
     assert provider.calls == 2
     assert sum(event.type == EventType.MODEL_FAILED for event in emitted) == 1
     assert any(
-        event.type == EventType.TURN_COMPLETED
-        and event.payload.get("outcome") == "transient_retry"
+        event.type == EventType.TURN_COMPLETED and event.payload.get("outcome") == "transient_retry"
         for event in emitted
     )
 
@@ -205,7 +209,8 @@ async def test_transient_error_after_reasoning_retries_one_logical_turn(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("error_kind", [ProviderErrorKind.TRANSIENT, ProviderErrorKind.TIMEOUT])
 async def test_transient_error_after_text_does_not_replay_visible_output(
-    tmp_path: Path, error_kind: ProviderErrorKind,
+    tmp_path: Path,
+    error_kind: ProviderErrorKind,
 ) -> None:
     provider = TransientAfterTextProvider()
     provider.error_kind = error_kind
@@ -224,7 +229,8 @@ async def test_transient_error_after_text_does_not_replay_visible_output(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("error_kind", [ProviderErrorKind.TRANSIENT, ProviderErrorKind.TIMEOUT])
 async def test_transient_reasoning_retry_is_bounded_to_one_extra_attempt(
-    tmp_path: Path, error_kind: ProviderErrorKind,
+    tmp_path: Path,
+    error_kind: ProviderErrorKind,
 ) -> None:
     provider = RepeatedTransientProvider()
     provider.error_kind = error_kind

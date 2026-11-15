@@ -18,8 +18,10 @@ from my_agent.tools.protocol import ToolExecutionContext, ToolProgress
 
 class WebSearchTool:
     def __init__(
-        self, client: WebSearchClient,
-        *, result_filter: Callable[[WebSearchResult], WebSearchResult] | None = None,
+        self,
+        client: WebSearchClient,
+        *,
+        result_filter: Callable[[WebSearchResult], WebSearchResult] | None = None,
     ) -> None:
         self._client = client
         self._result_filter = result_filter
@@ -52,9 +54,15 @@ class WebSearchTool:
                     "timeout_seconds": {"type": "number", "minimum": 1, "maximum": 60},
                 },
                 "oneOf": [
-                    {"required": ["query"], "not": {"anyOf": [
-                        {"required": ["work_title"]}, {"required": ["work_author"]},
-                    ]}},
+                    {
+                        "required": ["query"],
+                        "not": {
+                            "anyOf": [
+                                {"required": ["work_title"]},
+                                {"required": ["work_author"]},
+                            ]
+                        },
+                    },
                     {"required": ["work_title"], "not": {"required": ["query"]}},
                 ],
                 "additionalProperties": False,

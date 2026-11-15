@@ -24,15 +24,20 @@ from my_agent.tools.retrieval_feedback import (
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("failure,stage", [
-    (httpx.ConnectTimeout, "connection_setup_timeout"),
-    (httpx.ReadTimeout, "response_read_timeout"),
-    (httpx.WriteTimeout, "transport_timeout"),
-    (httpx.ConnectError, "transport_failure"),
-])
+@pytest.mark.parametrize(
+    "failure,stage",
+    [
+        (httpx.ConnectTimeout, "connection_setup_timeout"),
+        (httpx.ReadTimeout, "response_read_timeout"),
+        (httpx.WriteTimeout, "transport_timeout"),
+        (httpx.ConnectError, "transport_failure"),
+    ],
+)
 async def test_archive_transport_attribution_reaches_executor(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
-    failure: type[httpx.RequestError], stage: str,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    failure: type[httpx.RequestError],
+    stage: str,
 ) -> None:
     async def allow(*args: object, **kwargs: object) -> None:
         pass
@@ -42,14 +47,17 @@ async def test_archive_transport_attribution_reaches_executor(
     def handler(request: httpx.Request) -> httpx.Response:
         raise failure("SECRET-CANNOT-BE-EXPOSED", request=request)
 
-    tool = WebArchiveSearchTool(arquivo_search.ArquivoSearchClient(
-        transport=httpx.MockTransport(handler),
-    ))
+    tool = WebArchiveSearchTool(
+        arquivo_search.ArquivoSearchClient(
+            transport=httpx.MockTransport(handler),
+        )
+    )
     executor = DefaultToolExecutor(ToolRegistry([tool]))
     with pytest.raises(ToolExecutionError) as caught:
-        await executor.execute(ToolCall(call_id="archive", name="web_archive_search",
-                                       arguments={"query": "catalog"}),
-                               ToolExecutionContext(run_id=uuid4(), workspace=tmp_path))
+        await executor.execute(
+            ToolCall(call_id="archive", name="web_archive_search", arguments={"query": "catalog"}),
+            ToolExecutionContext(run_id=uuid4(), workspace=tmp_path),
+        )
     summary = caught.value.public_summary
     assert "Service=Arquivo.pt" in summary and stage in summary
     assert "SECRET" not in summary
@@ -59,15 +67,21 @@ async def test_archive_transport_attribution_reaches_executor(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("tag,status,expected", [
-    ("CRAWL_UNKNOWN_ERROR", 500, "provider_tag=CRAWL_UNKNOWN_ERROR"),
-    ("CONTENT_NOT_CACHED", 404, "provider_tag=CONTENT_NOT_CACHED"),
-    ("CRAWL_NOT_FOUND", 404, "provider_tag=CRAWL_NOT_FOUND"),
-    ("SECRET-CANNOT-BE-EXPOSED", "SECRET", "provider_tag=unknown"),
-    ({"secret": "SECRET"}, True, "provider_tag=unknown"),
-])
+@pytest.mark.parametrize(
+    "tag,status,expected",
+    [
+        ("CRAWL_UNKNOWN_ERROR", 500, "provider_tag=CRAWL_UNKNOWN_ERROR"),
+        ("CONTENT_NOT_CACHED", 404, "provider_tag=CONTENT_NOT_CACHED"),
+        ("CRAWL_NOT_FOUND", 404, "provider_tag=CRAWL_NOT_FOUND"),
+        ("SECRET-CANNOT-BE-EXPOSED", "SECRET", "provider_tag=unknown"),
+        ({"secret": "SECRET"}, True, "provider_tag=unknown"),
+    ],
+)
 async def test_exa_nested_status_details_are_safe_and_not_origin_status(
-    monkeypatch: pytest.MonkeyPatch, tag: object, status: object, expected: str,
+    monkeypatch: pytest.MonkeyPatch,
+    tag: object,
+    status: object,
+    expected: str,
 ) -> None:
     async def allow(*args: object, **kwargs: object) -> None:
         pass
@@ -76,14 +90,28 @@ async def test_exa_nested_status_details_are_safe_and_not_origin_status(
     target = "https://example.org/catalog"
 
     def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json={
-            "statuses": [{"id": target, "status": "error", "error": {
-                "tag": tag, "httpStatusCode": status, "message": "SECRET",
-            }}], "results": [],
-        })
+        return httpx.Response(
+            200,
+            json={
+                "statuses": [
+                    {
+                        "id": target,
+                        "status": "error",
+                        "error": {
+                            "tag": tag,
+                            "httpStatusCode": status,
+                            "message": "SECRET",
+                        },
+                    }
+                ],
+                "results": [],
+            },
+        )
 
     client = exa_contents.ExaContentsClient(
-        "SECRET", allowed_domains=("*",), transport=httpx.MockTransport(handler),
+        "SECRET",
+        allowed_domains=("*",),
+        transport=httpx.MockTransport(handler),
     )
     with pytest.raises(PublicRetrievalError) as caught:
         await client.extract(target, mode="text", timeout_seconds=1)
@@ -104,7 +132,8 @@ async def test_exa_nested_status_details_are_safe_and_not_origin_status(
 
 @pytest.mark.asyncio
 async def test_extraction_facts_and_recovery_survive_large_result_preview(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
     async def allow(*args: object, **kwargs: object) -> None:
         pass
@@ -114,21 +143,34 @@ async def test_extraction_facts_and_recovery_survive_large_result_preview(
     content = "catalog item\n" * 30_000
 
     def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json={
-            "statuses": [{"id": target, "status": "success", "source": "crawled"}],
-            "results": [{"url": target, "text": content}],
-        })
+        return httpx.Response(
+            200,
+            json={
+                "statuses": [{"id": target, "status": "success", "source": "crawled"}],
+                "results": [{"url": target, "text": content}],
+            },
+        )
 
-    tool = ExaContentsTool(exa_contents.ExaContentsClient(
-        "test-key", allowed_domains=("*",), transport=httpx.MockTransport(handler),
-    ))
-    executor = DefaultToolExecutor(ToolRegistry([tool]),
-                                   result_store=LocalToolResultStore(tmp_path / "results"))
-    output = await executor.execute(ToolCall(call_id="history", name="exa_contents",
-                                            arguments={"url": target, "mode": "text"}),
-                                    ToolExecutionContext(run_id=uuid4(), workspace=tmp_path))
-    preview = decode_tool_result(project_tool_result(ModelInputItem.tool_result(
-        "history", "exa_contents", output), uuid4(), tool.spec).content or "{}")
+    tool = ExaContentsTool(
+        exa_contents.ExaContentsClient(
+            "test-key",
+            allowed_domains=("*",),
+            transport=httpx.MockTransport(handler),
+        )
+    )
+    executor = DefaultToolExecutor(
+        ToolRegistry([tool]), result_store=LocalToolResultStore(tmp_path / "results")
+    )
+    output = await executor.execute(
+        ToolCall(call_id="history", name="exa_contents", arguments={"url": target, "mode": "text"}),
+        ToolExecutionContext(run_id=uuid4(), workspace=tmp_path),
+    )
+    preview = decode_tool_result(
+        project_tool_result(
+            ModelInputItem.tool_result("history", "exa_contents", output), uuid4(), tool.spec
+        ).content
+        or "{}"
+    )
     assert preview["total_characters"] == len(content)
     assert "does not verify historical capture time" in preview["coverage_guidance"]
     assert "tool_result_read/ref/cursor" in preview["coverage_guidance"]
@@ -147,10 +189,15 @@ def test_connect_timeout_does_not_claim_specific_network_cause() -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("status,expected", [(403, 403), (200, 200), (True, None),
-                                           ("SECRET", None), (999, None), (None, None)])
+@pytest.mark.parametrize(
+    "status,expected",
+    [(403, 403), (200, 200), (True, None), ("SECRET", None), (999, None), (None, None)],
+)
 async def test_archive_capture_status_is_preserved_not_conflated_with_api_success(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, status: object, expected: int | None,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    status: object,
+    expected: int | None,
 ) -> None:
     async def allow(*args: object, **kwargs: object) -> None:
         pass
@@ -158,15 +205,25 @@ async def test_archive_capture_status_is_preserved_not_conflated_with_api_succes
     monkeypatch.setattr(arquivo_search, "validate_network_target", allow)
 
     def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json={"response_items": [{
-            "originalURL": "https://example.org/catalog",
-            "linkToArchive": "https://arquivo.pt/wayback/20220101000000/https://example.org/catalog",
-            "tstamp": "20220101000000", "statusCode": status,
-        }]})
+        return httpx.Response(
+            200,
+            json={
+                "response_items": [
+                    {
+                        "originalURL": "https://example.org/catalog",
+                        "linkToArchive": "https://arquivo.pt/wayback/20220101000000/https://example.org/catalog",
+                        "tstamp": "20220101000000",
+                        "statusCode": status,
+                    }
+                ]
+            },
+        )
 
-    tool = WebArchiveSearchTool(arquivo_search.ArquivoSearchClient(
-        transport=httpx.MockTransport(handler),
-    ))
+    tool = WebArchiveSearchTool(
+        arquivo_search.ArquivoSearchClient(
+            transport=httpx.MockTransport(handler),
+        )
+    )
     output = await DefaultToolExecutor(ToolRegistry([tool])).execute(
         ToolCall(call_id="status", name="web_archive_search", arguments={"query": "catalog"}),
         ToolExecutionContext(run_id=uuid4(), workspace=tmp_path),

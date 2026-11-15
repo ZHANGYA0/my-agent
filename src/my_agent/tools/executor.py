@@ -122,8 +122,12 @@ class DefaultToolExecutor:
         self.validate(call)
         tool = self._registry.get(call.name)
         spec = tool.spec
-        fits = result_fits(spec.name, call.call_id, max_bytes=spec.max_result_bytes,
-                           estimator=self._token_estimator)
+        fits = result_fits(
+            spec.name,
+            call.call_id,
+            max_bytes=spec.max_result_bytes,
+            estimator=self._token_estimator,
+        )
         context = context.model_copy(update={"result_output_fits": fits})
         semaphore = self._semaphores.setdefault(spec.name, asyncio.Semaphore(spec.max_concurrency))
         result: Any = None
@@ -140,16 +144,24 @@ class DefaultToolExecutor:
                     )
                     if attempt >= spec.retry.max_attempts or not retry_safe:
                         summary = _public_error_summary(error)
-                        evidence = (error.source_response
-                                    if isinstance(error, PublicToolError) else None)
+                        evidence = (
+                            error.source_response if isinstance(error, PublicToolError) else None
+                        )
                         output, evidence, artifact_ids = await self._failure_output(
-                            call, context, type(error).__name__, summary, evidence, fits,
+                            call,
+                            context,
+                            type(error).__name__,
+                            summary,
+                            evidence,
+                            fits,
                         )
                         raise ToolExecutionError(
                             f"{type(error).__name__}: {summary}",
                             error_type=type(error).__name__,
-                            public_summary=summary, source_response=evidence,
-                            output=output, artifact_ids=artifact_ids,
+                            public_summary=summary,
+                            source_response=evidence,
+                            output=output,
+                            artifact_ids=artifact_ids,
                         ) from error
                     if spec.retry.backoff_seconds:
                         await asyncio.sleep(spec.retry.backoff_seconds * attempt)
@@ -194,11 +206,15 @@ class DefaultToolExecutor:
                 # 工具副作用已经成功; Artifact 捕获失败不能诱导 Runtime 重试该副作用.
                 capture_errors.append(type(error).__name__)
         serialized = serialize_result(result)
-        human_request = ({"tool_name": spec.name, "request": tool.human_input_request(result)}
-                         if isinstance(tool, HumanInputTool) else None)
+        human_request = (
+            {"tool_name": spec.name, "request": tool.human_input_request(result)}
+            if isinstance(tool, HumanInputTool)
+            else None
+        )
         if isinstance(tool, BoundedResultTool) and tool.bounded_output and not fits(result):
-            raise ToolOutputError("Bounded result tool exceeded its output budget; "
-                                  "output was not recursively stored.")
+            raise ToolOutputError(
+                "Bounded result tool exceeded its output budget; output was not recursively stored."
+            )
         if fits(result):
             return ToolExecutionOutcome(
                 output=serialized,
@@ -237,30 +253,40 @@ class DefaultToolExecutor:
             sources=sources,
         )
 
-    async def resume_human(self, request: dict[str, Any],
-                           context: ToolExecutionContext) -> dict[str, Any]:
+    async def resume_human(
+        self, request: dict[str, Any], context: ToolExecutionContext
+    ) -> dict[str, Any]:
         tool = self._registry.get(str(request["tool_name"]))
         if not isinstance(tool, HumanInputTool):
             raise ValueError("The original human-input tool is no longer available.")
         return await tool.resume_human(request["request"], context)
 
     async def _failure_output(
-        self, call: ToolCall, context: ToolExecutionContext, error_type: str,
-        summary: str, evidence: HttpErrorEvidence | None, fits: ResultFits,
+        self,
+        call: ToolCall,
+        context: ToolExecutionContext,
+        error_type: str,
+        summary: str,
+        evidence: HttpErrorEvidence | None,
+        fits: ResultFits,
     ) -> tuple[str | None, HttpErrorEvidence | None, list[str]]:
         """Keep full redacted failure evidence; delivery is a context concern."""
         if evidence is None:
             return None, None, []
         envelope: dict[str, Any] = {
-            "error_type": error_type, "guidance": summary,
+            "error_type": error_type,
+            "guidance": summary,
             "source_response": evidence.model_dump(mode="json"),
         }
         artifact_ids: list[str] = []
         if not fits(envelope) and self._result_store is not None:
             try:
                 stored = await self._result_store.save_text(
-                    context.run_id, call.call_id, serialize_result(envelope),
-                    media_type="application/json", filename=f"tool-error-{call.call_id}.txt",
+                    context.run_id,
+                    call.call_id,
+                    serialize_result(envelope),
+                    media_type="application/json",
+                    filename=f"tool-error-{call.call_id}.txt",
                 )
                 artifact_ids.append(stored.artifact_id)
             except Exception as error:
@@ -316,9 +342,11 @@ def _validate_record_page_sizes(arguments: dict[str, Any], url_fields: list[str]
         if isinstance(value, str):
             targets.append((field, value))
         elif isinstance(value, list):
-            targets.extend((f"{field}[{index}]", url)
-                           for index, url in enumerate(cast(list[object], value))
-                           if isinstance(url, str))
+            targets.extend(
+                (f"{field}[{index}]", url)
+                for index, url in enumerate(cast(list[object], value))
+                if isinstance(url, str)
+            )
     for location, url in targets:
         try:
             parts = urlsplit(url)
@@ -364,8 +392,10 @@ def _search_result_index(sources: list[SourceReference], *, budget: int) -> dict
     index: dict[str, Any] = {"items": entries, "omitted_count": len(search_sources)}
     for source in search_sources:
         candidate = {"rank": source.rank, "title": (source.title or "")[:120], "url": source.url}
-        proposed = {"items": [*entries, candidate],
-                    "omitted_count": len(search_sources) - len(entries) - 1}
+        proposed = {
+            "items": [*entries, candidate],
+            "omitted_count": len(search_sources) - len(entries) - 1,
+        }
         if len(json.dumps(proposed, ensure_ascii=False).encode("utf-8")) <= budget:
             entries.append(candidate)
             index["omitted_count"] = len(search_sources) - len(entries)
@@ -383,20 +413,23 @@ def _public_error_summary(error: Exception) -> str:
     if isinstance(error, PublicToolError):
         return error.public_summary
     if isinstance(error, httpx.ConnectTimeout):
-        return ("[connection_failed] stage=connection_setup_timeout. "
-                "No HTTP response was received.")
+        return "[connection_failed] stage=connection_setup_timeout. No HTTP response was received."
     if isinstance(error, httpx.ReadTimeout):
         return "[connection_failed] stage=response_read_timeout. Reading the response timed out."
     if isinstance(error, httpx.TimeoutException):
-        return ("[connection_failed] stage=transport_timeout. "
-                "The external request timed out. Side effects may already have occurred.")
+        return (
+            "[connection_failed] stage=transport_timeout. "
+            "The external request timed out. Side effects may already have occurred."
+        )
     if isinstance(error, httpx.RequestError):
         return PublicToolError(ToolFailureCode.CONNECTION_FAILED).public_summary
     if isinstance(error, FileNotFoundError):
         return "The executable or file was not found."
     if isinstance(error, PermissionError):
-        return ("Permission was denied. Check the configured workspace and authorization; "
-                "use an authorized target or report the blocker. Do not weaken access controls.")
+        return (
+            "Permission was denied. Check the configured workspace and authorization; "
+            "use an authorized target or report the blocker. Do not weaken access controls."
+        )
     if isinstance(error, TimeoutError):
         return "The tool exceeded its execution timeout. Side effects may already have occurred."
     if isinstance(error, IsADirectoryError):
@@ -404,8 +437,10 @@ def _public_error_summary(error: Exception) -> str:
     if isinstance(error, NotADirectoryError):
         return "A directory was required but the target is not a directory."
     if isinstance(error, OSError):
-        return ("The operating system rejected the tool operation. "
-                "Side effects may already have occurred.")
+        return (
+            "The operating system rejected the tool operation. "
+            "Side effects may already have occurred."
+        )
     return "The tool failed during execution. Side effects may already have occurred."
 
 

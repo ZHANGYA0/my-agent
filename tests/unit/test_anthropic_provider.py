@@ -82,8 +82,9 @@ class FakeMessageStream:
 
     async def __aiter__(self) -> AsyncIterator[Any]:
         async for text in self.text_stream:
-            yield SimpleNamespace(type="content_block_delta",
-                                  delta=SimpleNamespace(type="text_delta", text=text))
+            yield SimpleNamespace(
+                type="content_block_delta", delta=SimpleNamespace(type="text_delta", text=text)
+            )
 
     async def get_final_message(self) -> FakeResponse:
         return FakeResponse()
@@ -163,16 +164,22 @@ async def test_anthropic_buffered_tool_arguments_extend_idle_watchdog(monkeypatc
         async def __aiter__(self) -> AsyncIterator[Any]:
             for _ in range(16):
                 await asyncio.sleep(0.01)
-                yield SimpleNamespace(type="content_block_delta", delta=SimpleNamespace(
-                    type="input_json_delta", partial_json="{"))
+                yield SimpleNamespace(
+                    type="content_block_delta",
+                    delta=SimpleNamespace(type="input_json_delta", partial_json="{"),
+                )
 
     client = FakeClient()
     monkeypatch.setattr(client.messages, "stream", lambda **_kwargs: SlowToolStream())
     provider = AnthropicMessagesProvider(client=cast(AsyncAnthropic, cast(object, client)))
     gateway = ModelGateway(provider, ModelGatewayOptions(timeout_seconds=0.08, max_attempts=1))
-    events = [event async for event in gateway.stream(
-        ModelRequest(model="test", instructions="safe", items=[]))]
+    events = [
+        event
+        async for event in gateway.stream(ModelRequest(model="test", instructions="safe", items=[]))
+    ]
     assert events[-1].response is not None
     assert events[-1].response.tool_calls[0].arguments == {"text": "hi"}
-    assert events[-1].response.provider_metadata["gateway_attempts"][0][
-        "adapter_frame_counts"]["tool"] == 16
+    assert (
+        events[-1].response.provider_metadata["gateway_attempts"][0]["adapter_frame_counts"]["tool"]
+        == 16
+    )

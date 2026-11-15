@@ -150,21 +150,33 @@ async def test_api_accepts_per_run_token_budget(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_api_accepts_200_turn_budget_and_rejects_over_limit(tmp_path: Path) -> None:
-    app = create_app(Settings(
-        provider="demo", workspace=tmp_path,
-        database_url=f"sqlite+aiosqlite:///{(tmp_path / 'extended-budget-api.db').as_posix()}",
-    ))
+    app = create_app(
+        Settings(
+            provider="demo",
+            workspace=tmp_path,
+            database_url=f"sqlite+aiosqlite:///{(tmp_path / 'extended-budget-api.db').as_posix()}",
+        )
+    )
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            response = await client.post("/v1/runs", json={
-                "input": "/echo budget", "budget": {
-                    "max_turns": 200, "max_wall_time_seconds": 1800,
+            response = await client.post(
+                "/v1/runs",
+                json={
+                    "input": "/echo budget",
+                    "budget": {
+                        "max_turns": 200,
+                        "max_wall_time_seconds": 1800,
+                    },
                 },
-            })
-            invalid = await client.post("/v1/runs", json={
-                "input": "/echo rejected", "budget": {"max_turns": 201},
-            })
+            )
+            invalid = await client.post(
+                "/v1/runs",
+                json={
+                    "input": "/echo rejected",
+                    "budget": {"max_turns": 201},
+                },
+            )
 
     assert response.status_code == 200
     assert response.json()["state"]["status"] == "completed"

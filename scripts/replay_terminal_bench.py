@@ -1,4 +1,5 @@
 """Read retained container commands and native delivery without re-executing work."""
+
 from __future__ import annotations
 
 import argparse
@@ -22,8 +23,10 @@ def replay(agent_directory: Path) -> int:
             count += 1
             request = json.loads(request_json)
             result: dict[str, Any] = json.loads(result_json) if result_json else {}
-            print(f"\n#{number} {start} -> {end} exit={result.get('exit_code')} "
-                  f"error={error_type or result.get('error_type')}")
+            print(
+                f"\n#{number} {start} -> {end} exit={result.get('exit_code')} "
+                f"error={error_type or result.get('error_type')}"
+            )
             print("cwd:", request.get("cwd"), "run:", request.get("run_id"))
             print("command:\n" + request["command"])
             print("stdout:\n" + result.get("stdout", ""))

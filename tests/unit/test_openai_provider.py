@@ -121,6 +121,7 @@ class FakeClient:
 
 class FakeIncompleteEvent:
     type = "response.incomplete"
+
     class Response(FakeResponse):
         status = "incomplete"
         incomplete_details = SimpleNamespace(reason="max_output_tokens")
@@ -239,9 +240,12 @@ async def test_openai_adapter_normalizes_stream_without_sdk_types() -> None:
 @pytest.mark.asyncio
 async def test_output_limited_stream_retains_partial_response_and_usage() -> None:
     provider = OpenAIResponsesProvider(cast(AsyncOpenAI, cast(object, FakeIncompleteClient())))
-    events = [event async for event in provider.stream(
-        ModelRequest(model="test", instructions="safe", items=[]),
-    )]
+    events = [
+        event
+        async for event in provider.stream(
+            ModelRequest(model="test", instructions="safe", items=[]),
+        )
+    ]
     response = events[-1].response
     assert response is not None
     assert response.stop_reason == "output_limit"
@@ -359,17 +363,19 @@ def test_openai_adapter_materializes_bounded_image_region(tmp_path: Path) -> Non
     target = tmp_path / "four.png"
     Image.new("RGB", (8, 6), "red").save(target)
     raw = target.read_bytes()
-    result = json.dumps({
-        "image_input": {
-            "source_path": str(target.resolve()),
-            "sha256": hashlib.sha256(raw).hexdigest(),
-            "media_type": "image/png",
-            "total_bytes": len(raw),
-            "width": 8,
-            "height": 6,
-            "region": {"x": 2, "y": 1, "width": 3, "height": 4},
+    result = json.dumps(
+        {
+            "image_input": {
+                "source_path": str(target.resolve()),
+                "sha256": hashlib.sha256(raw).hexdigest(),
+                "media_type": "image/png",
+                "total_bytes": len(raw),
+                "width": 8,
+                "height": 6,
+                "region": {"x": 2, "y": 1, "width": 3, "height": 4},
+            }
         }
-    })
+    )
     item = ModelInputItem.tool_result("crop", "view_image", result)
 
     mapped = OpenAIResponsesProvider._to_openai_item(item)

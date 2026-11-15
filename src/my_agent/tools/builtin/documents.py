@@ -55,12 +55,16 @@ class ReadDocumentTool:
                     "path": {"type": "string"},
                     "start": {"type": "integer", "minimum": 1, "default": 1},
                     "limit": {"type": "integer", "minimum": 1, "maximum": 3, "default": 1},
-                    "max_chars": {"type": "integer", "minimum": 1, "maximum": 40000,
-                                  "default": 6000},
-                    "dpi": {"type": "integer", "minimum": 72, "maximum": 240,
-                            "default": 180},
+                    "max_chars": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 40000,
+                        "default": 6000,
+                    },
+                    "dpi": {"type": "integer", "minimum": 72, "maximum": 240, "default": 180},
                 },
-                "required": ["path"], "additionalProperties": False,
+                "required": ["path"],
+                "additionalProperties": False,
             },
             output_schema={
                 "type": "object",
@@ -75,26 +79,46 @@ class ReadDocumentTool:
                     "next_start": {"type": ["integer", "null"]},
                     "content": {"type": "string"},
                     "text_truncated": {"type": "boolean"},
-                    "document_images": {"type": "array", "minItems": 1, "maxItems": 3,
-                                        "items": {"type": "object"}},
+                    "document_images": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 3,
+                        "items": {"type": "object"},
+                    },
                     "visual_evidence": {"const": "images_ready_not_semantically_verified"},
                     "pagination_basis": {"type": "string"},
                     "renderer": {"type": "string"},
                 },
-                "required": ["path", "source_sha256", "rendered_pdf_sha256",
-                             "rendered_pdf_path", "page_count", "start", "returned_pages",
-                             "next_start", "content", "text_truncated", "document_images",
-                             "visual_evidence", "pagination_basis", "renderer"],
+                "required": [
+                    "path",
+                    "source_sha256",
+                    "rendered_pdf_sha256",
+                    "rendered_pdf_path",
+                    "page_count",
+                    "start",
+                    "returned_pages",
+                    "next_start",
+                    "content",
+                    "text_truncated",
+                    "document_images",
+                    "visual_evidence",
+                    "pagination_basis",
+                    "renderer",
+                ],
                 "additionalProperties": False,
             },
             risk_level=RiskLevel.R1_WORKSPACE_WRITE,
-            has_side_effects=True, side_effect_type=ToolSideEffect.WORKSPACE_WRITE,
+            has_side_effects=True,
+            side_effect_type=ToolSideEffect.WORKSPACE_WRITE,
             resource_scopes=["workspace:read", "workspace:write"],
-            max_concurrency=1, timeout_seconds=90,
+            max_concurrency=1,
+            timeout_seconds=90,
         )
 
     async def execute(
-        self, arguments: dict[str, Any], context: ToolExecutionContext,
+        self,
+        arguments: dict[str, Any],
+        context: ToolExecutionContext,
     ) -> dict[str, Any]:
         requested = str(arguments["path"])
         source = resolve_workspace_path(context.workspace, requested)
@@ -106,7 +130,9 @@ class ReadDocumentTool:
         max_chars = _bounded_int(arguments, "max_chars", 6000, 1, 40000)
         dpi = _bounded_int(arguments, "dpi", 180, 72, 240)
         raw = await asyncio.to_thread(
-            read_bytes_bounded, source, InspectFileTool.MAX_PDF_SOURCE_BYTES,
+            read_bytes_bounded,
+            source,
+            InspectFileTool.MAX_PDF_SOURCE_BYTES,
             "Document exceeds 64 MiB limit.",
         )
         if suffix in {".docx", ".xlsx", ".pptx"}:
@@ -123,7 +149,9 @@ class ReadDocumentTool:
         if suffix != ".pdf":
             await self._convert(snapshot, directory, context)
         pdf_raw = await asyncio.to_thread(
-            read_bytes_bounded, pdf_path, InspectFileTool.MAX_PDF_SOURCE_BYTES,
+            read_bytes_bounded,
+            pdf_path,
+            InspectFileTool.MAX_PDF_SOURCE_BYTES,
             "Converted PDF exceeds 64 MiB limit.",
         )
         from pypdf import PdfReader
@@ -140,14 +168,21 @@ class ReadDocumentTool:
         relative_pdf = pdf_path.relative_to(context.workspace).as_posix()
         for number in range(start, end + 1):
             page = await ViewPdfPageTool().execute(
-                {"path": relative_pdf, "page": number, "dpi": dpi}, context,
+                {"path": relative_pdf, "page": number, "dpi": dpi},
+                context,
             )
-            rendered.append({"page": number, "rendered_path": page["rendered_path"],
-                             "image_input": page["image_input"]})
+            rendered.append(
+                {
+                    "page": number,
+                    "rendered_path": page["rendered_path"],
+                    "image_input": page["image_input"],
+                }
+            )
             source_page = reader.pages[number - 1]
             text = (
                 source_page.extract_text(extraction_mode="layout") or ""
-                if source_page.get_contents() is not None else ""
+                if source_page.get_contents() is not None
+                else ""
             )
             texts.append(f"Page {number}:\n{text}")
         content = "\n\n".join(texts)
@@ -156,20 +191,27 @@ class ReadDocumentTool:
             "source_sha256": hashlib.sha256(raw).hexdigest(),
             "rendered_pdf_sha256": hashlib.sha256(pdf_raw).hexdigest(),
             "rendered_pdf_path": relative_pdf,
-            "page_count": count, "start": start, "returned_pages": end - start + 1,
+            "page_count": count,
+            "start": start,
+            "returned_pages": end - start + 1,
             "next_start": end + 1 if end < count else None,
             "document_images": rendered,
             "visual_evidence": "images_ready_not_semantically_verified",
             "pagination_basis": (
-                "physical_source_pdf_pages" if suffix == ".pdf"
+                "physical_source_pdf_pages"
+                if suffix == ".pdf"
                 else "LibreOffice_converted_pdf_pages_not_original_Word_pagination"
             ),
             "renderer": "pypdfium2" if suffix == ".pdf" else "LibreOffice+pypdfium2",
-            "content": content[:max_chars], "text_truncated": len(content) > max_chars,
+            "content": content[:max_chars],
+            "text_truncated": len(content) > max_chars,
         }
 
     async def _convert(
-        self, source: Path, directory: Path, context: ToolExecutionContext,
+        self,
+        source: Path,
+        directory: Path,
+        context: ToolExecutionContext,
     ) -> None:
         assert self._office_sandbox is not None
         profile = directory / "profile"
@@ -180,22 +222,31 @@ class ReadDocumentTool:
             '<oor:items xmlns:oor="http://openoffice.org/2001/registry">'
             '<item oor:path="/org.openoffice.Office.Common/Security/Scripting">'
             '<prop oor:name="MacroSecurityLevel" oor:op="fuse"><value>3</value></prop>'
-            '</item></oor:items>', encoding="utf-8",
+            "</item></oor:items>",
+            encoding="utf-8",
         )
-        result = await self._office_sandbox.execute(CommandRequest(
-            executable="libreoffice",
-            arguments=[
-                "--headless", "--norestore", "--nodefault", "--nolockcheck",
-                "-env:UserInstallation=file://"
-                + quote(self._office_sandbox.workspace_path(profile)),
-                "--convert-to", "pdf", "--outdir",
-                self._office_sandbox.workspace_path(directory),
-                self._office_sandbox.workspace_path(source),
-            ],
-            cwd=context.workspace, timeout_seconds=60,
-            environment={"HOME": "/tmp", "SAL_USE_VCLPLUGIN": "svp"},
-            workspace_access="write",
-        ))
+        result = await self._office_sandbox.execute(
+            CommandRequest(
+                executable="libreoffice",
+                arguments=[
+                    "--headless",
+                    "--norestore",
+                    "--nodefault",
+                    "--nolockcheck",
+                    "-env:UserInstallation=file://"
+                    + quote(self._office_sandbox.workspace_path(profile)),
+                    "--convert-to",
+                    "pdf",
+                    "--outdir",
+                    self._office_sandbox.workspace_path(directory),
+                    self._office_sandbox.workspace_path(source),
+                ],
+                cwd=context.workspace,
+                timeout_seconds=60,
+                environment={"HOME": "/tmp", "SAL_USE_VCLPLUGIN": "svp"},
+                workspace_access="write",
+            )
+        )
         diagnostics = directory / "render-diagnostics.json"
         diagnostics.write_text(result.model_dump_json(indent=2), encoding="utf-8")
         if result.timed_out or result.exit_code != 0 or not (directory / "source.pdf").is_file():

@@ -15,12 +15,9 @@ class AuthorizedRetryTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.base = Path(self.temp.name).resolve()
         self.task = "synthetic-task"
-        self.trial = (
-            self.base
-            / (
-                "20261020-my-agent-idle-preparation-recovery-v4/"
-                "tasks/synthetic-task/jobs/trial/synthetic-task__original"
-            )
+        self.trial = self.base / (
+            "20261020-my-agent-idle-preparation-recovery-v4/"
+            "tasks/synthetic-task/jobs/trial/synthetic-task__original"
         )
         agent = self.trial / "agent"
         agent.mkdir(parents=True)

@@ -230,9 +230,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         container = await build_container(settings)
         application.state.container = container
         default_records = container.settings.workspace / "workspace"
-        application.state.gaia_archive = GaiaRecordArchive(container.settings.gaia_record_roots or [
-            default_records if default_records.is_dir() else container.settings.workspace,
-        ])
+        application.state.gaia_archive = GaiaRecordArchive(
+            container.settings.gaia_record_roots
+            or [
+                default_records if default_records.is_dir() else container.settings.workspace,
+            ]
+        )
         try:
             yield
         finally:
@@ -320,9 +323,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @application.exception_handler(InstructionLoadError)
     async def instruction_error(request: Request, error: InstructionLoadError) -> JSONResponse:
-        return _error_response(
-            422, "instruction_load_error", str(error), _correlation_id(request)
-        )
+        return _error_response(422, "instruction_load_error", str(error), _correlation_id(request))
 
     @application.exception_handler(Exception)
     async def internal_error(request: Request, error: Exception) -> JSONResponse:
@@ -923,7 +924,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return await asyncio.to_thread(
             container.api_capture.list,
             conversation_id=str(conversation_id) if conversation_id is not None else None,
-            after=after, limit=limit,
+            after=after,
+            limit=limit,
         )
 
     @application.get("/v1/api-exchanges/{exchange_id}/body")
@@ -938,8 +940,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=503, detail="API capture store is unavailable.")
         try:
             return await asyncio.to_thread(
-                container.api_capture.read, str(exchange_id), direction,
-                offset=offset_bytes, limit=limit_bytes,
+                container.api_capture.read,
+                str(exchange_id),
+                direction,
+                offset=offset_bytes,
+                limit=limit_bytes,
             )
         except KeyError as error:
             raise HTTPException(status_code=404, detail="API exchange was not found.") from error
@@ -966,18 +971,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 raw = base64.b64decode(page["content_base64"])
                 if not raw:
                     break
-                yield raw[:total - offset]
+                yield raw[: total - offset]
                 offset += len(raw)
                 if offset < total:
                     page = await asyncio.to_thread(
-                        store.read, str(exchange_id), direction, offset=offset,
+                        store.read,
+                        str(exchange_id),
+                        direction,
+                        offset=offset,
                     )
 
         return StreamingResponse(
-            content(), media_type="application/octet-stream",
-            headers={"Content-Disposition":
-                     f'attachment; filename="{exchange_id}-{direction}.txt"',
-                     "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"},
+            content(),
+            media_type="application/octet-stream",
+            headers={
+                "Content-Disposition": f'attachment; filename="{exchange_id}-{direction}.txt"',
+                "X-Content-Type-Options": "nosniff",
+                "Cache-Control": "no-store",
+            },
         )
 
     @application.get(

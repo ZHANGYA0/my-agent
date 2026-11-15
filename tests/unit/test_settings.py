@@ -115,9 +115,13 @@ def test_autonomous_run_defaults_are_consistent(tmp_path: Path) -> None:
 
 
 def test_explicit_legacy_synthesis_round_trips_without_changing_old_limits() -> None:
-    budget = RunBudget.model_validate({
-        "max_turns": 12, "max_wall_time_seconds": None, "terminal_synthesis_enabled": True,
-    })
+    budget = RunBudget.model_validate(
+        {
+            "max_turns": 12,
+            "max_wall_time_seconds": None,
+            "terminal_synthesis_enabled": True,
+        }
+    )
     assert RunBudget.model_validate_json(budget.model_dump_json()) == budget
     assert budget.max_turns == 12
     assert budget.max_wall_time_seconds is None

@@ -47,7 +47,8 @@ async def run(output_directory: Path, *, max_output_tokens: int = 4_096) -> bool
             started = perf_counter()
             if conversation_id is None:
                 view = await container.service.start(
-                    prompt, model=settings.resolved_model,
+                    prompt,
+                    model=settings.resolved_model,
                     instructions="Follow the user's still-active constraints. Reply briefly.",
                 )
                 conversation_id = view.state.conversation_id
@@ -55,31 +56,32 @@ async def run(output_directory: Path, *, max_output_tokens: int = 4_096) -> bool
                     raise RuntimeError("No conversation id was created.")
             else:
                 view = await container.service.follow_up(
-                    conversation_id, prompt,
+                    conversation_id,
+                    prompt,
                     model=settings.resolved_model,
                     instructions="Follow the user's still-active constraints. Reply briefly.",
                 )
             metrics = measure_context_run(
                 view.events,
                 task_succeeded=(
-                    view.state.status.value == "completed"
-                    and MARKER in (view.state.output or "")
+                    view.state.status.value == "completed" and MARKER in (view.state.output or "")
                 ),
                 elapsed_seconds=perf_counter() - started,
             )
-            run_metrics.append({
-                "round": index,
-                "status": view.state.status.value,
-                "error": view.state.error,
-                **metrics.model_dump(),
-            })
+            run_metrics.append(
+                {
+                    "round": index,
+                    "status": view.state.status.value,
+                    "error": view.state.error,
+                    **metrics.model_dump(),
+                }
+            )
             if view.state.status.value != "completed":
                 break
         assert conversation_id is not None
         conversation_events = await container.event_store.load_conversation(conversation_id)
         summaries = sum(
-            event.type == EventType.CONVERSATION_CONTEXT_COMPACTED
-            for event in conversation_events
+            event.type == EventType.CONVERSATION_CONTEXT_COMPACTED for event in conversation_events
         )
         windows = [
             (
@@ -104,7 +106,8 @@ async def run(output_directory: Path, *, max_output_tokens: int = 4_096) -> bool
             "context_failures": [
                 {"type": event.type.value, "payload": event.payload}
                 for event in conversation_events
-                if event.type in {
+                if event.type
+                in {
                     EventType.CONTEXT_COMPACTION_FAILED,
                     EventType.RUN_BUDGET_EXHAUSTED,
                 }
@@ -134,7 +137,8 @@ def main() -> None:
     output_directory = arguments.output_directory.resolve()
     output_directory.mkdir(parents=True, exist_ok=False)
     raise SystemExit(
-        0 if asyncio.run(run(output_directory, max_output_tokens=arguments.max_output_tokens))
+        0
+        if asyncio.run(run(output_directory, max_output_tokens=arguments.max_output_tokens))
         else 1
     )
 

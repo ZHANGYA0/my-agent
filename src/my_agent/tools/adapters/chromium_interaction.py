@@ -70,13 +70,26 @@ class SandboxedChromiumInteraction:
             strategy = "initial" if attempt == 0 else "fresh_player"
             remaining = deadline - monotonic()
             if has_seek:
-                await self._media_audit(context, attempt, strategy, "attempt", "started", started,
-                                        source_hash=source_hash, remaining_seconds=max(0, remaining))
+                await self._media_audit(
+                    context,
+                    attempt,
+                    strategy,
+                    "attempt",
+                    "started",
+                    started,
+                    source_hash=source_hash,
+                    remaining_seconds=max(0, remaining),
+                )
             try:
                 result = await self._interact_once(
-                    current_url, steps, timeout_seconds=max(0.001, remaining),
-                    max_bytes=max_bytes, context=context, fresh_player=attempt == 1,
-                    attempt=attempt, started=started,
+                    current_url,
+                    steps,
+                    timeout_seconds=max(0.001, remaining),
+                    max_bytes=max_bytes,
+                    context=context,
+                    fresh_player=attempt == 1,
+                    attempt=attempt,
+                    started=started,
                     session=session,
                 )
             except PublicToolError as error:
@@ -86,57 +99,110 @@ class SandboxedChromiumInteraction:
                         if step.action != "screenshot" or step.destination is None:
                             continue
                         candidate = (context.workspace / step.destination).resolve()
-                        if candidate.is_relative_to(context.workspace.resolve()) \
-                                and await asyncio.to_thread(candidate.is_file):
-                            artifact_path = candidate.relative_to(context.workspace.resolve()).as_posix()
+                        if candidate.is_relative_to(
+                            context.workspace.resolve()
+                        ) and await asyncio.to_thread(candidate.is_file):
+                            artifact_path = candidate.relative_to(
+                                context.workspace.resolve()
+                            ).as_posix()
                     await self._media_audit(
-                        context, attempt, strategy, "attempt", "failed", started,
+                        context,
+                        attempt,
+                        strategy,
+                        "attempt",
+                        "failed",
+                        started,
                         error_code=error.code.value,
                         state=error.media_state if isinstance(error, PublicMediaToolError) else {},
-                        artifact_status=("file_present_not_delivered" if artifact_path
-                                         else "no_verified_delivery"),
+                        artifact_status=(
+                            "file_present_not_delivered"
+                            if artifact_path
+                            else "no_verified_delivery"
+                        ),
                         artifact_path=artifact_path,
                     )
                 alternate = target_initialization_url(url, steps)
                 remaining = deadline - monotonic()
-                if attempt or error.code.value not in RECOVERABLE_MEDIA_CODES \
-                        or alternate is None or remaining < 20:
+                if (
+                    attempt
+                    or error.code.value not in RECOVERABLE_MEDIA_CODES
+                    or alternate is None
+                    or remaining < 20
+                ):
                     raise
-                await self._media_audit(context, attempt, strategy, "rebuild", "started", started,
-                                        remaining_seconds=remaining, reason_code=error.code.value)
+                await self._media_audit(
+                    context,
+                    attempt,
+                    strategy,
+                    "rebuild",
+                    "started",
+                    started,
+                    remaining_seconds=remaining,
+                    reason_code=error.code.value,
+                )
                 current_url = alternate
             else:
                 if has_seek:
                     await self._media_audit(
-                        context, attempt, strategy, "attempt", "completed", started,
+                        context,
+                        attempt,
+                        strategy,
+                        "attempt",
+                        "completed",
+                        started,
                         artifact_path=result.path,
                         capture_verification=result.capture_verification,
-                        state=(result.media_observations[0].model_dump()
-                               if result.media_observations else {}),
+                        state=(
+                            result.media_observations[0].model_dump()
+                            if result.media_observations
+                            else {}
+                        ),
                     )
                 return result
         raise AssertionError("Unreachable bounded media recovery state")
 
     @staticmethod
     async def _media_audit(
-        context: ToolExecutionContext, attempt: int, strategy: str, stage: str,
-        outcome: str, started: float, *, state: object = None, **facts: Any,
+        context: ToolExecutionContext,
+        attempt: int,
+        strategy: str,
+        stage: str,
+        outcome: str,
+        started: float,
+        *,
+        state: object = None,
+        **facts: Any,
     ) -> None:
-        await context.report_progress(ToolProgress(
-            completed=attempt, total=2, unit="browser_media_attempt",
-            message=f"Media {strategy}: {stage} {outcome}",
-            diagnostics={
-                "version": MEDIA_RECOVERY_VERSION, "attempt": attempt + 1,
-                "strategy": strategy, "stage": stage, "outcome": outcome,
-                "elapsed_ms": round((monotonic()-started)*1000, 3),
-                "state": safe_media_state(state), **facts,
-            },
-        ))
+        await context.report_progress(
+            ToolProgress(
+                completed=attempt,
+                total=2,
+                unit="browser_media_attempt",
+                message=f"Media {strategy}: {stage} {outcome}",
+                diagnostics={
+                    "version": MEDIA_RECOVERY_VERSION,
+                    "attempt": attempt + 1,
+                    "strategy": strategy,
+                    "stage": stage,
+                    "outcome": outcome,
+                    "elapsed_ms": round((monotonic() - started) * 1000, 3),
+                    "state": safe_media_state(state),
+                    **facts,
+                },
+            )
+        )
 
     async def _interact_once(
-        self, url: str, steps: list[BrowserInteractionStep], *, timeout_seconds: float,
-        max_bytes: int, context: ToolExecutionContext, fresh_player: bool = False,
-        attempt: int = 0, started: float | None = None,
+        self,
+        url: str,
+        steps: list[BrowserInteractionStep],
+        *,
+        timeout_seconds: float,
+        max_bytes: int,
+        context: ToolExecutionContext,
+        fresh_player: bool = False,
+        attempt: int = 0,
+        started: float | None = None,
         session: dict[str, Any] | None = None,
     ) -> BrowserInteractionResult:
         if url:
@@ -192,9 +258,15 @@ class SandboxedChromiumInteraction:
             ),
         }
         if session is not None:
-            configuration.update({"port": session["port"], "endpoint": session["endpoint"],
-                                  "targetId": session["target_id"], "persistent": True,
-                                  "navigate": bool(url)})
+            configuration.update(
+                {
+                    "port": session["port"],
+                    "endpoint": session["endpoint"],
+                    "targetId": session["target_id"],
+                    "persistent": True,
+                    "navigate": bool(url),
+                }
+            )
         encoded = base64.b64encode(
             json.dumps(configuration, ensure_ascii=False).encode("utf-8")
         ).decode("ascii")
@@ -215,22 +287,33 @@ class SandboxedChromiumInteraction:
         # configuration. Mask that representation too, not just the literal token.
         diagnostic_secrets = (*sensitive_values, encoded) if sensitive_values else ()
         if session is not None:
-            diagnostic_secrets = (*diagnostic_secrets, encoded, session["endpoint"],
-                                  session["page_endpoint"])
+            diagnostic_secrets = (
+                *diagnostic_secrets,
+                encoded,
+                session["endpoint"],
+                session["page_endpoint"],
+            )
 
         def failure_error(
-            diagnostics: dict[str, object], *, code: str | None = None,
-            media_state: dict[str, object] | None = None, truncated: bool = False,
+            diagnostics: dict[str, object],
+            *,
+            code: str | None = None,
+            media_state: dict[str, object] | None = None,
+            truncated: bool = False,
         ) -> PublicToolError:
             error = (
                 PublicMediaToolError(ToolFailureCode(code), media_state or {})
-                if code in _MEDIA_ERROR_CODES else
-                PublicToolError(ToolFailureCode.SOURCE_RESPONSE_TRUNCATED
-                                if code == "SOURCE_RESPONSE_TRUNCATED"
-                                else ToolFailureCode.BROWSER_ACTION_FAILED)
+                if code in _MEDIA_ERROR_CODES
+                else PublicToolError(
+                    ToolFailureCode.SOURCE_RESPONSE_TRUNCATED
+                    if code == "SOURCE_RESPONSE_TRUNCATED"
+                    else ToolFailureCode.BROWSER_ACTION_FAILED
+                )
             )
             error.source_response = browser_error_evidence(
-                diagnostics, secret_values=diagnostic_secrets, truncated=truncated,
+                diagnostics,
+                secret_values=diagnostic_secrets,
+                truncated=truncated,
             )
             return error
 
@@ -249,35 +332,56 @@ class SandboxedChromiumInteraction:
                     )
                 )
             except Exception as error:
-                raise failure_error({
-                    "phase": "sandbox_execute", "exception_type": type(error).__name__,
-                    "message": str(error),
-                }) from error
+                raise failure_error(
+                    {
+                        "phase": "sandbox_execute",
+                        "exception_type": type(error).__name__,
+                        "message": str(error),
+                    }
+                ) from error
             # Persist bounded facts even when the process fails or a later attempt succeeds.
             for line in result.stderr.splitlines()[:256]:
                 if not line.startswith(MEDIA_AUDIT_PREFIX) or len(line) > 8192:
                     continue
                 try:
-                    raw_record: object = json.loads(line[len(MEDIA_AUDIT_PREFIX):])
+                    raw_record: object = json.loads(line[len(MEDIA_AUDIT_PREFIX) :])
                 except ValueError:
                     continue
                 if not isinstance(raw_record, dict):
                     continue
                 record = cast(dict[str, Any], raw_record)
-                if not isinstance(record.get("stage"), str) or record.get("stage") not in {
-                    "seek", "normal_play", "target_ready", "capture",
-                } or not isinstance(record.get("outcome"), str) \
-                        or record.get("outcome") not in {"started", "completed", "failed"}:
+                if (
+                    not isinstance(record.get("stage"), str)
+                    or record.get("stage")
+                    not in {
+                        "seek",
+                        "normal_play",
+                        "target_ready",
+                        "capture",
+                    }
+                    or not isinstance(record.get("outcome"), str)
+                    or record.get("outcome") not in {"started", "completed", "failed"}
+                ):
                     continue
                 code = record.get("error_code")
                 process_elapsed = record.get("process_elapsed_ms")
                 await self._media_audit(
-                    context, attempt, "fresh_player" if fresh_player else "initial",
-                    record["stage"], record["outcome"], started or monotonic(),
+                    context,
+                    attempt,
+                    "fresh_player" if fresh_player else "initial",
+                    record["stage"],
+                    record["outcome"],
+                    started or monotonic(),
                     state=record.get("state"),
-                    error_code=code if isinstance(code, str) and code in _MEDIA_ERROR_CODES else None,
-                    process_elapsed_ms=(process_elapsed if isinstance(process_elapsed, (int, float))
-                                        and 0 <= process_elapsed <= 600000 else None),
+                    error_code=code
+                    if isinstance(code, str) and code in _MEDIA_ERROR_CODES
+                    else None,
+                    process_elapsed_ms=(
+                        process_elapsed
+                        if isinstance(process_elapsed, (int, float))
+                        and 0 <= process_elapsed <= 600000
+                        else None
+                    ),
                 )
             if result.timed_out or result.exit_code != 0:
                 try:
@@ -286,7 +390,8 @@ class SandboxedChromiumInteraction:
                     failure = {}
                 code: object = (
                     cast(dict[str, object], failure).get("error_code")
-                    if isinstance(failure, dict) else None
+                    if isinstance(failure, dict)
+                    else None
                 )
                 failure_data = cast(dict[str, object], failure) if isinstance(failure, dict) else {}
                 raw_state = failure_data.get("media_state")
@@ -299,27 +404,41 @@ class SandboxedChromiumInteraction:
                                 break
                             except ValueError:
                                 continue
-                raise failure_error({
-                    "phase": "browser_process", "exit_code": result.exit_code,
-                    "execution": execution,
-                    "timed_out": result.timed_out, "timeout_seconds": timeout_seconds,
-                    "stdout": result.stdout, "stderr": result.stderr,
-                    "capture": {"truncated": result.truncated,
-                                "capture_error": result.capture_error,
-                                "recoverable": result.recoverable},
-                }, code=code if isinstance(code, str) else None,
+                raise failure_error(
+                    {
+                        "phase": "browser_process",
+                        "exit_code": result.exit_code,
+                        "execution": execution,
+                        "timed_out": result.timed_out,
+                        "timeout_seconds": timeout_seconds,
+                        "stdout": result.stdout,
+                        "stderr": result.stderr,
+                        "capture": {
+                            "truncated": result.truncated,
+                            "capture_error": result.capture_error,
+                            "recoverable": result.recoverable,
+                        },
+                    },
+                    code=code if isinstance(code, str) else None,
                     media_state=cast(dict[str, object], raw_state)
-                    if isinstance(raw_state, dict) else None,
-                    truncated=result.truncated)
+                    if isinstance(raw_state, dict)
+                    else None,
+                    truncated=result.truncated,
+                )
             try:
                 payload: object = json.loads(result.stdout)
                 if not isinstance(payload, dict):
                     raise ValueError("Browser interaction returned an invalid result.")
             except ValueError as error:
-                raise failure_error({
-                    "phase": "decode_browser_result", "exception_type": type(error).__name__,
-                    "message": str(error), "stdout": result.stdout, "stderr": result.stderr,
-                }) from error
+                raise failure_error(
+                    {
+                        "phase": "decode_browser_result",
+                        "exception_type": type(error).__name__,
+                        "message": str(error),
+                        "stdout": result.stdout,
+                        "stderr": result.stderr,
+                    }
+                ) from error
             typed_payload = cast(dict[str, Any], payload)
             for field in ("url", "title", "html"):
                 field_value = typed_payload.get(field)
@@ -330,7 +449,9 @@ class SandboxedChromiumInteraction:
             try:
                 if destination is not None:
                     if not destination.is_file():
-                        raise FileNotFoundError("Approved browser action did not create its target.")
+                        raise FileNotFoundError(
+                            "Approved browser action did not create its target."
+                        )
                     if destination.stat().st_size > 10 * 1024 * 1024:
                         destination.unlink(missing_ok=True)
                         raise ValueError("Browser output exceeds the 10 MiB limit.")
@@ -339,10 +460,15 @@ class SandboxedChromiumInteraction:
                     ).as_posix()
                 return BrowserInteractionResult.model_validate(typed_payload)
             except Exception as error:
-                raise failure_error({
-                    "phase": "validate_browser_output", "exception_type": type(error).__name__,
-                    "message": str(error), "stdout": result.stdout, "stderr": result.stderr,
-                }) from error
+                raise failure_error(
+                    {
+                        "phase": "validate_browser_output",
+                        "exception_type": type(error).__name__,
+                        "message": str(error),
+                        "stdout": result.stdout,
+                        "stderr": result.stderr,
+                    }
+                ) from error
         finally:
             if session is None:
                 await asyncio.to_thread(shutil.rmtree, profile, True)
@@ -356,11 +482,19 @@ class SandboxedChromiumInteraction:
         return f"MAP * ~NOTFOUND{', ' + exclusions if exclusions else ''}"
 
 
-_MEDIA_ERROR_CODES = frozenset({
-    "MEDIA_NOT_FOUND", "MEDIA_METADATA_TIMEOUT", "MEDIA_UNAVAILABLE", "MEDIA_PLAY_FAILED",
-    "MEDIA_TIME_OUT_OF_RANGE", "MEDIA_SEEK_TIMEOUT", "MEDIA_FRAME_TIMEOUT",
-    "MEDIA_POSITION_MISMATCH", "MEDIA_FRAME_OBSCURED",
-})
+_MEDIA_ERROR_CODES = frozenset(
+    {
+        "MEDIA_NOT_FOUND",
+        "MEDIA_METADATA_TIMEOUT",
+        "MEDIA_UNAVAILABLE",
+        "MEDIA_PLAY_FAILED",
+        "MEDIA_TIME_OUT_OF_RANGE",
+        "MEDIA_SEEK_TIMEOUT",
+        "MEDIA_FRAME_TIMEOUT",
+        "MEDIA_POSITION_MISMATCH",
+        "MEDIA_FRAME_OBSCURED",
+    }
+)
 
 _NODE_SCRIPT = r"""
 import { spawn } from 'node:child_process';

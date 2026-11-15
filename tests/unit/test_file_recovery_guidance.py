@@ -19,10 +19,12 @@ async def test_jsonld_uses_json_parser_without_changing_source(tmp_path: Path) -
     path = tmp_path / "record.jsonld"
     path.write_bytes(raw)
     executor = DefaultToolExecutor(ToolRegistry([InspectFileTool()]))
-    result = json.loads(await executor.execute(
-        ToolCall(call_id="read", name="inspect_file", arguments={"path": path.name}),
-        ToolExecutionContext(run_id=uuid4(), workspace=tmp_path),
-    ))
+    result = json.loads(
+        await executor.execute(
+            ToolCall(call_id="read", name="inspect_file", arguments={"path": path.name}),
+            ToolExecutionContext(run_id=uuid4(), workspace=tmp_path),
+        )
+    )
     assert result["file_type"] == "json"
     assert result["media_type"] == "application/ld+json"
     assert json.loads(result["content"])["@id"] == "urn:example:record"
@@ -30,14 +32,28 @@ async def test_jsonld_uses_json_parser_without_changing_source(tmp_path: Path) -
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("name,data,tool,code,next_action", [
-    ("legacy.xls", b"PRIVATE-CONTENT", "inspect_file", "unsupported_file_format", "read_document"),
-    ("data.bin", b"PRIVATE-CONTENT\x00", "read_text_file", "binary_text_read", "inspect_file"),
-    ("invalid.txt", b"PRIVATE-CONTENT\xff", "read_text_file", "invalid_text_encoding", "UTF-8"),
-    ("invalid.txt", b"PRIVATE-CONTENT\xff", "inspect_file", "invalid_text_encoding", "UTF-8"),
-])
+@pytest.mark.parametrize(
+    "name,data,tool,code,next_action",
+    [
+        (
+            "legacy.xls",
+            b"PRIVATE-CONTENT",
+            "inspect_file",
+            "unsupported_file_format",
+            "read_document",
+        ),
+        ("data.bin", b"PRIVATE-CONTENT\x00", "read_text_file", "binary_text_read", "inspect_file"),
+        ("invalid.txt", b"PRIVATE-CONTENT\xff", "read_text_file", "invalid_text_encoding", "UTF-8"),
+        ("invalid.txt", b"PRIVATE-CONTENT\xff", "inspect_file", "invalid_text_encoding", "UTF-8"),
+    ],
+)
 async def test_known_file_errors_retain_safe_actionable_category(
-    tmp_path: Path, name: str, data: bytes, tool: str, code: str, next_action: str,
+    tmp_path: Path,
+    name: str,
+    data: bytes,
+    tool: str,
+    code: str,
+    next_action: str,
 ) -> None:
     (tmp_path / name).write_bytes(data)
     executor = DefaultToolExecutor(ToolRegistry([InspectFileTool(), ReadTextFileTool()]))

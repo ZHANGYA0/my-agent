@@ -118,9 +118,14 @@ async def test_versioned_tool_contract_cases(tmp_path: Path) -> None:
         for index, event in enumerate(events)
         if event.type == EventType.TOOL_PROGRESS
     ]
-    envelope = decode_tool_result(project_tool_result(ModelInputItem.tool_result(
-        "large-1", "eval_tool", str(completed.payload["output"])), events[0].run_id,
-        tool.spec).content or "{}")
+    envelope = decode_tool_result(
+        project_tool_result(
+            ModelInputItem.tool_result("large-1", "eval_tool", str(completed.payload["output"])),
+            events[0].run_id,
+            tool.spec,
+        ).content
+        or "{}"
+    )
     read_context = ToolExecutionContext(run_id=events[0].run_id, workspace=tmp_path)
     outside = await registry.get("tool_result_read").execute(
         {

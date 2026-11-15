@@ -19,8 +19,12 @@ from my_agent.tools.registry import ToolRegistry
 
 
 class _FailureTool:
-    spec = ToolSpec(name="failure_probe", description="Neutral failure fixture.",
-                    input_schema={"type": "object"}, risk_level=RiskLevel.R0_READ_ONLY)
+    spec = ToolSpec(
+        name="failure_probe",
+        description="Neutral failure fixture.",
+        input_schema={"type": "object"},
+        risk_level=RiskLevel.R0_READ_ONLY,
+    )
 
     def __init__(self, error: Exception) -> None:
         self.error = error
@@ -45,17 +49,23 @@ class _Provider:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("known", [True, False])
 async def test_failure_event_replay_and_next_request_share_only_safe_diagnostics(
-    tmp_path: Path, known: bool,
+    tmp_path: Path,
+    known: bool,
 ) -> None:
     secret = "TEST-REMOTE-SECRET-MUST-NOT-ENTER-CONTEXT"
-    error = (PublicToolError(ToolFailureCode.EXTRACTION_UNAVAILABLE)
-             if known else RuntimeError(secret))
+    error = (
+        PublicToolError(ToolFailureCode.EXTRACTION_UNAVAILABLE) if known else RuntimeError(secret)
+    )
     provider = _Provider()
     store = InMemoryEventStore()
     registry = ToolRegistry([_FailureTool(error)])
     runtime = AgentLoop(
-        provider=provider, context_builder=DefaultContextBuilder(), registry=registry,
-        executor=DefaultToolExecutor(registry), policy=DefaultPolicyEngine(), event_store=store,
+        provider=provider,
+        context_builder=DefaultContextBuilder(),
+        registry=registry,
+        executor=DefaultToolExecutor(registry),
+        policy=DefaultPolicyEngine(),
+        event_store=store,
         options=RunOptions(workspace=tmp_path, max_turns=3),
     )
     events = [event async for event in runtime.start("test", model="fixture", instructions="test")]

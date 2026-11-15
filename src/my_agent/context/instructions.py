@@ -58,8 +58,12 @@ class InstructionAssembler:
     """Keep the core prompt stable; reread optional context files once per new Run."""
 
     def __init__(
-        self, *, global_file: Path | None = None, now: Callable[[], datetime] | None = None,
-        skill_user_root: Path | None = None, skills_enabled: bool = True,
+        self,
+        *,
+        global_file: Path | None = None,
+        now: Callable[[], datetime] | None = None,
+        skill_user_root: Path | None = None,
+        skills_enabled: bool = True,
     ) -> None:
         self._global_file = global_file
         self._skill_user_root = skill_user_root
@@ -71,7 +75,9 @@ class InstructionAssembler:
         if not self._core_text:
             raise InstructionLoadError("Packaged system.md is empty.")
         self._core_source = self._source(
-            "core", core_bytes, path="package:my_agent/prompts/system.md",
+            "core",
+            core_bytes,
+            path="package:my_agent/prompts/system.md",
             version=CORE_PROMPT_VERSION,
         )
 
@@ -105,19 +111,22 @@ class InstructionAssembler:
             skills = catalog.event_payload()
             if skill_prompt := catalog.prompt():
                 sections.append(skill_prompt)
-                sources.append(self._source("skills", skill_prompt.encode("utf-8"),
-                                            path=None, version="skills-v1"))
+                sources.append(
+                    self._source(
+                        "skills", skill_prompt.encode("utf-8"), path=None, version="skills-v1"
+                    )
+                )
         if run_instructions.strip():
             content = run_instructions.strip()
             sections.append("Instructions for this run:\n" + content)
-            sources.append(
-                self._source("run", content.encode("utf-8"), path=None)
-            )
+            sources.append(self._source("run", content.encode("utf-8"), path=None))
         runtime_context = self._runtime_context(self._now())
         sections.append(runtime_context)
         sources.append(
             self._source(
-                "runtime", runtime_context.encode("utf-8"), path=None,
+                "runtime",
+                runtime_context.encode("utf-8"),
+                path=None,
                 version="runtime-date-v1",
             )
         )
@@ -187,7 +196,5 @@ class InstructionAssembler:
         except OSError as error:
             raise InstructionLoadError(f"Cannot read instruction file: {path}.") from error
         if len(raw) > _MAX_CONTEXT_FILE_BYTES:
-            raise InstructionLoadError(
-                f"{path.name} exceeds the 64 KiB instruction-file limit."
-            )
+            raise InstructionLoadError(f"{path.name} exceeds the 64 KiB instruction-file limit.")
         return self._decode(raw, str(path)).strip(), raw

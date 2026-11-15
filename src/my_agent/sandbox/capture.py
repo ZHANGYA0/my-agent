@@ -49,9 +49,7 @@ async def capture_process_output(
             await process.communicate()
             raise
 
-    async def drain(
-        stream: asyncio.StreamReader, spool: Any, sink: CaptureSink | None
-    ) -> None:
+    async def drain(stream: asyncio.StreamReader, spool: Any, sink: CaptureSink | None) -> None:
         while chunk := await stream.read(65_536):
             if sink is not None:
                 sink.write(chunk)

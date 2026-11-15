@@ -49,8 +49,13 @@ class Skill:
     content: str
 
     def metadata(self) -> dict[str, str]:
-        return {"name": self.name, "description": self.description, "path": self.path,
-                "scope": self.scope, "sha256": self.sha256}
+        return {
+            "name": self.name,
+            "description": self.description,
+            "path": self.path,
+            "scope": self.scope,
+            "sha256": self.sha256,
+        }
 
     def event_payload(self) -> dict[str, str]:
         return {**self.metadata(), "content": self.content}
@@ -62,8 +67,11 @@ class SkillCatalog:
     diagnostics: tuple[str, ...] = ()
 
     def event_payload(self) -> dict[str, Any]:
-        return {"version": "skills-v1", "skills": [s.event_payload() for s in self.skills],
-                "diagnostics": list(self.diagnostics)}
+        return {
+            "version": "skills-v1",
+            "skills": [s.event_payload() for s in self.skills],
+            "diagnostics": list(self.diagnostics),
+        }
 
     def prompt(self) -> str:
         if not self.skills and not self.diagnostics:
@@ -78,8 +86,11 @@ class SkillCatalog:
             "scripts only through the ordinary command tools and policy. Relative paths in "
             "a skill refer to its directory. If a named skill is missing, report it.\n"
             + json.dumps([s.metadata() for s in self.skills], ensure_ascii=False)
-            + ("\nSome skill packages were skipped; use skill_list for diagnostics."
-               if self.diagnostics else "")
+            + (
+                "\nSome skill packages were skipped; use skill_list for diagnostics."
+                if self.diagnostics
+                else ""
+            )
         )
 
 
@@ -99,18 +110,25 @@ def _parse(path: Path, root: Path, scope: Literal["user", "workspace"]) -> Skill
         raise SkillLoadError("SKILL.md frontmatter must be a mapping.")
     metadata = cast(dict[str, object], header)
     name, description = metadata.get("name"), metadata.get("description")
-    if (not isinstance(name, str) or len(name) > 64 or not _NAME.fullmatch(name)
-            or name != path.parent.name):
+    if (
+        not isinstance(name, str)
+        or len(name) > 64
+        or not _NAME.fullmatch(name)
+        or name != path.parent.name
+    ):
         raise SkillLoadError("Skill name must match its directory and use lowercase kebab-case.")
-    if (not isinstance(description, str) or not description.strip()
-            or len(description) > 1024):
+    if not isinstance(description, str) or not description.strip() or len(description) > 1024:
         raise SkillLoadError("Skill description must contain 1-1024 characters.")
-    content = "".join(lines[end + 1:]).strip()
+    content = "".join(lines[end + 1 :]).strip()
     if not content:
         raise SkillLoadError("Skill instructions are empty.")
     return Skill(
-        name, description.strip(), str(path.parent.resolve(strict=True) / "SKILL.md"), scope,
-        hashlib.sha256(raw).hexdigest(), content,
+        name,
+        description.strip(),
+        str(path.parent.resolve(strict=True) / "SKILL.md"),
+        scope,
+        hashlib.sha256(raw).hexdigest(),
+        content,
     )
 
 

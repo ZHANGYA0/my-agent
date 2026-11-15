@@ -43,7 +43,7 @@ def digest(path: Path) -> str | None:
 
 
 def main() -> None:
-    static_checks = []
+    static_checks: list[dict[str, Any]] = []
     for command in (
         [
             str(ROOT / ".venv/Scripts/ruff.exe"),

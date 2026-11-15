@@ -139,12 +139,25 @@ def test_official_success_and_runtime_exception_are_both_counted(tmp_path: Path)
 def test_recovered_reward_provenance_is_not_a_fabricated_harbor_result(tmp_path: Path) -> None:
     run = tmp_path / "recovered"
     run.mkdir()
-    (run / "manifest.json").write_text(json.dumps({
-        "status": "interrupted_driver_lost_observed", "pending_tasks": [],
-        "task_results": [{"task": "synthetic", "status": "trial_error", "reward": 1,
-                          "n_errors": 1,
-                          "reward_source": "original_official_verifier_artifact_recovered",
-                          "observer_error_type": "DriverProcessLostObserved"}]}), encoding="utf-8")
+    (run / "manifest.json").write_text(
+        json.dumps(
+            {
+                "status": "interrupted_driver_lost_observed",
+                "pending_tasks": [],
+                "task_results": [
+                    {
+                        "task": "synthetic",
+                        "status": "trial_error",
+                        "reward": 1,
+                        "n_errors": 1,
+                        "reward_source": "original_official_verifier_artifact_recovered",
+                        "observer_error_type": "DriverProcessLostObserved",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
     output = tmp_path / "report"
     write_report([run], output, {})
     details = (output / "case-001.md").read_text(encoding="utf-8")

@@ -66,23 +66,34 @@ class ExaContentsTool:
                     "extraction_may_be_truncated": {"type": "boolean"},
                     "coverage_guidance": {"type": "string"},
                     "page_links": {
-                        "type": "array", "maxItems": 40,
+                        "type": "array",
+                        "maxItems": 40,
                         "items": {"type": "string", "minLength": 1, "maxLength": 4096},
                     },
                     "page_links_may_be_incomplete": {"const": True},
                     "image_links": {
-                        "type": "array", "maxItems": 40,
+                        "type": "array",
+                        "maxItems": 40,
                         "items": {
                             "type": "object",
                             "properties": {"url": {"type": "string"}, "alt": {"type": "string"}},
-                            "required": ["url", "alt"], "additionalProperties": False,
+                            "required": ["url", "alt"],
+                            "additionalProperties": False,
                         },
                     },
                 },
                 "required": [
-                    "url", "mode", "content", "source", "total_characters", "source_coverage",
-                    "image_links", "extraction_limit_characters",
-                    "extraction_may_be_truncated", "coverage_guidance", "page_links",
+                    "url",
+                    "mode",
+                    "content",
+                    "source",
+                    "total_characters",
+                    "source_coverage",
+                    "image_links",
+                    "extraction_limit_characters",
+                    "extraction_may_be_truncated",
+                    "coverage_guidance",
+                    "page_links",
                     "page_links_may_be_incomplete",
                 ],
                 "additionalProperties": False,
@@ -102,16 +113,21 @@ class ExaContentsTool:
     ) -> dict[str, Any]:
         del context
         if "offset_chars" in arguments:
-            raise ValueError("offset_chars is no longer supported. Continue reading the saved "
-                             "result with tool_result_read/ref/cursor or tool_result_search.")
+            raise ValueError(
+                "offset_chars is no longer supported. Continue reading the saved "
+                "result with tool_result_read/ref/cursor or tool_result_search."
+            )
         result = await self._client.extract(
             str(arguments["url"]),
             mode=str(arguments.get("mode", "highlights")),
             timeout_seconds=float(arguments.get("timeout_seconds", 30)),
             include_images=bool(arguments.get("include_images", False)),
             **({"include_links": True} if arguments.get("include_links") else {}),
-            **({"max_age_hours": arguments["max_age_hours"]}
-               if "max_age_hours" in arguments else {}),
+            **(
+                {"max_age_hours": arguments["max_age_hours"]}
+                if "max_age_hours" in arguments
+                else {}
+            ),
         )
         content = str(result["content"])
         return {

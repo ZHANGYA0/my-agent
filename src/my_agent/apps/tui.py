@@ -92,11 +92,15 @@ class TerminalPort(Protocol):
     def show_diff(self, diff: str) -> None: ...
 
     async def choose_conversation(
-        self, rows: list[tuple[str, str, str, str]], current: UUID | None,
+        self,
+        rows: list[tuple[str, str, str, str]],
+        current: UUID | None,
     ) -> UUID | None: ...
 
     async def choose_model(
-        self, models: tuple[ModelOption, ...], current: ModelOption | None,
+        self,
+        models: tuple[ModelOption, ...],
+        current: ModelOption | None,
     ) -> ModelOption | None: ...
 
     def set_model_names(self, names: Iterable[str]) -> None: ...
@@ -142,6 +146,7 @@ _SLASH_COMMANDS = (
     _SlashCommand("/exit", "Exit my-agent"),
 )
 
+
 class _SlashCommandCompleter(Completer):
     """在输入以 / 开头时显示可过滤的命令菜单。"""
 
@@ -180,17 +185,19 @@ class _CommandMenu(ConditionalContainer):
 
     def __init__(self) -> None:
         super().__init__(
-            HSplit([
-                Window(
-                    content=_CommandMenuControl(),
-                    height=Dimension(max=self._VISIBLE_ROWS),
-                    allow_scroll_beyond_bottom=False,
-                ),
-                ConditionalContainer(
-                    Window(FormattedTextControl(self._position_text), height=1),
-                    filter=Condition(self._has_more_rows),
-                ),
-            ]),
+            HSplit(
+                [
+                    Window(
+                        content=_CommandMenuControl(),
+                        height=Dimension(max=self._VISIBLE_ROWS),
+                        allow_scroll_beyond_bottom=False,
+                    ),
+                    ConditionalContainer(
+                        Window(FormattedTextControl(self._position_text), height=1),
+                        filter=Condition(self._has_more_rows),
+                    ),
+                ]
+            ),
             filter=has_completions & ~is_done,
         )
 
@@ -202,8 +209,12 @@ class _CommandMenu(ConditionalContainer):
         state = get_app().current_buffer.complete_state
         if state is None:
             return []
-        return [("class:command-menu.description",
-                 f"  ({(state.complete_index or 0) + 1}/{len(state.completions)})")]
+        return [
+            (
+                "class:command-menu.description",
+                f"  ({(state.complete_index or 0) + 1}/{len(state.completions)})",
+            )
+        ]
 
 
 class _CommandMenuControl(CompletionsMenuControl):
@@ -226,11 +237,15 @@ class _CommandMenuControl(CompletionsMenuControl):
             name = f"{'→ ' if active else '  '}{item.display_text}"
             row: StyleAndTextTuples = [(style, _truncate_display(name, width))]
             if item.display_meta_text and description_column < width:
-                row.extend([
-                    ("", " " * (description_column - get_cwidth(name))),
-                    (style if active else "class:command-menu.description",
-                     _truncate_display(item.display_meta_text, width - description_column)),
-                ])
+                row.extend(
+                    [
+                        ("", " " * (description_column - get_cwidth(name))),
+                        (
+                            style if active else "class:command-menu.description",
+                            _truncate_display(item.display_meta_text, width - description_column),
+                        ),
+                    ]
+                )
             return row
 
         return UIContent(
@@ -317,25 +332,33 @@ class PromptToolkitTerminal:
         self._picker_title = ""
         self._picker_index = 0
         self._picker_control = FormattedTextControl(
-            self._picker_text, focusable=True, show_cursor=False,
+            self._picker_text,
+            focusable=True,
+            show_cursor=False,
             get_cursor_position=lambda: Point(x=0, y=self._picker_index),
         )
         self._picker_window = Window(
-            content=self._picker_control, height=Dimension(min=1),
-            wrap_lines=False, allow_scroll_beyond_bottom=False,
+            content=self._picker_control,
+            height=Dimension(min=1),
+            wrap_lines=False,
+            allow_scroll_beyond_bottom=False,
         )
         self._picker_panel = ConditionalContainer(
-            HSplit([
-                Window(
-                    FormattedTextControl(lambda: self._picker_title), height=1,
-                    style="class:command-menu.description",
-                ),
-                self._picker_window,
-                Window(
-                    FormattedTextControl(self._picker_help), height=1,
-                    style="class:command-menu.description",
-                ),
-            ]),
+            HSplit(
+                [
+                    Window(
+                        FormattedTextControl(lambda: self._picker_title),
+                        height=1,
+                        style="class:command-menu.description",
+                    ),
+                    self._picker_window,
+                    Window(
+                        FormattedTextControl(self._picker_help),
+                        height=1,
+                        style="class:command-menu.description",
+                    ),
+                ]
+            ),
             filter=Condition(lambda: self._picker_future is not None),
         )
         self._output_control = FormattedTextControl(
@@ -386,18 +409,19 @@ class PromptToolkitTerminal:
             self._finish_pick(None)
             self._inputs.put_nowait("/exit")
 
-        @bindings.add("escape", eager=True,
-                      filter=Condition(lambda: self._picker_future is not None))
+        @bindings.add(
+            "escape", eager=True, filter=Condition(lambda: self._picker_future is not None)
+        )
         def _cancel_model_pick(_event: object) -> None:
             self._finish_pick(None)
 
-        @bindings.add("tab", eager=True,
-                      filter=Condition(lambda: self._picker_future is not None))
+        @bindings.add("tab", eager=True, filter=Condition(lambda: self._picker_future is not None))
         def _next_model(_event: object) -> None:
             self._move_pick(1)
 
-        @bindings.add("s-tab", eager=True,
-                      filter=Condition(lambda: self._picker_future is not None))
+        @bindings.add(
+            "s-tab", eager=True, filter=Condition(lambda: self._picker_future is not None)
+        )
         def _previous_model(_event: object) -> None:
             self._move_pick(-1)
 
@@ -435,10 +459,11 @@ class PromptToolkitTerminal:
                 exact_model = buffer.text.startswith("/model ") and any(
                     argument in {name, name.partition("/")[2]} for name in self._model_names
                 )
-                if completion_state is not None and buffer.text not in {
-                    command.name for command in _SLASH_COMMANDS
-                } and buffer.text.strip() != "/model" and (
-                    not exact_model or completion_state.current_completion is not None
+                if (
+                    completion_state is not None
+                    and buffer.text not in {command.name for command in _SLASH_COMMANDS}
+                    and buffer.text.strip() != "/model"
+                    and (not exact_model or completion_state.current_completion is not None)
                 ):
                     completion = (
                         completion_state.current_completion or completion_state.completions[0]
@@ -596,9 +621,9 @@ class PromptToolkitTerminal:
         self._append_output(value + end, output_style)
 
     def stream_answer(self, delta: str) -> None:
-        self._answer_draft = (
-            self._answer_draft + _answer_display_text(delta)
-        )[-self._MAX_OUTPUT_CHARS:]
+        self._answer_draft = (self._answer_draft + _answer_display_text(delta))[
+            -self._MAX_OUTPUT_CHARS :
+        ]
         # Repaint requests coalesce, so several deltas can share one layout pass.
         if self._application is not None:
             self._application.invalidate()
@@ -662,7 +687,9 @@ class PromptToolkitTerminal:
             self._append_output("\n")
 
     async def choose_conversation(
-        self, rows: list[tuple[str, str, str, str]], current: UUID | None,
+        self,
+        rows: list[tuple[str, str, str, str]],
+        current: UUID | None,
     ) -> UUID | None:
         options = tuple(
             _PickerOption(UUID(conversation), f"{preview}  · {model}  · {conversation[:8]}")
@@ -676,15 +703,20 @@ class PromptToolkitTerminal:
         self._input.buffer.completer = _SlashCommandCompleter(self._model_names)
 
     async def choose_model(
-        self, models: tuple[ModelOption, ...], current: ModelOption | None,
+        self,
+        models: tuple[ModelOption, ...],
+        current: ModelOption | None,
     ) -> ModelOption | None:
         options = tuple(_PickerOption(model, f"{model.provider}/{model.model}") for model in models)
         selected = await self._choose(options, current, title="选择模型")
         return selected if isinstance(selected, ModelOption) else None
 
     async def _choose(
-        self, options: tuple[_PickerOption, ...], current: ModelOption | UUID | None,
-        *, title: str,
+        self,
+        options: tuple[_PickerOption, ...],
+        current: ModelOption | UUID | None,
+        *,
+        title: str,
     ) -> ModelOption | UUID | None:
         if not options:
             return None
@@ -731,8 +763,9 @@ class PromptToolkitTerminal:
             marker = "*" if option.value == self._picker_current else " "
             style = "class:command-menu.selected" if selected else "class:command-menu"
             label = " ".join(option.label.split())
-            result.append((style, _truncate_display(f"{prefix} {marker} {label}",
-                                                   self._terminal_width() - 2)))
+            result.append(
+                (style, _truncate_display(f"{prefix} {marker} {label}", self._terminal_width() - 2))
+            )
             if index + 1 < len(self._picker_options):
                 result.append(("", "\n"))
         return result
@@ -1149,8 +1182,9 @@ class TerminalAgent:
             if self._conversation_id is None:
                 self._terminal.write("当前没有可压缩的会话。")
             else:
-                if (self._latest_run_id is None
-                        or await self._use_recorded_model(self._latest_run_id)):
+                if self._latest_run_id is None or await self._use_recorded_model(
+                    self._latest_run_id
+                ):
                     await self._consume_stream(self._service.stream_compact(self._conversation_id))
                 self._terminal.write("压缩检查完成; 只有完整原始消息段会生成一级摘要。")
         else:
@@ -1169,14 +1203,16 @@ class TerminalAgent:
                 )
                 return
             option = await self._terminal.choose_model(
-                self._models, ModelOption(self._provider or "", self._model),
+                self._models,
+                ModelOption(self._provider or "", self._model),
             )
             if option is None:
                 return
         else:
             matches: list[ModelOption] = []
-            option = next((item for item in self._models
-                           if f"{item.provider}/{item.model}" == argument), None)
+            option = next(
+                (item for item in self._models if f"{item.provider}/{item.model}" == argument), None
+            )
             if option is None:
                 matches = [item for item in self._models if item.model == argument]
                 option = next((item for item in matches if item.provider == self._provider), None)
@@ -1185,8 +1221,9 @@ class TerminalAgent:
             if option is None:
                 has_current = any(item.provider == self._provider for item in self._models)
                 if has_current or "/" in argument or len(matches) > 1:
-                    self._terminal.write("未找到模型或名称不明确。输入 /model 在列表中选择。",
-                                         style="yellow")
+                    self._terminal.write(
+                        "未找到模型或名称不明确。输入 /model 在列表中选择。", style="yellow"
+                    )
                     return
                 option = ModelOption(self._provider or "", argument)
 
@@ -1213,7 +1250,8 @@ class TerminalAgent:
                 binding = await self._select_model(option)
             except Exception as error:
                 self._terminal.write(
-                    f"切换模型失败，保留原选择：{_terminal_error_text(str(error))}", style="red",
+                    f"切换模型失败，保留原选择：{_terminal_error_text(str(error))}",
+                    style="red",
                 )
                 return False
             self._service = binding.service
@@ -1222,9 +1260,7 @@ class TerminalAgent:
         self._model = option.model
         label = f"{option.provider}/{option.model}" if option.provider else option.model
         self._terminal.set_context(workspace=self._workspace, model=label)
-        self._terminal.set_model_names(
-            f"{item.provider}/{item.model}" for item in self._models
-        )
+        self._terminal.set_model_names(f"{item.provider}/{item.model}" for item in self._models)
         return True
 
     async def _use_recorded_model(self, run_id: UUID) -> bool:
@@ -1235,8 +1271,14 @@ class TerminalAgent:
         except (KeyError, ValueError):
             self._terminal.write("未找到该运行。", style="yellow")
             return False
-        started = next((event for event in view.events
-                        if event.run_id == run_id and event.type == EventType.RUN_STARTED), None)
+        started = next(
+            (
+                event
+                for event in view.events
+                if event.run_id == run_id and event.type == EventType.RUN_STARTED
+            ),
+            None,
+        )
         if started is None:
             return True
         provider = started.payload.get("provider")
@@ -1428,9 +1470,7 @@ class TerminalAgent:
         try:
             while True:
                 waiting = {next_event, control} if cancel_run_id is None else {next_event}
-                done, _ = await asyncio.wait(
-                    waiting, return_when=asyncio.FIRST_COMPLETED
-                )
+                done, _ = await asyncio.wait(waiting, return_when=asyncio.FIRST_COMPLETED)
                 if next_event in done:
                     event = next_event.result()
                     if event is None:
@@ -1560,8 +1600,10 @@ class TerminalAgent:
             # Intermediate attempts can recover; show their details only on final failure.
             self._latest_model_failure = event
         elif event.type in {
-            EventType.TOOL_PROPOSED, EventType.TOOL_STARTED,
-            EventType.TOOL_COMPLETED, EventType.TOOL_FAILED,
+            EventType.TOOL_PROPOSED,
+            EventType.TOOL_STARTED,
+            EventType.TOOL_COMPLETED,
+            EventType.TOOL_FAILED,
         }:
             self._close_reasoning_block()
             call = cast(dict[str, Any], event.payload.get("call", {}))
@@ -1632,11 +1674,9 @@ class TerminalAgent:
     async def _read_approval_choice(
         self, preview: ActionPreview
     ) -> tuple[ApprovalDecision, ApprovalScope]:
-        conversation_allowed = (
-            preview.details.get("risk_level") in {
-                risk.value for risk in RiskLevel if risk.supports_conversation_authorization
-            }
-        )
+        conversation_allowed = preview.details.get("risk_level") in {
+            risk.value for risk in RiskLevel if risk.supports_conversation_authorization
+        }
         if conversation_allowed:
             tool_name = str(preview.details.get("tool", "此工具"))
             self._terminal.write(
@@ -1694,13 +1734,16 @@ def _markdown_fragments(content: str, width: int) -> StyleAndTextTuples:
 
     class WrappingMarkdown(Markdown):
         elements: ClassVar[dict[str, type[MarkdownElement]]] = {
-            **Markdown.elements, "table_open": WrappingTableElement,
+            **Markdown.elements,
+            "table_open": WrappingTableElement,
         }
 
-    theme = Theme({
-        **{f"markdown.h{level}": "bold" for level in range(1, 7)},
-        "markdown.link_url": "bright_blue underline",
-    })
+    theme = Theme(
+        {
+            **{f"markdown.h{level}": "bold" for level in range(1, 7)},
+            "markdown.link_url": "bright_blue underline",
+        }
+    )
     console = Console(width=width, legacy_windows=False, theme=theme)
     markdown = WrappingMarkdown(_answer_display_text(content), hyperlinks=True)
     fragments: StyleAndTextTuples = []
@@ -1716,7 +1759,8 @@ def _markdown_fragments(content: str, width: int) -> StyleAndTextTuples:
             attributes: list[str] = []
             if style:
                 attributes.extend(
-                    name for name in ("bold", "italic", "underline", "strike")
+                    name
+                    for name in ("bold", "italic", "underline", "strike")
                     if getattr(style, name)
                 )
                 if style.color:
@@ -1842,7 +1886,8 @@ async def run_terminal_agent(
     """生产终端入口；输入和增量输出共享一个 Prompt Toolkit 渲染循环。"""
 
     terminal = PromptToolkitTerminal(
-        state_dir, model_names=(f"{option.provider}/{option.model}" for option in models),
+        state_dir,
+        model_names=(f"{option.provider}/{option.model}" for option in models),
     )
     await terminal.start()
     try:
@@ -1900,7 +1945,9 @@ def _terminal_error_text(value: str) -> str:
 
 
 def _run_failure_message(
-    event: AgentEvent, model: str, model_failure: AgentEvent | None,
+    event: AgentEvent,
+    model: str,
+    model_failure: AgentEvent | None,
 ) -> str:
     """Render final failure facts, including legacy SDK error strings already in events."""
 
@@ -1915,18 +1962,25 @@ def _run_failure_message(
     details = _terminal_error_text(str(raw_error)) if raw_error else "事件未记录具体错误原因。"
     status = payload.get("status_code")
     if not isinstance(status, int):
-        match = re.search(r"(?i)(?:HTTP\s+|Error code:\s*|status_code\s*[:=]\s*)([45]\d{2})\b",
-                          details)
+        match = re.search(
+            r"(?i)(?:HTTP\s+|Error code:\s*|status_code\s*[:=]\s*)([45]\d{2})\b", details
+        )
         status = int(match[1]) if match else None
     category = str(payload.get("category", ""))
     if category not in _MODEL_FAILURE_GUIDANCE:
         category = {
-            401: "authentication", 402: "account_quota", 403: "authentication",
-            408: "timeout", 429: "rate_limit", 400: "invalid_request",
-            404: "invalid_request", 422: "invalid_request",
+            401: "authentication",
+            402: "account_quota",
+            403: "authentication",
+            408: "timeout",
+            429: "rate_limit",
+            400: "invalid_request",
+            404: "invalid_request",
+            422: "invalid_request",
         }.get(status or 0, "transient" if isinstance(status, int) and status >= 500 else "")
     reason, guidance = _MODEL_FAILURE_GUIDANCE.get(
-        category, ("运行未能完成。", "请根据错误信息排查；修复后可使用 /retry。"),
+        category,
+        ("运行未能完成。", "请根据错误信息排查；修复后可使用 /retry。"),
     )
     http = f" · HTTP {status}" if status is not None else ""
     return (

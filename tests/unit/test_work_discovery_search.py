@@ -29,19 +29,32 @@ async def test_work_discovery_uses_only_identity_and_preserves_existing_query_mo
     client = _SearchClient()
     tool = WebSearchTool(client)
     context = ToolExecutionContext(run_id=uuid4(), workspace=tmp_path)
-    for arguments in ({"work_title": "River Sensor Handbook", "work_author": "Field Group"},
-                      {"query": "  exact free query  "}, {"work_title": "Anonymous report"}):
+    for arguments in (
+        {"work_title": "River Sensor Handbook", "work_author": "Field Group"},
+        {"query": "  exact free query  "},
+        {"work_title": "Anonymous report"},
+    ):
         validate(arguments, tool.spec.input_schema)
         await tool.execute(arguments, context)
-    assert client.calls == [("River Sensor Handbook Field Group", 10),
-                            ("  exact free query  ", 5), ("Anonymous report", 10)]
+    assert client.calls == [
+        ("River Sensor Handbook Field Group", 10),
+        ("  exact free query  ", 5),
+        ("Anonymous report", 10),
+    ]
 
 
-@pytest.mark.parametrize("arguments", [
-    {}, {"work_author": "Creator"}, {"query": "x", "work_title": "Title"},
-    {"query": "x", "work_author": "Creator"}, {"work_title": ""},
-    {"work_title": "Title", "work_author": ""}, {"work_title": "x" * 301},
-])
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {},
+        {"work_author": "Creator"},
+        {"query": "x", "work_title": "Title"},
+        {"query": "x", "work_author": "Creator"},
+        {"work_title": ""},
+        {"work_title": "Title", "work_author": ""},
+        {"work_title": "x" * 301},
+    ],
+)
 def test_discovery_rejects_mixed_or_invalid_inputs(arguments: dict[str, Any]) -> None:
     with pytest.raises(ValidationError):
         validate(arguments, WebSearchTool(_SearchClient()).spec.input_schema)

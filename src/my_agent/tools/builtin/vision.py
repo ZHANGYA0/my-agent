@@ -24,8 +24,9 @@ _MAX_OBSERVATION_CHARS = 16_000
 class AnalyzeImageTool:
     """Ask a vision model for observations, never for the task's final answer."""
 
-    def __init__(self, api_key: str, *, client: Any | None = None,
-                 api_capture: ApiCaptureStore | None = None) -> None:
+    def __init__(
+        self, api_key: str, *, client: Any | None = None, api_capture: ApiCaptureStore | None = None
+    ) -> None:
         self._client: Any = client
         self._api_key = api_key
         self._api_capture = api_capture
@@ -38,10 +39,18 @@ class AnalyzeImageTool:
             from arkruntime import Ark  # pyright: ignore[reportMissingTypeStubs]
 
             self._client = Ark(
-                api_key=self._api_key, base_url=VOLCENGINE_AGENT_PLAN_BASE_URL,
-                http_client=(capture_sync_client(self._api_capture, provider="volcengine-vision",
-                                                timeout=600, follow_redirects=True)
-                             if self._api_capture is not None else None),
+                api_key=self._api_key,
+                base_url=VOLCENGINE_AGENT_PLAN_BASE_URL,
+                http_client=(
+                    capture_sync_client(
+                        self._api_capture,
+                        provider="volcengine-vision",
+                        timeout=600,
+                        follow_redirects=True,
+                    )
+                    if self._api_capture is not None
+                    else None
+                ),
             )
             return self._client
 
@@ -110,27 +119,30 @@ class AnalyzeImageTool:
             raise ValueError("Image changed during analysis; call the tool again.")
         response: Any = self._get_client().responses.create(
             model=_VISION_MODEL,
-            input=[{
-                "role": "user",
-                "content": [
-                    {
-                        "type": "input_text",
-                        "text": (
-                            "Observe the attached image. Answer this visual observation "
-                            "question without solving any downstream task: " + question +
-                            "\nState uncertainty rather than inventing details."
-                        ),
-                    },
-                    {
-                        "type": "input_image",
-                        "image_url": (
-                            f"data:{image['media_type']};base64,"
-                            + base64.b64encode(raw).decode("ascii")
-                        ),
-                        "detail": "high",
-                    },
-                ],
-            }],
+            input=[
+                {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "input_text",
+                            "text": (
+                                "Observe the attached image. Answer this visual observation "
+                                "question without solving any downstream task: "
+                                + question
+                                + "\nState uncertainty rather than inventing details."
+                            ),
+                        },
+                        {
+                            "type": "input_image",
+                            "image_url": (
+                                f"data:{image['media_type']};base64,"
+                                + base64.b64encode(raw).decode("ascii")
+                            ),
+                            "detail": "high",
+                        },
+                    ],
+                }
+            ],
             reasoning={"effort": "minimal"},
             max_output_tokens=4_096,
         )

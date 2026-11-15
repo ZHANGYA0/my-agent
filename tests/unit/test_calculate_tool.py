@@ -22,9 +22,7 @@ async def test_calculate_handles_bounded_arithmetic_without_command_approval(
         {"expression": "round(356400*(2*3600+60+9)/42.195/1000)*1000"}, context
     )
     assert distance_result["result"].endswith("000")
-    assert (await tool.execute({"expression": "min(3, 5) + abs(-2)"}, context))[
-        "result"
-    ] == "5"
+    assert (await tool.execute({"expression": "min(3, 5) + abs(-2)"}, context))["result"] == "5"
 
 
 @pytest.mark.parametrize(
@@ -39,9 +37,7 @@ async def test_calculate_handles_bounded_arithmetic_without_command_approval(
         "1; 2",
     ],
 )
-async def test_calculate_rejects_code_and_unbounded_work(
-    tmp_path: Path, expression: str
-) -> None:
+async def test_calculate_rejects_code_and_unbounded_work(tmp_path: Path, expression: str) -> None:
     with pytest.raises(ValueError):
         await CalculateTool().execute(
             {"expression": expression},

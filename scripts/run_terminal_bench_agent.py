@@ -67,8 +67,10 @@ def reviewed_terminal_digest(state: Any) -> str:
     call = state.pending_tool_call
     preview = state.pending_action_preview
     if not (
-        state.pending_approval_stage == "approval" and call is not None
-        and preview is not None and call.name == "terminal_exec"
+        state.pending_approval_stage == "approval"
+        and call is not None
+        and preview is not None
+        and call.name == "terminal_exec"
         and preview.details.get("tool") == call.name
         and preview.details.get("arguments") == call.arguments
         and preview.details.get("risk_level") == RiskLevel.R2_EXTERNAL_OR_COMMAND.value
@@ -78,55 +80,88 @@ def reviewed_terminal_digest(state: Any) -> str:
     return cast(str, preview.action_digest)
 
 
-async def run_runtime(peer: TerminalPeer, output: Path, initial: dict[str, Any],
-                      provider: str, model: str) -> dict[str, Any]:
+async def run_runtime(
+    peer: TerminalPeer, output: Path, initial: dict[str, Any], provider: str, model: str
+) -> dict[str, Any]:
     await asyncio.to_thread(output.mkdir, parents=True, exist_ok=True)
     workspace = output / "runtime-workspace"
     settings = Settings(
-        provider=cast(Any, provider), model=model, model_routes=[], mcp_servers=[],
+        provider=cast(Any, provider),
+        model=model,
+        model_routes=[],
+        mcp_servers=[],
         workspace=workspace,
         database_url=f"sqlite+aiosqlite:///{(output / 'events.db').as_posix()}",
-        api_capture_directory=output / "api-exchanges", max_turns=200,
-        max_wall_time_seconds=None, terminal_synthesis_enabled=False,
+        api_capture_directory=output / "api-exchanges",
+        max_turns=200,
+        max_wall_time_seconds=None,
+        terminal_synthesis_enabled=False,
     )
     components = await build_container(settings, isolated_tools=[RemoteTerminalTool(peer.execute)])
-    (output / "runtime-config.json").write_text(json.dumps({
-        "provider": provider, "model": model, "model_routes": [], "max_turns": 200,
-        "wall_clock_owner": "Harbor official task timeout", "early_synthesis": False,
-        "tools": [spec.model_dump(mode="json") for spec in components.runtime.tool_specs],
-        "approvals": "Bound once-only approval of terminal:assigned_environment; no host tools",
-    }, indent=2), encoding="utf-8")
+    (output / "runtime-config.json").write_text(
+        json.dumps(
+            {
+                "provider": provider,
+                "model": model,
+                "model_routes": [],
+                "max_turns": 200,
+                "wall_clock_owner": "Harbor official task timeout",
+                "early_synthesis": False,
+                "tools": [spec.model_dump(mode="json") for spec in components.runtime.tool_specs],
+                "approvals": (
+                    "Bound once-only approval of terminal:assigned_environment; no host tools"
+                ),
+            },
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
     run_id = None
     try:
         with (output / "events.jsonl").open("x", encoding="utf-8", buffering=1) as events:
+
             async def consume(stream: Any) -> None:
                 nonlocal run_id
                 async for event in stream:
                     run_id = event.run_id
                     events.write(event.model_dump_json() + "\n")
-            await consume(components.service.stream_start(
-                str(initial["instruction"]), model=settings.resolved_model,
-                instructions=(
-                    "Operate only in the assigned task container using terminal_exec. "
-                    "Container paths are not host paths. Use commands to inspect, edit, test "
-                    "and finish the task. Do not access benchmark reference solutions or "
-                    "hidden verifier code, including online copies. Describe what you actually "
-                    "completed and tested. All normal run and context rules remain active."
-                ),
-            ))
+
+            await consume(
+                components.service.stream_start(
+                    str(initial["instruction"]),
+                    model=settings.resolved_model,
+                    instructions=(
+                        "Operate only in the assigned task container using terminal_exec. "
+                        "Container paths are not host paths. Use commands to inspect, edit, test "
+                        "and finish the task. Do not access benchmark reference solutions or "
+                        "hidden verifier code, including online copies. Describe what you actually "
+                        "completed and tested. All normal run and context rules remain active."
+                    ),
+                )
+            )
             if run_id is None:
                 raise RuntimeError("Runtime emitted no events")
             view = await components.service.get(run_id)
             while view.state.status.value == "paused":
                 digest = reviewed_terminal_digest(view.state)
-                await consume(components.service.stream_resume(
-                    run_id, ApprovalDecision.APPROVE, action_digest=digest,
-                ))
+                await consume(
+                    components.service.stream_resume(
+                        run_id,
+                        ApprovalDecision.APPROVE,
+                        action_digest=digest,
+                    )
+                )
                 view = await components.service.get(run_id)
-        result = {"status": view.state.status.value, "run_id": str(run_id),
-                  "output": view.state.output, "error": view.state.error,
-                  "turns": view.state.turns, "usage": view.state.usage.model_dump(),
-                  "provider": provider, "model": settings.resolved_model}
+        result = {
+            "status": view.state.status.value,
+            "run_id": str(run_id),
+            "output": view.state.output,
+            "error": view.state.error,
+            "turns": view.state.turns,
+            "usage": view.state.usage.model_dump(),
+            "provider": provider,
+            "model": settings.resolved_model,
+        }
         (output / "final.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
         return result
     finally:

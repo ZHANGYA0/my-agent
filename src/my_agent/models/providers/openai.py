@@ -63,10 +63,16 @@ class OpenAIResponsesProvider:
             if max_retries is not None:
                 options["max_retries"] = max_retries
             return AsyncOpenAI(
-                api_key=api_key, base_url=base_url, **options,
-                http_client=(capture_async_client(api_capture, provider=provider_name,
-                                                 timeout=600, follow_redirects=True)
-                             if api_capture is not None else None),
+                api_key=api_key,
+                base_url=base_url,
+                **options,
+                http_client=(
+                    capture_async_client(
+                        api_capture, provider=provider_name, timeout=600, follow_redirects=True
+                    )
+                    if api_capture is not None
+                    else None
+                ),
             )
 
         self._client = (
@@ -126,10 +132,12 @@ class OpenAIResponsesProvider:
             response = terminal_response or cast(Any, await stream.get_final_response())
         normalized = self._normalize(response)
         # Some compatible endpoints omit terminal content but send all its deltas.
-        normalized = normalized.model_copy(update={
-            "final_text": normalized.final_text or "".join(text_parts) or None,
-            "reasoning": normalized.reasoning or "".join(reasoning_parts) or None,
-        })
+        normalized = normalized.model_copy(
+            update={
+                "final_text": normalized.final_text or "".join(text_parts) or None,
+                "reasoning": normalized.reasoning or "".join(reasoning_parts) or None,
+            }
+        )
         yield ModelStreamEvent.completed(normalized)
 
     def _request_arguments(self, request: ModelRequest) -> dict[str, Any]:
@@ -227,8 +235,10 @@ class OpenAIResponsesProvider:
                 output_tokens=usage.get("output_tokens", 0),
                 total_tokens=usage.get("total_tokens", 0),
             ),
-            provider_metadata={"provider": self.name,
-                               **({"truncated_tool_calls": True} if truncated_calls else {})},
+            provider_metadata={
+                "provider": self.name,
+                **({"truncated_tool_calls": True} if truncated_calls else {}),
+            },
         )
 
     @staticmethod

@@ -115,15 +115,9 @@ _GUIDANCE = {
         "The external service denied access. Use an accessible authorized source; "
         "do not bypass access controls."
     ),
-    ToolFailureCode.RATE_LIMITED: (
-        "The external service rate-limited this request."
-    ),
-    ToolFailureCode.SERVICE_UNAVAILABLE: (
-        "The external service returned a server error."
-    ),
-    ToolFailureCode.REQUEST_REJECTED: (
-        "The external service returned a non-success HTTP status."
-    ),
+    ToolFailureCode.RATE_LIMITED: ("The external service rate-limited this request."),
+    ToolFailureCode.SERVICE_UNAVAILABLE: ("The external service returned a server error."),
+    ToolFailureCode.REQUEST_REJECTED: ("The external service returned a non-success HTTP status."),
     ToolFailureCode.CONNECTION_FAILED: (
         "The external service request failed at the transport layer."
     ),
@@ -227,8 +221,11 @@ class PublicToolError(RuntimeError):
     def public_summary(self) -> str:
         # Rebuild from the enum, rather than trusting mutable Exception.args.
         http_status = self.http_status
-        status = (f"HTTP {http_status}. " if type(http_status) is int
-                  and 100 <= http_status <= 599 else "")
+        status = (
+            f"HTTP {http_status}. "
+            if type(http_status) is int and 100 <= http_status <= 599
+            else ""
+        )
         return f"[{self.code.value}] {status}{_GUIDANCE[self.code]}"
 
 
@@ -252,7 +249,9 @@ class HttpErrorEvidence(BaseModel):
     model_config = ConfigDict(frozen=True)
     trust: Literal["untrusted_external"] = "untrusted_external"
     selection: Literal[
-        "json_error_fields_only", "text_status_message_only", "retrieval_diagnostics_only",
+        "json_error_fields_only",
+        "text_status_message_only",
+        "retrieval_diagnostics_only",
         "response_body",
     ] = "response_body"
     excerpt: str
@@ -273,17 +272,24 @@ class PublicNetworkPermissionError(PublicToolError, PermissionError):
     """Keep trusted network rules separate from variable URL/DNS diagnostics."""
 
     def __init__(
-        self, code: ToolFailureCode, diagnostics: dict[str, object], *,
+        self,
+        code: ToolFailureCode,
+        diagnostics: dict[str, object],
+        *,
         secret_values: tuple[str, ...] = (),
     ) -> None:
         self.source_response = browser_error_evidence(
-            diagnostics, secret_values=secret_values,
+            diagnostics,
+            secret_values=secret_values,
         )
         super().__init__(code)
 
 
 def external_error_evidence(
-    body: str, *, content_type: str = "", secret_values: tuple[str, ...] = (),
+    body: str,
+    *,
+    content_type: str = "",
+    secret_values: tuple[str, ...] = (),
     truncated: bool = False,
 ) -> HttpErrorEvidence:
     """Preserve received text verbatim except known credential values.
@@ -295,9 +301,15 @@ def external_error_evidence(
     variants: set[str] = set()
     for secret in secret_values:
         if secret:
-            variants.update((secret, json.dumps(secret, ensure_ascii=False)[1:-1],
-                             json.dumps(secret, ensure_ascii=True)[1:-1],
-                             quote(secret, safe=""), quote_plus(secret, safe="")))
+            variants.update(
+                (
+                    secret,
+                    json.dumps(secret, ensure_ascii=False)[1:-1],
+                    json.dumps(secret, ensure_ascii=True)[1:-1],
+                    quote(secret, safe=""),
+                    quote_plus(secret, safe=""),
+                )
+            )
             if secret.lower().startswith(("bearer ", "basic ")):
                 token = secret.split(" ", 1)[1].strip()
                 if token:
@@ -306,7 +318,9 @@ def external_error_evidence(
     cleaned = re.sub(pattern, "[REDACTED]", body) if pattern else body
     cleaned_type = re.sub(pattern, "[REDACTED]", content_type) if pattern else content_type
     return HttpErrorEvidence(
-        excerpt=cleaned, content_type=cleaned_type, truncated=truncated,
+        excerpt=cleaned,
+        content_type=cleaned_type,
+        truncated=truncated,
         credentials_redacted=cleaned != body or cleaned_type != content_type,
     )
 
@@ -322,18 +336,28 @@ class PublicMediaToolError(PublicToolError):
     def public_summary(self) -> str:
         state: dict[str, int | float] = {}
         for key in (
-            "requested_seconds", "actual_seconds", "duration_seconds",
-            "ready_state", "network_state", "media_error", "seekable_end",
+            "requested_seconds",
+            "actual_seconds",
+            "duration_seconds",
+            "ready_state",
+            "network_state",
+            "media_error",
+            "seekable_end",
         ):
             value = self.media_state.get(key)
-            if isinstance(value, (int, float)) and not isinstance(value, bool) \
-                    and 0 <= value <= 86_400:
+            if (
+                isinstance(value, (int, float))
+                and not isinstance(value, bool)
+                and 0 <= value <= 86_400
+            ):
                 state[key] = value
         return f"{super().public_summary} media_state={json.dumps(state)}."
 
 
 def browser_error_evidence(
-    diagnostics: dict[str, object], *, secret_values: tuple[str, ...] = (),
+    diagnostics: dict[str, object],
+    *,
+    secret_values: tuple[str, ...] = (),
     truncated: bool = False,
 ) -> HttpErrorEvidence:
     """Label full browser diagnostics; redact before adding another JSON layer."""
@@ -346,21 +370,29 @@ def browser_error_evidence(
             redacted |= evidence.credentials_redacted
             return evidence.excerpt
         if isinstance(value, dict):
-            return {str(clean(key)): clean(item)
-                    for key, item in cast(dict[object, object], value).items()}
+            return {
+                str(clean(key)): clean(item)
+                for key, item in cast(dict[object, object], value).items()
+            }
         if isinstance(value, list):
             return [clean(item) for item in cast(list[object], value)]
         return value
 
     return external_error_evidence(
         json.dumps(clean(diagnostics), ensure_ascii=False),
-        content_type="application/json", truncated=truncated,
+        content_type="application/json",
+        truncated=truncated,
     ).model_copy(update={"credentials_redacted": redacted})
 
 
 def http_failure(
-    status: int, *, body: str = "", content_type: str = "", allow_source_details: bool = False,
-    secret_values: tuple[str, ...] = (), truncated: bool = False,
+    status: int,
+    *,
+    body: str = "",
+    content_type: str = "",
+    allow_source_details: bool = False,
+    secret_values: tuple[str, ...] = (),
+    truncated: bool = False,
 ) -> PublicToolError:
     if status == 401:
         code = ToolFailureCode.AUTHENTICATION_FAILED
@@ -375,7 +407,14 @@ def http_failure(
     else:
         code = ToolFailureCode.REQUEST_REJECTED
     if allow_source_details and body:
-        return PublicHttpToolError(code, status, external_error_evidence(
-            body, content_type=content_type, secret_values=secret_values, truncated=truncated,
-        ))
+        return PublicHttpToolError(
+            code,
+            status,
+            external_error_evidence(
+                body,
+                content_type=content_type,
+                secret_values=secret_values,
+                truncated=truncated,
+            ),
+        )
     return PublicToolError(code, http_status=status)

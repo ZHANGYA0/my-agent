@@ -97,14 +97,13 @@ class InspectGitChangesTool:
         if status_result.exit_code != 0:
             raise RuntimeError(f"git status failed: {status_result.stderr.strip()[:500]}")
         all_status = [
-            item for item in _parse_porcelain(status_result.stdout)
+            item
+            for item in _parse_porcelain(status_result.stdout)
             if _status_path_allowed(root, item)
         ]
         status = all_status[:1_000]
         status_limited = len(all_status) > len(status)
-        tracked_paths = [
-            item["path"] for item in all_status if item["code"] != "??"
-        ]
+        tracked_paths = [item["path"] for item in all_status if item["code"] != "??"]
         diff_paths = tracked_paths[:200]
         diff_limited = len(tracked_paths) > len(diff_paths)
         await context.report_progress(

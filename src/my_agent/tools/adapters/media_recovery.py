@@ -10,9 +10,13 @@ from pydantic import JsonValue
 
 from my_agent.tools.external_protocol import BrowserInteractionStep
 
-RECOVERABLE_MEDIA_CODES = frozenset({
-    "MEDIA_SEEK_TIMEOUT", "MEDIA_METADATA_TIMEOUT", "MEDIA_POSITION_MISMATCH",
-})
+RECOVERABLE_MEDIA_CODES = frozenset(
+    {
+        "MEDIA_SEEK_TIMEOUT",
+        "MEDIA_METADATA_TIMEOUT",
+        "MEDIA_POSITION_MISMATCH",
+    }
+)
 MEDIA_RECOVERY_VERSION = "seek-recovery-1"
 MEDIA_AUDIT_PREFIX = "MY_AGENT_MEDIA_AUDIT "
 
@@ -36,9 +40,15 @@ def target_initialization_url(url: str, steps: list[BrowserInteractionStep]) -> 
         return None
     pairs = [(key, value) for key, value in pairs if key != "t"]
     pairs.append(("t", f"{seconds:.15g}s"))
-    return urlunsplit((
-        parsed.scheme, parsed.netloc, parsed.path, urlencode(pairs), parsed.fragment,
-    ))
+    return urlunsplit(
+        (
+            parsed.scheme,
+            parsed.netloc,
+            parsed.path,
+            urlencode(pairs),
+            parsed.fragment,
+        )
+    )
 
 
 def safe_media_state(raw: object) -> dict[str, JsonValue]:
@@ -48,9 +58,17 @@ def safe_media_state(raw: object) -> dict[str, JsonValue]:
     data = cast(dict[str, Any], raw)
     state: dict[str, JsonValue] = {}
     for key in (
-        "requested_seconds", "actual_seconds", "duration_seconds", "ready_state",
-        "network_state", "media_error", "seekable_end", "frame_time_seconds",
-        "frame_end_seconds", "paused", "seeking",
+        "requested_seconds",
+        "actual_seconds",
+        "duration_seconds",
+        "ready_state",
+        "network_state",
+        "media_error",
+        "seekable_end",
+        "frame_time_seconds",
+        "frame_end_seconds",
+        "paused",
+        "seeking",
     ):
         value = data.get(key)
         if isinstance(value, bool):
@@ -65,10 +83,17 @@ def safe_media_state(raw: object) -> dict[str, JsonValue]:
             if not isinstance(raw_pair, list):
                 continue
             pair = cast(list[Any], raw_pair)
-            if len(pair) == 2 and all(
-                isinstance(v, (int, float)) and not isinstance(v, bool)
-                and math.isfinite(v) and 0 <= v <= 86400 for v in pair
-            ) and pair[0] <= pair[1]:
+            if (
+                len(pair) == 2
+                and all(
+                    isinstance(v, (int, float))
+                    and not isinstance(v, bool)
+                    and math.isfinite(v)
+                    and 0 <= v <= 86400
+                    for v in pair
+                )
+                and pair[0] <= pair[1]
+            ):
                 ranges.append([pair[0], pair[1]])
         state["buffered_ranges"] = ranges
     return state

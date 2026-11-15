@@ -65,11 +65,15 @@ async def validate_network_target(
 
     host, port = validate_http_url(url)
     if not domain_is_allowed(host, allowed_domains):
-        raise PublicNetworkPermissionError(ToolFailureCode.NETWORK_DOMAIN_DENIED, {
-            **network_target_diagnostics(url),
-            "stage": "local_network_policy", "rule": "network_allowed_domains",
-            "allowed_domains": list(allowed_domains),
-        })
+        raise PublicNetworkPermissionError(
+            ToolFailureCode.NETWORK_DOMAIN_DENIED,
+            {
+                **network_target_diagnostics(url),
+                "stage": "local_network_policy",
+                "rule": "network_allowed_domains",
+                "allowed_domains": list(allowed_domains),
+            },
+        )
     if allow_private_networks:
         return
     try:
@@ -80,8 +84,12 @@ async def validate_network_target(
         records = await loop.getaddrinfo(host, port, type=socket.SOCK_STREAM)
         addresses = [ipaddress.ip_address(record[4][0]) for record in records]
     if not addresses or any(not address.is_global for address in addresses):
-        raise PublicNetworkPermissionError(ToolFailureCode.NETWORK_ADDRESS_DENIED, {
-            **network_target_diagnostics(url),
-            "stage": "local_network_policy", "rule": "allow_private_network_tools=false",
-            "resolved_addresses": [str(address) for address in addresses],
-        })
+        raise PublicNetworkPermissionError(
+            ToolFailureCode.NETWORK_ADDRESS_DENIED,
+            {
+                **network_target_diagnostics(url),
+                "stage": "local_network_policy",
+                "rule": "allow_private_network_tools=false",
+                "resolved_addresses": [str(address) for address in addresses],
+            },
+        )

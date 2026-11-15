@@ -206,9 +206,16 @@ class SearchWorkspaceTextTool:
                             "text_capped_pages": {"type": "array", "items": {"type": "integer"}},
                             "warning": {"type": "string"},
                         },
-                        "required": ["path", "scope", "page_count", "first_scanned_page",
-                                     "last_scanned_page", "empty_text_pages", "text_capped_pages",
-                                     "warning"],
+                        "required": [
+                            "path",
+                            "scope",
+                            "page_count",
+                            "first_scanned_page",
+                            "last_scanned_page",
+                            "empty_text_pages",
+                            "text_capped_pages",
+                            "warning",
+                        ],
                         "additionalProperties": False,
                     },
                 },
@@ -371,13 +378,15 @@ class SearchWorkspaceTextTool:
                 matching_lines += 1
                 if matching_lines <= offset_results:
                     continue
-                matches.append({
-                    "path": relative,
-                    "page": page_number,
-                    "line": line_number,
-                    "column": column + 1,
-                    "preview": line[:300],
-                })
+                matches.append(
+                    {
+                        "path": relative,
+                        "page": page_number,
+                        "line": line_number,
+                        "column": column + 1,
+                        "preview": line[:300],
+                    }
+                )
                 if len(matches) >= limit:
                     next_cursor = f"{page_number}:{line_number}"
                     break
@@ -389,11 +398,13 @@ class SearchWorkspaceTextTool:
             "scanned_pages": scanned_pages,
             "structure_warning": STRUCTURE_LOSS_WARNING,
             "pdf_coverage": {
-                "path": relative, "scope": "extracted_text_only_no_ocr",
+                "path": relative,
+                "scope": "extracted_text_only_no_ocr",
                 "page_count": page_count,
                 "first_scanned_page": first_page if scanned_pages else None,
                 "last_scanned_page": first_page + scanned_pages - 1 if scanned_pages else None,
-                "empty_text_pages": empty_text_pages, "text_capped_pages": text_capped_pages,
+                "empty_text_pages": empty_text_pages,
+                "text_capped_pages": text_capped_pages,
                 "warning": (
                     "Only extracted text was searched; image/diagram text was not OCRed. "
                     "text_capped_pages lists pages whose extracted text exceeded the search cap."

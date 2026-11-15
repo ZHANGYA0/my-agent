@@ -19,17 +19,31 @@ from scripts.diagnose_gaia_failure import (
 def _payload() -> dict:
     return {
         "model": "deepseek-v4.1-flash",
-        "request": {"instructions": "Original instructions", "items": [
-            {"kind": "message", "role": "user", "content": "Count only blue objects."},
-            {"kind": "tool_call", "call_id": "a", "name": "analyze_image",
-             "arguments": {"path": "board.png"}},
-            {"kind": "tool_result", "call_id": "a", "name": "analyze_image",
-             "content": "Two blue objects."},
-            {"kind": "tool_call", "call_id": "b", "name": "calculate",
-             "arguments": {"expression": "1+1"}},
-            {"kind": "tool_result", "call_id": "b", "name": "calculate",
-             "content": "2"},
-        ]},
+        "request": {
+            "instructions": "Original instructions",
+            "items": [
+                {"kind": "message", "role": "user", "content": "Count only blue objects."},
+                {
+                    "kind": "tool_call",
+                    "call_id": "a",
+                    "name": "analyze_image",
+                    "arguments": {"path": "board.png"},
+                },
+                {
+                    "kind": "tool_result",
+                    "call_id": "a",
+                    "name": "analyze_image",
+                    "content": "Two blue objects.",
+                },
+                {
+                    "kind": "tool_call",
+                    "call_id": "b",
+                    "name": "calculate",
+                    "arguments": {"expression": "1+1"},
+                },
+                {"kind": "tool_result", "call_id": "b", "name": "calculate", "content": "2"},
+            ],
+        },
     }
 
 
@@ -51,21 +65,32 @@ def test_review_preserves_evidence_and_does_not_include_a_reference_answer() -> 
     assert "coverage" in review.instructions and "evidence_conflicts" in review.instructions
     assert "standard answer" not in review.instructions
     assert "Original instructions" in review.instructions
-    assert "Original instructions" not in make_request(
-        _payload(), "base_instructions", 4096, "none"
-    ).instructions
+    assert (
+        "Original instructions"
+        not in make_request(_payload(), "base_instructions", 4096, "none").instructions
+    )
 
 
 def test_image_inventory_checks_actual_bytes_not_reference_presence(tmp_path: Path) -> None:
     path = tmp_path / "sample.png"
     path.write_bytes(b"synthetic image bytes")
     payload = _payload()
-    payload["request"]["items"].append({
-        "kind": "tool_result", "name": "view_image", "call_id": "image",
-        "content": json.dumps({"image_input": {
-            "source_path": str(path), "sha256": "incorrect", "region": None,
-        }}),
-    })
+    payload["request"]["items"].append(
+        {
+            "kind": "tool_result",
+            "name": "view_image",
+            "call_id": "image",
+            "content": json.dumps(
+                {
+                    "image_input": {
+                        "source_path": str(path),
+                        "sha256": "incorrect",
+                        "region": None,
+                    }
+                }
+            ),
+        }
+    )
     report = image_inventory(make_request(payload, "history", 4096, "none"))
     assert report[0]["actual_sha256"] == hashlib.sha256(path.read_bytes()).hexdigest()
     assert report[0]["actual_sha256"] != report[0]["expected_sha256"]
@@ -80,13 +105,23 @@ def test_terminal_user_copies_only_original_requirements_not_tool_claims() -> No
 
 def test_file_evidence_is_a_tool_class_ablation_not_answer_selection() -> None:
     payload = _payload()
-    payload["request"]["items"].extend([
-        {"kind": "tool_call", "name": "web_search", "call_id": "search",
-         "arguments": {"query": "exhibition"}},
-        {"kind": "tool_result", "name": "web_search", "call_id": "search",
-         "content": "unrelated archived page"},
-        {"kind": "message", "role": "assistant", "content": "My early guess is 7."},
-    ])
+    payload["request"]["items"].extend(
+        [
+            {
+                "kind": "tool_call",
+                "name": "web_search",
+                "call_id": "search",
+                "arguments": {"query": "exhibition"},
+            },
+            {
+                "kind": "tool_result",
+                "name": "web_search",
+                "call_id": "search",
+                "content": "unrelated archived page",
+            },
+            {"kind": "message", "role": "assistant", "content": "My early guess is 7."},
+        ]
+    )
     request = make_request(payload, "file_evidence", 4096, "minimal")
     assert len(request.items) == 5
     assert {item.call_id for item in request.items} == {None, "a", "b"}
@@ -101,10 +136,14 @@ async def test_boundaries_probe_only_previously_inspected_files(tmp_path: Path) 
     with (tmp_path / "catalog.pdf").open("wb") as stream:
         writer.write(stream)
     payload = _payload()
-    payload["request"]["items"].append({
-        "kind": "tool_call", "call_id": "pdf", "name": "inspect_file",
-        "arguments": {"path": "catalog.pdf", "start": 2, "limit": 1},
-    })
+    payload["request"]["items"].append(
+        {
+            "kind": "tool_call",
+            "call_id": "pdf",
+            "name": "inspect_file",
+            "arguments": {"path": "catalog.pdf", "start": 2, "limit": 1},
+        }
+    )
     request = make_request(payload, "document_boundaries", 4096, "minimal")
     items = await document_boundaries(request, tmp_path)
     calls = [item for item in items if item.kind == "tool_call"]
@@ -123,14 +162,15 @@ async def test_incomplete_call_keeps_usage_but_never_private_reasoning() -> None
         @staticmethod
         def model_dump() -> dict:
             return {
-                "id": "test-response", "status": "incomplete",
+                "id": "test-response",
+                "status": "incomplete",
                 "usage": {"input_tokens": 100, "output_tokens": 4096, "total_tokens": 4196},
                 "output": [{"type": "reasoning", "text": "do not retain"}],
             }
 
-    client = SimpleNamespace(responses=SimpleNamespace(
-        create=AsyncMock(return_value=IncompleteResponse())
-    ))
+    client = SimpleNamespace(
+        responses=SimpleNamespace(create=AsyncMock(return_value=IncompleteResponse()))
+    )
     provider = VolcengineResponsesProvider("unused", client=client)
     report = await generate_report(
         provider, client, make_request(_payload(), "history", 4096, "minimal"), 10

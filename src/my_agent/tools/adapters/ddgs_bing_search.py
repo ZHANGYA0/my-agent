@@ -26,7 +26,10 @@ class DdgsBingSearchClient:
     """Search Bing's public results through DDGS; this is not Microsoft's retired API."""
 
     def __init__(
-        self, *, allow_private_networks: bool = False, allowed_domains: tuple[str, ...] = (),
+        self,
+        *,
+        allow_private_networks: bool = False,
+        allowed_domains: tuple[str, ...] = (),
     ) -> None:
         self._allow_private_networks = allow_private_networks
         self._allowed_domains = allowed_domains

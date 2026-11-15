@@ -205,9 +205,13 @@ def _terminal_task_reminder(state: RunState) -> str:
     """
 
     requirements = [
-        item.content for item in state.items
-        if item.kind == "message" and item.role == "user"
-        and item.context_trust == "original" and item.content and not item.output_continuation
+        item.content
+        for item in state.items
+        if item.kind == "message"
+        and item.role == "user"
+        and item.context_trust == "original"
+        and item.content
+        and not item.output_continuation
     ]
     text = "\n\n".join(requirements)
     review = (
@@ -469,7 +473,8 @@ class AgentLoop:
                 "instructions": effective_instructions,
                 **(
                     {"instruction_snapshot": instruction_snapshot}
-                    if instruction_snapshot is not None else {}
+                    if instruction_snapshot is not None
+                    else {}
                 ),
                 "workspace_path": workspace_path,
                 "workspace_key": self._current_workspace_key(),
@@ -504,7 +509,8 @@ class AgentLoop:
 
         if denial_reason is not None and (
             decision != ApprovalDecision.DENY
-            or not denial_reason.strip() or len(denial_reason) > 1024
+            or not denial_reason.strip()
+            or len(denial_reason) > 1024
         ):
             raise ValueError("denial_reason must be 1-1024 characters and used only with DENY.")
         state = reduce_run(await self._state_reader.load(run_id), run_id=run_id)
@@ -571,9 +577,11 @@ class AgentLoop:
             yield await self._record(
                 run_id,
                 EventType.TOOL_DENIED,
-                {"call": call.model_dump(mode="json"),
-                 "reason": denial_reason or "Denied by user.",
-                 **({"source": "reviewer"} if denial_reason is not None else {})},
+                {
+                    "call": call.model_dump(mode="json"),
+                    "reason": denial_reason or "Denied by user.",
+                    **({"source": "reviewer"} if denial_reason is not None else {}),
+                },
                 approval_id=approval_id,
             )
         else:
@@ -652,36 +660,58 @@ class AgentLoop:
         budget = state.budget or self._default_budget()
         if self._deadline_expired(budget):
             async for event in self._emit_budget_exhausted(
-                run_id, dimension="wall_time_seconds", limit=budget.max_wall_time_seconds or 1,
+                run_id,
+                dimension="wall_time_seconds",
+                limit=budget.max_wall_time_seconds or 1,
                 observed=self._wall_time_observed(budget),
             ):
                 yield event
             return
         request = state.pending_human_input
-        context = ToolExecutionContext(run_id=run_id, conversation_id=state.conversation_id,
-                                       workspace=await self._workspace_for_run(run_id))
+        context = ToolExecutionContext(
+            run_id=run_id,
+            conversation_id=state.conversation_id,
+            workspace=await self._workspace_for_run(run_id),
+        )
         try:
             async with asyncio.timeout(self._remaining_wall_time(budget)):
                 output = await self._executor.resume_human(request, context)
             is_error = False
         except PublicToolError as error:
-            output = {"error": str(error), "source_response": (
-                error.source_response.model_dump(mode="json") if error.source_response else None)}
+            output = {
+                "error": str(error),
+                "source_response": (
+                    error.source_response.model_dump(mode="json") if error.source_response else None
+                ),
+            }
             is_error = True
         except TimeoutError:
             async for event in self._emit_budget_exhausted(
-                run_id, dimension="wall_time_seconds", limit=budget.max_wall_time_seconds or 1,
+                run_id,
+                dimension="wall_time_seconds",
+                limit=budget.max_wall_time_seconds or 1,
                 observed=self._wall_time_observed(budget),
             ):
                 yield event
             return
-        yield await self._event_store.append(run_id, EventType.HUMAN_INPUT_RESUMED, {
-            "request_event_id": request["event_id"], "page_id": request["request"]["page_id"],
-            "output": json.dumps(output, ensure_ascii=False), "is_error": is_error,
-            "call": {"call_id": f"human-read-{request['event_id']}", "name": "browser_render",
-                     "arguments": {"page_id": request["request"]["page_id"]}},
-            "output_format": "complete-v1",
-        }, expected_sequence=state.last_sequence, conversation_id=state.conversation_id)
+        yield await self._event_store.append(
+            run_id,
+            EventType.HUMAN_INPUT_RESUMED,
+            {
+                "request_event_id": request["event_id"],
+                "page_id": request["request"]["page_id"],
+                "output": json.dumps(output, ensure_ascii=False),
+                "is_error": is_error,
+                "call": {
+                    "call_id": f"human-read-{request['event_id']}",
+                    "name": "browser_render",
+                    "arguments": {"page_id": request["request"]["page_id"]},
+                },
+                "output_format": "complete-v1",
+            },
+            expected_sequence=state.last_sequence,
+            conversation_id=state.conversation_id,
+        )
         async with aclosing(self._continue(run_id, operation="continue_human")) as delegated_events:
             async for event in delegated_events:
                 yield event
@@ -848,7 +878,8 @@ class AgentLoop:
                 "instructions": source.instructions,
                 **(
                     {"instruction_snapshot": source_events[0].payload["instruction_snapshot"]}
-                    if "instruction_snapshot" in source_events[0].payload else {}
+                    if "instruction_snapshot" in source_events[0].payload
+                    else {}
                 ),
                 "workspace_path": source.workspace_path,
                 "workspace_key": workspace_key,
@@ -935,7 +966,8 @@ class AgentLoop:
                     "instructions": target_state.instructions,
                     **(
                         {"instruction_snapshot": target_events[0].payload["instruction_snapshot"]}
-                        if "instruction_snapshot" in target_events[0].payload else {}
+                        if "instruction_snapshot" in target_events[0].payload
+                        else {}
                     ),
                     "workspace_path": target_state.workspace_path,
                     "workspace_key": workspace_key,
@@ -1012,7 +1044,8 @@ class AgentLoop:
                 "instructions": latest_state.instructions,
                 **(
                     {"instruction_snapshot": latest_events[0].payload["instruction_snapshot"]}
-                    if "instruction_snapshot" in latest_events[0].payload else {}
+                    if "instruction_snapshot" in latest_events[0].payload
+                    else {}
                 ),
                 "workspace_path": latest_state.workspace_path,
                 "workspace_key": workspace_key,
@@ -1077,7 +1110,8 @@ class AgentLoop:
                 "instructions": latest_state.instructions,
                 **(
                     {"instruction_snapshot": latest_events[0].payload["instruction_snapshot"]}
-                    if "instruction_snapshot" in latest_events[0].payload else {}
+                    if "instruction_snapshot" in latest_events[0].payload
+                    else {}
                 ),
                 "workspace_path": latest_state.workspace_path,
                 "workspace_key": workspace_key,
@@ -1152,9 +1186,7 @@ class AgentLoop:
             )
         workspace_key = self._continue_workspace_key(latest.workspace_key)
         workspace_root = self._continue_workspace_root(latest.workspace_root)
-        run_workspace = self._resolve_workspace(
-            self._options.workspace / latest.workspace_path
-        )[0]
+        run_workspace = self._resolve_workspace(self._options.workspace / latest.workspace_path)[0]
 
         current_run_id = run_id or uuid4()
         if await self._event_store.load_latest(current_run_id):
@@ -1171,7 +1203,8 @@ class AgentLoop:
                 "instructions": effective_instructions,
                 **(
                     {"instruction_snapshot": instruction_snapshot}
-                    if instruction_snapshot is not None else {}
+                    if instruction_snapshot is not None
+                    else {}
                 ),
                 "workspace_path": latest.workspace_path,
                 "workspace_key": workspace_key,
@@ -1319,32 +1352,26 @@ class AgentLoop:
         )
         context_retry_limit: int | None = None
         force_terminal = (
-            (state.budget or self._default_budget()).terminal_synthesis_enabled
-            and any(
-                event.type == EventType.TURN_COMPLETED
-                and event.payload.get("outcome") == "terminal_reserve"
-                for event in run_events
-            )
+            state.budget or self._default_budget()
+        ).terminal_synthesis_enabled and any(
+            event.type == EventType.TURN_COMPLETED
+            and event.payload.get("outcome") == "terminal_reserve"
+            for event in run_events
         )
         if context_retry_count:
             earlier_inputs: list[int] = []
             for event in run_events:
                 candidate_input: Any = event.payload.get("estimated_input_tokens")
-                if (
-                    event.type == EventType.CONTEXT_WINDOW_SELECTED
-                    and isinstance(candidate_input, int)
+                if event.type == EventType.CONTEXT_WINDOW_SELECTED and isinstance(
+                    candidate_input, int
                 ):
                     earlier_inputs.append(candidate_input)
             if earlier_inputs:
                 prior_input: int = earlier_inputs[-1]
-                context_retry_limit = int(
-                    max(1, prior_input - max(256, prior_input // 10))
-                )
+                context_retry_limit = int(max(1, prior_input - max(256, prior_input // 10)))
         v2_history: _V2History | None = None
         if self._options.context_management_v2:
-            v2_history = await self._prior_conversation_messages_v2(
-                run_id, run_events=run_events
-            )
+            v2_history = await self._prior_conversation_messages_v2(run_id, run_events=run_events)
             prior_messages, context_setup_events = v2_history.items, []
         else:
             prior_messages, context_setup_events = await self._prior_conversation_messages(
@@ -1511,9 +1538,7 @@ class AgentLoop:
                     full_request = full_request.model_copy(
                         update={"max_output_tokens": output_reservation}
                     )
-                    capacity = self._v2_context_budget(
-                        full_request, budget, output_reservation
-                    )
+                    capacity = self._v2_context_budget(full_request, budget, output_reservation)
                     threshold = capacity.input_budget
                     if forced_threshold is not None:
                         threshold = min(
@@ -1552,8 +1577,11 @@ class AgentLoop:
                         if latest and latest[-1].type == EventType.CONTEXT_COMPACTION_FAILED:
                             break
                     latest = await self._state_reader.load(run_id)
-                    if (event is None and latest
-                            and latest[-1].type == EventType.CONTEXT_COMPACTION_FAILED):
+                    if (
+                        event is None
+                        and latest
+                        and latest[-1].type == EventType.CONTEXT_COMPACTION_FAILED
+                    ):
                         prepared = None
                         break
                     if event is None:
@@ -1621,7 +1649,8 @@ class AgentLoop:
                     budget.terminal_synthesis_enabled
                     and budget.max_wall_time_seconds is not None
                     and budget.max_wall_time_seconds >= 120
-                ) else None
+                )
+                else None
             )
             final_window = (
                 remaining_wall is not None
@@ -1634,7 +1663,8 @@ class AgentLoop:
             if final_turn or final_window or force_terminal:
                 reason = (
                     "This is the last model turn allowed for this run."
-                    if final_turn else "The reserved final-answer window has begun."
+                    if final_turn
+                    else "The reserved final-answer window has begun."
                 )
                 request = request.model_copy(
                     update={
@@ -1680,8 +1710,12 @@ class AgentLoop:
                     request = self._with_terminal_task_reminder(request, state, budget)
             if budget.reasoning_effort is not None:
                 request = request.model_copy(update={"reasoning_effort": budget.reasoning_effort})
-            if (state.output_continuation_pending and state.output_limit_no_progress
-                    and state.model_capabilities and state.model_capabilities.reasoning_effort):
+            if (
+                state.output_continuation_pending
+                and state.output_limit_no_progress
+                and state.model_capabilities
+                and state.model_capabilities.reasoning_effort
+            ):
                 # Repeating an exhausted thinking budget cannot advance the answer.
                 request = request.model_copy(update={"reasoning_effort": "none"})
             output_cap = self._effective_output_cap(request, budget)
@@ -1740,7 +1774,8 @@ class AgentLoop:
                 "turn": state.turns + 1,
                 "turn_id": str(turn_id),
                 "strategy": (
-                    "budgeted_context_v2" if v2_history is not None
+                    "budgeted_context_v2"
+                    if v2_history is not None
                     else "segmented_summary_recent_raw_v1"
                 ),
                 "prior_items_available": len(prior_messages),
@@ -1796,7 +1831,8 @@ class AgentLoop:
                     "item_count": len(request.items),
                     "conversation_history": {
                         "strategy": (
-                            "budgeted_context_v2" if v2_history is not None
+                            "budgeted_context_v2"
+                            if v2_history is not None
                             else "segmented_summary_recent_raw_v1"
                         ),
                         "message_count": len(selected_prior_messages),
@@ -1868,9 +1904,11 @@ class AgentLoop:
                         async with aclosing(model_stream) as stream:
                             while True:
                                 with api_capture_scope(
-                                    store=self._api_capture, run_id=str(run_id),
+                                    store=self._api_capture,
+                                    run_id=str(run_id),
                                     conversation_id=str(state.conversation_id or run_id),
-                                    model_call_id=str(model_call_id), turn_id=str(turn_id),
+                                    model_call_id=str(model_call_id),
+                                    turn_id=str(turn_id),
                                     purpose="model",
                                 ):
                                     cancelled, stream_event = await self._next_model_stream_event(
@@ -1974,8 +2012,7 @@ class AgentLoop:
                         and (self._remaining_wall_time(budget) or 0) > 0
                     )
                     model_span.set_error(
-                        "TerminalReserveReached" if reserve_available
-                        else "WallTimeBudgetExceeded"
+                        "TerminalReserveReached" if reserve_available else "WallTimeBudgetExceeded"
                     )
                     yield await self._record(
                         run_id,
@@ -1983,8 +2020,8 @@ class AgentLoop:
                         {
                             "error": (
                                 "Model generation reached the reserved final-answer window."
-                                if reserve_available else
-                                "Model generation exceeded the persisted wall-time deadline."
+                                if reserve_available
+                                else "Model generation exceeded the persisted wall-time deadline."
                             ),
                             "category": (
                                 "terminal_reserve" if reserve_available else "budget_exhausted"
@@ -2021,8 +2058,11 @@ class AgentLoop:
                             {
                                 "category": error.kind.value,
                                 "retryable": error.retryable,
-                                **({"stream_recovery_exhausted": True}
-                                   if error.stream_recovery_exhausted else {}),
+                                **(
+                                    {"stream_recovery_exhausted": True}
+                                    if error.stream_recovery_exhausted
+                                    else {}
+                                ),
                                 "attempts": error.attempts,
                                 "attempt_diagnostics": error.attempt_diagnostics,
                             }
@@ -2120,9 +2160,14 @@ class AgentLoop:
             if output_limited:
                 response = response.model_copy(update={"tool_calls": []})
             elif response.tool_calls and state.output_continuation_text:
-                response = response.model_copy(update={"final_text": join_continuation(
-                    state.output_continuation_text, response.final_text or "",
-                )})
+                response = response.model_copy(
+                    update={
+                        "final_text": join_continuation(
+                            state.output_continuation_text,
+                            response.final_text or "",
+                        )
+                    }
+                )
             terminal_tool_violation = request.tool_choice == "none" and bool(response.tool_calls)
             # A completed upstream response can still contain no user answer.
             # Reuse the single no-tools terminal recovery, but never replay after
@@ -2135,7 +2180,8 @@ class AgentLoop:
             )
             rejected_terminal_calls = (
                 [call.model_dump(mode="json") for call in response.tool_calls]
-                if terminal_tool_violation else []
+                if terminal_tool_violation
+                else []
             )
             # 保存归一化响应和 usage, 不保存不可序列化的厂商 SDK 对象。Reducer 会累计用量
             # 和成本, 并把 allowed tool_calls 加入当前 Run 的 ModelInputItem 列表。
@@ -2145,21 +2191,29 @@ class AgentLoop:
                 {
                     "response_id": response.response_id,
                     "stop_reason": response.stop_reason,
-                    **({"continuation_prompt": recovery_prompt,
-                        "warning": state.output_limit_calls == 0}
-                       if output_limited else {}),
+                    **(
+                        {
+                            "continuation_prompt": recovery_prompt,
+                            "warning": state.output_limit_calls == 0,
+                        }
+                        if output_limited
+                        else {}
+                    ),
                     "final_text": response.final_text,
                     "reasoning": response.reasoning,
                     "reasoning_id": response.reasoning_id,
-                    "tool_calls": [] if terminal_tool_violation else [
-                        call.model_dump(mode="json") for call in response.tool_calls
-                    ],
+                    "tool_calls": []
+                    if terminal_tool_violation
+                    else [call.model_dump(mode="json") for call in response.tool_calls],
                     "usage": response.usage.model_dump(mode="json"),
                     "estimated_cost_usd": str(response_cost),
                     "provider_metadata": {
                         **response.provider_metadata,
-                        **({"rejected_terminal_tool_calls": rejected_terminal_calls}
-                           if terminal_tool_violation else {}),
+                        **(
+                            {"rejected_terminal_tool_calls": rejected_terminal_calls}
+                            if terminal_tool_violation
+                            else {}
+                        ),
                     },
                 },
                 model_call_id=model_call_id,
@@ -2205,7 +2259,8 @@ class AgentLoop:
                 # failed run. Its response, usage and recovery nudge are one fact,
                 # so a restart can continue even before turn.completed is written.
                 yield await self._record(
-                    run_id, EventType.TURN_COMPLETED,
+                    run_id,
+                    EventType.TURN_COMPLETED,
                     {"turn": state.turns, "outcome": "output_continuation"},
                 )
                 continue
@@ -2220,13 +2275,17 @@ class AgentLoop:
                 )
                 continue
 
-            if ((response.final_text or "").strip()
-                    or terminal_tool_violation or terminal_empty_response):
+            if (
+                (response.final_text or "").strip()
+                or terminal_tool_violation
+                or terminal_empty_response
+            ):
                 # Some tool-capable providers can serialize a wished-for tool
                 # invocation into output_text even when tool_choice=none. It is
                 # not a user answer and must never become run.completed.
                 final_text = join_continuation(
-                    state.output_continuation_text, response.final_text or "",
+                    state.output_continuation_text,
+                    response.final_text or "",
                 )
                 if (
                     structured_terminal
@@ -2246,13 +2305,17 @@ class AgentLoop:
                             {"error": "Terminal JSON response omitted a valid final_answer."},
                         )
                         return
-                if (terminal_tool_violation or terminal_empty_response
-                        or _is_serialized_tool_invocation(final_text)):
+                if (
+                    terminal_tool_violation
+                    or terminal_empty_response
+                    or _is_serialized_tool_invocation(final_text)
+                ):
                     violation_description = (
                         "Model returned an empty terminal response"
-                        if terminal_empty_response else
-                        "Model returned typed tool calls despite tool_choice=none"
-                        if terminal_tool_violation else "Model emitted tool-call markup"
+                        if terminal_empty_response
+                        else "Model returned typed tool calls despite tool_choice=none"
+                        if terminal_tool_violation
+                        else "Model emitted tool-call markup"
                     )
                     if request.tool_choice != "none":
                         yield await self._record(
@@ -2321,9 +2384,7 @@ class AgentLoop:
                             ):
                                 yield event
                             return
-                        recovery_output_cap = min(
-                            recovery_output_cap or affordable, affordable
-                        )
+                        recovery_output_cap = min(recovery_output_cap or affordable, affordable)
                     recovery_request = recovery_request.model_copy(
                         update={
                             "estimated_input_tokens": recovery_input,
@@ -2344,7 +2405,8 @@ class AgentLoop:
                             "item_count": len(recovery_request.items),
                             "recovery": "terminal_json",
                             "recovery_trigger": (
-                                "empty_terminal" if terminal_empty_response
+                                "empty_terminal"
+                                if terminal_empty_response
                                 else "terminal_tool_violation"
                             ),
                             "request": self._model_request_snapshot(recovery_request),
@@ -2355,9 +2417,11 @@ class AgentLoop:
                     try:
                         async with asyncio.timeout(self._remaining_wall_time(budget)):
                             with api_capture_scope(
-                                store=self._api_capture, run_id=str(run_id),
+                                store=self._api_capture,
+                                run_id=str(run_id),
                                 conversation_id=str(state.conversation_id or run_id),
-                                model_call_id=str(recovery_call_id), purpose="model_recovery",
+                                model_call_id=str(recovery_call_id),
+                                purpose="model_recovery",
                             ):
                                 recovered = await self._provider.generate(recovery_request)
                     except TimeoutError:
@@ -2404,15 +2468,20 @@ class AgentLoop:
                         {
                             "response_id": recovered.response_id,
                             "stop_reason": recovered.stop_reason,
-                            **({"continuation_prompt": continuation_prompt(state, recovered),
-                                "warning": state.output_limit_calls == 0}
-                               if recovered_limit else {}),
+                            **(
+                                {
+                                    "continuation_prompt": continuation_prompt(state, recovered),
+                                    "warning": state.output_limit_calls == 0,
+                                }
+                                if recovered_limit
+                                else {}
+                            ),
                             "final_text": recovered.final_text,
                             "reasoning": recovered.reasoning,
                             "reasoning_id": recovered.reasoning_id,
-                            "tool_calls": [] if recovered_limit else [
-                                call.model_dump(mode="json") for call in recovered.tool_calls
-                            ],
+                            "tool_calls": []
+                            if recovered_limit
+                            else [call.model_dump(mode="json") for call in recovered.tool_calls],
                             "usage": recovered.usage.model_dump(mode="json"),
                             "estimated_cost_usd": str(recovered_cost),
                             "provider_metadata": {
@@ -3067,9 +3136,7 @@ class AgentLoop:
                     task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
 
-    async def _execute_call(
-        self, run_id: UUID, call: ToolCall
-    ) -> AsyncGenerator[AgentEvent, None]:
+    async def _execute_call(self, run_id: UUID, call: ToolCall) -> AsyncGenerator[AgentEvent, None]:
         """Own tool cleanup and persist interruption before releasing the stream.
 
         Interruption is not proof that external side effects were undone. Keep
@@ -3093,7 +3160,8 @@ class AgentLoop:
             )
             if started and not settled:
                 await self._record(
-                    run_id, EventType.TOOL_FAILED,
+                    run_id,
+                    EventType.TOOL_FAILED,
                     {
                         "call": call.model_dump(mode="json"),
                         "error_code": "execution_interrupted",
@@ -3227,9 +3295,12 @@ class AgentLoop:
         async def execute() -> ToolExecutionOutcome:
             try:
                 with api_capture_scope(
-                    store=self._api_capture, run_id=str(run_id),
+                    store=self._api_capture,
+                    run_id=str(run_id),
                     conversation_id=str(prior_events[0].resolved_conversation_id),
-                    tool_call_id=call.call_id, purpose="tool", tool_name=call.name,
+                    tool_call_id=call.call_id,
+                    purpose="tool",
+                    tool_name=call.name,
                 ):
                     return await self._executor.execute_with_artifacts(call, context)
             finally:
@@ -3261,10 +3332,14 @@ class AgentLoop:
                 )
                 error_output = f"{error.error_type}: {error.public_summary}"
                 if source_response is not None:
-                    error_output = json.dumps({
-                        "error_type": error.error_type, "guidance": error.public_summary,
-                        "source_response": source_response,
-                    }, ensure_ascii=False)
+                    error_output = json.dumps(
+                        {
+                            "error_type": error.error_type,
+                            "guidance": error.public_summary,
+                            "source_response": source_response,
+                        },
+                        ensure_ascii=False,
+                    )
                 if error.output is not None:
                     error_output = error.output
                 # 工具失败不会在这里抛穿 Runtime. 失败结果会在下一轮交给模型处理.
@@ -3348,8 +3423,11 @@ class AgentLoop:
                     {
                         "call": call.model_dump(mode="json"),
                         "output": output,
-                        **({"human_input_request": outcome.human_input_request}
-                           if outcome.human_input_request is not None else {}),
+                        **(
+                            {"human_input_request": outcome.human_input_request}
+                            if outcome.human_input_request is not None
+                            else {}
+                        ),
                         "idempotency_key": idempotency_key,
                         "output_format": "complete-v1",
                         "recovery": recovery,
@@ -3361,9 +3439,11 @@ class AgentLoop:
                             "Additional artifact capture failed; complete tool output remains "
                             "in this event and can be read via tool-event reference. "
                             "The tool was not rerun."
-                            if outcome.artifact_capture_error_types or (
+                            if outcome.artifact_capture_error_types
+                            or (
                                 result_envelope is not None
-                                and result_envelope.get("capture_error") is not None)
+                                and result_envelope.get("capture_error") is not None
+                            )
                             else None
                         ),
                     },
@@ -3422,16 +3502,20 @@ class AgentLoop:
                     "result_ref": ref,
                     "stream_refs": stream_refs,
                     "recoverable": recoverable,
-                    **({
-                        "image_locations": image_locations,
-                        "visual_evidence": "pixels_omitted_read_image_again",
-                    } if image_locations else {}),
+                    **(
+                        {
+                            "image_locations": image_locations,
+                            "visual_evidence": "pixels_omitted_read_image_again",
+                        }
+                        if image_locations
+                        else {}
+                    ),
                     "guidance": (
                         "Image pixels are not present. Use view_image or view_pdf_page "
                         "with image_locations to inspect them again; reading result text "
                         "alone does not restore visual evidence."
-                        if image_locations else
-                        "Read the original result if its exact content is needed."
+                        if image_locations
+                        else "Read the original result if its exact content is needed."
                         if recoverable
                         else "Original capture failed; omitted content is unavailable."
                     ),
@@ -3454,14 +3538,21 @@ class AgentLoop:
         return True
 
     def _tool_delivery_items(
-        self, items: list[ModelInputItem], run_id: UUID,
+        self,
+        items: list[ModelInputItem],
+        run_id: UUID,
     ) -> list[ModelInputItem]:
         specs = {spec.name: spec for spec in self._registry.specs()}
-        return [project_tool_result(item, run_id, specs.get(item.name or ""),
-                                    self._token_estimator) for item in items]
+        return [
+            project_tool_result(item, run_id, specs.get(item.name or ""), self._token_estimator)
+            for item in items
+        ]
 
     def _v2_compaction_request(
-        self, items: list[ModelInputItem], model: str, run_id: UUID,
+        self,
+        items: list[ModelInputItem],
+        model: str,
+        run_id: UUID,
     ) -> ModelRequest:
         """Build the summary request used for preflight capacity checks."""
 
@@ -3489,8 +3580,11 @@ class AgentLoop:
 
     @staticmethod
     def _effective_output_cap(request: ModelRequest, budget: RunBudget) -> int | None:
-        caps = [value for value in (request.max_output_tokens, budget.max_output_tokens_per_call)
-                if value is not None]
+        caps = [
+            value
+            for value in (request.max_output_tokens, budget.max_output_tokens_per_call)
+            if value is not None
+        ]
         return min(caps) if caps else None
 
     def _fit_output_continuation(self, request: ModelRequest, threshold: int) -> ModelRequest:
@@ -3511,14 +3605,23 @@ class AgentLoop:
             )
 
             def tail_request(
-                length: int, *, content: str = content, marker: str = marker,
-                index: int = index, item: ModelInputItem = item,
+                length: int,
+                *,
+                content: str = content,
+                marker: str = marker,
+                index: int = index,
+                item: ModelInputItem = item,
             ) -> ModelRequest:
                 tail = content[-length:] if length else ""
-                return request.model_copy(update={"items": [
-                    *request.items[:index], item.model_copy(update={"content": marker + tail}),
-                    *request.items[index + 1:],
-                ]})
+                return request.model_copy(
+                    update={
+                        "items": [
+                            *request.items[:index],
+                            item.model_copy(update={"content": marker + tail}),
+                            *request.items[index + 1 :],
+                        ]
+                    }
+                )
 
             low, high = 0, len(content)
             while low < high:
@@ -3555,22 +3658,21 @@ class AgentLoop:
         route_key_for = getattr(self._provider, "context_route_key", None)
         route_key = (
             cast(Callable[[ModelRequest], str], route_key_for)(prepared)
-            if callable(route_key_for) else prepared.model
+            if callable(route_key_for)
+            else prepared.model
         )
         if callable(budget_for):
             capacity = cast(Callable[[ModelRequest], ContextBudget], budget_for)(prepared)
         else:
             capacity = ContextBudget(
-            context_window_tokens=self._options.model_context_window_tokens,
-            max_output_tokens=output_reservation,
-            max_input_tokens=self._options.model_max_input_tokens,
-            context_window_is_input_only=self._options.model_context_window_is_input_only,
-        )
+                context_window_tokens=self._options.model_context_window_tokens,
+                max_output_tokens=output_reservation,
+                max_input_tokens=self._options.model_max_input_tokens,
+                context_window_is_input_only=self._options.model_context_window_is_input_only,
+            )
         return replace(
             capacity,
-            observed_underestimation_tokens=self._token_calibrator.p99_underestimate(
-                route_key
-            ),
+            observed_underestimation_tokens=self._token_calibrator.p99_underestimate(route_key),
         )
 
     def _with_terminal_task_reminder(
@@ -3580,12 +3682,20 @@ class AgentLoop:
         if not request.items or request.items[-1].role != "user":
             return request
         last = request.items[-1]
-        candidate = request.model_copy(update={"items": [
-            *request.items[:-1],
-            last.model_copy(update={"content": (
-                (last.content or "") + "\n\n" + _terminal_task_reminder(state)
-            )}),
-        ]})
+        candidate = request.model_copy(
+            update={
+                "items": [
+                    *request.items[:-1],
+                    last.model_copy(
+                        update={
+                            "content": (
+                                (last.content or "") + "\n\n" + _terminal_task_reminder(state)
+                            )
+                        }
+                    ),
+                ]
+            }
+        )
         output = request.max_output_tokens or budget.max_output_tokens_per_call or 4_096
         estimated = self._token_estimator.estimate_request(candidate)
         capacity = self._v2_context_budget(candidate, budget, output)
@@ -3607,12 +3717,16 @@ class AgentLoop:
             return None
         # Keep recent complete user-initiated rounds, not a number of items/messages.
         # Explicit manual compaction uses zero: there is no active user round then.
-        starts = [index for index, message in enumerate(history.raw_messages)
-                  if message.role == "user"]
+        starts = [
+            index for index, message in enumerate(history.raw_messages) if message.role == "user"
+        ]
         protected_prior = max(0, keep_recent_rounds - 1)
         eligible_end = (
-            starts[-protected_prior] if protected_prior and len(starts) >= protected_prior
-            else 0 if protected_prior else len(history.raw_messages)
+            starts[-protected_prior]
+            if protected_prior and len(starts) >= protected_prior
+            else 0
+            if protected_prior
+            else len(history.raw_messages)
         )
         # Prefer small complete-round batches. Never summarize only the user half.
         ends = [index for index in starts if 0 < index <= eligible_end]
@@ -3635,19 +3749,22 @@ class AgentLoop:
                 source_request.max_output_tokens or 4_096,
             )
             transport_overhead = max(
-                0, self._token_estimator.estimate_request(
+                0,
+                self._token_estimator.estimate_request(
                     self._v2_summary_transport_request(source_request)
-                ) - self._token_estimator.estimate_request(source_request),
+                )
+                - self._token_estimator.estimate_request(source_request),
             )
             bounded = self._v2_mask_tool_results(
                 source_request, run_id, max(0, capacity.input_budget - transport_overhead)
             )
-            if (self._token_estimator.estimate_request(
-                self._v2_summary_transport_request(bounded)
-            ) <= capacity.input_budget):
+            if (
+                self._token_estimator.estimate_request(self._v2_summary_transport_request(bounded))
+                <= capacity.input_budget
+            ):
                 break
             ends = [end for end in ends if end < len(segment)]
-            segment = history.raw_messages[:max(ends)] if ends else []
+            segment = history.raw_messages[: max(ends)] if ends else []
         if not segment or bounded is None:
             return None
         source_ids = [*history.covered_message_ids, *(m.event_id for m in segment)]
@@ -3661,7 +3778,9 @@ class AgentLoop:
                     }
                     for message_id in source_ids
                 ],
-                ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
             ).encode("utf-8")
         ).hexdigest()
         source = {
@@ -3675,7 +3794,8 @@ class AgentLoop:
             "includes_tool_history": True,
             "sha256": fingerprint,
             "retention": {
-                "preferred_rounds": 3, "kept_recent_rounds": keep_recent_rounds,
+                "preferred_rounds": 3,
+                "kept_recent_rounds": keep_recent_rounds,
                 "includes_current_round": keep_recent_rounds > 0,
                 "reason": "capacity_pressure" if keep_recent_rounds else "explicit_compaction",
             },
@@ -3684,9 +3804,14 @@ class AgentLoop:
             result = await self._compact_with_capture(run_id, bounded.items)
         except Exception as error:
             await self._record(
-                run_id, EventType.CONTEXT_COMPACTION_FAILED,
-                {"scope": "conversation", "source": source,
-                 "error": f"{type(error).__name__}: {error}", "fallback": "capacity_error"},
+                run_id,
+                EventType.CONTEXT_COMPACTION_FAILED,
+                {
+                    "scope": "conversation",
+                    "source": source,
+                    "error": f"{type(error).__name__}: {error}",
+                    "fallback": "capacity_error",
+                },
             )
             return None
         replacement = self._v2_image_recovery_summary(result.replacement, source_items, run_id)
@@ -3695,40 +3820,58 @@ class AgentLoop:
         ):
             return None
         replacement = replacement.model_copy(
-            update={"role": "user", "context_origin": "compacted_summary",
-                    "context_trust": "structure_validated_untrusted"}
+            update={
+                "role": "user",
+                "context_origin": "compacted_summary",
+                "context_trust": "structure_validated_untrusted",
+            }
         )
         event = await self._record(
-            run_id, EventType.CONVERSATION_CONTEXT_COMPACTED,
-            {"scope": "conversation", "strategy": "rolling_summary_v2", "source": source,
-             "compactor": {"name": result.compactor, "model": result.model,
-                           "prompt_version": result.prompt_version},
-             "summary": result.summary, "replacement": replacement.model_dump(mode="json"),
-             "usage": result.usage.model_dump(mode="json") if result.usage else None,
-             "validation": result.validation, "trust_level": result.trust_level,
-             "nesting_depth": 1},
+            run_id,
+            EventType.CONVERSATION_CONTEXT_COMPACTED,
+            {
+                "scope": "conversation",
+                "strategy": "rolling_summary_v2",
+                "source": source,
+                "compactor": {
+                    "name": result.compactor,
+                    "model": result.model,
+                    "prompt_version": result.prompt_version,
+                },
+                "summary": result.summary,
+                "replacement": replacement.model_dump(mode="json"),
+                "usage": result.usage.model_dump(mode="json") if result.usage else None,
+                "validation": result.validation,
+                "trust_level": result.trust_level,
+                "nesting_depth": 1,
+            },
         )
         history.summary_event_id = event.id
         history.covered_message_ids = source_ids
-        history.raw_messages = history.raw_messages[len(segment):]
-        history.items = [replacement, *_flatten_history_items(
-            history.items_by_message_id, history.raw_messages
-        )]
+        history.raw_messages = history.raw_messages[len(segment) :]
+        history.items = [
+            replacement,
+            *_flatten_history_items(history.items_by_message_id, history.raw_messages),
+        ]
         return event
 
-    async def _v2_compact_current(
-        self, run_id: UUID, state: RunState
-    ) -> AgentEvent | None:
+    async def _v2_compact_current(self, run_id: UUID, state: RunState) -> AgentEvent | None:
         if self._context_compactor is None or len(state.items) < 3:
             return None
         # Preserve this Run's initiating user request in original form.
         source_start = 1
-        latest_user = max((index for index, item in enumerate(state.items)
-                           if item.kind == "message" and item.role == "user"
-                           and item.context_origin == "original"), default=0)
+        latest_user = max(
+            (
+                index
+                for index, item in enumerate(state.items)
+                if item.kind == "message"
+                and item.role == "user"
+                and item.context_origin == "original"
+            ),
+            default=0,
+        )
         if latest_user >= source_start and not any(
-            item.context_origin == "original"
-            for item in state.items[source_start:latest_user]
+            item.context_origin == "original" for item in state.items[source_start:latest_user]
         ):
             # A correction can immediately follow the initiating request (or an
             # older summary). Preserve both and compact work AFTER the correction,
@@ -3738,12 +3881,16 @@ class AgentLoop:
         # Only relax this tail when there is no older complete cycle to summarize.
         starts = [source_start]
         for index in range(source_start + 1, len(state.items)):
-            if (state.items[index - 1].kind == "tool_result"
-                    and state.items[index].kind != "tool_result"):
+            if (
+                state.items[index - 1].kind == "tool_result"
+                and state.items[index].kind != "tool_result"
+            ):
                 starts.append(index)
-            elif (state.items[index].kind == "message"
-                  and state.items[index].role == "user"
-                  and state.items[index].context_origin == "original"):
+            elif (
+                state.items[index].kind == "message"
+                and state.items[index].role == "user"
+                and state.items[index].context_origin == "original"
+            ):
                 starts.append(index)
         source_end = source_start
         kept_cycles = 0
@@ -3758,8 +3905,7 @@ class AgentLoop:
                     state.items, source_start, min(source_end, latest_user)
                 )
             if source_end > source_start and any(
-                item.context_origin == "original"
-                for item in state.items[source_start:source_end]
+                item.context_origin == "original" for item in state.items[source_start:source_end]
             ):
                 break
             source_end = source_start
@@ -3779,40 +3925,55 @@ class AgentLoop:
             source_request.max_output_tokens or 4_096,
         )
         transport_overhead = max(
-            0, self._token_estimator.estimate_request(
+            0,
+            self._token_estimator.estimate_request(
                 self._v2_summary_transport_request(source_request)
-            ) - self._token_estimator.estimate_request(source_request),
+            )
+            - self._token_estimator.estimate_request(source_request),
         )
         bounded = self._v2_mask_tool_results(
             source_request, run_id, max(0, capacity.input_budget - transport_overhead)
         )
-        if self._token_estimator.estimate_request(
-            self._v2_summary_transport_request(bounded)
-        ) > capacity.input_budget:
+        if (
+            self._token_estimator.estimate_request(self._v2_summary_transport_request(bounded))
+            > capacity.input_budget
+        ):
             return None
         fingerprint = hashlib.sha256(
             json.dumps(
                 [item.model_dump(mode="json") for item in source_items],
-                ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
             ).encode("utf-8")
         ).hexdigest()
         source = {
-            "item_start": source_start, "item_end_exclusive": source_end,
+            "item_start": source_start,
+            "item_end_exclusive": source_end,
             "item_count": source_end - source_start,
             "contains_summary": any(
                 item.context_origin == "compacted_summary" for item in source_items
             ),
-            "sha256": fingerprint, "through_event_sequence": state.last_sequence,
-            "retention": {"preferred_model_cycles": 3, "kept_model_cycles": kept_cycles,
-                          "current_user_request_preserved": True},
+            "sha256": fingerprint,
+            "through_event_sequence": state.last_sequence,
+            "retention": {
+                "preferred_model_cycles": 3,
+                "kept_model_cycles": kept_cycles,
+                "current_user_request_preserved": True,
+            },
         }
         try:
             result = await self._compact_with_capture(run_id, bounded.items)
         except Exception as error:
             await self._record(
-                run_id, EventType.CONTEXT_COMPACTION_FAILED,
-                {"scope": "run", "source": source,
-                 "error": f"{type(error).__name__}: {error}", "fallback": "capacity_error"},
+                run_id,
+                EventType.CONTEXT_COMPACTION_FAILED,
+                {
+                    "scope": "run",
+                    "source": source,
+                    "error": f"{type(error).__name__}: {error}",
+                    "fallback": "capacity_error",
+                },
             )
             return None
         replacement = self._v2_image_recovery_summary(result.replacement, source_items, run_id)
@@ -3821,33 +3982,56 @@ class AgentLoop:
         ):
             return None
         replacement = replacement.model_copy(
-            update={"role": "user", "context_origin": "compacted_summary",
-                    "context_trust": "structure_validated_untrusted"}
+            update={
+                "role": "user",
+                "context_origin": "compacted_summary",
+                "context_trust": "structure_validated_untrusted",
+            }
         )
         return await self._record(
-            run_id, EventType.CONTEXT_COMPACTED,
-            {"scope": "run", "strategy": "rolling_summary_v2", "source": source,
-             "compactor": {"name": result.compactor, "model": result.model,
-                           "prompt_version": result.prompt_version},
-             "summary": result.summary, "replacement": replacement.model_dump(mode="json"),
-             "usage": result.usage.model_dump(mode="json") if result.usage else None,
-             "validation": result.validation, "trust_level": result.trust_level,
-             "nesting_depth": 1},
+            run_id,
+            EventType.CONTEXT_COMPACTED,
+            {
+                "scope": "run",
+                "strategy": "rolling_summary_v2",
+                "source": source,
+                "compactor": {
+                    "name": result.compactor,
+                    "model": result.model,
+                    "prompt_version": result.prompt_version,
+                },
+                "summary": result.summary,
+                "replacement": replacement.model_dump(mode="json"),
+                "usage": result.usage.model_dump(mode="json") if result.usage else None,
+                "validation": result.validation,
+                "trust_level": result.trust_level,
+                "nesting_depth": 1,
+            },
         )
 
     async def _v2_summary_reduces_context(
-        self, run_id: UUID, source_items: list[ModelInputItem],
-        replacement: ModelInputItem, source: dict[str, Any], usage: TokenUsage | None,
+        self,
+        run_id: UUID,
+        source_items: list[ModelInputItem],
+        replacement: ModelInputItem,
+        source: dict[str, Any],
+        usage: TokenUsage | None,
     ) -> bool:
         if self._token_estimator.estimate_items([replacement]) < (
             self._token_estimator.estimate_items(source_items)
         ):
             return True
-        await self._record(run_id, EventType.CONTEXT_COMPACTION_FAILED, {
-            "source": source, "error": "Summary did not reduce context; original history retained.",
-            "fallback": "capacity_error", "reason": "no_context_reduction",
-            "usage": usage.model_dump(mode="json") if usage else None,
-        })
+        await self._record(
+            run_id,
+            EventType.CONTEXT_COMPACTION_FAILED,
+            {
+                "source": source,
+                "error": "Summary did not reduce context; original history retained.",
+                "fallback": "capacity_error",
+                "reason": "no_context_reduction",
+                "usage": usage.model_dump(mode="json") if usage else None,
+            },
+        )
         return False
 
     @staticmethod
@@ -3860,11 +4044,13 @@ class AgentLoop:
         for item in source_items:
             locations = [*item.context_image_refs]
             for location in image_recovery_locations(item):
-                locations.append({
-                    "tool": item.name,
-                    "result_ref": f"tool-event://{item.source_run_id or run_id}/{item.call_id}",
-                    **location,
-                })
+                locations.append(
+                    {
+                        "tool": item.name,
+                        "result_ref": f"tool-event://{item.source_run_id or run_id}/{item.call_id}",
+                        **location,
+                    }
+                )
             for location in locations:
                 key = json.dumps(location, sort_keys=True, ensure_ascii=False)
                 if key not in seen:
@@ -3872,14 +4058,17 @@ class AgentLoop:
                     seen.add(key)
         if not refs:
             return replacement
-        return replacement.model_copy(update={
-            "context_image_refs": refs,
-            "content": (replacement.content or "") + (
-                "\nVisual evidence references (pixels are NOT in this summary; "
-                "use view_image/view_pdf_page to verify details):\n"
-                + json.dumps(refs, ensure_ascii=False, separators=(",", ":"))
-            ),
-        })
+        return replacement.model_copy(
+            update={
+                "context_image_refs": refs,
+                "content": (replacement.content or "")
+                + (
+                    "\nVisual evidence references (pixels are NOT in this summary; "
+                    "use view_image/view_pdf_page to verify details):\n"
+                    + json.dumps(refs, ensure_ascii=False, separators=(",", ":"))
+                ),
+            }
+        )
 
     @staticmethod
     def _v2_complete_tool_boundary(
@@ -3893,12 +4082,18 @@ class AgentLoop:
 
         while source_end > source_start:
             result_ids = {
-                item.call_id for item in items[source_start:source_end]
+                item.call_id
+                for item in items[source_start:source_end]
                 if item.kind == "tool_result"
             }
-            incomplete = next((index for index in range(source_start, source_end)
-                               if items[index].kind == "tool_call"
-                               and items[index].call_id not in result_ids), None)
+            incomplete = next(
+                (
+                    index
+                    for index in range(source_start, source_end)
+                    if items[index].kind == "tool_call" and items[index].call_id not in result_ids
+                ),
+                None,
+            )
             if incomplete is None:
                 break
             source_end = incomplete
@@ -4001,8 +4196,8 @@ class AgentLoop:
             },
         ) as context_span:
             try:
-                result = await self._compact_with_capture(run_id,
-                    self._tool_delivery_items(source_items, run_id)
+                result = await self._compact_with_capture(
+                    run_id, self._tool_delivery_items(source_items, run_id)
                 )
             except Exception as error:
                 context_span.set_error(type(error).__name__)
@@ -4069,9 +4264,11 @@ class AgentLoop:
         assert self._context_compactor is not None
         events = await self._state_reader.load(run_id)
         with api_capture_scope(
-            store=self._api_capture, run_id=str(run_id),
+            store=self._api_capture,
+            run_id=str(run_id),
             conversation_id=str(events[0].resolved_conversation_id),
-            model_call_id=str(uuid4()), purpose="summary",
+            model_call_id=str(uuid4()),
+            purpose="summary",
         ):
             return await self._context_compactor.compact(items)
 
@@ -4095,17 +4292,22 @@ class AgentLoop:
         """
 
         if self._api_capture is not None and event_type in {
-            EventType.MODEL_STARTED, EventType.MODEL_FAILED, EventType.RUN_FAILED,
+            EventType.MODEL_STARTED,
+            EventType.MODEL_FAILED,
+            EventType.RUN_FAILED,
             EventType.CONTEXT_COMPACTION_FAILED,
         }:
             # SDK exceptions can echo credentials in their remote error body.
             # Redact audit-only requests/diagnostics, never executable model
             # tool calls or the Runtime's active input/state.
-            payload = cast(dict[str, Any], json.loads(
-                SecretFilter(self._api_capture.secrets).clean(
-                    json.dumps(payload, ensure_ascii=False).encode("utf-8")
-                )
-            ))
+            payload = cast(
+                dict[str, Any],
+                json.loads(
+                    SecretFilter(self._api_capture.secrets).clean(
+                        json.dumps(payload, ensure_ascii=False).encode("utf-8")
+                    )
+                ),
+            )
         lock = self._record_locks.setdefault(run_id, asyncio.Lock())
         async with lock:
             while True:
@@ -4168,7 +4370,8 @@ class AgentLoop:
         prior_run_ids = set(run_order[:current_index])
         state = reduce_run(run_events, run_id=run_id)
         selected = [
-            message for message in projection.messages
+            message
+            for message in projection.messages
             if message.run_id in prior_run_ids and message.run_id != state.retry_of_run_id
         ]
         grouped = _history_items_by_message(events, selected)
@@ -4364,8 +4567,8 @@ class AgentLoop:
                 },
             ) as context_span:
                 try:
-                    result = await self._compact_with_capture(run_id,
-                        self._tool_delivery_items(source_items, run_id)
+                    result = await self._compact_with_capture(
+                        run_id, self._tool_delivery_items(source_items, run_id)
                     )
                 except Exception as error:
                     context_span.set_error(type(error).__name__)

@@ -1,4 +1,5 @@
 """Paired offline paging verification against an exact pre-change working-tree snapshot."""
+
 from __future__ import annotations
 
 import argparse
@@ -65,8 +66,12 @@ async def functional(output: Path) -> dict[str, Any]:
         report = await acceptance.verify(output)
         report["elapsed_seconds"] = time.perf_counter() - started
         report["store_io"] = [
-            {"case": case["case"], "save_calls": store.saves,
-             "read_calls": store.read_calls, "read_bytes": store.read_bytes_total}
+            {
+                "case": case["case"],
+                "save_calls": store.saves,
+                "read_calls": store.read_calls,
+                "read_bytes": store.read_bytes_total,
+            }
             for case, store in zip(report["cases"], stores, strict=True)
         ]
         save(output / "measured-report.json", report)
@@ -99,14 +104,19 @@ def paired_benchmark(output: Path) -> dict[str, Any]:
     try:
         sys.modules["my_agent.tools.result_paging"] = baseline
         before_delivery = load_module(
-            "_paging_delivery_before", output / "before-src/tool_delivery.py",
+            "_paging_delivery_before",
+            output / "before-src/tool_delivery.py",
         )
     finally:
         sys.modules["my_agent.tools.result_paging"] = original
     # Alternate order in-process: both variants share Python/dependencies/hardware.
-    raw = json.dumps({"new_unknown_field": [None, True, {"keep": "exact"}],
-                      "body": "\n".join(f"ROW-{n}: 中文🙂 payload " + "x" * 75
-                                         for n in range(3000))}, ensure_ascii=False)
+    raw = json.dumps(
+        {
+            "new_unknown_field": [None, True, {"keep": "exact"}],
+            "body": "\n".join(f"ROW-{n}: 中文🙂 payload " + "x" * 75 for n in range(3000)),
+        },
+        ensure_ascii=False,
+    )
     single = "首🙂" * 140_000
     versions = [(baseline, before_delivery), (current, current_delivery)]
     jobs: dict[str, list[Any]] = {}
@@ -121,16 +131,20 @@ def paired_benchmark(output: Path) -> dict[str, Any]:
         run_id = UUID("00000000-0000-0000-0000-000000000001")
         actions = {
             "build_readable_view": lambda p=paging: p.ResultView.from_text(raw),
-            "first_delivery": lambda d=delivery, i=item, r=run_id, s=spec:
-                d.project_tool_result(i, r, s),
-            "inline_delivery": lambda d=delivery, i=small, r=run_id, s=spec:
-                d.project_tool_result(i, r, s),
+            "first_delivery": lambda d=delivery, i=item, r=run_id, s=spec: d.project_tool_result(
+                i, r, s
+            ),
+            "inline_delivery": lambda d=delivery, i=small, r=run_id, s=spec: d.project_tool_result(
+                i, r, s
+            ),
             "read_100_lines": lambda p=paging, v=view, f=fits: p.read_page(v, "ref", f),
             "cursor_read": lambda p=paging, v=view, f=fits, c=cursor: p.read_page(
-                v, "ref", f, cursor=c),
+                v, "ref", f, cursor=c
+            ),
             "huge_single_line": lambda p=paging, v=giant, f=fits: p.read_page(v, "ref", f),
             "search": lambda p=paging, v=view, f=fits: p.search_page(
-                v, "ref", "ROW-1200", f, max_matches=1),
+                v, "ref", "ROW-1200", f, max_matches=1
+            ),
         }
         for name, action in actions.items():
             jobs.setdefault(name, [None, None])[index] = action
@@ -143,7 +157,7 @@ def paired_benchmark(output: Path) -> dict[str, Any]:
         samples: list[list[float]] = [[], []]
         cpu_samples: list[list[float]] = [[], []]
         for iteration in range(31):
-            for index in ([0, 1] if iteration % 2 == 0 else [1, 0]):
+            for index in [0, 1] if iteration % 2 == 0 else [1, 0]:
                 gc.collect()
                 cpu_started = time.process_time_ns()
                 started = time.perf_counter_ns()
@@ -161,20 +175,30 @@ def paired_benchmark(output: Path) -> dict[str, Any]:
                 tracemalloc.stop()
             memory.append(int(statistics.median(peaks)))
         timing: list[dict[str, Any]] = [
-                  {"median_ms": statistics.median(s), "p95_ms": sorted(s)[29],
-                   "samples_ms": s, "cpu_median_ms": statistics.median(cpu_samples[index]),
-                   "cpu_samples_ms": cpu_samples[index]} for index, s in enumerate(samples)]
+            {
+                "median_ms": statistics.median(s),
+                "p95_ms": sorted(s)[29],
+                "samples_ms": s,
+                "cpu_median_ms": statistics.median(cpu_samples[index]),
+                "cpu_samples_ms": cpu_samples[index],
+            }
+            for index, s in enumerate(samples)
+        ]
         before, after = timing
         # Predeclared noise tolerance, not a claim that every individual sample is faster.
         median_limit = max(before["median_ms"] * 1.15, before["median_ms"] + 0.20)
         p95_limit = max(before["p95_ms"] * 1.25, before["p95_ms"] + 0.50)
         memory_limit = max(memory[0] * 1.05, memory[0] + 8192)
         results[name] = {
-            "before": before, "after": after, "peak_bytes": memory,
-            "median_limit_ms": median_limit, "p95_limit_ms": p95_limit,
+            "before": before,
+            "after": after,
+            "peak_bytes": memory,
+            "median_limit_ms": median_limit,
+            "p95_limit_ms": p95_limit,
             "memory_limit_bytes": memory_limit,
-            "passed": after["median_ms"] <= median_limit and after["p95_ms"] <= p95_limit
-                      and memory[1] <= memory_limit,
+            "passed": after["median_ms"] <= median_limit
+            and after["p95_ms"] <= p95_limit
+            and memory[1] <= memory_limit,
         }
     # Logical contents, saved view and old cursors must stay identical.
     assert baseline.ResultView.from_text(raw).text == current.ResultView.from_text(raw).text
@@ -186,19 +210,23 @@ def paired_benchmark(output: Path) -> dict[str, Any]:
     after_small = jobs["inline_delivery"][1]().content
     assert before_small == after_small
     assert decode_tool_result(after_small) == {"value": 42, "content": "exact"}
+
     def unlimited(value: Any) -> bool:
         return True
 
     page_before = baseline.read_page(baseline.ResultView.from_text(raw), "ref", unlimited)
     page_after = current.read_page(current.ResultView.from_text(raw), "ref", unlimited)
     assert page_before.items() <= page_after.items()
-    return {"tasks": results, "all_passed": all(row["passed"] for row in results.values()),
-            "before_after_page_meta": [
-                {k: v for k, v in page.items() if k != "content"}
-                for page in (page_before, page_after)
-            ], "same_content_metadata_char_overhead":
-                len(render_tool_result(page_after)) - len(render_tool_result(page_before)),
-            "note": "Local microbenchmarks, not LLM capability or universal latency guarantees."}
+    return {
+        "tasks": results,
+        "all_passed": all(row["passed"] for row in results.values()),
+        "before_after_page_meta": [
+            {k: v for k, v in page.items() if k != "content"} for page in (page_before, page_after)
+        ],
+        "same_content_metadata_char_overhead": len(render_tool_result(page_after))
+        - len(render_tool_result(page_before)),
+        "note": "Local microbenchmarks, not LLM capability or universal latency guarantees.",
+    }
 
 
 async def main() -> None:
@@ -215,11 +243,20 @@ async def main() -> None:
         report["source_hashes"] = hashes()
         report["completed_at"] = datetime.now(UTC).isoformat()
         save(output / f"benchmark-{args.label}.json", report)
-        print(json.dumps({name: {
-            "before_ms": row["before"]["median_ms"], "after_ms": row["after"]["median_ms"],
-            "before_p95": row["before"]["p95_ms"], "after_p95": row["after"]["p95_ms"],
-            "passed": row["passed"],
-        } for name, row in report["tasks"].items()}))
+        print(
+            json.dumps(
+                {
+                    name: {
+                        "before_ms": row["before"]["median_ms"],
+                        "after_ms": row["after"]["median_ms"],
+                        "before_p95": row["before"]["p95_ms"],
+                        "after_p95": row["after"]["p95_ms"],
+                        "passed": row["passed"],
+                    }
+                    for name, row in report["tasks"].items()
+                }
+            )
+        )
         if not report["all_passed"]:
             raise SystemExit(1)
         return
@@ -228,42 +265,73 @@ async def main() -> None:
         (output / "before-src").mkdir()
         for name in FILES:
             (output / "before-src" / Path(name).name).write_bytes((ROOT / name).read_bytes())
-        save(output / "plan.json", {
-            "started_at": datetime.now(UTC).isoformat(), "source_hashes": hashes(),
-            "model_calls": 0, "external_requests": 0, "python": sys.version,
-            "timing_gate": "31 alternating paired samples; median <= max(1.15x,+0.20ms); "
-                           "p95 <= max(1.25x,+0.50ms); peak <= max(1.05x,+8192 bytes).",
-        })
+        save(
+            output / "plan.json",
+            {
+                "started_at": datetime.now(UTC).isoformat(),
+                "source_hashes": hashes(),
+                "model_calls": 0,
+                "external_requests": 0,
+                "python": sys.version,
+                "timing_gate": "31 alternating paired samples; median <= max(1.15x,+0.20ms); "
+                "p95 <= max(1.25x,+0.50ms); peak <= max(1.05x,+8192 bytes).",
+            },
+        )
         report = await functional(output / "before")
-        print(json.dumps({"phase": "before", "cases": report["cases"],
-                          "store_io": report["store_io"]}))
+        print(
+            json.dumps(
+                {"phase": "before", "cases": report["cases"], "store_io": report["store_io"]}
+            )
+        )
         return
     before = json.loads((output / "before/measured-report.json").read_text(encoding="utf-8"))
     after = await functional(output / f"after-{args.label}")
     comparisons: list[dict[str, Any]] = []
-    for old, new, old_io, new_io in zip(before["cases"], after["cases"], before["store_io"],
-                                       after["store_io"], strict=True):
-        row = {"case": old["case"], "before_read_pages": old["read_pages"],
-               "after_read_pages": new["read_pages"], "before_search_pages": old["search_pages"],
-               "after_search_pages": new["search_pages"], "before_io": old_io, "after_io": new_io,
-               "same_saved_bytes": old["source_sha256"] == new["source_sha256"],
-               "passed": old["source_sha256"] == new["source_sha256"]
-                         and new["read_pages"] <= old["read_pages"]
-                         and new["search_pages"] <= old["search_pages"]
-                         and new_io["save_calls"] <= old_io["save_calls"]
-                         and new_io["read_calls"] <= old_io["read_calls"]
-                         and new_io["read_bytes"] <= old_io["read_bytes"]}
+    for old, new, old_io, new_io in zip(
+        before["cases"], after["cases"], before["store_io"], after["store_io"], strict=True
+    ):
+        row = {
+            "case": old["case"],
+            "before_read_pages": old["read_pages"],
+            "after_read_pages": new["read_pages"],
+            "before_search_pages": old["search_pages"],
+            "after_search_pages": new["search_pages"],
+            "before_io": old_io,
+            "after_io": new_io,
+            "same_saved_bytes": old["source_sha256"] == new["source_sha256"],
+            "passed": old["source_sha256"] == new["source_sha256"]
+            and new["read_pages"] <= old["read_pages"]
+            and new["search_pages"] <= old["search_pages"]
+            and new_io["save_calls"] <= old_io["save_calls"]
+            and new_io["read_calls"] <= old_io["read_calls"]
+            and new_io["read_bytes"] <= old_io["read_bytes"],
+        }
         comparisons.append(row)
     benchmark = paired_benchmark(output)
-    report = {"completed_at": datetime.now(UTC).isoformat(), "source_hashes": hashes(),
-              "functional_comparison": comparisons, "benchmark": benchmark,
-              "passed": all(row["passed"] for row in comparisons) and benchmark["all_passed"]}
+    report = {
+        "completed_at": datetime.now(UTC).isoformat(),
+        "source_hashes": hashes(),
+        "functional_comparison": comparisons,
+        "benchmark": benchmark,
+        "passed": all(row["passed"] for row in comparisons) and benchmark["all_passed"],
+    }
     save(output / f"comparison-{args.label}.json", report)
-    print(json.dumps({"passed": report["passed"], "functional_comparison": comparisons,
-                      "timing": {name: {"before_median_ms": r["before"]["median_ms"],
-                                        "after_median_ms": r["after"]["median_ms"],
-                                        "passed": r["passed"]}
-                                 for name, r in benchmark["tasks"].items()}}))
+    print(
+        json.dumps(
+            {
+                "passed": report["passed"],
+                "functional_comparison": comparisons,
+                "timing": {
+                    name: {
+                        "before_median_ms": r["before"]["median_ms"],
+                        "after_median_ms": r["after"]["median_ms"],
+                        "passed": r["passed"],
+                    }
+                    for name, r in benchmark["tasks"].items()
+                },
+            }
+        )
+    )
     if not report["passed"]:
         raise SystemExit(1)
 

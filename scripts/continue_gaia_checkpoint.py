@@ -88,7 +88,8 @@ def rebind(value: Any, source: Path, target: Path) -> Any:
 
 
 def checkpoint_rows(
-    database: Path, sequence: int | None = None,
+    database: Path,
+    sequence: int | None = None,
 ) -> tuple[list[dict[str, Any]], int]:
     with sqlite3.connect(f"file:{database.as_posix()}?mode=ro", uri=True) as connection:
         connection.row_factory = sqlite3.Row
@@ -102,8 +103,13 @@ def checkpoint_rows(
             raise ValueError("Explicit checkpoint sequence must identify an existing event.")
         return [row for row in rows if row["sequence"] <= sequence], sequence
     boundary = next(
-        (row["sequence"] for row in rows if row["type"] == "model.failed"
-         and json.loads(row["payload"]).get("category") == "terminal_reserve"), None,
+        (
+            row["sequence"]
+            for row in rows
+            if row["type"] == "model.failed"
+            and json.loads(row["payload"]).get("category") == "terminal_reserve"
+        ),
+        None,
     )
     if boundary is None:
         raise ValueError("No pre-synthesis boundary; select an explicit safe checkpoint.")
@@ -165,7 +171,8 @@ def recover_recorded_reasoning(
             raise ValueError("Completed call has no correlated start for stream recovery.")
         turn_id, start_sequence = start
         parts = [
-            (sequence, text) for sequence, text in deltas[turn_id]
+            (sequence, text)
+            for sequence, text in deltas[turn_id]
             if start_sequence < sequence < row["sequence"]
         ]
         if not parts:
@@ -176,13 +183,18 @@ def recover_recorded_reasoning(
         text = "".join(part for _, part in parts)
         payload["reasoning"] = text
         row["payload"] = json.dumps(payload, ensure_ascii=False)
-        recovered.append({
-            "model_call_id": call_id, "turn_id": turn_id,
-            "model_completed_sequence": row["sequence"],
-            "first_delta_sequence": parts[0][0], "last_delta_sequence": parts[-1][0],
-            "delta_events": len(parts), "characters": len(text),
-            "text_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
-        })
+        recovered.append(
+            {
+                "model_call_id": call_id,
+                "turn_id": turn_id,
+                "model_completed_sequence": row["sequence"],
+                "first_delta_sequence": parts[0][0],
+                "last_delta_sequence": parts[-1][0],
+                "delta_events": len(parts),
+                "characters": len(text),
+                "text_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+            }
+        )
     return copied, {
         "method": "completed_call_reported_reasoning_from_persisted_turn_deltas",
         "recovered_calls": recovered,
@@ -230,11 +242,15 @@ async def prepare(
         target_provider = provider_override or source_provider
         target_model = model_override or source_model
         if source_provider not in {"deepseek", "volcengine"} or target_provider not in {
-            "deepseek", "volcengine"
+            "deepseek",
+            "volcengine",
         }:
             raise ValueError("Provider override supports only DeepSeek and Volcengine checkpoints.")
-        override_profile = (deepseek_model_profile(target_model) if target_provider == "deepseek"
-                            else volcengine_model_profile(target_model))
+        override_profile = (
+            deepseek_model_profile(target_model)
+            if target_provider == "deepseek"
+            else volcengine_model_profile(target_model)
+        )
         if override_profile is None:
             raise ValueError(
                 f"Model override requires a verified {target_provider.title()} model profile."
@@ -327,15 +343,21 @@ async def prepare(
         code_snapshot_sha256=_code_snapshot_sha256(),
         continuation_script_sha256=sha(_SCRIPT_PATH),
         checkpoint_budget_deadline=deadline.isoformat(),
-        modifications_to_imported_events=["workspace path rebinding", "new hard run budget"] + (
+        modifications_to_imported_events=["workspace path rebinding", "new hard run budget"]
+        + (
             ["authorized model override and verified model output budget"]
-            if model_override is not None or provider_override is not None else []
-        ) + (
+            if model_override is not None or provider_override is not None
+            else []
+        )
+        + (
             ["authorized provider override; existing history kept without invented fields"]
-            if provider_override is not None and provider_override != source_provider else []
-        ) + (
+            if provider_override is not None and provider_override != source_provider
+            else []
+        )
+        + (
             ["reconstruct missing reported reasoning from persisted stream deltas"]
-            if recover_reasoning_from_stream else []
+            if recover_reasoning_from_stream
+            else []
         ),
         reasoning_recovery=reasoning_recovery,
         source_workspace=str(source_workspace),
@@ -351,7 +373,10 @@ async def prepare(
 async def run(args: argparse.Namespace) -> None:
     source, output = args.source.resolve(), args.output.resolve()
     manifest, run_id, workspace = await prepare(
-        source, output, args.max_seconds, checkpoint_sequence=args.checkpoint_sequence,
+        source,
+        output,
+        args.max_seconds,
+        checkpoint_sequence=args.checkpoint_sequence,
         recover_reasoning_from_stream=args.recover_reasoning_from_stream,
         model_override=args.model,
         provider_override=args.provider,
@@ -415,10 +440,16 @@ async def run(args: argparse.Namespace) -> None:
             approvals += int(allowed is not None)
             denials += int(denied is not None)
             if decision == ApprovalDecision.DENY:
-                reason = (BENCHMARK_SOURCE_DENIAL_REASON if integrity
-                          else reviewed_unreviewed_denial_reason(view, workspace))
+                reason = (
+                    BENCHMARK_SOURCE_DENIAL_REASON
+                    if integrity
+                    else reviewed_unreviewed_denial_reason(view, workspace)
+                )
                 view = await components.service.resume(
-                    run_id, decision, action_digest=digest, denial_reason=reason,
+                    run_id,
+                    decision,
+                    action_digest=digest,
+                    denial_reason=reason,
                 )
             else:
                 view = await components.service.resume(run_id, decision, action_digest=digest)
@@ -477,13 +508,21 @@ if __name__ == "__main__":
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--max-seconds", type=float, default=18000)
     parser.add_argument("--model", help="Authorized verified model override.")
-    parser.add_argument("--provider", choices=["deepseek", "volcengine"],
-                        help="Authorized provider override; native history compatibility "
-                             "is not guaranteed.")
-    parser.add_argument("--checkpoint-sequence", type=int,
-                        help="Explicit safe event boundary, including an approval pause.")
-    parser.add_argument("--recover-reasoning-from-stream", action="store_true",
-                        help="Opt-in: reconstruct missing reported reasoning from saved deltas.")
+    parser.add_argument(
+        "--provider",
+        choices=["deepseek", "volcengine"],
+        help="Authorized provider override; native history compatibility is not guaranteed.",
+    )
+    parser.add_argument(
+        "--checkpoint-sequence",
+        type=int,
+        help="Explicit safe event boundary, including an approval pause.",
+    )
+    parser.add_argument(
+        "--recover-reasoning-from-stream",
+        action="store_true",
+        help="Opt-in: reconstruct missing reported reasoning from saved deltas.",
+    )
     arguments = parser.parse_args()
     try:
         asyncio.run(run(arguments))
@@ -492,8 +531,13 @@ if __name__ == "__main__":
         # recording exception messages, source lines or local credential data.
         if arguments.output.is_dir():
             with (arguments.output / "failure.json").open("x", encoding="utf-8") as failure:
-                json.dump({
-                    "status": "harness_error", "error_type": type(error).__name__,
-                    "error_sites": safe_harness_error_sites(error),
-                }, failure, indent=2)
+                json.dump(
+                    {
+                        "status": "harness_error",
+                        "error_type": type(error).__name__,
+                        "error_sites": safe_harness_error_sites(error),
+                    },
+                    failure,
+                    indent=2,
+                )
         raise

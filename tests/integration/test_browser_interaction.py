@@ -79,12 +79,16 @@ class _InteractionHandler(BaseHTTPRequestHandler):
             """
             if self.path == "/delayed-media":
                 media_html = media_html.replace(
-                    b'<video id="video" width="320" height="240" muted controls></video>', b"",
-                ).replace(b"(async()=>{", b"""(async()=>{
+                    b'<video id="video" width="320" height="240" muted controls></video>',
+                    b"",
+                ).replace(
+                    b"(async()=>{",
+                    b"""(async()=>{
                   await new Promise(resolve=>setTimeout(resolve,1800));
                   document.body.insertAdjacentHTML('beforeend',
                     '<video id="video" width="320" height="240" muted controls></video>');
-                """)
+                """,
+                )
             self._respond(HTTPStatus.OK, "text/html; charset=utf-8", media_html)
             return
         if self.path == "/empty-media":
@@ -229,10 +233,15 @@ async def test_real_browser_verifies_seek_time_before_screenshot(
 ) -> None:
     browser, node = _browser_executable(), shutil.which("node")
     assert browser is not None and node is not None
-    tool = BrowserInteractTool(SandboxedChromiumInteraction(
-        LocalProcessSandbox(tmp_path), browser, node,
-        allow_private_networks=True, allowed_domains=("127.0.0.1",),
-    ))
+    tool = BrowserInteractTool(
+        SandboxedChromiumInteraction(
+            LocalProcessSandbox(tmp_path),
+            browser,
+            node,
+            allow_private_networks=True,
+            allowed_domains=("127.0.0.1",),
+        )
+    )
     arguments = {
         "url": interaction_page + "media",
         "steps": [
@@ -251,8 +260,11 @@ async def test_real_browser_verifies_seek_time_before_screenshot(
     observation = result["media_observations"][0]
     assert observation["requested_seconds"] == seconds
     assert observation["frame_time_seconds"] <= seconds < observation["frame_end_seconds"]
-    assert (observation["frame_time_seconds"] <= observation["actual_seconds"]
-            < observation["frame_end_seconds"])
+    assert (
+        observation["frame_time_seconds"]
+        <= observation["actual_seconds"]
+        < observation["frame_end_seconds"]
+    )
     assert observation["verification"] == "frame_interval"
     assert observation["screenshot_verified"] is True
     assert observation["ready_state"] >= 2
@@ -272,20 +284,29 @@ async def test_real_browser_verifies_seek_time_before_screenshot(
 )
 @pytest.mark.asyncio
 async def test_real_browser_waits_for_delayed_media_element(
-    tmp_path: Path, interaction_page: str,
+    tmp_path: Path,
+    interaction_page: str,
 ) -> None:
     browser, node = _browser_executable(), shutil.which("node")
     assert browser is not None and node is not None
-    tool = BrowserInteractTool(SandboxedChromiumInteraction(
-        LocalProcessSandbox(tmp_path), browser, node,
-        allow_private_networks=True, allowed_domains=("127.0.0.1",),
-    ))
-    result = await tool.execute({
-        "url": interaction_page + "delayed-media",
-        "steps": [
-            {"action": "seek", "selector": "video", "time_seconds": 0},
-            {"action": "screenshot", "destination": "delayed.png"},
-        ],
-    }, ToolExecutionContext(run_id=uuid4(), workspace=tmp_path))
+    tool = BrowserInteractTool(
+        SandboxedChromiumInteraction(
+            LocalProcessSandbox(tmp_path),
+            browser,
+            node,
+            allow_private_networks=True,
+            allowed_domains=("127.0.0.1",),
+        )
+    )
+    result = await tool.execute(
+        {
+            "url": interaction_page + "delayed-media",
+            "steps": [
+                {"action": "seek", "selector": "video", "time_seconds": 0},
+                {"action": "screenshot", "destination": "delayed.png"},
+            ],
+        },
+        ToolExecutionContext(run_id=uuid4(), workspace=tmp_path),
+    )
     assert result["media_observations"][0]["ready_state"] >= 2
     assert (tmp_path / "delayed.png").is_file()

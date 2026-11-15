@@ -29,7 +29,10 @@ def serialize_result(value: Any) -> str:
 
 
 def result_fits(
-    name: str, call_id: str = "result-page", *, max_bytes: int = 65_536,
+    name: str,
+    call_id: str = "result-page",
+    *,
+    max_bytes: int = 65_536,
     estimator: TokenEstimator | None = None,
     literal: bool = False,
 ) -> ResultFits:
@@ -40,9 +43,14 @@ def result_fits(
         # Include the context wrapper in the one shared delivery budget. Explicit
         # read/search tools use this same policy, so their pages need no second cut.
         delivered = wrap_tool_data(rendered)
-        return len(delivered.encode("utf-8")) <= max_bytes and counter.estimate_items(
-            [ModelInputItem.tool_result(call_id, name, delivered)], include_media=False,
-        ) <= INLINE_RESULT_TOKENS
+        return (
+            len(delivered.encode("utf-8")) <= max_bytes
+            and counter.estimate_items(
+                [ModelInputItem.tool_result(call_id, name, delivered)],
+                include_media=False,
+            )
+            <= INLINE_RESULT_TOKENS
+        )
 
     return fits
 
@@ -83,8 +91,9 @@ class ResultView:
         except (ValueError, RecursionError):
             # Non-JSON output is already a readable view. Raw bytes remain stored separately.
             pass
-        starts = ((0, *(m.end() for m in re.finditer("\n", text) if m.end() < len(text)))
-                  if text else ())
+        starts = (
+            (0, *(m.end() for m in re.finditer("\n", text) if m.end() < len(text))) if text else ()
+        )
         return cls(text, hashlib.sha256(text.encode("utf-8")).hexdigest(), starts, warning)
 
     def line(self, position: int) -> int:
@@ -98,12 +107,18 @@ class ResultView:
     def position(self, ref: str, cursor: str, purpose: str = "read") -> int:
         try:
             data = base64.b64decode(
-                cursor + "=" * (-len(cursor) % 4), altchars=b"-_", validate=True,
+                cursor + "=" * (-len(cursor) % 4),
+                altchars=b"-_",
+                validate=True,
             )
             binding = hashlib.sha256(f"{ref}\0{self.digest}\0{purpose}".encode()).digest()
             position = int.from_bytes(data[33:], "big")
-            if (len(data) != 41 or data[0] != 1 or data[1:33] != binding
-                    or not 0 <= position <= len(self.text)):
+            if (
+                len(data) != 41
+                or data[0] != 1
+                or data[1:33] != binding
+                or not 0 <= position <= len(self.text)
+            ):
                 raise ValueError
             return position
         except (ValueError, TypeError, UnicodeError) as error:
@@ -133,8 +148,14 @@ def fit_prefix(maximum: int, build: Callable[[int], dict[str, Any]], fits: Resul
 
 
 def read_page(
-    view: ResultView, ref: str, fits: ResultFits, *, start_line: int = 1,
-    limit: int = 100, cursor: str | None = None, extra: dict[str, Any] | None = None,
+    view: ResultView,
+    ref: str,
+    fits: ResultFits,
+    *,
+    start_line: int = 1,
+    limit: int = 100,
+    cursor: str | None = None,
+    extra: dict[str, Any] | None = None,
     recoverable: bool = True,
 ) -> dict[str, Any]:
     total = len(view.starts)
@@ -156,23 +177,32 @@ def read_page(
         partial_start = bool(count and starts_mid_line)
         partial_end = bool(count and end < total_chars and view.text[end - 1] != "\n")
         return {
-            **(extra or {}), "ref": ref, "view": "readable-text-v1",
+            **(extra or {}),
+            "ref": ref,
+            "view": "readable-text-v1",
             "start_line": first_line if count else None,
             "end_line": view.line(end - 1) if count else None,
-            "total_lines": total, "total_chars": total_chars, "returned_chars": count,
+            "total_lines": total,
+            "total_chars": total_chars,
+            "returned_chars": count,
             "partial_start_line": partial_start,
-            "partial_end_line": partial_end, "partial_line": partial_start or partial_end,
-            "content": view.text[start:end], "has_more": end < total_chars,
-            "next_cursor": (view.cursor(ref, end) if recoverable and end < total_chars
-                            else None),
+            "partial_end_line": partial_end,
+            "partial_line": partial_start or partial_end,
+            "content": view.text[start:end],
+            "has_more": end < total_chars,
+            "next_cursor": (view.cursor(ref, end) if recoverable and end < total_chars else None),
             "limited_by": "output_budget" if end < stop else None,
             "guidance": (
                 "Local display page of the saved tool result, not source/API pagination. "
-                + ("Continue with tool_result_read using the same ref and cursor=next_cursor, "
-                   "or search this ref with tool_result_search. "
-                   "No need to rerun the original action to read saved output."
-                   if end < total_chars else "End of the saved result view.")
-                if recoverable else "Full result capture failed; omitted content is unavailable."
+                + (
+                    "Continue with tool_result_read using the same ref and cursor=next_cursor, "
+                    "or search this ref with tool_result_search. "
+                    "No need to rerun the original action to read saved output."
+                    if end < total_chars
+                    else "End of the saved result view."
+                )
+                if recoverable
+                else "Full result capture failed; omitted content is unavailable."
             ),
             **({"structure_warning": view.structure_warning} if view.structure_warning else {}),
         }
@@ -190,13 +220,23 @@ def read_page(
 
 
 def search_page(
-    view: ResultView, ref: str, query: str, fits: ResultFits, *, cursor: str | None = None,
-    case_sensitive: bool = False, max_matches: int = 10, context_chars: int = 200,
+    view: ResultView,
+    ref: str,
+    query: str,
+    fits: ResultFits,
+    *,
+    cursor: str | None = None,
+    case_sensitive: bool = False,
+    max_matches: int = 10,
+    context_chars: int = 200,
     max_scan_chars: int = 1024 * 1024,
 ) -> dict[str, Any]:
-    purpose = "search:" + hashlib.sha256(
-        json.dumps([query, case_sensitive], ensure_ascii=False).encode(),
-    ).hexdigest()
+    purpose = (
+        "search:"
+        + hashlib.sha256(
+            json.dumps([query, case_sensitive], ensure_ascii=False).encode(),
+        ).hexdigest()
+    )
     total_chars = len(view.text)
     start = view.position(ref, cursor, purpose) if cursor else 0
     end = min(len(view.text), start + max_scan_chars)
@@ -205,16 +245,22 @@ def search_page(
     matches: list[dict[str, Any]] = []
 
     def build(position: int) -> dict[str, Any]:
-        return {"ref": ref, "view": "readable-text-v1", "query": query,
-                "total_chars": total_chars,
-                "matches": matches, "total_lines": len(view.starts),
-                "scanned_chars": position - start, "has_more": position < len(view.text),
-                "next_cursor": (view.cursor(ref, position, purpose)
-                                if position < len(view.text) else None),
-                "guidance": "Search covers only the scanned range. Continue with the same "
-                            "query and next_cursor if has_more; use read_cursor to inspect a hit.",
-                **({"structure_warning": view.structure_warning}
-                   if view.structure_warning else {})}
+        return {
+            "ref": ref,
+            "view": "readable-text-v1",
+            "query": query,
+            "total_chars": total_chars,
+            "matches": matches,
+            "total_lines": len(view.starts),
+            "scanned_chars": position - start,
+            "has_more": position < len(view.text),
+            "next_cursor": (
+                view.cursor(ref, position, purpose) if position < len(view.text) else None
+            ),
+            "guidance": "Search covers only the scanned range. Continue with the same "
+            "query and next_cursor if has_more; use read_cursor to inspect a hit.",
+            **({"structure_warning": view.structure_warning} if view.structure_warning else {}),
+        }
 
     if not fits(build(start)):
         raise ValueError("Output budget cannot hold search metadata.")
@@ -228,17 +274,20 @@ def search_page(
         # Context is an upper bound, not a demand to repeat a whole page around every hit.
         # Distribute context for dense hits, but retain the requested heading context
         # for an isolated hit. A caller can always inspect more via read_cursor.
-        next_found = haystack.find(needle, found + len(needle),
-                                  min(len(haystack), end + len(needle) - 1))
+        next_found = haystack.find(
+            needle, found + len(needle), min(len(haystack), end + len(needle) - 1)
+        )
         dense = max_matches > 1 and 0 <= next_found < end
         radius = min(context_chars, 1024 // max_matches) if dense else context_chars
         while True:
             context_start = max(0, found - radius)
             context_end = min(len(view.text), found + len(query) + radius)
-            candidate = {"line": view.line(found),
-                         "offset_bytes": len(view.text[:found].encode("utf-8")),
-                         "context": view.text[context_start:context_end],
-                         "read_cursor": view.cursor(ref, context_start)}
+            candidate = {
+                "line": view.line(found),
+                "offset_bytes": len(view.text[:found].encode("utf-8")),
+                "context": view.text[context_start:context_end],
+                "read_cursor": view.cursor(ref, context_start),
+            }
             matches.append(candidate)
             if fits(build(found + len(query))):
                 break

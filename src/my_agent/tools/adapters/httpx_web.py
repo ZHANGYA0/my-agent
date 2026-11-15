@@ -120,7 +120,8 @@ class HttpxWebClient:
         headers: dict[str, str] | None,
     ) -> WebDownloadResult:
         current_url = url
-        async with capture_async_client(provider="web-http",
+        async with capture_async_client(
+            provider="web-http",
             transport=self._transport,
             follow_redirects=False,
             timeout=timeout_seconds,
@@ -141,9 +142,12 @@ class HttpxWebClient:
                                 {
                                     **network_target_diagnostics(current_url),
                                     "rule": "no_secret_headers_on_redirect",
-                                    "redirect_target": network_target_diagnostics(urljoin(
-                                        str(response.url), response.headers.get("location", ""),
-                                    )),
+                                    "redirect_target": network_target_diagnostics(
+                                        urljoin(
+                                            str(response.url),
+                                            response.headers.get("location", ""),
+                                        )
+                                    ),
                                 },
                                 secret_values=tuple(headers.values()),
                             )

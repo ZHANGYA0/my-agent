@@ -323,22 +323,39 @@ def test_group_items_keeps_tools_with_the_following_assistant_message() -> None:
 
 @pytest.mark.asyncio
 async def test_follow_up_keeps_intermediate_text_even_when_equal_to_final(tmp_path: Path) -> None:
-    provider = ToolScriptedProvider([
-        ModelResponse(final_text="same text", tool_calls=[ToolCall(
-            call_id="read-1", name="echo", arguments={"text": "source"},
-        )]),
-        ModelResponse(final_text="same text"),
-        ModelResponse(final_text="follow-up"),
-    ])
+    provider = ToolScriptedProvider(
+        [
+            ModelResponse(
+                final_text="same text",
+                tool_calls=[
+                    ToolCall(
+                        call_id="read-1",
+                        name="echo",
+                        arguments={"text": "source"},
+                    )
+                ],
+            ),
+            ModelResponse(final_text="same text"),
+            ModelResponse(final_text="follow-up"),
+        ]
+    )
     service, _, _ = build_service(tmp_path, provider, tools=[EchoTool()])
     first = await service.start("lookup", model="test", instructions="safe")
     assert first.state.conversation_id is not None
     await service.follow_up(
-        first.state.conversation_id, "continue", model="test", instructions="safe",
+        first.state.conversation_id,
+        "continue",
+        model="test",
+        instructions="safe",
     )
     items = provider.requests[-1].items
     assert [item.kind for item in items] == [
-        "message", "message", "tool_call", "tool_result", "message", "message",
+        "message",
+        "message",
+        "tool_call",
+        "tool_result",
+        "message",
+        "message",
     ]
     assert items[1].content == items[4].content == "same text"
     assert items[1].phase == "commentary"

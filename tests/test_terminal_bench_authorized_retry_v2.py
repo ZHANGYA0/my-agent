@@ -73,6 +73,8 @@ class V3AuthorizedTests(old.AuthorizedRetryTests):
 class RealReadinessBoundary(unittest.TestCase):
     def test_real_cpu_receipt_integrity(self):
         base = Path(__file__).resolve().parents[1] / "workspace/public-benchmarks/terminal-bench"
+        if not (base / runner.READINESS).is_file():
+            self.skipTest("Optional local CPU receipt is not distributed with the repository")
         self.assertLess(runner.validate_readiness(base)["prerequisite_seconds"], 720)
 
     def test_production_origin_only_cli_v3(self):

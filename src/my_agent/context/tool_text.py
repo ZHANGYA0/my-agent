@@ -12,9 +12,18 @@ from typing import Any, cast
 
 MODEL_TEXT_PREFIX = "[Tool Result Metadata]\n"
 MODEL_TEXT_FORMAT = "tool-text-v1"  # Read-only compatibility with historical displays.
-_TEXT_KEYS = frozenset({
-    "body", "html", "content", "stdout", "stderr", "text", "excerpt", "context",
-})
+_TEXT_KEYS = frozenset(
+    {
+        "body",
+        "html",
+        "content",
+        "stdout",
+        "stderr",
+        "text",
+        "excerpt",
+        "context",
+    }
+)
 
 
 def render_tool_result(value: Any) -> str:
@@ -52,18 +61,23 @@ def _scalar(value: Any) -> str:
 
 
 def _key(value: str) -> str:
-    return value if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.-]*", value) else json.dumps(
-        value, ensure_ascii=False,
+    return (
+        value
+        if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.-]*", value)
+        else json.dumps(
+            value,
+            ensure_ascii=False,
+        )
     )
 
 
 def _has_body(value: Any, key: str = "") -> bool:
     if isinstance(value, str):
-        return bool(value) and (key in _TEXT_KEYS or "\n" in value or "\r" in value
-                                or len(value) > 512)
+        return bool(value) and (
+            key in _TEXT_KEYS or "\n" in value or "\r" in value or len(value) > 512
+        )
     if isinstance(value, dict):
-        return any(_has_body(child, key)
-                   for key, child in cast(dict[str, Any], value).items())
+        return any(_has_body(child, key) for key, child in cast(dict[str, Any], value).items())
     if isinstance(value, list):
         return any(_has_body(child) for child in cast(list[Any], value))
     return False
@@ -101,8 +115,7 @@ def _body(text: str, label: str, prefix: str) -> str:
     fence = ""
     while f"[Content End{fence}: {label}]" in text:
         fence += "="
-    return (f"{prefix}[Content Begin{fence}: {label}]\n{text}\n"
-            f"{prefix}[Content End{fence}: {label}]")
+    return f"{prefix}[Content Begin{fence}: {label}]\n{text}\n{prefix}[Content End{fence}: {label}]"
 
 
 def decode_tool_result(text: str) -> Any:
@@ -110,7 +123,7 @@ def decode_tool_result(text: str) -> Any:
     if not text.startswith(MODEL_TEXT_PREFIX):
         return json.loads(text)
     try:
-        payload = text[len(MODEL_TEXT_PREFIX):]
+        payload = text[len(MODEL_TEXT_PREFIX) :]
         if payload.startswith("{"):
             # Historical JSON header, or a literal empty root object.
             if payload == "{}":
@@ -123,6 +136,7 @@ def decode_tool_result(text: str) -> Any:
 
 def _decode_fields(payload: str) -> Any:
     """Decode our small key/value grammar without YAML type guessing or dependencies."""
+
     def scalar(text: str) -> Any:
         try:
             return json.loads(text)
@@ -149,11 +163,12 @@ def _decode_fields(payload: str) -> Any:
                 stop = payload.find(marker, end)
                 if stop < 0:
                     raise ValueError("Missing content end boundary.")
-                child = payload[end + 1:stop]
+                child = payload[end + 1 : stop]
                 position = stop + len(marker)
             else:
                 match = re.fullmatch(
-                    r'(-|[A-Za-z_][A-Za-z0-9_.-]*|"(?:[^"\\]|\\.)*"):(?: (.*))?', line,
+                    r'(-|[A-Za-z_][A-Za-z0-9_.-]*|"(?:[^"\\]|\\.)*"):(?: (.*))?',
+                    line,
                 )
                 if match is None:
                     raise ValueError("Invalid key/value metadata.")
@@ -205,7 +220,7 @@ def _decode_text_blocks(payload: str) -> Any:
         length = descriptor["characters"]
         if not isinstance(length, int) or isinstance(length, bool) or length < 0:
             raise ValueError("Invalid tool-text block length.")
-        body = payload[position:position + length]
+        body = payload[position : position + length]
         position += length
         end = f"\n[Content End: {index}]"
         if not payload.startswith(end, position):
@@ -214,8 +229,12 @@ def _decode_text_blocks(payload: str) -> Any:
         path = descriptor["path"]
         if not isinstance(path, list) or not path:
             raise ValueError("Invalid tool-text field path.")
-        if any(not isinstance(key, (str, int)) or isinstance(key, bool)
-               or (isinstance(key, int) and key < 0) for key in cast(list[Any], path)):
+        if any(
+            not isinstance(key, (str, int))
+            or isinstance(key, bool)
+            or (isinstance(key, int) and key < 0)
+            for key in cast(list[Any], path)
+        ):
             raise ValueError("Invalid tool-text field path element.")
         parent = data
         for key in cast(list[Any], path)[:-1]:

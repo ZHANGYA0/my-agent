@@ -49,13 +49,15 @@ def audit(run_directory: Path) -> dict[str, object]:
         )
         rescored_correct += int(correct)
         if correct != row["correct"] or (answer is not None) != row["format_ok"]:
-            changes.append({
-                "task_id": task_id,
-                "recorded_correct": row["correct"],
-                "rescored_correct": correct,
-                "recorded_format_ok": row["format_ok"],
-                "rescored_format_ok": answer is not None,
-            })
+            changes.append(
+                {
+                    "task_id": task_id,
+                    "recorded_correct": row["correct"],
+                    "rescored_correct": correct,
+                    "recorded_format_ok": row["format_ok"],
+                    "rescored_format_ok": answer is not None,
+                }
+            )
     return {
         "selected": len(manifest["selected_task_ids"]),
         "recorded": len(results["cases"]),

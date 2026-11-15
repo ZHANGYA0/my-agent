@@ -23,12 +23,17 @@ def test_instruction_layers_have_stable_order_and_auditable_sources(tmp_path: Pa
     )
 
     assert [source.kind for source in snapshot.sources] == [
-        "core", "global", "workspace", "run", "runtime"
+        "core",
+        "global",
+        "workspace",
+        "run",
+        "runtime",
     ]
-    assert snapshot.text.index("careful local Agent") < snapshot.text.index(
-        "Prefer concise answers."
-    ) < snapshot.text.index("Run pytest before finishing.") < snapshot.text.index(
-        "Answer in Chinese."
+    assert (
+        snapshot.text.index("careful local Agent")
+        < snapshot.text.index("Prefer concise answers.")
+        < snapshot.text.index("Run pytest before finishing.")
+        < snapshot.text.index("Answer in Chinese.")
     )
     assert snapshot.sources[0].version == "system-v23"
     assert snapshot.sources[1].path == str(global_file.resolve())
@@ -75,15 +80,19 @@ def test_runtime_date_refreshes_without_modifying_core_and_is_stable_within_day(
     assert next_day.sources[0] == first.sources[0]
     assert next_day.sha256 != first.sha256
     source = first.sources[-1]
-    runtime_text = first.text[first.text.index("Runtime context (captured"):]
+    runtime_text = first.text[first.text.index("Runtime context (captured") :]
     assert source.version == "runtime-date-v1" and source.path is None
     assert source.sha256 == hashlib.sha256(runtime_text.encode("utf-8")).hexdigest()
 
 
-@pytest.mark.parametrize("hours,minutes,expected", [(0, 0, "+00:00"), (-3, -30, "-03:30"),
-                                                   (5, 45, "+05:45")])
+@pytest.mark.parametrize(
+    "hours,minutes,expected", [(0, 0, "+00:00"), (-3, -30, "-03:30"), (5, 45, "+05:45")]
+)
 def test_runtime_date_uses_clock_local_day_and_offset(
-    tmp_path: Path, hours: int, minutes: int, expected: str,
+    tmp_path: Path,
+    hours: int,
+    minutes: int,
+    expected: str,
 ) -> None:
     zone = timezone(timedelta(hours=hours, minutes=minutes))
     instant = datetime(2033, 1, 1, 1, tzinfo=UTC).astimezone(zone)

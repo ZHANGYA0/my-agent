@@ -61,7 +61,10 @@ class BrowserRenderTool:
                     "status_code": {"type": ["integer", "null"]},
                 },
                 "required": [
-                    "url", "html", "stderr", "truncated",
+                    "url",
+                    "html",
+                    "stderr",
+                    "truncated",
                 ],
                 "additionalProperties": False,
             },
@@ -94,20 +97,31 @@ class BrowserRenderTool:
         # Its DOM is not a successful retrieval of the requested public document.
         if urlsplit(page.url).scheme.casefold() not in {"http", "https"}:
             error = PublicToolError(ToolFailureCode.CONNECTION_FAILED)
-            error.source_response = browser_error_evidence({
-                "phase": "navigation_result", "requested_url": str(arguments.get("url", "")),
-                "returned_url": page.url, "html": page.html, "stderr": page.stderr,
-            }, truncated=page.truncated)
+            error.source_response = browser_error_evidence(
+                {
+                    "phase": "navigation_result",
+                    "requested_url": str(arguments.get("url", "")),
+                    "returned_url": page.url,
+                    "html": page.html,
+                    "stderr": page.stderr,
+                },
+                truncated=page.truncated,
+            )
             raise error
         await context.report_progress(
             ToolProgress(completed=1, total=1, unit="page", message="rendered")
         )
         if page.truncated:
             error = PublicToolError(ToolFailureCode.SOURCE_RESPONSE_TRUNCATED)
-            error.source_response = browser_error_evidence({
-                "phase": "final_snapshot", "url": page.url, "html": page.html,
-                "stderr": page.stderr,
-            }, truncated=True)
+            error.source_response = browser_error_evidence(
+                {
+                    "phase": "final_snapshot",
+                    "url": page.url,
+                    "html": page.html,
+                    "stderr": page.stderr,
+                },
+                truncated=True,
+            )
             raise error
         result: dict[str, Any] = {
             "url": page.url,

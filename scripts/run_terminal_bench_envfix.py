@@ -15,6 +15,7 @@ import subprocess
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from scripts import run_terminal_bench as original
 from scripts.prepare_terminal_bench import digest
@@ -24,7 +25,7 @@ ADAPTER_SHA = "cc06e76424582b40b99a9261e0d24e29080c2d16935629b0750824dd36a8b824"
 BOOTSTRAP_SHA = "87fdba9dbe404ee85c321449fcccdc49017fb080c5d5e87dfa3beae3c281f53c"
 
 
-def validate_solver(solver: Path) -> dict:
+def validate_solver(solver: Path) -> dict[str, Any]:
     if digest(solver / "manifest.json") != SOLVER_SHA:
         raise ValueError("Not the approved frozen solver manifest")
     manifest = json.loads((solver / "manifest.json").read_text(encoding="utf-8"))
@@ -40,7 +41,7 @@ def validate_solver(solver: Path) -> dict:
 def execution_evidence(boundary: Path, task: str) -> list[str]:
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", task):
         raise ValueError("Invalid task directory name")
-    evidence = []
+    evidence: list[str] = []
     for cohort in sorted(boundary.glob("2026*")):
         directory = cohort / "tasks" / task
         for pattern in (
@@ -52,7 +53,7 @@ def execution_evidence(boundary: Path, task: str) -> list[str]:
     return evidence
 
 
-def validate_selection(boundary: Path, proof: Path, tasks: list[str]) -> dict:
+def validate_selection(boundary: Path, proof: Path, tasks: list[str]) -> dict[str, Any]:
     data = json.loads(proof.read_text(encoding="utf-8"))
     if data.get("mode") != "candidate_selection_only_no_launch":
         raise ValueError("Only independently audited unexecuted-task selection supported")
@@ -71,7 +72,7 @@ def validate_selection(boundary: Path, proof: Path, tasks: list[str]) -> dict:
     }
 
 
-def stage_sources(project: Path, solver: Path, target: Path) -> dict:
+def stage_sources(project: Path, solver: Path, target: Path) -> dict[str, Any]:
     manifest = validate_solver(solver)
     target.mkdir(exist_ok=False)
     for name in manifest["files_sha256"]:
@@ -123,11 +124,13 @@ def adapt_argv(argv: list[str], solver: Path, overlay: Path) -> list[str]:
 class LaunchProxy:
     """Module-local proxy: image/journal subprocess calls remain untouched."""
 
-    def __init__(self, boundary, proof, tasks, solver, output):
+    def __init__(
+        self, boundary: Path, proof: Path, tasks: list[str], solver: Path, output: Path
+    ) -> None:
         self.boundary, self.proof, self.tasks = boundary, proof, tasks
         self.solver, self.output = solver, output
 
-    def Popen(self, argv, **kwargs):
+    def Popen(self, argv: list[str], **kwargs: Any) -> subprocess.Popen[Any]:
         task = Path(argv[argv.index("-p") + 1]).name
         if task not in self.tasks:
             raise ValueError("Unexpected task at launch")
@@ -146,7 +149,7 @@ class LaunchProxy:
         return subprocess.Popen(argv, **kwargs)
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("dataset", "output", "solver-snapshot", "selection-proof", "storage-guard-path"):
         parser.add_argument("--" + name, type=Path, required=True)
@@ -176,7 +179,7 @@ def main():
         "started_at": datetime.now(UTC).isoformat(),
     }
 
-    def scoped_snapshot(_project, target):
+    def scoped_snapshot(_project: Path, target: Path) -> dict[str, Any]:
         snapshot = stage_sources(project, solver, target)
         (output / "environment-experiment.json").write_text(
             json.dumps(metadata, indent=2), encoding="utf-8"

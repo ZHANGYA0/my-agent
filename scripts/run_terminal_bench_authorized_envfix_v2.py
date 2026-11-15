@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Generator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from scripts import run_terminal_bench_authorized_envfix_v1 as previous
 from scripts import run_terminal_bench_envfix_v2 as envfix
@@ -20,7 +22,7 @@ READINESS = "20261021-cpu-python-closure-env-v2/terminal-audit.json"
 V1_SHA = "4ddef345de8685dc7d6551f01647ab7b812f9310080484f4e68cce986885014f"
 
 
-def validate_readiness(boundary: Path) -> dict:
+def validate_readiness(boundary: Path) -> dict[str, Any]:
     """Only the reviewed CLI prerequisite; cannot authorize CUDA tasks."""
     receipt = inside(boundary / READINESS, boundary)
     proof = json.loads(receipt.read_text(encoding="utf8"))
@@ -73,7 +75,9 @@ def validate_readiness(boundary: Path) -> dict:
     }
 
 
-def validate_selection(boundary: Path, proof_path: Path, tasks: list[str], output: Path) -> dict:
+def validate_selection(
+    boundary: Path, proof_path: Path, tasks: list[str], output: Path
+) -> dict[str, Any]:
     plan = json.loads(inside(proof_path, boundary).read_text(encoding="utf8"))
     keys = {
         "mode",
@@ -114,7 +118,7 @@ def validate_selection(boundary: Path, proof_path: Path, tasks: list[str], outpu
         raise ValueError("Unexpected row fields; no answer/oracle injection")
     if not tasks or len(set(tasks)) != len(tasks) or len({r["task"] for r in rows}) != len(rows):
         raise ValueError("Empty/duplicate selection")
-    selected = []
+    selected: list[dict[str, Any]] = []
     for task in tasks:
         if task not in ALLOWED_ORIGINALS:
             raise ValueError("This v3 CPU prerequisite does not authorize this task")
@@ -162,7 +166,7 @@ def validate_selection(boundary: Path, proof_path: Path, tasks: list[str], outpu
 
 
 @contextmanager
-def bound_selector():
+def bound_selector() -> Generator[None]:
     old = previous.validate_selection, previous.MODE
     previous.validate_selection, previous.MODE = validate_selection, MODE
     try:
@@ -172,12 +176,12 @@ def bound_selector():
 
 
 class LaunchProxy(previous.LaunchProxy):
-    def Popen(self, argv, **kwargs):
+    def Popen(self, argv: list[str], **kwargs: Any) -> subprocess.Popen[Any]:
         with bound_selector():
             return super().Popen(argv, **kwargs)
 
 
-def main():
+def main() -> None:
     if digest(Path(previous.__file__)) != V1_SHA:
         raise ValueError("Preserved v1 host changed")
     with bound_selector():

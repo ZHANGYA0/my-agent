@@ -42,21 +42,28 @@ async def main() -> None:
     settings = Settings()
     context = ToolExecutionContext(run_id=uuid4(), workspace=workspace)
     record: dict[str, object] = {
-        "kind": args.kind, "url": args.url,
+        "kind": args.kind,
+        "url": args.url,
         "started_at": datetime.now(UTC).isoformat(),
-        "llm_called": False, "answer_key_used": False,
+        "llm_called": False,
+        "answer_key_used": False,
         "source_sha256": await asyncio.to_thread(source_hashes),
     }
     try:
         if args.kind == "images":
             if settings.exa_api_key is None:
                 raise RuntimeError("Exa key is not configured.")
-            tool = ExaContentsTool(ExaContentsClient(
-                settings.exa_api_key.get_secret_value(), allowed_domains=("*",)
-            ))
-            result = await tool.execute({
-                "url": args.url, "mode": "text", "include_images": True,
-            }, context)
+            tool = ExaContentsTool(
+                ExaContentsClient(settings.exa_api_key.get_secret_value(), allowed_domains=("*",))
+            )
+            result = await tool.execute(
+                {
+                    "url": args.url,
+                    "mode": "text",
+                    "include_images": True,
+                },
+                context,
+            )
         else:
             browser = settings.browser_executable or shutil.which("chrome")
             if browser is None:
@@ -70,15 +77,20 @@ async def main() -> None:
             node = shutil.which("node")
             if browser is None or node is None:
                 raise RuntimeError("Browser and Node runtime are required.")
-            media_tool = BrowserInteractTool(SandboxedChromiumInteraction(
-                LocalProcessSandbox(workspace), browser, node, allowed_domains=("*",)
-            ))
+            media_tool = BrowserInteractTool(
+                SandboxedChromiumInteraction(
+                    LocalProcessSandbox(workspace), browser, node, allowed_domains=("*",)
+                )
+            )
             arguments = {
                 "url": args.url,
                 "steps": [
                     {"action": "wait", "wait_ms": 5000},
-                    *([{"action": "seek", "selector": "video", "time_seconds": args.seconds}]
-                      if args.kind == "media" else []),
+                    *(
+                        [{"action": "seek", "selector": "video", "time_seconds": args.seconds}]
+                        if args.kind == "media"
+                        else []
+                    ),
                     {"action": "screenshot", "destination": "frame.png"},
                 ],
                 "timeout_seconds": 60,

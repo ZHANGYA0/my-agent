@@ -35,11 +35,18 @@ class CorrectionProvider:
         if len(self.requests) == 3:
             return ModelResponse(final_text="completed after approval")
         field, duration = ("time_seconds", 3) if len(self.requests) == 1 else ("wait_ms", 3000)
-        return ModelResponse(tool_calls=[ToolCall(
-            call_id=f"browser-step-{len(self.requests)}", name="browser_interact",
-            arguments={"url": "https://example.org/demo",
-                       "steps": [{"action": "wait", field: duration}]},
-        )])
+        return ModelResponse(
+            tool_calls=[
+                ToolCall(
+                    call_id=f"browser-step-{len(self.requests)}",
+                    name="browser_interact",
+                    arguments={
+                        "url": "https://example.org/demo",
+                        "steps": [{"action": "wait", field: duration}],
+                    },
+                )
+            ]
+        )
 
 
 class RecordingBrowser:
@@ -47,8 +54,13 @@ class RecordingBrowser:
         self.calls = 0
 
     async def interact(
-        self, url: str, steps: list[BrowserInteractionStep], *, timeout_seconds: float,
-        max_bytes: int, context: ToolExecutionContext,
+        self,
+        url: str,
+        steps: list[BrowserInteractionStep],
+        *,
+        timeout_seconds: float,
+        max_bytes: int,
+        context: ToolExecutionContext,
     ) -> BrowserInteractionResult:
         self.calls += 1
         assert steps[0].wait_ms == 3000
@@ -62,13 +74,22 @@ async def test_invalid_wait_recovers_then_still_requires_approval(tmp_path: Path
     registry = ToolRegistry([BrowserInteractTool(browser)])
     store = InMemoryEventStore()
     runtime = AgentLoop(
-        provider=provider, context_builder=DefaultContextBuilder(), registry=registry,
-        executor=DefaultToolExecutor(registry), policy=DefaultPolicyEngine(),
-        event_store=store, options=RunOptions(workspace=tmp_path, max_turns=5),
+        provider=provider,
+        context_builder=DefaultContextBuilder(),
+        registry=registry,
+        executor=DefaultToolExecutor(registry),
+        policy=DefaultPolicyEngine(),
+        event_store=store,
+        options=RunOptions(workspace=tmp_path, max_turns=5),
     )
-    initial = [event async for event in runtime.start(
-        "wait briefly", model="fixture", instructions="use the tool",
-    )]
+    initial = [
+        event
+        async for event in runtime.start(
+            "wait briefly",
+            model="fixture",
+            instructions="use the tool",
+        )
+    ]
     state = reduce_run(await store.load(initial[0].run_id))
     assert state.status == RunStatus.PAUSED
     assert browser.calls == 0
@@ -83,10 +104,14 @@ async def test_invalid_wait_recovers_then_still_requires_approval(tmp_path: Path
     error_items = [item for item in provider.requests[1].items if item.kind == "tool_result"]
     assert any("wait_ms in milliseconds" in (item.content or "") for item in error_items)
     assert state.pending_action_preview is not None
-    resumed = [event async for event in runtime.resume(
-        state.run_id, ApprovalDecision.APPROVE,
-        action_digest=state.pending_action_preview.action_digest,
-    )]
+    resumed = [
+        event
+        async for event in runtime.resume(
+            state.run_id,
+            ApprovalDecision.APPROVE,
+            action_digest=state.pending_action_preview.action_digest,
+        )
+    ]
     final = reduce_run(await store.load(state.run_id))
     assert final.status == RunStatus.COMPLETED
     assert browser.calls == 1

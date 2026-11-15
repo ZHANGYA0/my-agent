@@ -50,24 +50,28 @@ class BrowserInteractTool:
             "properties": {
                 "action": {
                     "type": "string",
-                    "enum": [
-                        "fill", "click", "submit", "wait", "download", "seek", "screenshot"
-                    ]
+                    "enum": ["fill", "click", "submit", "wait", "download", "seek", "screenshot"],
                 },
                 "selector": {"type": "string", "minLength": 1, "maxLength": 500},
                 "value": {"type": "string", "maxLength": 4_000},
                 "wait_ms": {
-                    "type": "integer", "minimum": 0, "maximum": 10_000,
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 10_000,
                     "description": (
                         "Wait duration or post-action delay in milliseconds, not seconds."
                     ),
                 },
                 "destination": {
-                    "type": "string", "minLength": 1, "maxLength": 500,
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500,
                     "description": "Workspace output path; only for download or screenshot.",
                 },
                 "time_seconds": {
-                    "type": "number", "minimum": 0, "maximum": 86_400,
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 86_400,
                     "description": (
                         "Exact media timestamp in seconds (30 means 30.000), only for seek. "
                         "Selects the frame covering this instant, not a nearby frame."
@@ -144,11 +148,14 @@ class BrowserInteractTool:
                     "capture_verification": {
                         "type": "string",
                         "enum": [
-                            "not_requested", "page_screenshot_unverified", "media_frame_verified",
+                            "not_requested",
+                            "page_screenshot_unverified",
+                            "media_frame_verified",
                         ],
                     },
                     "media_observations": {
-                        "type": "array", "maxItems": 20,
+                        "type": "array",
+                        "maxItems": 20,
                         "items": {
                             "type": "object",
                             "properties": {
@@ -160,14 +167,22 @@ class BrowserInteractTool:
                                 "frame_time_seconds": {"type": ["number", "null"]},
                                 "frame_end_seconds": {"type": ["number", "null"]},
                                 "verification": {
-                                    "type": "string", "enum": ["unverified", "frame_interval"],
+                                    "type": "string",
+                                    "enum": ["unverified", "frame_interval"],
                                 },
                                 "screenshot_verified": {"type": "boolean"},
                             },
-                            "required": ["selector", "requested_seconds", "actual_seconds",
-                                         "duration_seconds", "ready_state", "frame_time_seconds",
-                                         "frame_end_seconds", "verification",
-                                         "screenshot_verified"],
+                            "required": [
+                                "selector",
+                                "requested_seconds",
+                                "actual_seconds",
+                                "duration_seconds",
+                                "ready_state",
+                                "frame_time_seconds",
+                                "frame_end_seconds",
+                                "verification",
+                                "screenshot_verified",
+                            ],
                             "additionalProperties": False,
                         },
                     },
@@ -220,8 +235,8 @@ class BrowserInteractTool:
             if unexpected:
                 hint = (
                     "Wait uses wait_ms in milliseconds; time_seconds is only for seek."
-                    if action == "wait" and "time_seconds" in unexpected else
-                    "Remove fields that do not apply to this action."
+                    if action == "wait" and "time_seconds" in unexpected
+                    else "Remove fields that do not apply to this action."
                 )
                 raise ValueError(
                     f"steps[{index}] {action} does not accept {sorted(unexpected)}. {hint}"
@@ -241,7 +256,8 @@ class BrowserInteractTool:
             if isinstance(value, str) and value.startswith("secret://"):
                 if not url:
                     raise ValueError(
-                        "Secret fill requires an explicit target URL; do not infer its scope.")
+                        "Secret fill requires an explicit target URL; do not infer its scope."
+                    )
                 value = self._secrets.resolve(
                     value,
                     tool_name="browser_interact",
@@ -269,13 +285,19 @@ class BrowserInteractTool:
         )
         if result.truncated:
             error = PublicToolError(ToolFailureCode.SOURCE_RESPONSE_TRUNCATED)
-            error.source_response = browser_error_evidence({
-                "phase": "final_snapshot", "url": result.url, "path": result.path,
-                "media_observations": [item.model_dump(mode="json")
-                                       for item in result.media_observations],
-                "guidance": "Earlier browser actions may have completed; inspect output "
-                            "paths before retrying. Incomplete HTML is not a full source read.",
-            }, truncated=True)
+            error.source_response = browser_error_evidence(
+                {
+                    "phase": "final_snapshot",
+                    "url": result.url,
+                    "path": result.path,
+                    "media_observations": [
+                        item.model_dump(mode="json") for item in result.media_observations
+                    ],
+                    "guidance": "Earlier browser actions may have completed; inspect output "
+                    "paths before retrying. Incomplete HTML is not a full source read.",
+                },
+                truncated=True,
+            )
             raise error
         await context.report_progress(
             ToolProgress(

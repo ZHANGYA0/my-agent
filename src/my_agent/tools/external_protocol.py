@@ -142,7 +142,9 @@ class BrowserInteractionResult(BaseModel):
     page_id: str | None = None
     status_code: int | None = None
     capture_verification: Literal[
-        "not_requested", "page_screenshot_unverified", "media_frame_verified",
+        "not_requested",
+        "page_screenshot_unverified",
+        "media_frame_verified",
     ] = "not_requested"
     media_observations: list[MediaSeekObservation] = Field(
         default_factory=list[MediaSeekObservation]
