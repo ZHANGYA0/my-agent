@@ -145,6 +145,7 @@ class Settings(BaseSettings):
     compaction_max_output_tokens: int = Field(default=4_096, ge=1)
     compaction_threshold_tokens: int = Field(default=8_000, ge=100)
     compaction_keep_recent_items: int = Field(default=4, ge=1, le=100)
+    context_recovery_index_max_tokens: int = Field(default=2_048, ge=128, le=10_000)
     conversation_history_max_messages: int = Field(default=20, ge=0, le=1_000)
     conversation_summary_segment_messages: int = Field(default=20, ge=1, le=200)
     conversation_summary_max_segments: int = Field(default=20, ge=0, le=100)

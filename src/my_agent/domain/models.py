@@ -172,6 +172,8 @@ class ModelInputItem(BaseModel):
     )
     # 仅供本地上下文视图构造可恢复的工具结果引用; Provider adapter 不发送该字段。
     source_run_id: UUID | None = None
+    # Local pointer to a committed compaction manifest, not original tool body text.
+    context_recovery_ref: str | None = None
     # Deterministic recovery locations carried across rolling summaries, not pixels.
     context_image_refs: list[dict[str, Any]] = Field(default_factory=lambda: list[dict[str, Any]]())
 

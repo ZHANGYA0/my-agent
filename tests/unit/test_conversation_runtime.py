@@ -23,6 +23,7 @@ from my_agent.runtime.loop import (
     AgentLoop,
     RunOptions,
     _drop_oldest_prior_history_prefix,
+    _flatten_history_items,
     _group_items_by_conversation_messages,
 )
 from my_agent.storage.in_memory_event_store import InMemoryEventStore
@@ -319,6 +320,45 @@ def test_group_items_keeps_tools_with_the_following_assistant_message() -> None:
         "tool_result",
         "message",
     ]
+
+
+def test_compacted_history_keeps_summary_pointer_without_recreating_removed_messages() -> None:
+    run_id, now = uuid4(), datetime.now(UTC)
+    messages = [
+        ConversationMessage(
+            event_id=uuid4(), run_id=run_id, role=role, content=text, occurred_at=now
+        )
+        for role, text in [
+            ("user", "goal"),
+            ("assistant", "OLD ANSWER"),
+            ("user", "OLD CORRECTION"),
+            ("assistant", "OLD DETAILS"),
+            ("user", "latest correction"),
+            ("assistant", "done"),
+        ]
+    ]
+    ref = f"context-recovery://{run_id}/{uuid4()}"
+    summary = ModelInputItem.message("user", "summary of earlier work").model_copy(
+        update={
+            "context_origin": "compacted_summary",
+            "context_trust": "structure_validated_untrusted",
+            "context_recovery_ref": ref,
+        }
+    )
+    call = ToolCall(call_id="recent", name="echo", arguments={"text": "recent"})
+    items = [
+        ModelInputItem.message("user", "goal"),
+        summary,
+        ModelInputItem.message("user", "latest correction"),
+        ModelInputItem.tool_call(call),
+        ModelInputItem.tool_result("recent", "echo", "recent"),
+        ModelInputItem.message("assistant", "done"),
+    ]
+    groups = _group_items_by_conversation_messages(items, messages, preserve_compaction=True)
+    assert groups[2][1] == groups[3][1] == []
+    rebuilt = _flatten_history_items({m.event_id: group for m, group in groups}, messages)
+    assert rebuilt == items
+    assert [i.context_recovery_ref for i in rebuilt if i.context_recovery_ref] == [ref]
 
 
 @pytest.mark.asyncio

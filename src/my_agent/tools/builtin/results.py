@@ -10,7 +10,13 @@ from collections import OrderedDict
 from typing import Any, cast
 from uuid import UUID
 
-from my_agent.domain.events import AgentEvent, EventType
+from my_agent.context.tool_result_recovery import (
+    RECOVERY_REF,
+    event_owns_stored_ref,
+    manifest_from_events,
+    manifest_text,
+)
+from my_agent.domain.events import EventType
 from my_agent.domain.models import RiskLevel, ToolSpec
 from my_agent.runtime.reducer import reduce_conversation
 from my_agent.storage.protocol import EventStore
@@ -20,32 +26,6 @@ from my_agent.tools.results import ToolResultChunk, ToolResultStore
 
 _EVENT_REF = re.compile(r"^tool-event://(?P<run>[0-9a-fA-F-]{36})/(?P<call>.+)$")
 _STORED_REF = re.compile(r"^tool-result://(?P<run>[0-9a-fA-F-]{36})/[0-9a-f]{64}$")
-
-
-def _event_owns_stored_ref(event: AgentEvent, ref: str) -> bool:
-    """Only executor-captured artifacts and command streams grant result access."""
-
-    if event.type not in {EventType.TOOL_COMPLETED, EventType.TOOL_FAILED}:
-        return False
-    try:
-        output = json.loads(str(event.payload.get("output", "")))
-    except (TypeError, ValueError):
-        return False
-    if not isinstance(output, dict):
-        return False
-    payload = cast(dict[str, Any], output)
-    artifact_ids = event.payload.get("artifact_ids", [])
-    digest = ref.rsplit("/", 1)[-1]
-    if payload.get("result_ref") == ref and f"sha256:{digest}" in artifact_ids:
-        return True
-    call = event.payload.get("call")
-    if not isinstance(call, dict):
-        return False
-    call_data = cast(dict[str, Any], call)
-    return call_data.get("name") in {"run_command", "run_high_risk_command"} and ref in {
-        payload.get("stdout_ref"),
-        payload.get("stderr_ref"),
-    }
 
 
 class _ResultAccessor:
@@ -87,9 +67,10 @@ class _ResultAccessor:
     ) -> ToolResultChunk:
         event_match = _EVENT_REF.fullmatch(ref)
         stored_match = _STORED_REF.fullmatch(ref)
-        if event_match is None and stored_match is None:
+        recovery_match = RECOVERY_REF.fullmatch(ref)
+        if event_match is None and stored_match is None and recovery_match is None:
             raise ValueError("Invalid tool result reference.")
-        match = event_match or stored_match
+        match = event_match or stored_match or recovery_match
         assert match is not None
         source_run = UUID(match.group("run"))
         if source_run != context.run_id:
@@ -112,8 +93,11 @@ class _ResultAccessor:
             ):
                 raise PermissionError("Tool result is outside the active conversation workspace.")
         source_events = await self._event_store.load(source_run)
+        if recovery_match is not None:
+            output = manifest_text(manifest_from_events(ref, source_events))
+            return _text_chunk(ref, output, offset, limit)
         if stored_match is not None:
-            if not any(_event_owns_stored_ref(event, ref) for event in source_events):
+            if not any(event_owns_stored_ref(event, ref) for event in source_events):
                 raise PermissionError("Tool result reference is not owned by its source run.")
             return await self._store.read_text(
                 ref, run_id=source_run, offset_bytes=offset, limit_bytes=limit
@@ -157,23 +141,25 @@ class _ResultAccessor:
                     stored_ref, run_id=source_run, offset_bytes=offset, limit_bytes=limit
                 )
                 return chunk.model_copy(update={"ref": ref})
-        raw = output.encode("utf-8")
-        part = raw[offset : offset + limit]
-        try:
-            content = part.decode("utf-8")
-            content_base64 = None
-        except UnicodeDecodeError:
-            content = part.decode("utf-8", errors="replace")
-            content_base64 = base64.b64encode(part).decode("ascii")
-        return ToolResultChunk(
-            ref=ref,
-            offset_bytes=offset,
-            returned_bytes=len(part),
-            total_bytes=len(raw),
-            has_more=offset + len(part) < len(raw),
-            content=content,
-            content_base64=content_base64,
-        )
+        return _text_chunk(ref, output, offset, limit)
+
+
+def _text_chunk(ref: str, output: str, offset: int, limit: int) -> ToolResultChunk:
+    raw = output.encode("utf-8")
+    part = raw[offset : offset + limit]
+    try:
+        content, encoded = part.decode("utf-8"), None
+    except UnicodeDecodeError:
+        content, encoded = part.decode("utf-8", errors="replace"), base64.b64encode(part).decode()
+    return ToolResultChunk(
+        ref=ref,
+        offset_bytes=offset,
+        returned_bytes=len(part),
+        total_bytes=len(raw),
+        has_more=offset + len(part) < len(raw),
+        content=content,
+        content_base64=encoded,
+    )
 
 
 class ReadToolResultTool:
@@ -187,7 +173,7 @@ class ReadToolResultTool:
         return ToolSpec(
             name="tool_result_read",
             description=(
-                "Read the readable text of a saved tool result by start_line (1-based) and "
+                "Read a saved result or context-recovery source index by start_line (1-based) and "
                 "limit (maximum lines, default 100). Output budget may return fewer lines "
                 "or part of a long line. Continue with the SAME ref and returned cursor; "
                 "never calculate offsets yourself. "
@@ -200,7 +186,10 @@ class ReadToolResultTool:
             input_schema={
                 "type": "object",
                 "properties": {
-                    "ref": {"type": "string", "pattern": "^tool-(result|event)://"},
+                    "ref": {
+                        "type": "string",
+                        "pattern": "^(tool-(result|event)|context-recovery)://",
+                    },
                     "start_line": {"type": "integer", "minimum": 1},
                     "limit": {"type": "integer", "minimum": 1, "maximum": 2000},
                     "cursor": {"type": "string", "minLength": 1, "maxLength": 2048},
@@ -340,7 +329,7 @@ class SearchToolResultTool:
         return ToolSpec(
             name="tool_result_search",
             description=(
-                "Find literal text in the readable view of a saved result; return line numbers "
+                "Find literal text in a saved result or context-recovery index; return lines "
                 "and bounded context. Use a hit's read_cursor with tool_result_read. "
                 "Continue search with the SAME ref/query and next_cursor when has_more. "
                 "An empty partial scan does NOT prove absence. "
@@ -351,7 +340,10 @@ class SearchToolResultTool:
             input_schema={
                 "type": "object",
                 "properties": {
-                    "ref": {"type": "string", "pattern": "^tool-(result|event)://"},
+                    "ref": {
+                        "type": "string",
+                        "pattern": "^(tool-(result|event)|context-recovery)://",
+                    },
                     "query": {"type": "string", "minLength": 1, "maxLength": 200},
                     "case_sensitive": {"type": "boolean", "default": False},
                     "cursor": {"type": "string", "minLength": 1, "maxLength": 2048},

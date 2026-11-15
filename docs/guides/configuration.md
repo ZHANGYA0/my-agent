@@ -54,6 +54,7 @@
 | `MY_AGENT_COMPACTION_MAX_OUTPUT_TOKENS` | `4096` | 摘要模型调用的独立输出上限，含模型推理 token；普通回答仍由 `MY_AGENT_MAX_OUTPUT_TOKENS_PER_CALL` 控制。摘要输入预算按此上限重新计算 |
 | `MY_AGENT_COMPACTION_THRESHOLD_TOKENS` | `8000` | 触发压缩的估算 Token 阈值 |
 | `MY_AGENT_COMPACTION_KEEP_RECENT_ITEMS` | `4` | 压缩时保留的最近对话项数 |
+| `MY_AGENT_CONTEXT_RECOVERY_INDEX_MAX_TOKENS` | `2048` | 摘要后来源提示、来源预览与完整索引入口的估算 token 上限，范围 128～10000；仍受总输入预算和压缩收益限制。完整来源索引存事件，正文由模型按需重读 |
 | `MY_AGENT_CONVERSATION_HISTORY_MAX_MESSAGES` | `20` | Follow-up 携带的最近先前用户/助手消息上限；`0` 表示不携带 |
 | `MY_AGENT_TELEMETRY_ENVIRONMENT` | `local` | 本机 Trace 的环境资源标签 |
 | `MY_AGENT_TELEMETRY_SAMPLE_RATIO` | `1.0` | 本机 Span 采样比例，范围 `0..1` |
