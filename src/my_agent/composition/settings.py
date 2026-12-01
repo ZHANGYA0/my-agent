@@ -64,6 +64,8 @@ class Settings(BaseSettings):
     工程 `.env` 不参与。`SecretStr` 防止日志和异常直接展示密钥。
     """
 
+    task_planning_enabled: bool = False
+
     model_config = SettingsConfigDict(
         env_prefix="MY_AGENT_",
         extra="ignore",

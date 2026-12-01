@@ -45,6 +45,7 @@
 | `MY_AGENT_MCP_SERVERS` | `[]` | JSON 数组；预先配置 MCP server 名、executable、arguments、cwd、timeout 和协议版本 |
 | `MY_AGENT_SECRET_DEFINITIONS` | `[]` | Secret reference JSON；每项含名称、SecretStr 值、允许工具和可选允许域名，明文不得进入 Prompt/事件 |
 | `MY_AGENT_MAX_TURNS` | `12` | 一次 run 最多模型轮数，可配置 1～200；GAIA 评测脚本默认 200 轮 |
+| `MY_AGENT_TASK_PLANNING_ENABLED` | `false` | 启用任务规划工具和自动计划状态注入；只影响新 Run，已有 Run 保留创建时策略 |
 | `MY_AGENT_MAX_OUTPUT_TOKENS_PER_CALL` | 未设置 | 普通模型调用的输出上限；未设置时上下文预算按 4096 token 预留，不影响独立的摘要上限 |
 | `MY_AGENT_INSTRUCTIONS` | 空 | 当次 Run 的附加指令；不是基础系统指令的覆盖开关 |
 | `MY_AGENT_MODEL_MAX_ATTEMPTS` | `3` | 可恢复 Provider 错误的最大尝试次数 |

@@ -568,6 +568,7 @@ async def build_container(
         ),
         event_store=event_store,
         options=RunOptions(
+            task_planning_enabled=resolved.task_planning_enabled,
             workspace=workspace,
             max_turns=resolved.max_turns,
             max_total_tokens=resolved.max_total_tokens,

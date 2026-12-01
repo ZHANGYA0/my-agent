@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 from my_agent.context.media import image_references
+from my_agent.context.planning import project_plan
 from my_agent.context.protocol import TokenEstimator
 from my_agent.context.tool_data_boundary import TOOL_DATA_SYSTEM_RULE, wrap_tool_data
 from my_agent.context.tool_delivery import project_tool_result
@@ -62,11 +63,11 @@ class DefaultContextBuilder:
             if TOOL_DATA_SYSTEM_RULE not in instructions:
                 instructions = f"{instructions}\n\n{TOOL_DATA_SYSTEM_RULE}"
 
-        return ModelRequest(
+        return project_plan(ModelRequest(
             model=state.model,
             instructions=instructions,
             items=items,
             tools=tools,
             tool_choice="auto",
             max_output_tokens=self._max_output_tokens,
-        )
+        ), state)

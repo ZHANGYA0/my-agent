@@ -16,6 +16,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, model_validator
 
+from my_agent.domain.planning import PlanningPolicy, PlanSnapshot
+
 
 class RiskLevel(StrEnum):
     """工具风险从只读到破坏性逐级升高."""
@@ -34,6 +36,7 @@ class ToolSideEffect(StrEnum):
     """工具与外部世界交互的类型, 不等价于是否改变状态。"""
 
     NONE = "none"
+    RUN_STATE = "run_state"
     WORKSPACE_WRITE = "workspace_write"
     PROCESS = "process"
     NETWORK_READ = "network_read"
@@ -161,6 +164,8 @@ class ModelInputItem(BaseModel):
     phase: Literal["commentary"] | None = None
     # Runtime-owned recovery context; never a user message or provider wire field.
     output_continuation: bool = False
+    # Runtime-projected plan data; never a persisted user request.
+    runtime_source: Literal["task_plan"] | None = None
     call_id: str | None = None
     item_id: str | None = None
     name: str | None = None
@@ -419,6 +424,8 @@ class RunState(BaseModel):
     retry_of_run_id: UUID | None = None
     undo_of_run_id: UUID | None = None
     status: RunStatus = RunStatus.NEW
+    task_planning_policy: PlanningPolicy | None = None
+    plan: PlanSnapshot | None = None
     model: str = ""
     instructions: str = ""
     workspace_path: str = "."

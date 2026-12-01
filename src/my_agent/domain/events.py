@@ -26,6 +26,7 @@ class EventType(StrEnum):
     RUN_CANCELLED = "run.cancelled"
     RUN_RETRY_STARTED = "run.retry_started"
     RUN_BUDGET_EXHAUSTED = "run.budget_exhausted"
+    PLAN_UPDATED = "plan.updated"
     CONVERSATION_UNDO_APPLIED = "conversation.undo_applied"
     STEERING_REQUESTED = "steering.requested"
     STEERING_APPLIED = "steering.applied"
@@ -155,7 +156,7 @@ def correlation_field_error(
     return None
 
 
-CURRENT_EVENT_SCHEMA_VERSION = 22
+CURRENT_EVENT_SCHEMA_VERSION = 23
 MINIMUM_READABLE_EVENT_SCHEMA_VERSION = 1
 
 

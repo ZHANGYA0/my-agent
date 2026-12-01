@@ -14,6 +14,7 @@ Reducer 是纯函数式投影: 相同事件序列必须得到相同状态。它�
 
 from __future__ import annotations
 
+import hashlib
 from collections import defaultdict
 from collections.abc import Iterable
 from decimal import Decimal
@@ -36,6 +37,13 @@ from my_agent.domain.models import (
     SteeringRequest,
     TokenUsage,
     ToolCall,
+)
+from my_agent.domain.planning import (
+    PlanningPolicy,
+    PlanSnapshot,
+    PlanUpdate,
+    canonical_json,
+    check_transition,
 )
 from my_agent.runtime.invariants import validate_conversation_events, validate_run_events
 from my_agent.runtime.output_recovery import join_continuation
@@ -117,6 +125,9 @@ def apply_run_event(state: RunState, event: AgentEvent) -> None:
         # run.started 是恢复所需的“创世事件”: 输入、模型、指令、能力和预算都从这里装载。
         # 控制 Run(undo 等)没有普通用户消息, 因此不会把空 input 放进模型上下文。
         state.status = RunStatus.RUNNING
+        if payload.get("task_planning_policy") is not None:
+            state.task_planning_policy = PlanningPolicy.model_validate(
+                payload["task_planning_policy"])
         state.conversation_id = event.resolved_conversation_id
         state.parent_run_id = event.parent_run_id
         state.operation = str(payload.get("operation", "start"))
@@ -137,6 +148,25 @@ def apply_run_event(state: RunState, event: AgentEvent) -> None:
             state.budget = RunBudget.model_validate(raw_budget)
         if state.operation not in {"undo", "authorization_revoke", "eval_record", "compact"}:
             state.items.append(ModelInputItem.message("user", str(payload["input"])))
+    elif event.type == EventType.PLAN_UPDATED:
+        if state.task_planning_policy is None:
+            raise ValueError("Plan update requires a Run-start planning policy.")
+        update = PlanUpdate.model_validate(payload["update"])
+        arguments = payload["call"]["arguments"]
+        if (PlanUpdate.model_validate(arguments) != update
+                or hashlib.sha256(canonical_json(arguments).encode()).hexdigest()
+                != payload.get("arguments_sha256")):
+            raise ValueError("Plan event does not match its source call arguments.")
+        current_revision = state.plan.revision if state.plan else 0
+        if update.expected_revision != current_revision:
+            raise ValueError("Plan event was committed against a stale revision.")
+        check_transition(state.plan, update)
+        snapshot = PlanSnapshot.model_validate(payload["plan"])
+        if (snapshot.revision != current_revision + 1
+                or snapshot.updated_sequence != event.sequence
+                or snapshot.objective != update.objective or snapshot.steps != update.steps):
+            raise ValueError("Plan snapshot does not match its committed update.")
+        state.plan = snapshot
     elif event.type == EventType.TURN_STARTED:
         state.turns += 1
     elif event.type == EventType.MODEL_STARTED:

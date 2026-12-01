@@ -102,6 +102,8 @@ def _validate_correlations(events: list[AgentEvent]) -> None:
     approval_is_paused = False
     pending_steering_ids: set[UUID] = set()
     active_tool_call_ids: set[str] = set()
+    active_plan_calls: dict[str, Any] = {}
+    committed_plan_calls: set[str] = set()
     retry_source_id: UUID | None = None
     undo_target_id: UUID | None = None
     action_previews: dict[str, str] = {}
@@ -307,6 +309,19 @@ def _validate_correlations(events: list[AgentEvent]) -> None:
                         "tool.started contains an invalid contract snapshot."
                     )
             active_tool_call_ids.add(str(raw_call["call_id"]))
+            if raw_call.get("name") == "update_plan":
+                active_plan_calls[str(raw_call["call_id"])] = raw_call
+        elif event.type == EventType.PLAN_UPDATED:
+            raw_plan_call = event.payload.get("call")
+            if not isinstance(raw_plan_call, dict):
+                raise EventStreamInvariantError("Plan update requires its source call.")
+            plan_call = cast(dict[str, Any], raw_plan_call)
+            if (plan_call.get("name") != "update_plan"
+                    or plan_call.get("call_id") not in active_tool_call_ids
+                    or active_plan_calls.get(str(plan_call.get("call_id"))) != plan_call
+                    or str(plan_call.get("call_id")) in committed_plan_calls):
+                raise EventStreamInvariantError("Plan update must bind an active planning call.")
+            committed_plan_calls.add(str(plan_call["call_id"]))
         elif event.type == EventType.TOOL_PROGRESS:
             call_id = event.payload.get("call_id")
             progress = event.payload.get("progress")

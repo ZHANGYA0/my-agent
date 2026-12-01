@@ -22,7 +22,7 @@ import asyncio
 import hashlib
 import json
 import re
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import aclosing, suppress
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
@@ -42,6 +42,7 @@ from my_agent.context.media import (
     image_recovery_locations,
     image_references,
 )
+from my_agent.context.planning import current_plan_view, project_plan
 from my_agent.context.protocol import ContextBuilder, ContextCompactor, TokenEstimator
 from my_agent.context.tokens import HeuristicTokenEstimator
 from my_agent.context.tool_delivery import project_tool_result
@@ -152,6 +153,7 @@ from my_agent.observability.semantics import (
 from my_agent.policy.preview import ActionPreviewBuilder
 from my_agent.policy.protocol import PolicyEngine, PolicyOutcome
 from my_agent.runtime.output_recovery import continuation_prompt, join_continuation
+from my_agent.runtime.planning import PlanService
 from my_agent.runtime.reducer import (
     apply_run_event,
     reduce_authorizations,
@@ -161,6 +163,12 @@ from my_agent.runtime.reducer import (
 )
 from my_agent.storage.protocol import ConcurrencyError, EventStore
 from my_agent.storage.state_view import RuntimeStateReader
+from my_agent.tools.builtin.planning import (
+    PLAN_PROMPT,
+    PLAN_TOOL_NAME,
+    plan_tool_spec,
+    planning_policy,
+)
 from my_agent.tools.executor import (
     DefaultToolExecutor,
     ToolArgumentsError,
@@ -259,6 +267,7 @@ class RunOptions:
     """单次运行的确定性边界, 防止 Agent 无限制执行."""
 
     workspace: Path
+    task_planning_enabled: bool = False
     max_turns: int = 200
     max_total_tokens: int | None = None
     max_output_tokens_per_call: int | None = None
@@ -370,6 +379,9 @@ class AgentLoop:
         self._action_previewer = action_previewer or ActionPreviewBuilder()
         self._cancel_requests: dict[UUID, asyncio.Event] = {}
         self._record_locks: dict[UUID, asyncio.Lock] = {}
+        if any(spec.name == PLAN_TOOL_NAME for spec in registry.specs()):
+            raise ValueError("update_plan is reserved for Runtime's internal planning control.")
+        self._plans = PlanService(event_store, self._token_estimator, self._now)
 
     @property
     def model_capabilities(self) -> ModelProviderCapabilities:
@@ -385,7 +397,28 @@ class AgentLoop:
     def tool_specs(self) -> list[ToolSpec]:
         """返回组合根实际注册的公开 Tool Contract 快照。"""
 
-        return self._registry.specs()
+        return [*self._registry.specs(), *([plan_tool_spec()]
+                if self._options.task_planning_enabled else [])]
+
+    def _specs_for_state(self, state: RunState) -> list[ToolSpec]:
+        if state.task_planning_policy is None:
+            return self._registry.specs()
+        if state.task_planning_policy != planning_policy():
+            raise ValueError(
+                "Persisted planning contract differs; refusing to change an active Run.")
+        return [*self._registry.specs(), plan_tool_spec()]
+
+    async def read_current_plan(self, run_id: UUID) -> dict[str, object]:
+        """Internal state query for UI/audit; never registered as an LLM tool."""
+        return await self._plans.read_current_plan(run_id)
+
+    def _new_planning_snapshot(self) -> dict[str, Any]:
+        return ({"task_planning_policy": planning_policy().model_dump(mode="json")}
+                if self._options.task_planning_enabled else {})
+
+    def _build_planning_request(self, state: RunState) -> ModelRequest:
+        request = self._context_builder.build(state, self._specs_for_state(state))
+        return project_plan(request, state)
 
     def _capability_snapshot(self) -> dict[str, bool]:
         return cast(dict[str, bool], self.model_capabilities.model_dump(mode="json"))
@@ -442,11 +475,21 @@ class AgentLoop:
         self, workspace: Path, supplied: str
     ) -> tuple[str, dict[str, object] | None]:
         if self._instruction_assembler is None:
-            return supplied, None
+            return (f"{supplied}\n\n{PLAN_PROMPT}"
+                    if self._options.task_planning_enabled else supplied), None
         snapshot = await asyncio.to_thread(
             self._instruction_assembler.assemble, workspace, supplied
         )
-        return snapshot.text, snapshot.event_payload()
+        if not self._options.task_planning_enabled:
+            return snapshot.text, snapshot.event_payload()
+        text = f"{snapshot.text}\n\n{PLAN_PROMPT}"
+        payload = snapshot.event_payload()
+        payload["sha256"] = hashlib.sha256(text.encode()).hexdigest()
+        payload["sources"] = [*payload["sources"], {  # type: ignore[misc]
+            "kind": "runtime", "path": None, "version": "task-planning-v1",
+            "sha256": planning_policy().prompt_sha256, "bytes": len(PLAN_PROMPT.encode()),
+        }]
+        return text, payload
 
     async def start(
         self,
@@ -481,6 +524,7 @@ class AgentLoop:
                 "input": user_input,
                 "model": model,
                 "instructions": effective_instructions,
+                **self._new_planning_snapshot(),
                 **(
                     {"instruction_snapshot": instruction_snapshot}
                     if instruction_snapshot is not None
@@ -886,6 +930,8 @@ class AgentLoop:
                 "input": str(source_events[0].payload["input"]),
                 "model": source.model,
                 "instructions": source.instructions,
+                **({"task_planning_policy": source.task_planning_policy.model_dump(mode="json")}
+                   if source.task_planning_policy else {}),
                 **(
                     {"instruction_snapshot": source_events[0].payload["instruction_snapshot"]}
                     if "instruction_snapshot" in source_events[0].payload
@@ -1211,6 +1257,7 @@ class AgentLoop:
                 "input": user_input,
                 "model": model,
                 "instructions": effective_instructions,
+                **self._new_planning_snapshot(),
                 **(
                     {"instruction_snapshot": instruction_snapshot}
                     if instruction_snapshot is not None
@@ -1541,9 +1588,7 @@ class AgentLoop:
                     context_state = state.model_copy(
                         update={"items": [*selected_prior_messages, *state.items]}
                     )
-                    full_request = self._context_builder.build(
-                        context_state, self._registry.specs()
-                    )
+                    full_request = self._build_planning_request(context_state)
                     output_reservation = self._effective_output_cap(full_request, budget) or 4_096
                     full_request = full_request.model_copy(
                         update={"max_output_tokens": output_reservation}
@@ -1624,7 +1669,7 @@ class AgentLoop:
                 context_state = state.model_copy(
                     update={"items": [*selected_prior_messages, *state.items]}
                 )
-                request = self._context_builder.build(context_state, self._registry.specs())
+                request = self._build_planning_request(context_state)
                 threshold = self._options.compaction_threshold_tokens
                 while (
                     selected_prior_messages
@@ -1637,7 +1682,7 @@ class AgentLoop:
                     context_state = state.model_copy(
                         update={"items": [*selected_prior_messages, *state.items]}
                     )
-                    request = self._context_builder.build(context_state, self._registry.specs())
+                    request = self._build_planning_request(context_state)
             # Reserve a final synthesis call when either turns or wall time run low.
             # A late tool call may complete, but leave no time to use its result.
             # Omit tool schemas at this boundary. Some providers ignore
@@ -1729,6 +1774,16 @@ class AgentLoop:
                 # Repeating an exhausted thinking budget cannot advance the answer.
                 request = request.model_copy(update={"reasoning_effort": "none"})
             output_cap = self._effective_output_cap(request, budget)
+            if state.task_planning_policy is not None:
+                # Also guard legacy/custom builders: a plan cannot be silently discarded to fit.
+                capacity = self._v2_context_budget(request, budget, output_cap or 4096)
+                if not self._v2_request_fits(request, capacity.input_budget):
+                    async for event in self._emit_budget_exhausted(
+                        run_id, dimension="context_window", limit=max(1, capacity.input_budget),
+                        observed=self._token_estimator.estimate_request(request),
+                    ):
+                        yield event
+                    return
             if budget.max_total_tokens is not None:
                 estimated_input = self._token_estimator.estimate_request(request)
                 remaining = budget.max_total_tokens - state.usage.total_tokens
@@ -2014,8 +2069,11 @@ class AgentLoop:
                 except _RunCancelled:
                     return
                 except TimeoutError:
-                    if event := await flush_delta():
-                        yield event
+                    # Keep the local coroutine type explicit on exception-flow paths.
+                    pending_event = await cast(Callable[[], Awaitable[AgentEvent | None]],
+                                               flush_delta)()
+                    if pending_event is not None:
+                        yield pending_event
                     reserve_available = (
                         not (final_turn or final_window or force_terminal)
                         and terminal_reserve is not None
@@ -2057,8 +2115,11 @@ class AgentLoop:
                         yield event
                     return
                 except Exception as error:
-                    if event := await flush_delta():
-                        yield event
+                    # Keep the local coroutine type explicit on exception-flow paths.
+                    pending_event = await cast(Callable[[], Awaitable[AgentEvent | None]],
+                                               flush_delta)()
+                    if pending_event is not None:
+                        yield pending_event
                     model_span.set_error(type(error).__name__)
                     # Provider 异常被规范化成领域事件, 避免 SDK 异常类型泄漏到 API 层.
                     message = f"{type(error).__name__}: {error}"
@@ -2681,6 +2742,7 @@ class AgentLoop:
                 item
                 for item in reversed(request.items)
                 if item.kind == "message" and item.role == "user" and not item.output_continuation
+                and item.runtime_source != "task_plan"
             ),
             None,
         )
@@ -2782,7 +2844,8 @@ class AgentLoop:
             return await self._event_store.append(
                 run_id,
                 EventType.RUN_COMPLETED,
-                {"output": output},
+                {"output": output, **({"plan_at_final": current_plan_view(state)}
+                    if state.task_planning_policy else {})},
                 expected_sequence=state.last_sequence,
                 conversation_id=state.conversation_id,
             )
@@ -2866,6 +2929,79 @@ class AgentLoop:
         except StopAsyncIteration:
             return False, None
 
+    async def _handle_plan_call(
+        self, run_id: UUID, call: ToolCall,
+    ) -> AsyncGenerator[AgentEvent, None]:
+        """Trusted Run-metadata control; no executor, filesystem or external permission grant."""
+        events = await self._state_reader.load(run_id)
+        state = reduce_run(events, run_id=run_id)
+        if state.status != RunStatus.RUNNING:
+            return
+        if not any(e.type == EventType.TOOL_PROPOSED
+                   and e.payload.get("call", {}).get("call_id") == call.call_id for e in events):
+            yield await self._record(run_id, EventType.TOOL_PROPOSED,
+                                     {"call": call.model_dump(mode="json")})
+        spec = plan_tool_spec()
+        contract = self._tool_contract_snapshot(spec)
+        response = next((e for e in reversed(events) if e.type == EventType.MODEL_COMPLETED), None)
+        multiple = response is not None and sum(
+            c.get("name") == PLAN_TOOL_NAME for c in response.payload.get("tool_calls", [])
+        ) > 1
+        prior_started = next((e for e in events if e.type == EventType.TOOL_STARTED
+                              and e.payload["call"]["call_id"] == call.call_id), None)
+        error = None
+        if state.task_planning_policy is None:
+            error = "plan_not_enabled"
+        elif state.task_planning_policy != planning_policy():
+            error = "contract_changed_on_recovery"
+        elif multiple:
+            error = "multiple_plan_updates"
+        elif prior_started and (
+            prior_started.payload.get("contract") != contract
+            or prior_started.payload["call"] != call.model_dump(mode="json")
+        ):
+            error = "contract_changed_on_recovery"
+        if error:
+            yield await self._record(run_id, EventType.TOOL_FAILED, {
+                "call": call.model_dump(mode="json"), "error_code": error,
+                "execution_status": "not_executed", "contract": contract,
+                "output": json.dumps({"error_code": error, **current_plan_view(state)},
+                                     ensure_ascii=False),
+            })
+            return
+        if prior_started is None:
+            if not any(e.type == EventType.TOOL_AUTHORIZED
+                       and e.payload.get("call_id") == call.call_id for e in events):
+                yield await self._record(run_id, EventType.TOOL_AUTHORIZED, {
+                    "call_id": call.call_id, "tool_name": PLAN_TOOL_NAME,
+                    "risk_level": spec.risk_level.value, "basis": "internal_run_plan_only",
+                })
+            yield await self._record(run_id, EventType.TOOL_STARTED, {
+                "call": call.model_dump(mode="json"), "contract": contract,
+                "idempotency_key": f"{run_id}:{call.call_id}", "recovery": False,
+            })
+        outcome = await self._plans.update(
+            run_id, call, self._record_locks.setdefault(run_id, asyncio.Lock()),
+        )
+        if outcome.event is not None:
+            yield outcome.event
+        latest = await self._event_store.load_latest(run_id)
+        if latest and latest.type in {
+            EventType.RUN_CANCELLED, EventType.RUN_COMPLETED,
+            EventType.RUN_FAILED, EventType.RUN_BUDGET_EXHAUSTED,
+        }:
+            return
+        yield await self._record(
+            run_id, EventType.TOOL_FAILED if outcome.error_code else EventType.TOOL_COMPLETED, {
+                "call": call.model_dump(mode="json"),
+                "output": json.dumps(outcome.output, ensure_ascii=False),
+                "contract": contract, "output_format": "complete-v1",
+                "idempotency_key": f"{run_id}:{call.call_id}",
+                "recovery": prior_started is not None,
+                **({"error_code": outcome.error_code} if outcome.error_code else {}),
+            },
+        )
+
     async def _handle_call(
         self, run_id: UUID, call: ToolCall
     ) -> AsyncGenerator[tuple[AgentEvent, bool], None]:
@@ -2874,6 +3010,10 @@ class AgentLoop:
         此方法只做工具存在性和权限判断. 真正执行统一委托给 `_execute_call`.
         """
 
+        if call.name == PLAN_TOOL_NAME:
+            async for event in self._handle_plan_call(run_id, call):
+                yield event, False
+            return
         prior_events = await self._state_reader.load(run_id)
         if any(
             event.type == EventType.TOOL_STARTED
@@ -4188,8 +4328,7 @@ class AgentLoop:
         threshold = self._options.compaction_threshold_tokens
         if self._context_compactor is None or threshold is None:
             return None
-        tools = self._registry.specs()
-        request = self._context_builder.build(state, tools)
+        request = self._build_planning_request(state)
         before_tokens = self._token_estimator.estimate_request(request)
         if before_tokens < threshold:
             return None
