@@ -44,8 +44,10 @@ from my_agent.domain.models import (
     ActionPreview,
     ApprovalDecision,
     ApprovalScope,
+    ConversationToolGrant,
     RiskLevel,
     RunStatus,
+    SessionPermissionLevel,
 )
 from my_agent.observability.protocol import Observability
 from my_agent.observability.semantics import (
@@ -60,7 +62,7 @@ from my_agent.observability.semantics import (
 def _conversation_label(item: ConversationSummary) -> str:
     """列表里标出会话所属目录, 并带上最近一条用户消息."""
 
-    place = item.workspace_root or "未记录目录"
+    place = item.workspace_root or "Unknown workspace"
     if item.workspace_path not in {"", "."}:
         place = f"{place}/{item.workspace_path}"
     if item.preview:
@@ -103,6 +105,16 @@ class TerminalPort(Protocol):
         current: ModelOption | None,
     ) -> ModelOption | None: ...
 
+    async def choose_permission(
+        self,
+        options: tuple[tuple[str, str], ...],
+        *,
+        title: str,
+        current: str | None = None,
+    ) -> str | None: ...
+
+    def set_permission_level(self, level: SessionPermissionLevel) -> None: ...
+
     def set_model_names(self, names: Iterable[str]) -> None: ...
 
 
@@ -126,16 +138,16 @@ class ModelBinding(NamedTuple):
 
 
 class _PickerOption(NamedTuple):
-    value: ModelOption | UUID
+    value: ModelOption | UUID | str
     label: str
 
 
 _SLASH_COMMANDS = (
     _SlashCommand("/settings", "Open settings menu"),
+    _SlashCommand("/permissions", "Manage session permissions"),
     _SlashCommand("/new", "Start a new conversation"),
     _SlashCommand("/resume", "List or restore conversations"),
     _SlashCommand("/model", "Choose a model from the configured providers"),
-    _SlashCommand("/permissions", "List or revoke tools allowed in this session"),
     _SlashCommand("/compact", "Compact older conversation context"),
     _SlashCommand("/retry", "Retry the latest run"),
     _SlashCommand("/recover", "Recover an interrupted run"),
@@ -178,6 +190,20 @@ class _SlashCommandCompleter(Completer):
                     display=command.name,
                     display_meta=command.description,
                 )
+
+
+def _move_completion(buffer: Buffer, step: int) -> None:
+    state = buffer.complete_state
+    if state is None or not state.completions:
+        return
+    if state.original_document.text in {"/", "/settings "}:
+        # The menu highlights row zero even before prompt_toolkit selects a completion.
+        index = (state.complete_index or 0) + step
+        buffer.go_to_completion(index % len(state.completions))
+    elif step > 0:
+        buffer.complete_next()
+    else:
+        buffer.complete_previous()
 
 
 class _CommandMenu(ConditionalContainer):
@@ -310,7 +336,7 @@ class PromptToolkitTerminal:
         self._model = ""
         self._model_names = tuple(model_names)
         self._status = "● Ready"
-        self._session_approval_available = False
+        self._permission_level = SessionPermissionLevel.DEFAULT
         self._conversation_id: UUID | None = None
         self._input_tokens = 0
         self._output_tokens = 0
@@ -326,9 +352,9 @@ class PromptToolkitTerminal:
         self._has_scrollback = False
         self._scrollback_flush_scheduled = False
         self._scrollback_flush_task: asyncio.Task[None] | None = None
-        self._picker_future: asyncio.Future[ModelOption | UUID | None] | None = None
+        self._picker_future: asyncio.Future[ModelOption | UUID | str | None] | None = None
         self._picker_options: tuple[_PickerOption, ...] = ()
-        self._picker_current: ModelOption | UUID | None = None
+        self._picker_current: ModelOption | UUID | str | None = None
         self._picker_title = ""
         self._picker_index = 0
         self._picker_control = FormattedTextControl(
@@ -339,7 +365,11 @@ class PromptToolkitTerminal:
         )
         self._picker_window = Window(
             content=self._picker_control,
-            height=Dimension(min=1),
+            height=lambda: (
+                Dimension.exact(len(self._picker_options))
+                if self._status == "◆ Approval"
+                else Dimension(min=1)
+            ),
             wrap_lines=False,
             allow_scroll_beyond_bottom=False,
         )
@@ -394,6 +424,11 @@ class PromptToolkitTerminal:
         self._footer = FormattedTextControl(self._footer_text)
         bindings = KeyBindings()
 
+        @bindings.add("f2", eager=True)
+        def _permissions(_event: object) -> None:
+            if self._picker_future is None and self._status == "● Ready":
+                self._inputs.put_nowait("/permissions")
+
         @bindings.add("c-c")
         def _cancel_or_clear_input(_event: object) -> None:
             if self._picker_future is not None:
@@ -427,14 +462,14 @@ class PromptToolkitTerminal:
 
         @bindings.add("pageup", eager=True)
         def _previous_output_page(_event: Any) -> None:
-            if self._picker_future is not None:
+            if self._picker_future is not None and self._status != "◆ Approval":
                 self._move_pick(-8)
             else:
                 self._scroll_output(-1)
 
         @bindings.add("pagedown", eager=True)
         def _next_output_page(_event: Any) -> None:
-            if self._picker_future is not None:
+            if self._picker_future is not None and self._status != "◆ Approval":
                 self._move_pick(8)
             else:
                 self._scroll_output(1)
@@ -484,7 +519,7 @@ class PromptToolkitTerminal:
                 return
             buffer = event.current_buffer
             if buffer.complete_state is not None:
-                buffer.complete_previous()
+                _move_completion(buffer, -1)
             elif buffer.document.cursor_position_row == 0:
                 buffer.history_backward()
             else:
@@ -497,7 +532,7 @@ class PromptToolkitTerminal:
                 return
             buffer = event.current_buffer
             if buffer.complete_state is not None:
-                buffer.complete_next()
+                _move_completion(buffer, 1)
             elif buffer.document.cursor_position_row == buffer.document.line_count - 1:
                 buffer.history_forward()
             else:
@@ -539,7 +574,9 @@ class PromptToolkitTerminal:
             [
                 ConditionalContainer(
                     self._output,
-                    filter=Condition(lambda: self._picker_future is None),
+                    filter=Condition(
+                        lambda: self._picker_future is None or self._status == "◆ Approval"
+                    ),
                 ),
                 self._picker_panel,
                 Window(height=1, char="─", style="class:input.border"),
@@ -586,10 +623,8 @@ class PromptToolkitTerminal:
 
     async def read(self, prompt: str) -> str:
         running = prompt.startswith("[running]")
-        approving = prompt.startswith("approve ")
-        self._session_approval_available = approving and "[o/s/d]" in prompt
-        self._prompt = "↳ " if running else ("◆ " if approving else "❯ ")
-        self._status = "● Working" if running else ("◆ Approval" if approving else "● Ready")
+        self._prompt = "↳ " if running else "❯ "
+        self._status = "● Working" if running else "● Ready"
         if self._application is not None:
             self._application.invalidate()
         return await self._inputs.get()
@@ -695,7 +730,7 @@ class PromptToolkitTerminal:
             _PickerOption(UUID(conversation), f"{preview}  · {model}  · {conversation[:8]}")
             for conversation, _status, model, preview in rows
         )
-        selected = await self._choose(options, current, title="恢复历史会话")
+        selected = await self._choose(options, current, title="Resume a conversation")
         return selected if isinstance(selected, UUID) else None
 
     def set_model_names(self, names: Iterable[str]) -> None:
@@ -708,16 +743,38 @@ class PromptToolkitTerminal:
         current: ModelOption | None,
     ) -> ModelOption | None:
         options = tuple(_PickerOption(model, f"{model.provider}/{model.model}") for model in models)
-        selected = await self._choose(options, current, title="选择模型")
+        selected = await self._choose(options, current, title="Choose a model")
         return selected if isinstance(selected, ModelOption) else None
+
+    def set_permission_level(self, level: SessionPermissionLevel) -> None:
+        self._permission_level = level
+        if self._application is not None:
+            self._application.invalidate()
+
+    async def choose_permission(
+        self,
+        options: tuple[tuple[str, str], ...],
+        *,
+        title: str,
+        current: str | None = None,
+    ) -> str | None:
+        if current is None:
+            self._status = "◆ Approval"
+            self._follow_output = True
+        try:
+            items = tuple(_PickerOption(key, label) for key, label in options)
+            selected = await self._choose(items, current, title=title)
+            return selected if isinstance(selected, str) else None
+        finally:
+            self._status = "● Ready"
 
     async def _choose(
         self,
         options: tuple[_PickerOption, ...],
-        current: ModelOption | UUID | None,
+        current: ModelOption | UUID | str | None,
         *,
         title: str,
-    ) -> ModelOption | UUID | None:
+    ) -> ModelOption | UUID | str | None:
         if not options:
             return None
         application = self._application
@@ -732,7 +789,7 @@ class PromptToolkitTerminal:
             (index for index, option in enumerate(options) if option.value == current), 0
         )
         self._input.buffer.cancel_completion()
-        future: asyncio.Future[ModelOption | UUID | None] = (
+        future: asyncio.Future[ModelOption | UUID | str | None] = (
             asyncio.get_running_loop().create_future()
         )
         self._picker_future = future
@@ -751,7 +808,7 @@ class PromptToolkitTerminal:
         if self._application is not None:
             self._application.invalidate()
 
-    def _finish_pick(self, option: ModelOption | UUID | None) -> None:
+    def _finish_pick(self, option: ModelOption | UUID | str | None) -> None:
         if self._picker_future is not None and not self._picker_future.done():
             self._picker_future.set_result(option)
 
@@ -771,9 +828,11 @@ class PromptToolkitTerminal:
         return result
 
     def _picker_help(self) -> str:
+        if self._status == "◆ Approval":
+            return "  ↑/↓ Select · Enter Confirm · Esc Deny · PgUp/PgDn Scroll preview"
         return (
             f"  ({self._picker_index + 1}/{len(self._picker_options)}) "
-            "↑/↓ 选择 · 回车确认 · Esc 返回 · * 当前项"
+            "↑/↓ Select · Enter Confirm · Esc Back · * Current"
         )
 
     def _accept_input(self, buffer: Buffer) -> bool:
@@ -799,16 +858,14 @@ class PromptToolkitTerminal:
             status = "● Working · /cancel /steer"
         elif approving:
             status_style = "class:footer.approval"
-            status = (
-                "◆ Approval · o once / s session / d deny"
-                if self._session_approval_available
-                else "◆ Approval · o once / d deny"
-            )
+            status = "◆ Awaiting approval"
         else:
             status_style = "class:footer.status"
-            status = self._status
+            status = f"{self._status} · / Menu"
+        if self._permission_level != SessionPermissionLevel.DEFAULT:
+            status += f" · {_LEVEL_NAMES[self._permission_level]}"
         if not self._follow_output:
-            status += " · ↑历史"
+            status += " · ↑ History"
         left = f"{usage}  {status}"
         model = self._model or "starting…"
         available = max(0, width - get_cwidth(left) - 2)
@@ -1040,6 +1097,13 @@ class PromptToolkitTerminal:
             self._application.invalidate()
 
 
+_LEVEL_NAMES = {
+    SessionPermissionLevel.DEFAULT: "Default",
+    SessionPermissionLevel.TRUSTED: "Auto-approve R1",
+    SessionPermissionLevel.FULL: "Auto-approve R1/R2",
+}
+
+
 class TerminalAgent:
     """把终端输入映射为应用用例，并将事实事件渲染为交互投影。"""
 
@@ -1065,6 +1129,7 @@ class TerminalAgent:
         self._models = models
         self._select_model = select_model
         self._instructions = instructions
+        self._permission_level = SessionPermissionLevel.DEFAULT
         self._conversation_id: UUID | None = None
         self._latest_run_id: UUID | None = None
         self._active_run_id: UUID | None = None
@@ -1081,10 +1146,12 @@ class TerminalAgent:
         self._terminal.set_context(workspace=self._workspace, model=label)
         self._terminal.write("my-agent", style="bold")
         self._terminal.write(
-            "Type / for commands. Alt+Enter or Ctrl+J adds a new line.", style="dim"
+            "Press / for the menu · F2 for permissions · Alt+Enter or Ctrl+J for a new line",
+            style="dim",
         )
         self._terminal.write(
-            "滚轮 / PgUp / PgDn 浏览历史 · Ctrl+End 回到最新 · Shift+拖动选择文字", style="dim"
+            "Scroll or PgUp/PgDn for history · Ctrl+End for latest · Shift+drag to select text",
+            style="dim",
         )
         self._observability.increment(TUI_SESSION_STARTED_METRIC)
         while not self._exit_requested:
@@ -1122,7 +1189,7 @@ class TerminalAgent:
                 "  /settings                    open settings in the input area\n"
                 "  /resume [conversation-id]    list or restore conversations\n"
                 "  /model [provider/name]       choose or change the model\n"
-                "  /permissions                 list tools allowed in this session\n"
+                "  /permissions                 manage session permissions\n"
                 "  /permissions revoke <tool|all>  revoke session tool permissions\n"
                 "  /compact                     compact older context\n"
                 "  /retry                       retry the latest run\n"
@@ -1137,6 +1204,7 @@ class TerminalAgent:
             self._conversation_id = None
             self._latest_run_id = None
             self._terminal.set_conversation(None)
+            self._show_permission_level(SessionPermissionLevel.DEFAULT)
             self._terminal.write("已开始新会话。")
         elif name == "/resume":
             await self._resume_conversation(argument)
@@ -1292,38 +1360,77 @@ class TerminalAgent:
         self._terminal.write(f"该运行沿用原模型: {provider}/{view.state.model}", style="dim")
         return True
 
+    def _show_permission_level(self, level: SessionPermissionLevel) -> None:
+        self._permission_level = level
+        self._terminal.set_permission_level(level)
+
     async def _manage_permissions(self, argument: str) -> None:
-        if self._conversation_id is None:
-            self._terminal.write("当前没有会话授权；工具审批时选择 s 可授权本会话。")
-            return
         command, _, target = argument.partition(" ")
         target = target.strip()
         if argument and (command != "revoke" or not target):
-            self._terminal.write("用法: /permissions 或 /permissions revoke <tool|all>")
+            self._terminal.write("Press / and select /permissions to manage session permissions.")
             return
-        grants = await self._service.list_authorizations(self._conversation_id)
+        conversation_id = self._conversation_id
+        grants: list[ConversationToolGrant] = []
+        if conversation_id is not None:
+            conversation = (await self._service.get_conversation(conversation_id)).conversation
+            grants = conversation.tool_grants
+            permission = conversation.session_permission
+            self._show_permission_level(
+                permission.level if permission else SessionPermissionLevel.DEFAULT
+            )
         if not argument:
-            if not grants:
-                self._terminal.write("本会话没有有效的工具授权。")
+            options = (
+                ("default", "Default · Ask for each tool"),
+                ("trusted", "Auto-approve R1 · Workspace writes"),
+                ("full", "Auto-approve R1/R2 · Writes, commands, network and external actions"),
+                *(
+                    (f"revoke:{g.tool_name}", f"Revoke {g.tool_name} (v{g.tool_version})")
+                    for g in grants
+                ),
+            )
+            choice = await self._terminal.choose_permission(
+                options,
+                current=self._permission_level.value,
+                title="Session permissions · Resets tool approvals · R3 needs two confirmations",
+            )
+            if choice is None:
                 return
-            self._terminal.write("本会话已授权的工具：")
-            for grant in grants:
-                self._terminal.write(f"  {grant.tool_name} (v{grant.tool_version})")
-            self._terminal.write("使用 /permissions revoke <tool|all> 撤销。")
+            if choice.startswith("revoke:"):
+                target = choice.removeprefix("revoke:")
+            else:
+                await self._set_permission_level(SessionPermissionLevel(choice), bool(grants))
+                return
+        if target == "all":
+            await self._set_permission_level(SessionPermissionLevel.DEFAULT, bool(grants))
             return
-        selected = [grant for grant in grants if target == "all" or grant.tool_name == target]
-        if not selected:
-            self._terminal.write("未找到对应的有效工具授权。")
+        selected = [g for g in grants if g.tool_name == target]
+        if not selected or conversation_id is None:
+            self._terminal.write("No active approval found for this tool.")
             return
         for grant in selected:
             try:
-                await self._service.revoke_authorization(
-                    self._conversation_id, grant.grant_event_id
-                )
+                await self._service.revoke_authorization(conversation_id, grant.grant_event_id)
             except ValueError:
-                self._terminal.write("当前无法撤销授权；请先完成或取消会话中的运行。")
+                self._terminal.write("Finish or cancel the current run before revoking approval.")
                 return
-        self._terminal.write("已撤销授权；后续调用这些工具将重新询问。")
+        self._terminal.write("Approval revoked. You'll be asked again next time.")
+
+    async def _set_permission_level(
+        self,
+        level: SessionPermissionLevel,
+        has_grants: bool,
+    ) -> None:
+        if self._conversation_id is not None and (level != self._permission_level or has_grants):
+            try:
+                await self._service.set_session_permission(self._conversation_id, level)
+            except ValueError:
+                self._terminal.write("Finish or cancel the run before changing permissions.")
+                return
+        self._show_permission_level(level)
+        self._terminal.write(
+            f"Session permissions · {_LEVEL_NAMES[level]}. R3 still requires two confirmations."
+        )
 
     async def _resume_conversation(self, raw_id: str) -> None:
         if not raw_id:
@@ -1343,7 +1450,7 @@ class TerminalAgent:
                     return
                 raw_id = str(chosen)
             else:
-                self._terminal.write("还没有历史会话。")
+                self._terminal.write("No conversations to resume.")
                 return
         try:
             conversation_id = UUID(raw_id)
@@ -1368,6 +1475,10 @@ class TerminalAgent:
         self._terminal.set_context(workspace=self._workspace, model=label)
         self._terminal.set_conversation(None)
         self._terminal.set_conversation(conversation_id)
+        permission = view.conversation.session_permission
+        self._show_permission_level(
+            permission.level if permission else SessionPermissionLevel.DEFAULT
+        )
         self._terminal.write(
             f"已恢复 {conversation_id}（{len(view.conversation.messages)} 条可见消息）。"
         )
@@ -1402,7 +1513,14 @@ class TerminalAgent:
                     self._latest_model_failure = event
                 elif event.type == EventType.RUN_FAILED:
                     self._render_event(event)
-        if latest.status == RunStatus.RUNNING:
+        if latest.status == RunStatus.PAUSED:
+            pending = (await self._service.get(latest.run_id)).state.pending_action_preview
+            if pending is not None:
+                self._terminal.write(pending.summary)
+                if pending.diff:
+                    self._terminal.show_diff(pending.diff)
+            await self._after_stream()
+        elif latest.status == RunStatus.RUNNING:
             self._terminal.write("检测到中断的运行, 正在从 AgentEvent 恢复。")
             await self._consume_stream(self._service.stream_recover(latest.run_id))
 
@@ -1414,6 +1532,7 @@ class TerminalAgent:
                 model=self._model,
                 instructions=self._instructions,
                 workspace=self._workspace,
+                permission_level=self._permission_level,
             )
         else:
             stream = self._service.stream_follow_up(
@@ -1622,9 +1741,14 @@ class TerminalAgent:
                 diff = preview.get("diff")
                 if isinstance(diff, str) and diff:
                     self._terminal.show_diff(diff)
+        elif event.type == EventType.SESSION_PERMISSION_SET:
+            self._show_permission_level(SessionPermissionLevel(event.payload["level"]))
+            self._terminal.write(f"Session permissions · {_LEVEL_NAMES[self._permission_level]}")
         elif event.type == EventType.AUTHORIZATION_GRANTED:
             tool_name = str(event.payload.get("tool_name", "tool"))
-            self._terminal.write(f"已授权本会话使用 {tool_name}；/permissions 可查看和撤销。")
+            self._terminal.write(
+                f"Allowed {tool_name} for this session. Select /permissions to revoke access."
+            )
         elif event.type in {EventType.CONTEXT_COMPACTED, EventType.CONVERSATION_CONTEXT_COMPACTED}:
             self._terminal.write("◇ Context compacted from original messages", style="dim")
         elif event.type == EventType.RUN_FAILED:
@@ -1659,9 +1783,11 @@ class TerminalAgent:
             return
         preview = view.state.pending_action_preview
         if preview is None:
-            self._terminal.write("Run 已暂停，但没有可验证的动作预览。", style="red")
+            self._terminal.write("Run paused. No verifiable action preview available.", style="red")
             return
-        decision, scope = await self._read_approval_choice(preview)
+        decision, scope = await self._read_approval_choice(
+            preview, confirmation=view.state.pending_approval_stage == "confirmation"
+        )
         await self._consume_stream(
             self._service.stream_resume(
                 view.state.run_id,
@@ -1672,32 +1798,40 @@ class TerminalAgent:
         )
 
     async def _read_approval_choice(
-        self, preview: ActionPreview
+        self,
+        preview: ActionPreview,
+        *,
+        confirmation: bool = False,
     ) -> tuple[ApprovalDecision, ApprovalScope]:
-        conversation_allowed = preview.details.get("risk_level") in {
+        options = [("once", "Confirm this action" if confirmation else "Allow once")]
+        if not confirmation and preview.details.get("risk_level") in {
             risk.value for risk in RiskLevel if risk.supports_conversation_authorization
-        }
-        if conversation_allowed:
-            tool_name = str(preview.details.get("tool", "此工具"))
-            self._terminal.write(
-                f"选择 s 将允许本会话后续使用 {tool_name}，包括不同参数；可用 /permissions 撤销。"
+        }:
+            tool_name = str(preview.details.get("tool", "this tool"))
+            options.extend(
+                [
+                    (
+                        "conversation",
+                        f"Allow {tool_name} this session, even with different arguments",
+                    ),
+                    (
+                        "conversation_all",
+                        "Allow all R1/R2 tools this session, including commands and network access",
+                    ),
+                ]
             )
-        prompt = (
-            "approve once/session or deny? [o/s/d] "
-            if conversation_allowed
-            else "approve once or deny? [o/d] "
+        options.append(("deny", "Deny"))
+        choice = await self._terminal.choose_permission(
+            tuple(options),
+            title=(
+                "R3 · Final confirmation"
+                if confirmation
+                else "Tool approval · R3 requires two confirmations"
+            ),
         )
-        allowed = {"o", "s", "d"} if conversation_allowed else {"o", "d"}
-        while True:
-            answer = (await self._terminal.read(prompt)).strip().lower()
-            if answer not in allowed:
-                choices = "o、s 或 d" if conversation_allowed else "o 或 d"
-                self._terminal.write(f"请输入 {choices}。")
-                continue
-            if answer == "d":
-                return ApprovalDecision.DENY, ApprovalScope.ONCE
-            scope = ApprovalScope.CONVERSATION if answer == "s" else ApprovalScope.ONCE
-            return ApprovalDecision.APPROVE, scope
+        if choice is None or choice == "deny" or choice not in dict(options):
+            return ApprovalDecision.DENY, ApprovalScope.ONCE
+        return ApprovalDecision.APPROVE, ApprovalScope(choice)
 
 
 def _answer_display_text(text: str) -> str:

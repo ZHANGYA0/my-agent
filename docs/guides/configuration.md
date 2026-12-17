@@ -508,19 +508,28 @@ R1 和 R2 可只批准当前动作，也可向当前会话授予同名、同版�
 R3 必须对同一 action digest 先批准、再二次确认。仅改变 Prompt 或外部页面内容不能
 替代这层确定性检查。
 
-工具审批时输入 `o` 只批准本次，输入 `s` 允许本会话后续使用该工具（包括不同参数），输入 `d` 拒绝。
-会话授权不会扩大域名白名单、工作区范围或沙箱权限。恢复同一会话会恢复有效授权；`/new` 创建的新会话需要重新授权。
-R3 审批仅提供 `o/d`，保留两次确认。
+### 通过菜单设置会话权限
 
-在交互终端中管理授权：
+在本地交互终端空闲时按 **/** 打开菜单，按一次 ↓ 选中 `/permissions`（Manage session permissions），回车打开权限列表。
+用 ↑/↓ 选择等级，回车确认，Esc 取消。第一条消息发出前也可设置。按 **F2** 可直接打开权限列表。
+菜单中的星号标示当前等级。切换等级会清除之前单独批准的工具，也可以在菜单中单独撤销某个工具。
 
-```text
-/permissions                          查看本会话已授权的工具
-/permissions revoke run_command       撤销某个工具，后续调用重新询问
-/permissions revoke all               撤销本会话全部工具授权
-```
+| 选项 | 本会话内的行为 |
+|---|---|
+| Default | 恢复逐工具审批，清除现有会话授权 |
+| Auto-approve R1 | 工作区写入自动放行，R2 仍需审批 |
+| Auto-approve R1/R2 | 工作区写入、命令执行、联网、浏览器及其他 R2 外部操作均自动放行 |
 
-CLI 的单次恢复命令也可使用 `my-agent resume <run-id> --decision approve --scope conversation`。
+遇到 R1/R2 审批时，选择 **Allow once** 仅批准本次，选择带工具名称的选项可授权本会话重复使用该工具。
+选择 **Allow all R1/R2 tools this session** 可授权全部 R1/R2 工具。选择 **Deny** 或按 Esc 拒绝本次。
+R3 只提供本次允许和拒绝，保留二次确认。
+
+会话权限不会扩大域名白名单、工作区范围或沙箱权限。恢复同一会话会恢复有效授权。
+新会话始终从默认等级开始，即使工作区相同。只在信任当前任务和工具时开启 R1/R2 免审。
+
+原有 `/permissions` 入口也会打开菜单。`/permissions revoke run_command` 可撤销单项授权，
+`/permissions revoke all` 可恢复默认。CLI 的单次恢复命令支持 `--scope conversation`
+授权当前工具，或 `--scope conversation_all` 授权当前会话全部 R1/R2 工具。
 授权和撤销均保存在当前会话的事件记录中，重启后仍可查看和恢复。
 
 Phase 1 已覆盖 Run/Turn/Model/Context/Policy/Approval/Sandbox/Storage Span、事件派生 Metrics、脱敏审计和

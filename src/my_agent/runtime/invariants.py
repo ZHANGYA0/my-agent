@@ -15,8 +15,13 @@ from math import isfinite
 from typing import Any, cast
 from uuid import UUID
 
-from my_agent.domain.events import AgentEvent, EventType, legacy_correlation_id
-from my_agent.domain.models import RiskLevel
+from my_agent.domain.events import (
+    CONTROL_RUN_OPERATIONS,
+    AgentEvent,
+    EventType,
+    legacy_correlation_id,
+)
+from my_agent.domain.models import ApprovalScope, RiskLevel, SessionPermissionLevel
 
 
 class EventStreamInvariantError(ValueError):
@@ -100,6 +105,7 @@ def _validate_correlations(events: list[AgentEvent]) -> None:
     active_route_id: str | None = None
     pending_approval_id: UUID | None = None
     approval_is_paused = False
+    session_approvals: set[str] = set()
     pending_steering_ids: set[UUID] = set()
     active_tool_call_ids: set[str] = set()
     active_plan_calls: dict[str, Any] = {}
@@ -253,10 +259,36 @@ def _validate_correlations(events: list[AgentEvent]) -> None:
                     )
                 if event.payload.get("stage") != pending_approval_stage:
                     raise EventStreamInvariantError("Approved action stage does not match request.")
+                if event.payload.get("scope") == ApprovalScope.CONVERSATION_ALL:
+                    session_approvals.add(str(event.approval_id))
             pending_approval_id = None
             approval_is_paused = False
             pending_approval_digest = None
             pending_approval_stage = None
+        elif event.type == EventType.SESSION_PERMISSION_SET:
+            if event.payload.get("source") != "user" or event.payload.get("level") not in {
+                level.value for level in SessionPermissionLevel
+            }:
+                raise EventStreamInvariantError("Invalid session permission decision.")
+            source_id = event.payload.get("source_approval_id")
+            if source_id is None:
+                # Steering may arrive just after run.started and before the preset is recorded.
+                if events[0].payload.get("operation", "start") not in {
+                    "start",
+                    "session_permission",
+                } or any(
+                    prior.type != EventType.STEERING_REQUESTED
+                    for prior in events[1 : event.sequence - 1]
+                ):
+                    raise EventStreamInvariantError("Unexpected session permission change.")
+            elif (
+                not isinstance(source_id, str)
+                or source_id not in session_approvals
+                or event.payload["level"] != SessionPermissionLevel.FULL
+            ):
+                raise EventStreamInvariantError("Session permission requires its source approval.")
+            else:
+                session_approvals.remove(source_id)
         elif event.type == EventType.AUTHORIZATION_GRANTED:
             if event.schema_version >= 15:
                 if event.payload.get("risk_level") not in {
@@ -697,7 +729,7 @@ def validate_conversation_events(events: Iterable[AgentEvent]) -> list[AgentEven
                 ) from error
             if source_run_id != start.parent_run_id or source_run_id not in start_by_run:
                 raise EventStreamInvariantError("Retry run must be a child of its source run.")
-        if operation not in {"undo", "authorization_revoke", "eval_record", "compact"}:
+        if operation not in CONTROL_RUN_OPERATIONS:
             continue
         applied = next(
             (event for event in run_events if event.type == EventType.CONVERSATION_UNDO_APPLIED),

@@ -17,7 +17,9 @@
 - `run_command` 被标为 R2，执行前必须由用户批准。
 
 Web 使用专用网络 adapter 完成 URL、解析地址、redirect 和正文大小边界；真实浏览器与 stdio MCP 进程
-仍通过 SandboxBackend。网络访问、浏览器交互和 MCP 调用均为 R2，Prompt 和工具返回内容不能跳过逐次审批。
+仍通过 SandboxBackend。网络访问、浏览器交互和 MCP 调用均为 R2。用户可在审批菜单中授权本次、当前工具
+或本会话全部 R1/R2 工具。空闲时按 / 打开菜单，选择 [/permissions](configuration.md#通过菜单设置会话权限) 可切换等级或撤销授权。
+Prompt 和工具返回内容不能更改权限。
 交互式浏览器把一组有界步骤绑定为一个 action digest，使用临时 profile；下载只能落到新的工作区路径，
 付款和 CAPTCHA 不在支持范围。Secret reference 在执行边界解析，并在浏览器结果返回前再次消毒。
 

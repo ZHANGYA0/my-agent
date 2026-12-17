@@ -16,6 +16,7 @@ from my_agent.domain.models import (
     ModelResponse,
     RiskLevel,
     RunStatus,
+    SessionPermissionLevel,
     ToolCall,
     ToolIdempotency,
     ToolSideEffect,
@@ -25,7 +26,7 @@ from my_agent.policy.default import DefaultPolicyEngine
 from my_agent.policy.protocol import PolicyOutcome
 from my_agent.runtime.invariants import validate_conversation_events
 from my_agent.runtime.loop import AgentLoop, RunOptions
-from my_agent.runtime.reducer import reduce_run
+from my_agent.runtime.reducer import reduce_conversation, reduce_permissions, reduce_run
 from my_agent.storage.in_memory_event_store import InMemoryEventStore
 from my_agent.tools.builtin.files import WriteTextFileTool
 from my_agent.tools.executor import DefaultToolExecutor
@@ -243,7 +244,11 @@ async def test_r3_requires_two_digest_bound_confirmations(tmp_path: Path) -> Non
 
 
 @pytest.mark.asyncio
-async def test_r3_cannot_be_promoted_to_conversation_authorization(tmp_path: Path) -> None:
+@pytest.mark.parametrize("scope", [ApprovalScope.CONVERSATION, ApprovalScope.CONVERSATION_ALL])
+async def test_r3_cannot_be_promoted_to_conversation_authorization(
+    tmp_path: Path,
+    scope: ApprovalScope,
+) -> None:
     tool = RiskTool(RiskLevel.R3_DESTRUCTIVE)
     provider = ScriptedProvider(
         [ModelResponse(tool_calls=[ToolCall(call_id="external", name="risk_action", arguments={})])]
@@ -258,9 +263,169 @@ async def test_r3_cannot_be_promoted_to_conversation_authorization(tmp_path: Pat
                 first[0].run_id,
                 ApprovalDecision.APPROVE,
                 action_digest=state.pending_action_preview.action_digest,
-                scope=ApprovalScope.CONVERSATION,
+                scope=scope,
             )
         )
+    assert tool.executions == 0
+
+
+@pytest.mark.asyncio
+async def test_steering_during_session_preset_keeps_event_order(tmp_path: Path) -> None:
+    runtime, store = build_runtime(tmp_path, ScriptedProvider([]), [])
+    stream = runtime.start(
+        "test",
+        model="test",
+        instructions="safe",
+        permission_level=SessionPermissionLevel.FULL,
+    )
+    try:
+        started = await anext(stream)
+        await runtime.steer(started.run_id, "extra context")
+        permission = await anext(stream)
+        projection = reduce_conversation(await store.load_conversation(started.run_id))
+        assert projection.session_permission is not None
+        assert projection.session_permission.event_id == permission.id
+    finally:
+        await stream.aclose()
+
+
+@pytest.mark.asyncio
+async def test_all_tools_choice_crosses_tools_but_not_sessions(tmp_path: Path) -> None:
+    tool = RiskTool(RiskLevel.R2_EXTERNAL_OR_COMMAND)
+    write = ToolCall(
+        call_id="write",
+        name="write_text_file",
+        arguments={"path": "a.txt", "content": "a"},
+    )
+    external = ModelResponse(tool_calls=[ToolCall(call_id="external", name="risk_action")])
+    runtime, store = build_runtime(
+        tmp_path,
+        ScriptedProvider(
+            [
+                ModelResponse(tool_calls=[write]),
+                external,
+                ModelResponse(final_text="done"),
+            ]
+        ),
+        [WriteTextFileTool(), tool],
+    )
+    first = await collect(runtime.start("write", model="test", instructions="safe"))
+    session = first[0].run_id
+    state = reduce_run(first)
+    assert state.pending_action_preview is not None
+    with pytest.raises(ValueError, match="active"):
+        await collect(runtime.set_session_permission(session, SessionPermissionLevel.FULL))
+    with pytest.raises(ValueError, match="digest"):
+        await collect(
+            runtime.resume(
+                session,
+                ApprovalDecision.APPROVE,
+                action_digest="0" * 64,
+                scope=ApprovalScope.CONVERSATION_ALL,
+            )
+        )
+    assert reduce_permissions(await store.load_conversation(session)) == (None, [])
+    results = await collect(
+        runtime.resume(
+            session,
+            ApprovalDecision.APPROVE,
+            action_digest=state.pending_action_preview.action_digest,
+            scope=ApprovalScope.CONVERSATION_ALL,
+        )
+    )
+    grant = next(e for e in results if e.type == EventType.SESSION_PERMISSION_SET)
+    automatic = next(e for e in results if e.type == EventType.TOOL_AUTHORIZED)
+    assert automatic.payload["authorization_event_id"] == str(grant.id)
+    assert grant.payload["source_approval_id"] == str(state.pending_approval_id)
+    tampered = grant.model_copy(
+        update={
+            "payload": {**grant.payload, "source_approval_id": str(uuid4())},
+        }
+    )
+    with pytest.raises(ValueError, match="source approval"):
+        reduce_run([tampered if e.id == grant.id else e for e in first + results])
+    assert (tmp_path / "a.txt").read_text() == "a"
+    assert tool.executions == 1
+
+    restored, _ = build_runtime(
+        tmp_path,
+        ScriptedProvider(
+            [
+                external,
+                ModelResponse(final_text="done"),
+                external,
+                external,
+            ]
+        ),
+        [tool],
+        store=store,
+    )
+    follow = await collect(restored.follow_up(session, "next", model="test", instructions="safe"))
+    assert reduce_run(follow).status == RunStatus.COMPLETED
+    assert tool.executions == 2
+    other = await collect(restored.start("new", model="test", instructions="safe"))
+    assert reduce_run(other).status == RunStatus.PAUSED
+    await collect(restored.set_session_permission(session, SessionPermissionLevel.DEFAULT))
+    history = await store.load_conversation(session)
+    projection = reduce_conversation(reversed(history))
+    assert projection.session_permission is not None
+    assert projection.session_permission.level == SessionPermissionLevel.DEFAULT
+    assert [m.content for m in projection.messages if m.role == "user"] == ["write", "next"]
+    reset = await collect(restored.follow_up(session, "reset", model="test", instructions="safe"))
+    assert reduce_run(reset).status == RunStatus.PAUSED
+    assert tool.executions == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "level,risk",
+    [
+        (SessionPermissionLevel.TRUSTED, RiskLevel.R2_EXTERNAL_OR_COMMAND),
+        (SessionPermissionLevel.FULL, RiskLevel.R3_DESTRUCTIVE),
+    ],
+)
+async def test_preselected_permissions_do_not_exceed_level(
+    tmp_path: Path,
+    level: SessionPermissionLevel,
+    risk: RiskLevel,
+) -> None:
+    tool = RiskTool(risk)
+    provider = ScriptedProvider(
+        [
+            ModelResponse(
+                tool_calls=[
+                    ToolCall(
+                        call_id="write",
+                        name="write_text_file",
+                        arguments={"path": "a.txt", "content": "a"},
+                    )
+                ]
+            ),
+            ModelResponse(tool_calls=[ToolCall(call_id="external", name="risk_action")]),
+        ]
+    )
+    runtime, _ = build_runtime(tmp_path, provider, [WriteTextFileTool(), tool])
+    first = await collect(
+        runtime.start(
+            "test",
+            model="test",
+            instructions="safe",
+            permission_level=level,
+        )
+    )
+    assert (tmp_path / "a.txt").is_file()
+    state = reduce_run(first)
+    assert state.status == RunStatus.PAUSED
+    assert state.pending_action_preview is not None
+    if risk == RiskLevel.R3_DESTRUCTIVE:
+        second = await collect(
+            runtime.resume(
+                first[0].run_id,
+                ApprovalDecision.APPROVE,
+                action_digest=state.pending_action_preview.action_digest,
+            )
+        )
+        assert reduce_run(first + second).pending_approval_stage == "confirmation"
     assert tool.executions == 0
 
 

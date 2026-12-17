@@ -404,6 +404,22 @@ class ActionPreview(BaseModel):
     action_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
+class SessionPermissionLevel(StrEnum):
+    DEFAULT = "default"
+    TRUSTED = "trusted"
+    FULL = "full"
+
+    def allows(self, risk: RiskLevel) -> bool:
+        if self == self.TRUSTED:
+            return risk == RiskLevel.R1_WORKSPACE_WRITE
+        return self == self.FULL and risk.supports_conversation_authorization
+
+
+class SessionPermission(BaseModel):
+    level: SessionPermissionLevel
+    event_id: UUID
+
+
 class ConversationToolGrant(BaseModel):
     """从 append-only 授权事件重建的会话级最小权限。"""
 
@@ -470,6 +486,7 @@ class ApprovalScope(StrEnum):
 
     ONCE = "once"
     CONVERSATION = "conversation"
+    CONVERSATION_ALL = "conversation_all"
 
 
 class ConversationMessage(BaseModel):
@@ -513,6 +530,8 @@ class ConversationProjection(BaseModel):
     runs: list[ConversationRunProjection] = []
     messages: list[ConversationMessage] = []
     undone_run_ids: list[UUID] = []
+    session_permission: SessionPermission | None = None
+    tool_grants: list[ConversationToolGrant] = Field(default_factory=list[ConversationToolGrant])
 
     @property
     def latest_run(self) -> ConversationRunProjection:

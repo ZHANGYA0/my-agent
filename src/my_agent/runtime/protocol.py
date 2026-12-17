@@ -13,6 +13,7 @@ from my_agent.domain.models import (
     ApprovalScope,
     ModelProviderCapabilities,
     RunBudget,
+    SessionPermissionLevel,
 )
 
 
@@ -31,6 +32,7 @@ class AgentRuntime(Protocol):
         budget: RunBudget | None = None,
         run_id: UUID | None = None,
         workspace: Path | None = None,
+        permission_level: SessionPermissionLevel = SessionPermissionLevel.DEFAULT,
     ) -> AsyncIterator[AgentEvent]: ...
 
     def resume(
@@ -57,6 +59,12 @@ class AgentRuntime(Protocol):
 
     def undo(
         self, conversation_id: UUID, *, new_run_id: UUID | None = None
+    ) -> AsyncIterator[AgentEvent]: ...
+
+    def set_session_permission(
+        self,
+        conversation_id: UUID,
+        level: SessionPermissionLevel,
     ) -> AsyncIterator[AgentEvent]: ...
 
     def revoke_authorization(

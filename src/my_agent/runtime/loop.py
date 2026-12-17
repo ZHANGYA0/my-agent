@@ -60,7 +60,6 @@ from my_agent.domain.models import (
     ApprovalDecision,
     ApprovalScope,
     ConversationMessage,
-    ConversationToolGrant,
     ModelInputItem,
     ModelPricing,
     ModelProviderCapabilities,
@@ -71,6 +70,7 @@ from my_agent.domain.models import (
     RunBudget,
     RunState,
     RunStatus,
+    SessionPermissionLevel,
     SourceReferenceKind,
     TokenUsage,
     ToolCall,
@@ -156,8 +156,8 @@ from my_agent.runtime.output_recovery import continuation_prompt, join_continuat
 from my_agent.runtime.planning import PlanService
 from my_agent.runtime.reducer import (
     apply_run_event,
-    reduce_authorizations,
     reduce_conversation,
+    reduce_permissions,
     reduce_run,
     unresolved_tool_calls,
 )
@@ -500,6 +500,7 @@ class AgentLoop:
         budget: RunBudget | None = None,
         run_id: UUID | None = None,
         workspace: Path | None = None,
+        permission_level: SessionPermissionLevel = SessionPermissionLevel.DEFAULT,
     ) -> AsyncGenerator[AgentEvent, None]:
         """创建根 Run, 写入首条事实后持续推进到终态或暂停态。
 
@@ -542,6 +543,12 @@ class AgentLoop:
             expected_sequence=0,
             conversation_id=current_run_id,
         )
+        if permission_level != SessionPermissionLevel.DEFAULT:
+            yield await self._record(
+                current_run_id,
+                EventType.SESSION_PERMISSION_SET,
+                {"level": permission_level.value, "source": "user"},
+            )
         async with aclosing(self._continue(current_run_id, operation="start")) as delegated_events:
             async for event in delegated_events:
                 yield event
@@ -611,11 +618,16 @@ class AgentLoop:
                 raise ValueError(
                     "The action changed after preview; request a new approval preview."
                 )
-            if (
-                scope == ApprovalScope.CONVERSATION
-                and not spec.risk_level.supports_conversation_authorization
-            ):
+        if (
+            decision == ApprovalDecision.APPROVE
+            and not approval_expired
+            and (scope != ApprovalScope.ONCE)
+        ):
+            spec = self._registry.get(call.name).spec
+            if not spec.risk_level.supports_conversation_authorization:
                 raise ValueError("Conversation authorization is limited to R1/R2 tools.")
+            if approval_event.schema_version < 15:
+                raise ValueError("Conversation authorization requires a verified preview.")
 
         if approval_expired:
             yield await self._record(
@@ -685,7 +697,17 @@ class AgentLoop:
                     approval_id=confirmation_id,
                 )
                 return
-            if scope == ApprovalScope.CONVERSATION:
+            if scope == ApprovalScope.CONVERSATION_ALL:
+                yield await self._record(
+                    run_id,
+                    EventType.SESSION_PERMISSION_SET,
+                    {
+                        "level": SessionPermissionLevel.FULL.value,
+                        "source": "user",
+                        "source_approval_id": str(approval_id),
+                    },
+                )
+            elif scope == ApprovalScope.CONVERSATION:
                 yield await self._record(
                     run_id,
                     EventType.AUTHORIZATION_GRANTED,
@@ -903,6 +925,8 @@ class AgentLoop:
             raise ValueError(f"Run {run_id} cannot be retried from {source.status.value}.")
         if source.operation == "undo":
             raise ValueError("Undo control runs cannot be retried.")
+        if source.operation in {"session_permission", "authorization_revoke"}:
+            raise ValueError("Permission changes cannot be retried.")
         self._reject_control_after_tool_execution(source_events, operation="retry")
         if any(
             event.type in {EventType.STEERING_REQUESTED, EventType.STEERING_APPLIED}
@@ -990,7 +1014,8 @@ class AgentLoop:
             (
                 run
                 for run in reversed(projection.runs)
-                if run.operation != "undo" and not run.undone
+                if run.operation not in {"undo", "session_permission", "authorization_revoke"}
+                and not run.undone
             ),
             None,
         )
@@ -1054,14 +1079,30 @@ class AgentLoop:
         yield applied
         yield completed
 
-    async def revoke_authorization(
+    def revoke_authorization(
         self,
         conversation_id: UUID,
         grant_event_id: UUID,
         *,
         new_run_id: UUID | None = None,
     ) -> AsyncGenerator[AgentEvent, None]:
-        """追加会话授权撤销控制 Run; 授权历史仍可完整审计。"""
+        return self._change_permissions(conversation_id, grant_event_id, new_run_id=new_run_id)
+
+    def set_session_permission(
+        self,
+        conversation_id: UUID,
+        level: SessionPermissionLevel,
+    ) -> AsyncGenerator[AgentEvent, None]:
+        return self._change_permissions(conversation_id, level)
+
+    async def _change_permissions(
+        self,
+        conversation_id: UUID,
+        change: UUID | SessionPermissionLevel,
+        *,
+        new_run_id: UUID | None = None,
+    ) -> AsyncGenerator[AgentEvent, None]:
+        """Record a user-selected level or revoke one active tool grant."""
 
         conversation_events = await self._state_reader.load_conversation(conversation_id)
         if not conversation_events:
@@ -1073,19 +1114,17 @@ class AgentLoop:
             RunStatus.FAILED,
             RunStatus.CANCELLED,
         }:
-            raise ValueError("Authorization cannot be revoked while the conversation is active.")
-        grants = {
-            event.id
-            for event in conversation_events
-            if event.type == EventType.AUTHORIZATION_GRANTED
-        }
-        revoked = {
-            UUID(str(event.payload["grant_event_id"]))
-            for event in conversation_events
-            if event.type == EventType.AUTHORIZATION_REVOKED
-        }
-        if grant_event_id not in grants or grant_event_id in revoked:
-            raise ValueError("The conversation authorization is not active.")
+            raise ValueError("Permissions cannot change while the conversation is active.")
+        if isinstance(change, UUID):
+            if not any(grant.grant_event_id == change for grant in projection.tool_grants):
+                raise ValueError("The conversation authorization is not active.")
+            operation = "authorization_revoke"
+            event_type = EventType.AUTHORIZATION_REVOKED
+            payload = {"grant_event_id": str(change), "source": "user"}
+        else:
+            operation = "session_permission"
+            event_type = EventType.SESSION_PERMISSION_SET
+            payload = {"level": change.value, "source": "user"}
         latest_events = await self._state_reader.load(latest.run_id)
         latest_state = reduce_run(latest_events, run_id=latest.run_id)
         workspace_key = self._continue_workspace_key(latest_state.workspace_key)
@@ -1107,16 +1146,16 @@ class AgentLoop:
                 "workspace_key": workspace_key,
                 "workspace_root": workspace_root,
                 "provider": self._provider.name,
-                "operation": "authorization_revoke",
+                "operation": operation,
             },
             expected_sequence=0,
             conversation_id=conversation_id,
             parent_run_id=latest.run_id,
         )
-        revoked_event = await self._event_store.append(
+        changed = await self._event_store.append(
             current_run_id,
-            EventType.AUTHORIZATION_REVOKED,
-            {"grant_event_id": str(grant_event_id), "source": "user"},
+            event_type,
+            payload,
             expected_sequence=1,
             conversation_id=conversation_id,
         )
@@ -1128,7 +1167,7 @@ class AgentLoop:
             conversation_id=conversation_id,
         )
         yield started
-        yield revoked_event
+        yield changed
         yield completed
 
     async def compact(
@@ -3091,11 +3130,15 @@ class AgentLoop:
             return _PreparedToolCall(call=call, events=events, ready=False)
 
         workspace = await self._workspace_for_run(run_id)
+        conversation_id = (await self._state_reader.load(run_id))[0].resolved_conversation_id
+        history = await self._state_reader.load_conversation(conversation_id)
+        permission, grants = reduce_permissions(history)
         context = ToolExecutionContext(
             run_id=run_id,
             workspace=workspace,
-            conversation_id=(await self._state_reader.load(run_id))[0].resolved_conversation_id,
-            session_authorizations=await self._session_authorizations(run_id),
+            conversation_id=conversation_id,
+            session_authorizations=grants,
+            session_permission=permission,
         )
         with self._observability.start_span(
             POLICY_SPAN,
@@ -3200,15 +3243,6 @@ class AgentLoop:
             )
         )
         return _PreparedToolCall(call=call, events=events, ready=True)
-
-    async def _session_authorizations(self, run_id: UUID) -> list[ConversationToolGrant]:
-        run_events = await self._state_reader.load(run_id)
-        if not run_events:
-            return []
-        conversation_events = await self._state_reader.load_conversation(
-            run_events[0].resolved_conversation_id
-        )
-        return reduce_authorizations(conversation_events)
 
     def _parallel_execution_safe(self, calls: list[ToolCall]) -> bool:
         """只有已知的 R0 无副作用调用才进入并行授权/执行路径。"""
