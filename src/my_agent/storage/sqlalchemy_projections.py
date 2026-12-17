@@ -31,7 +31,13 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from sqlalchemy.sql.elements import ColumnElement
 
 from my_agent.artifacts.models import ArtifactMetadata
-from my_agent.domain.events import AgentEvent, EventType, SensitivityLevel, legacy_correlation_id
+from my_agent.domain.events import (
+    CONTROL_RUN_OPERATIONS,
+    AgentEvent,
+    EventType,
+    SensitivityLevel,
+    legacy_correlation_id,
+)
 from my_agent.storage.projection_protocol import ConversationSearchHit
 from my_agent.storage.sqlalchemy_store import agent_events, metadata, row_to_event
 
@@ -363,7 +369,7 @@ class SqlAlchemyProjectionStore:
                     "updated_at": event.occurred_at,
                 },
             )
-            if operation not in {"undo", "authorization_revoke", "eval_record", "compact"}:
+            if operation not in CONTROL_RUN_OPERATIONS:
                 await _upsert(
                     connection,
                     message_projections,

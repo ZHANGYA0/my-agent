@@ -353,7 +353,9 @@ def run(
 def resume(
     run_id: UUID,
     decision: Annotated[ApprovalDecision, typer.Option(help="approve or deny")],
-    scope: Annotated[ApprovalScope, typer.Option(help="once or conversation")] = ApprovalScope.ONCE,
+    scope: Annotated[
+        ApprovalScope, typer.Option(help="once, conversation (tool), conversation_all (R1/R2)")
+    ] = ApprovalScope.ONCE,
 ) -> None:
     """批准或拒绝正在等待的工具调用, 然后继续原 run."""
 

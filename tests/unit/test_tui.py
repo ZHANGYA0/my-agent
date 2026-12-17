@@ -34,6 +34,7 @@ from my_agent.domain.models import (
     ModelInputItem,
     RiskLevel,
     RunStatus,
+    SessionPermissionLevel,
 )
 from my_agent.observability.protocol import NoopObservability
 
@@ -54,6 +55,22 @@ class RecordingTerminal:
         self.current_model: ModelOption | None = None
         self.selected_model: ModelOption | None = None
         self.model_names: list[str] = []
+        self.level = SessionPermissionLevel.DEFAULT
+        self.choices: list[str | None] = []
+        self.menus: list[dict[str, str]] = []
+
+    def set_permission_level(self, level: SessionPermissionLevel) -> None:
+        self.level = level
+
+    async def choose_permission(
+        self,
+        options: tuple[tuple[str, str], ...],
+        *,
+        title: str,
+        current: str | None = None,
+    ) -> str | None:
+        self.menus.append(dict(options))
+        return self.choices.pop(0) if self.choices else None
 
     async def read(self, prompt: str) -> str:
         del prompt
@@ -118,17 +135,6 @@ class RecordingTerminal:
 
     def set_model_names(self, names: Any) -> None:
         self.model_names = list(names)
-
-
-class SequencedTerminal(RecordingTerminal):
-    def __init__(self, inputs: list[str]) -> None:
-        super().__init__()
-        self.inputs = inputs
-        self.prompts: list[str] = []
-
-    async def read(self, prompt: str) -> str:
-        self.prompts.append(prompt)
-        return self.inputs.pop(0)
 
 
 class FixedCompactor:
@@ -1168,7 +1174,8 @@ async def test_terminal_surfaces_stream_producer_failure_instead_of_waiting_fore
 @pytest.mark.asyncio
 @pytest.mark.parametrize("risk", [RiskLevel.R1_WORKSPACE_WRITE, RiskLevel.R2_EXTERNAL_OR_COMMAND])
 async def test_approval_prompt_accepts_session_scope(tmp_path: Path, risk: RiskLevel) -> None:
-    terminal = SequencedTerminal(["s"])
+    terminal = RecordingTerminal()
+    terminal.choices = ["conversation"]
     agent = TerminalAgent(
         cast(Any, None),
         terminal,
@@ -1185,13 +1192,15 @@ async def test_approval_prompt_accepts_session_scope(tmp_path: Path, risk: RiskL
     decision, scope = await cast(Any, agent)._read_approval_choice(preview)
     assert decision == ApprovalDecision.APPROVE
     assert scope == ApprovalScope.CONVERSATION
-    assert terminal.prompts == ["approve once/session or deny? [o/s/d] "]
-    assert "包括不同参数" in "".join(terminal.output)
+    assert list(terminal.menus[0]) == ["once", "conversation", "conversation_all", "deny"]
+    assert "different arguments" in terminal.menus[0]["conversation"]
+    assert terminal.menus[0]["conversation_all"].startswith("Allow all R1/R2 tools")
 
 
 @pytest.mark.asyncio
 async def test_r3_approval_prompt_rejects_session_scope(tmp_path: Path) -> None:
-    terminal = SequencedTerminal(["s", "o"])
+    terminal = RecordingTerminal()
+    terminal.choices = ["once"]
     agent = TerminalAgent(
         cast(Any, None),
         terminal,
@@ -1210,15 +1219,113 @@ async def test_r3_approval_prompt_rejects_session_scope(tmp_path: Path) -> None:
 
     assert decision == ApprovalDecision.APPROVE
     assert scope == ApprovalScope.ONCE
-    assert terminal.prompts == [
-        "approve once or deny? [o/d] ",
-        "approve once or deny? [o/d] ",
-    ]
-    assert "请输入 o 或 d。" in "".join(terminal.output)
+    assert terminal.menus[0] == {"once": "Allow once", "deny": "Deny"}
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("revoke_target", ["write_text_file", "all"])
+async def test_slash_menu_opens_session_permissions_with_one_down(tmp_path: Path) -> None:
+    terminal = PromptToolkitTerminal(tmp_path)
+    agent = TerminalAgent(
+        cast(Any, None),
+        terminal,
+        NoopObservability(),
+        workspace=tmp_path,
+        model="test",
+        instructions="safe",
+    )
+    ui = cast(Any, terminal)
+    menu_ready = asyncio.Event()
+    picker_ready = asyncio.Event()
+    permission_set = asyncio.Event()
+
+    def after_render(_app: Any) -> None:
+        if ui._input.buffer.complete_state is not None:
+            menu_ready.set()
+        if ui._picker_options:
+            picker_ready.set()
+        if ui._permission_level == SessionPermissionLevel.FULL:
+            permission_set.set()
+
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=SizedOutput()):
+        await terminal.start()
+        ui._application.after_render += after_render
+        task = asyncio.create_task(agent.run())
+        try:
+            pipe.send_text("/")
+            await asyncio.wait_for(menu_ready.wait(), 2)
+            rows = ui._input.buffer.complete_state.completions
+            assert rows[1].text == "/permissions"
+            assert rows[1].display_meta_text == "Manage session permissions"
+            pipe.send_text("\x1b[B\r")
+            await asyncio.wait_for(picker_ready.wait(), 2)
+            assert [opt.value for opt in ui._picker_options] == ["default", "trusted", "full"]
+            assert ui._picker_title.startswith("Session permissions")
+            assert [opt.label.split(" · ")[0] for opt in ui._picker_options] == [
+                "Default",
+                "Auto-approve R1",
+                "Auto-approve R1/R2",
+            ]
+            assert "Esc Back" in ui._picker_help()
+            pipe.send_text("\x1b[B\x1b[B\r")
+            await asyncio.wait_for(permission_set.wait(), 2)
+            assert ui._input.text == ""
+            assert ui._conversation_id is None
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            await terminal.stop()
+
+
+@pytest.mark.asyncio
+async def test_f2_and_approval_menu_keyboard_navigation(tmp_path: Path) -> None:
+    terminal = PromptToolkitTerminal(tmp_path)
+    agent = TerminalAgent(
+        cast(Any, None),
+        terminal,
+        NoopObservability(),
+        workspace=tmp_path,
+        model="test",
+        instructions="safe",
+    )
+    preview = ActionPreview(
+        summary="Check preview",
+        details={"risk_level": RiskLevel.R2_EXTERNAL_OR_COMMAND.value},
+        action_digest="0" * 64,
+    )
+    ui = cast(Any, terminal)
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=SizedOutput()):
+        await terminal.start()
+        try:
+            pipe.send_text("draft\x1bOQ")
+            trigger = await asyncio.wait_for(terminal.read("you> "), 2)
+            pick = asyncio.create_task(agent.handle_input(trigger))
+            await asyncio.sleep(0.05)
+            assert len(ui._picker_options) == 3
+            pipe.send_text("\x1b[B\x1b[B\r")
+            await asyncio.wait_for(pick, 2)
+            assert ui._input.text == "draft"
+            assert ui._permission_level == SessionPermissionLevel.FULL
+            await agent.handle_input("/new")
+            assert ui._permission_level == SessionPermissionLevel.DEFAULT
+            terminal.write(preview.summary)
+            for keys, expected in [
+                ("\x1b[B\x1b[B\r", (ApprovalDecision.APPROVE, ApprovalScope.CONVERSATION_ALL)),
+                ("\x1b", (ApprovalDecision.DENY, ApprovalScope.ONCE)),
+            ]:
+                approval = asyncio.create_task(cast(Any, agent)._read_approval_choice(preview))
+                await asyncio.sleep(0.05)
+                assert len(ui._picker_options) == 4
+                assert "Esc Deny" in ui._picker_help()
+                assert ui._output in ui._application.layout.visible_windows
+                pipe.send_text(keys)
+                assert await asyncio.wait_for(approval, 2) == expected
+            assert ui._inputs.empty()
+        finally:
+            await terminal.stop()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("revoke_target", ["write_text_file", "all", "menu", "preselect"])
 async def test_session_permissions_can_be_listed_reused_revoked_and_reset(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1249,18 +1356,6 @@ async def test_session_permissions_can_be_listed_reused_revoked_and_reset(
         async def generate(self, request: ModelRequest) -> ModelResponse:
             return responses.pop(0)
 
-    class ApprovalTerminal(RecordingTerminal):
-        def __init__(self) -> None:
-            super().__init__()
-            self.choices = ["s", "d"]
-            self.approval_count = 0
-
-        async def read(self, prompt: str) -> str:
-            if prompt.startswith("approve "):
-                self.approval_count += 1
-                return self.choices.pop(0)
-            return await super().read(prompt)
-
     monkeypatch.setattr(
         "my_agent.composition.bootstrap.build_provider", lambda *a, **kw: Provider()
     )
@@ -1271,7 +1366,13 @@ async def test_session_permissions_can_be_listed_reused_revoked_and_reset(
         database_url=f"sqlite+aiosqlite:///{(tmp_path / 'events.db').as_posix()}",
     )
     container = await build_container(settings)
-    terminal = ApprovalTerminal()
+    terminal = RecordingTerminal()
+    if revoke_target == "preselect":
+        terminal.choices = ["trusted", "full", "default", "deny"]
+    elif revoke_target == "menu":
+        terminal.choices = ["conversation_all", "default", "deny"]
+    else:
+        terminal.choices = ["conversation", None, "deny"]
     agent = TerminalAgent(
         container.service,
         terminal,
@@ -1281,25 +1382,42 @@ async def test_session_permissions_can_be_listed_reused_revoked_and_reset(
         instructions="test",
     )
     try:
+        if revoke_target == "preselect":
+            await agent.handle_input("/permissions")
         await agent.handle_input("first")
         assert (tmp_path / "note-1.txt").is_file()
-        await agent.handle_input("/permissions")
-        assert "write_text_file (v1)" in "".join(terminal.output)
-        await agent.handle_input("second")
-        assert (tmp_path / "note-2.txt").is_file()
-        assert terminal.approval_count == 1
-        await agent.handle_input("/permissions revoke missing_tool")
-        assert "未找到对应" in "".join(terminal.output)
-        await agent.handle_input(f"/permissions revoke {revoke_target}")
         conversation_id = terminal.conversation_id
         assert conversation_id is not None
+        if revoke_target == "preselect":
+            assert terminal.level == SessionPermissionLevel.TRUSTED
+            await agent.handle_input("/permissions")
+        if revoke_target in {"menu", "preselect"}:
+            assert terminal.level == SessionPermissionLevel.FULL
+            await agent.handle_input("/new")
+            assert terminal.level == SessionPermissionLevel.DEFAULT
+            await agent.handle_input(f"/resume {conversation_id}")
+            assert terminal.level == SessionPermissionLevel.FULL
+        else:
+            await agent.handle_input("/permissions")
+            assert "write_text_file (v1)" in terminal.menus[-1]["revoke:write_text_file"]
+        await agent.handle_input("second")
+        assert (tmp_path / "note-2.txt").is_file()
+        prompts = 0 if revoke_target == "preselect" else 1
+        assert sum("once" in menu for menu in terminal.menus) == prompts
+        if revoke_target in {"menu", "preselect"}:
+            await agent.handle_input("/permissions")
+            assert terminal.level == SessionPermissionLevel.DEFAULT
+        else:
+            await agent.handle_input("/permissions revoke missing_tool")
+            assert "No active approval found" in "".join(terminal.output)
+            await agent.handle_input(f"/permissions revoke {revoke_target}")
         assert await container.service.list_authorizations(conversation_id) == []
         await agent.handle_input("third")
-        assert terminal.approval_count == 2
+        assert sum("once" in menu for menu in terminal.menus) == prompts + 1
         assert not (tmp_path / "note-3.txt").exists()
         await agent.handle_input("/new")
         await agent.handle_input("/permissions")
-        assert "当前没有会话授权" in terminal.output[-1]
+        assert list(terminal.menus[-1]) == ["default", "trusted", "full"]
     finally:
         await container.close()
 

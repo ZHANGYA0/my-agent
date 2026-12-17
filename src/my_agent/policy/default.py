@@ -39,6 +39,14 @@ class DefaultPolicyEngine:
                 reason="Read-only tool.",
                 basis="risk_r0",
             )
+        permission = context.session_permission
+        if permission is not None and permission.level.allows(spec.risk_level):
+            return PolicyDecision(
+                outcome=PolicyOutcome.ALLOW,
+                reason=f"Session permission level: {permission.level.value}.",
+                basis="session_permission",
+                authorization_event_id=permission.event_id,
+            )
         authorization = next(
             (
                 grant

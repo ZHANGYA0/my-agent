@@ -21,7 +21,12 @@ from decimal import Decimal
 from typing import Any, cast
 from uuid import UUID
 
-from my_agent.domain.events import AgentEvent, EventType, legacy_correlation_id
+from my_agent.domain.events import (
+    CONTROL_RUN_OPERATIONS,
+    AgentEvent,
+    EventType,
+    legacy_correlation_id,
+)
 from my_agent.domain.models import (
     ActionPreview,
     ConversationMessage,
@@ -34,6 +39,8 @@ from my_agent.domain.models import (
     RunBudget,
     RunState,
     RunStatus,
+    SessionPermission,
+    SessionPermissionLevel,
     SteeringRequest,
     TokenUsage,
     ToolCall,
@@ -49,12 +56,72 @@ from my_agent.runtime.invariants import validate_conversation_events, validate_r
 from my_agent.runtime.output_recovery import join_continuation
 
 
-def reduce_authorizations(events: Iterable[AgentEvent]) -> list[ConversationToolGrant]:
-    """按会话事件顺序重建尚未撤销的工具授权。"""
+def _ordered_run_ids(starts: dict[UUID, AgentEvent]) -> list[UUID]:
+    roots = [run_id for run_id, start in starts.items() if start.parent_run_id is None]
+    if len(roots) != 1:
+        raise ValueError(f"Conversation must have exactly one root run; found {len(roots)}.")
+    child_by_parent: dict[UUID, UUID] = {}
+    # 当前会话模型是一条线性链而不是树; 同一父 Run 出现两个子 Run 会造成“下一条消息”
+    # 不唯一, 因此直接拒绝分叉。
+    for run_id, start in starts.items():
+        parent_run_id = start.parent_run_id
+        if parent_run_id is None:
+            continue
+        if parent_run_id not in starts:
+            raise ValueError(f"Run {run_id} references missing parent run {parent_run_id}.")
+        if parent_run_id in child_by_parent:
+            raise ValueError(f"Conversation branches from parent run {parent_run_id}.")
+        child_by_parent[parent_run_id] = run_id
 
-    active: dict[UUID, ConversationToolGrant] = {}
+    ordered_run_ids: list[UUID] = []
+    current: UUID | None = roots[0]
+    seen: set[UUID] = set()
+    while current is not None:
+        if current in seen:
+            raise ValueError("Conversation run chain contains a cycle.")
+        seen.add(current)
+        ordered_run_ids.append(current)
+        current = child_by_parent.get(current)
+    if len(ordered_run_ids) != len(starts):
+        raise ValueError("Conversation run chain is disconnected.")
+
+    return ordered_run_ids
+
+
+def reduce_permissions(
+    events: Iterable[AgentEvent],
+) -> tuple[SessionPermission | None, list[ConversationToolGrant]]:
+    """Replay user choices in causal order even if storage timestamps tie."""
+    changes: dict[UUID, list[AgentEvent]] = defaultdict(list)
+    starts: dict[UUID, AgentEvent] = {}
     for event in events:
-        if event.type == EventType.AUTHORIZATION_GRANTED:
+        if event.type == EventType.RUN_STARTED:
+            starts[event.run_id] = event
+        elif event.type in {
+            EventType.SESSION_PERMISSION_SET,
+            EventType.AUTHORIZATION_GRANTED,
+            EventType.AUTHORIZATION_REVOKED,
+        }:
+            changes[event.run_id].append(event)
+    if not changes:
+        return None, []
+    ordered = (
+        event
+        for run_id in _ordered_run_ids(starts)
+        for event in sorted(changes.get(run_id, []), key=lambda item: item.sequence)
+    )
+    permission = None
+    active: dict[UUID, ConversationToolGrant] = {}
+    for event in ordered:
+        if event.type == EventType.SESSION_PERMISSION_SET:
+            if event.payload.get("source") != "user":
+                raise ValueError("Session permission requires a user decision.")
+            permission = SessionPermission(
+                level=SessionPermissionLevel(event.payload["level"]), event_id=event.id
+            )
+            # A level selection replaces earlier per-tool exceptions, including on reset.
+            active.clear()
+        elif event.type == EventType.AUTHORIZATION_GRANTED:
             active[event.id] = ConversationToolGrant(
                 grant_event_id=event.id,
                 tool_name=str(event.payload["tool_name"]),
@@ -66,7 +133,11 @@ def reduce_authorizations(events: Iterable[AgentEvent]) -> list[ConversationTool
             )
         elif event.type == EventType.AUTHORIZATION_REVOKED:
             active.pop(UUID(str(event.payload["grant_event_id"])), None)
-    return list(active.values())
+    return permission, list(active.values())
+
+
+def reduce_authorizations(events: Iterable[AgentEvent]) -> list[ConversationToolGrant]:
+    return reduce_permissions(events)[1]
 
 
 def reduce_run(events: Iterable[AgentEvent], *, run_id: UUID | None = None) -> RunState:
@@ -146,7 +217,7 @@ def apply_run_event(state: RunState, event: AgentEvent) -> None:
         raw_budget = payload.get("budget")
         if isinstance(raw_budget, dict):
             state.budget = RunBudget.model_validate(raw_budget)
-        if state.operation not in {"undo", "authorization_revoke", "eval_record", "compact"}:
+        if state.operation not in CONTROL_RUN_OPERATIONS:
             state.items.append(ModelInputItem.message("user", str(payload["input"])))
     elif event.type == EventType.PLAN_UPDATED:
         if state.task_planning_policy is None:
@@ -468,33 +539,13 @@ def reduce_conversation(
             raise ValueError(f"Run {current_run_id} does not start with run.started.")
         starts[current_run_id] = ordered[0]
 
-    roots = [run_id for run_id, start in starts.items() if start.parent_run_id is None]
-    if len(roots) != 1:
-        raise ValueError(f"Conversation must have exactly one root run; found {len(roots)}.")
-    child_by_parent: dict[UUID, UUID] = {}
-    # 当前会话模型是一条线性链而不是树; 同一父 Run 出现两个子 Run 会造成“下一条消息”
-    # 不唯一, 因此直接拒绝分叉。
-    for run_id, start in starts.items():
-        parent_run_id = start.parent_run_id
-        if parent_run_id is None:
-            continue
-        if parent_run_id not in starts:
-            raise ValueError(f"Run {run_id} references missing parent run {parent_run_id}.")
-        if parent_run_id in child_by_parent:
-            raise ValueError(f"Conversation branches from parent run {parent_run_id}.")
-        child_by_parent[parent_run_id] = run_id
-
-    ordered_run_ids: list[UUID] = []
-    current: UUID | None = roots[0]
-    while current is not None:
-        if current in ordered_run_ids:
-            raise ValueError("Conversation run chain contains a cycle.")
-        ordered_run_ids.append(current)
-        current = child_by_parent.get(current)
-    if len(ordered_run_ids) != len(starts):
-        raise ValueError("Conversation run chain is disconnected.")
-
-    projection = ConversationProjection(conversation_id=resolved_id)
+    ordered_run_ids = _ordered_run_ids(starts)
+    permission, grants = reduce_permissions(all_events)
+    projection = ConversationProjection(
+        conversation_id=resolved_id,
+        session_permission=permission,
+        tool_grants=grants,
+    )
     undone_run_ids = {
         UUID(str(event.payload["target_run_id"]))
         for event in all_events
@@ -530,10 +581,7 @@ def reduce_conversation(
                 error=state.error,
             )
         )
-        if (
-            state.operation in {"undo", "authorization_revoke", "eval_record", "compact"}
-            or current_run_id in undone_run_ids
-        ):
+        if state.operation in CONTROL_RUN_OPERATIONS or current_run_id in undone_run_ids:
             continue
         projection.messages.append(
             ConversationMessage(

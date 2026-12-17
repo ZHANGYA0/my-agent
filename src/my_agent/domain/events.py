@@ -14,6 +14,16 @@ from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 from pydantic import BaseModel, Field
 
+CONTROL_RUN_OPERATIONS = frozenset(
+    {
+        "undo",
+        "authorization_revoke",
+        "session_permission",
+        "eval_record",
+        "compact",
+    }
+)
+
 
 class EventType(StrEnum):
     """所有可持久化事件类型, 按 run、turn、model、tool 和 context 分组."""
@@ -49,6 +59,7 @@ class EventType(StrEnum):
     TOOL_PROGRESS = "tool.progress"
     TOOL_COMPLETED = "tool.completed"
     TOOL_FAILED = "tool.failed"
+    SESSION_PERMISSION_SET = "authorization.session_set"
     AUTHORIZATION_GRANTED = "authorization.granted"
     AUTHORIZATION_REVOKED = "authorization.revoked"
     PROJECT_CREATED = "project.created"

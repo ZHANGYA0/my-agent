@@ -33,9 +33,10 @@ from my_agent.domain.models import (
     ConversationToolGrant,
     RunBudget,
     RunState,
+    SessionPermissionLevel,
 )
 from my_agent.runtime.protocol import AgentRuntime
-from my_agent.runtime.reducer import reduce_authorizations, reduce_conversation, reduce_run
+from my_agent.runtime.reducer import reduce_conversation, reduce_run
 from my_agent.storage.protocol import EventStore
 
 
@@ -123,6 +124,7 @@ class AgentService:
         instructions: str,
         budget: RunBudget | None = None,
         workspace: Path | None = None,
+        permission_level: SessionPermissionLevel = SessionPermissionLevel.DEFAULT,
     ) -> AsyncIterator[AgentEvent]:
         """把 Runtime 事件流原样暴露给交互 adapter, 不复制状态机。"""
 
@@ -132,6 +134,7 @@ class AgentService:
             instructions=instructions,
             budget=budget,
             workspace=workspace,
+            permission_level=permission_level,
         )
 
     async def resume(
@@ -234,6 +237,15 @@ class AgentService:
             emitted = True
         if not emitted:
             raise RuntimeError("Runtime emitted no undo events.")
+        return await self.get_conversation(conversation_id)
+
+    async def set_session_permission(
+        self,
+        conversation_id: UUID,
+        level: SessionPermissionLevel,
+    ) -> ConversationView:
+        async for _ in self._runtime.set_session_permission(conversation_id, level):
+            pass
         return await self.get_conversation(conversation_id)
 
     async def revoke_authorization(
@@ -369,7 +381,7 @@ class AgentService:
         """从会话事实重建有效授权, 与 Runtime 的权限判断使用相同投影。"""
 
         view = await self.get_conversation(conversation_id)
-        return reduce_authorizations(view.events)
+        return view.conversation.tool_grants
 
     async def get(self, run_id: UUID) -> RunView:
         """读取事件并现场重放状态, 不读取另一份可能过期的状态记录。
