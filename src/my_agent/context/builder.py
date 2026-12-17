@@ -63,11 +63,14 @@ class DefaultContextBuilder:
             if TOOL_DATA_SYSTEM_RULE not in instructions:
                 instructions = f"{instructions}\n\n{TOOL_DATA_SYSTEM_RULE}"
 
-        return project_plan(ModelRequest(
-            model=state.model,
-            instructions=instructions,
-            items=items,
-            tools=tools,
-            tool_choice="auto",
-            max_output_tokens=self._max_output_tokens,
-        ), state)
+        return project_plan(
+            ModelRequest(
+                model=state.model,
+                instructions=instructions,
+                items=items,
+                tools=tools,
+                tool_choice="auto",
+                max_output_tokens=self._max_output_tokens,
+            ),
+            state,
+        )

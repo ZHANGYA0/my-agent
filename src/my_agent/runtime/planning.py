@@ -31,8 +31,9 @@ class PlanOutcome:
 
 
 class PlanService:
-    def __init__(self, store: EventStore, estimator: TokenEstimator,
-                 now: Callable[[], datetime]) -> None:
+    def __init__(
+        self, store: EventStore, estimator: TokenEstimator, now: Callable[[], datetime]
+    ) -> None:
         self._store = store
         self._reader = RuntimeStateReader(store)
         self._estimator = estimator
@@ -60,34 +61,61 @@ class PlanService:
             for _ in range(4):
                 events = await self._reader.load(run_id)
                 state = reduce_run(events, run_id=run_id)
-                if (state.status != RunStatus.RUNNING
-                        or state.task_planning_policy != planning_policy()):
-                    return self.error(state, "plan_not_active",
-                                      "Planning is not active for this Run.")
-                previous = next((e for e in events if e.type == EventType.PLAN_UPDATED
-                                 and e.payload["call"]["call_id"] == call.call_id), None)
+                if (
+                    state.status != RunStatus.RUNNING
+                    or state.task_planning_policy != planning_policy()
+                ):
+                    return self.error(
+                        state, "plan_not_active", "Planning is not active for this Run."
+                    )
+                previous = next(
+                    (
+                        e
+                        for e in events
+                        if e.type == EventType.PLAN_UPDATED
+                        and e.payload["call"]["call_id"] == call.call_id
+                    ),
+                    None,
+                )
                 if previous:
                     if previous.payload["arguments_sha256"] != digest:
-                        return self.error(state, "idempotency_conflict",
-                                          "The committed call has different arguments.")
+                        return self.error(
+                            state,
+                            "idempotency_conflict",
+                            "The committed call has different arguments.",
+                        )
                     # Commit already happened, even if its tool result was never persisted.
-                    return PlanOutcome(output={
-                        "exists": True, "changed": True,
-                        "revision": previous.payload["plan"]["revision"],
-                        "plan": previous.payload["plan"], "event_id": str(previous.id),
-                    })
-                if (state.budget and state.budget.deadline_at
-                        and self._now() >= state.budget.deadline_at):
+                    return PlanOutcome(
+                        output={
+                            "exists": True,
+                            "changed": True,
+                            "revision": previous.payload["plan"]["revision"],
+                            "plan": previous.payload["plan"],
+                            "event_id": str(previous.id),
+                        }
+                    )
+                if (
+                    state.budget
+                    and state.budget.deadline_at
+                    and self._now() >= state.budget.deadline_at
+                ):
                     return self.error(state, "deadline_exhausted", "Original Run deadline reached.")
-                started = any(e.type == EventType.TOOL_STARTED
-                              and e.payload.get("call") == call.model_dump(mode="json")
-                              for e in events)
-                finished = any(e.type in {EventType.TOOL_COMPLETED, EventType.TOOL_FAILED}
-                               and e.payload.get("call", {}).get("call_id") == call.call_id
-                               for e in events)
+                started = any(
+                    e.type == EventType.TOOL_STARTED
+                    and e.payload.get("call") == call.model_dump(mode="json")
+                    for e in events
+                )
+                finished = any(
+                    e.type in {EventType.TOOL_COMPLETED, EventType.TOOL_FAILED}
+                    and e.payload.get("call", {}).get("call_id") == call.call_id
+                    for e in events
+                )
                 if not started or finished:
-                    return self.error(state, "plan_call_not_active",
-                                      "A new plan write requires its active Runtime call.")
+                    return self.error(
+                        state,
+                        "plan_call_not_active",
+                        "A new plan write requires its active Runtime call.",
+                    )
                 try:
                     update = PlanUpdate.model_validate(call.arguments)
                 except ValidationError as exc:
@@ -103,29 +131,41 @@ class PlanService:
                 if state.plan and state.plan.same_content(update):
                     return PlanOutcome(output={"changed": False, **current_plan_view(state)})
                 snapshot = PlanSnapshot(
-                    revision=revision + 1, objective=update.objective, steps=update.steps,
+                    revision=revision + 1,
+                    objective=update.objective,
+                    steps=update.steps,
                     updated_sequence=state.last_sequence + 1,
                 )
                 candidate = state.model_copy(update={"plan": snapshot})
                 if self._estimator.estimate_items([plan_item(candidate)]) > 2048:
-                    return self.error(state, "plan_too_large",
-                                      "Plan view exceeds 2048 estimated tokens.")
+                    return self.error(
+                        state, "plan_too_large", "Plan view exceeds 2048 estimated tokens."
+                    )
                 # The snapshot itself (including revision/sequence) also has a byte bound.
                 if len(canonical_json(current_plan_view(candidate)).encode()) > 24576:
                     return self.error(state, "plan_too_large", "Plan view exceeds 24 KiB.")
                 try:
                     event = await self._store.append(
-                        run_id, EventType.PLAN_UPDATED, {
+                        run_id,
+                        EventType.PLAN_UPDATED,
+                        {
                             "call": call.model_dump(mode="json"),
-                            "arguments_sha256": digest, "update": update.model_dump(mode="json"),
+                            "arguments_sha256": digest,
+                            "update": update.model_dump(mode="json"),
                             "plan": snapshot.model_dump(mode="json"),
-                        }, expected_sequence=state.last_sequence,
+                        },
+                        expected_sequence=state.last_sequence,
                         conversation_id=state.conversation_id,
                     )
                 except ConcurrencyError:
                     # Re-evaluate lifecycle, version and idempotency, not just the sequence.
                     continue
-                return PlanOutcome(output={
-                    "changed": True, **current_plan_view(candidate), "event_id": str(event.id),
-                }, event=event)
+                return PlanOutcome(
+                    output={
+                        "changed": True,
+                        **current_plan_view(candidate),
+                        "event_id": str(event.id),
+                    },
+                    event=event,
+                )
         raise ConcurrencyError("Plan update could not acquire a current Run revision.")
