@@ -348,10 +348,12 @@ def _validate_correlations(events: list[AgentEvent]) -> None:
             if not isinstance(raw_plan_call, dict):
                 raise EventStreamInvariantError("Plan update requires its source call.")
             plan_call = cast(dict[str, Any], raw_plan_call)
-            if (plan_call.get("name") != "update_plan"
-                    or plan_call.get("call_id") not in active_tool_call_ids
-                    or active_plan_calls.get(str(plan_call.get("call_id"))) != plan_call
-                    or str(plan_call.get("call_id")) in committed_plan_calls):
+            if (
+                plan_call.get("name") != "update_plan"
+                or plan_call.get("call_id") not in active_tool_call_ids
+                or active_plan_calls.get(str(plan_call.get("call_id"))) != plan_call
+                or str(plan_call.get("call_id")) in committed_plan_calls
+            ):
                 raise EventStreamInvariantError("Plan update must bind an active planning call.")
             committed_plan_calls.add(str(plan_call["call_id"]))
         elif event.type == EventType.TOOL_PROGRESS:

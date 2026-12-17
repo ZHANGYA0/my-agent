@@ -16,6 +16,9 @@ def isolate_user_settings(
         "my_agent.composition.model_catalog.models_file", lambda: config.with_name("models.json")
     )
     # Synthetic SDK/API fixtures must never enter the developer's real archive.
+    monkeypatch.setenv("MY_AGENT_PHOENIX_ENABLED", "false")
+    monkeypatch.setenv("MY_AGENT_PHOENIX_CAPTURE_CONTENT", "false")
+    monkeypatch.setenv("MY_AGENT_PHOENIX_CAPTURE_HTTP", "false")
     monkeypatch.setenv(
         "MY_AGENT_API_CAPTURE_DIRECTORY",
         str(tmp_path_factory.mktemp("api-capture")),

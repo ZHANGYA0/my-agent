@@ -20,6 +20,8 @@ from time import perf_counter
 from opentelemetry.metrics import Counter, Histogram, Meter
 from opentelemetry.trace import Span, Status, StatusCode, Tracer
 
+from my_agent.observability import semantics as sem
+from my_agent.observability.content import ContentEncoder, Direction
 from my_agent.observability.protocol import SpanHandle, TelemetryValue
 from my_agent.observability.semantics import (
     ACTION_DIGEST,
@@ -289,10 +291,20 @@ class MetricPolicy:
 class _OpenTelemetrySpanHandle:
     """包装 SDK Span, 为核心代码提供受策略约束的最小操作面。"""
 
-    def __init__(self, span: Span, policy: TelemetryPolicy) -> None:
+    def __init__(self, span: Span, policy: TelemetryPolicy, content: ContentEncoder | None) -> None:
         self._span = span
         self._policy = policy
+        self._content = content
         self.failed = False
+
+    def set_io(self, direction: Direction, value: object) -> None:
+        if self._content is None or not self._span.is_recording():
+            return
+        try:
+            self._span.set_attributes(self._content.encode(direction, value))
+        except Exception:
+            # Serialization errors must not interrupt a tool or replay a model call.
+            self._span.set_attribute(f"my_agent.{direction}_capture_failed", True)
 
     def set_attribute(self, name: str, value: TelemetryValue) -> None:
         filtered = self._policy.filter_attributes({name: value})
@@ -320,11 +332,13 @@ class OpenTelemetryObservability:
         *,
         meter: Meter | None = None,
         metric_policy: MetricPolicy | None = None,
+        content: ContentEncoder | None = None,
     ) -> None:
         self._tracer = tracer
         self._policy = policy or TelemetryPolicy()
         self._meter = meter
         self._metric_policy = metric_policy or MetricPolicy()
+        self._content = content
         self._counters: dict[str, Counter] = {}
         self._histograms: dict[str, Histogram] = {}
 
@@ -344,7 +358,8 @@ class OpenTelemetryObservability:
             record_exception=False,
             set_status_on_exception=False,
         ) as span:
-            handle = _OpenTelemetrySpanHandle(span, self._policy)
+            content = self._content if name in (sem.MODEL_SPAN, sem.TOOL_SPAN) else None
+            handle = _OpenTelemetrySpanHandle(span, self._policy, content)
             try:
                 yield handle
             except Exception as error:

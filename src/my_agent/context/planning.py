@@ -17,14 +17,19 @@ PLAN_VIEW_HEADER = PLAN_EXECUTION_GUIDANCE + "\n\n" + PLAN_STATE_HEADER
 def current_plan_view(state: RunState) -> dict[str, object]:
     if state.plan is None:
         return {"exists": False, "revision": 0}
-    return {"exists": True, "revision": state.plan.revision,
-            "plan": state.plan.model_dump(mode="json")}
+    return {
+        "exists": True,
+        "revision": state.plan.revision,
+        "plan": state.plan.model_dump(mode="json"),
+    }
 
 
 def plan_item(state: RunState) -> ModelInputItem:
     return ModelInputItem(
         # A data carrier, not a user event. Avoid ending requests with an assistant prefill.
-        kind="message", role="user", phase="commentary",
+        kind="message",
+        role="user",
+        phase="commentary",
         runtime_source="task_plan",
         context_trust="structure_validated_untrusted",
         content=(PLAN_VIEW_HEADER if state.plan is not None else PLAN_STATE_HEADER)
@@ -59,12 +64,17 @@ def project_plan(request: ModelRequest, state: RunState) -> ModelRequest:
                 }
             else:
                 diagnostics = {"message": (item.content or "")[:1000]}
-            item = item.model_copy(update={
-                "content": canonical_json({
-                    "historical_plan_update_result": diagnostics,
-                    "original_result_ref":
-                        f"tool-event://{item.source_run_id or state.run_id}/{item.call_id}",
-                }),
-            })
+            item = item.model_copy(
+                update={
+                    "content": canonical_json(
+                        {
+                            "historical_plan_update_result": diagnostics,
+                            "original_result_ref": (
+                                f"tool-event://{item.source_run_id or state.run_id}/{item.call_id}"
+                            ),
+                        }
+                    ),
+                }
+            )
         items.append(item)
     return request.model_copy(update={"items": [*items, plan_item(state)]})

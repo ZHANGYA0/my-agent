@@ -70,6 +70,7 @@ class Settings(BaseSettings):
         env_prefix="MY_AGENT_",
         extra="ignore",
         populate_by_name=True,
+        hide_input_in_errors=True,
     )
 
     @classmethod
@@ -156,6 +157,10 @@ class Settings(BaseSettings):
     telemetry_environment: str = "local"
     telemetry_sample_ratio: float = Field(default=1.0, ge=0.0, le=1.0)
     telemetry_audit_console_enabled: bool = False
+    phoenix_enabled: bool = True
+    phoenix_capture_content: bool = False
+    phoenix_capture_http: bool = False
+    phoenix_port: int = Field(default=6006, ge=1, le=65535)
     # Central local exchange archive, independent of per-evaluation event databases.
     api_capture_directory: Path | None = None
     # Read-only historical benchmark roots; empty uses workspace/workspace when present.
@@ -171,6 +176,18 @@ class Settings(BaseSettings):
     @property
     def model_catalog(self) -> ModelCatalog:
         return self._model_catalog
+
+    def capture_secrets(self) -> list[str]:
+        """Credentials excluded from local capture and historical exports."""
+        return (
+            [v.get_secret_value() for v in self.__dict__.values() if isinstance(v, SecretStr)]
+            + [item.value.get_secret_value() for item in self.secret_definitions]
+            + self.model_catalog.secrets_for(
+                {route.provider for route in self.model_routes}
+                if self.model_routes
+                else {self.provider}
+            )
+        )
 
     def with_model(self, provider: str, model: str) -> Self:
         """Validate a model selection while retaining the startup configuration snapshot."""

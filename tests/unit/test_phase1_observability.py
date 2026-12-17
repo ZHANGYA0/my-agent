@@ -5,6 +5,8 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+import httpx
+import pytest
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
@@ -158,7 +160,14 @@ async def test_sandbox_span_excludes_command_and_output(tmp_path: Path) -> None:
     provider.shutdown()
 
 
-def test_local_trace_projection_is_available_without_external_telemetry() -> None:
+def test_phoenix_offline_is_nonfatal_and_shutdown_flushes(monkeypatch: pytest.MonkeyPatch) -> None:
+    requests: list[str] = []
+
+    def offline(client: httpx.Client, url: str, **kwargs: object) -> None:
+        requests.append(str(client.base_url.join(url)))
+        raise httpx.ConnectError("offline")
+
+    monkeypatch.setattr(httpx.Client, "post", offline)
     bundle = build_telemetry(
         TelemetryOptions(
             service_name="my-agent-test",
@@ -176,12 +185,5 @@ def test_local_trace_projection_is_available_without_external_telemetry() -> Non
         with bundle.observability.start_span(SANDBOX_SPAN, {SANDBOX_BACKEND: "local"}):
             pass
 
-    snapshot = bundle.recent_spans.snapshot(conversation_id=conversation_id)
-
-    assert {span.name for span in snapshot.spans} == {RUN_SPAN, SANDBOX_SPAN}
-    run = next(span for span in snapshot.spans if span.name == RUN_SPAN)
-    sandbox = next(span for span in snapshot.spans if span.name == SANDBOX_SPAN)
-    assert sandbox.trace_id == run.trace_id
-    assert sandbox.parent_span_id == run.span_id
-    assert {summary.name for summary in snapshot.latency} == {RUN_SPAN, SANDBOX_SPAN}
     bundle.shutdown()
+    assert requests == ["http://127.0.0.1:6006/v1/traces"]

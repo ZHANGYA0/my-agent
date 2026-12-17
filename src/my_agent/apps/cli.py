@@ -662,6 +662,46 @@ def artifacts(
 
 
 @app.command()
+def observe() -> None:
+    """启动本机 Phoenix 观测界面。按 Ctrl+C 退出。"""
+    import os
+    import shutil
+    import subprocess
+
+    from my_agent.observability.phoenix import local_url
+
+    uvx = shutil.which("uvx")
+    if not uvx:
+        raise typer.BadParameter("请先安装 uv 或单独运行 Phoenix 服务。")
+    settings = Settings()
+    if not settings.phoenix_enabled:
+        typer.echo("当前配置已关闭新 Trace 导出。仅查看已存数据。")
+    typer.echo(f"Phoenix · {local_url(settings.phoenix_port)}")
+    # Ignore ambient Phoenix cloud/database settings and provider credentials.
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith("PHOENIX_") and not k.endswith("_API_KEY")
+    }
+    env.update(
+        PHOENIX_HOST="127.0.0.1",
+        PHOENIX_PORT=str(settings.phoenix_port),
+        PHOENIX_GRPC_PORT="0",
+        PHOENIX_TELEMETRY_ENABLED="false",
+        PHOENIX_ENABLE_MCP_SERVER="false",
+        PYTHONUTF8="1",
+    )
+    try:
+        result = subprocess.run(
+            [uvx, "--from", "arize-phoenix==23.0.0", "phoenix", "serve"],
+            env=env,
+        )
+    except KeyboardInterrupt:
+        return
+    raise typer.Exit(result.returncode)
+
+
+@app.command()
 def serve(
     host: str = "127.0.0.1",
     port: int = 8000,

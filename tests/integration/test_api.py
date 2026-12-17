@@ -6,6 +6,7 @@ from uuid import uuid4
 
 import httpx
 import pytest
+from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
 
 from my_agent.apps.api import create_app
 from my_agent.composition.settings import Settings
@@ -14,12 +15,24 @@ from my_agent.domain.models import ModelPricing, ModelProviderCapabilities, Mode
 
 
 @pytest.mark.asyncio
-async def test_api_starts_offline_demo_run(tmp_path: Path) -> None:
+async def test_api_starts_offline_demo_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    batches: list[bytes] = []
+
+    def receive(
+        client: httpx.Client, url: str, *, content: bytes, **kwargs: object
+    ) -> httpx.Response:
+        assert str(client.base_url.join(url)) == "http://127.0.0.1:16006/v1/traces"
+        batches.append(content)
+        return httpx.Response(200, request=httpx.Request("POST", client.base_url))
+
+    monkeypatch.setattr(httpx.Client, "post", receive)
     database = (tmp_path / "api.db").as_posix()
     app = create_app(
         Settings(
             provider="demo",
             database_url=f"sqlite+aiosqlite:///{database}",
+            phoenix_enabled=True,
+            phoenix_port=16006,
             workspace=tmp_path,
         )
     )
@@ -46,17 +59,23 @@ async def test_api_starts_offline_demo_run(tmp_path: Path) -> None:
         and event["payload"]["strategy"] == "budgeted_context_v2"
         for event in body["events"]
     )
-    assert observability.status_code == 200
-    snapshot = observability.json()
-    assert {span["name"] for span in snapshot["spans"]} >= {
-        "agent.run",
-        "agent.turn",
-        "agent.model.generate",
-        "agent.storage.operation",
-    }
-    assert {span["trace_id"] for span in snapshot["spans"]} == {"11111111111111111111111111111111"}
-    assert any(item["name"] == "agent.run" and item["p95_ms"] >= 0 for item in snapshot["latency"])
-    assert "/echo hello" not in observability.text
+    assert observability.status_code == 404
+    spans = [
+        span
+        for batch in batches
+        for resource in ExportTraceServiceRequest.FromString(batch).resource_spans
+        for scope in resource.scope_spans
+        for span in scope.spans
+        if span.trace_id.hex() == "11" * 16
+    ]
+    attrs = {span.name: {a.key: a.value.string_value for a in span.attributes} for span in spans}
+    assert attrs["agent.run"]["session.id"] == conversation_id
+    assert attrs["agent.run"]["openinference.span.kind"] == "AGENT"
+    assert attrs["agent.model.generate"]["openinference.span.kind"] == "LLM"
+    assert attrs["agent.tool.execute"]["tool.name"] == "echo"
+    assert "agent.turn" in attrs
+    assert "agent.storage.operation" not in attrs
+    assert b"hello" not in b"".join(batches)
     assert recent.status_code == 200
     assert recent.json()[0]["conversation_id"] == conversation_id
     assert recent.json()[0]["preview"]

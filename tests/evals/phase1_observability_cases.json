@@ -12,12 +12,12 @@
   {
     "case_id": "phase1-observability-local-redaction",
     "category": "security",
-    "success": "the bounded local trace projection accepts only allowlisted low-cardinality attributes and never stores prompt, event body, tool output or secret content"
+    "success": "the Phoenix exporter sends only allowlisted attributes to loopback without a proxy or redirects"
   },
   {
-    "case_id": "phase1-observability-local-workbench",
+    "case_id": "phase1-observability-local-phoenix",
     "category": "delivery",
-    "success": "the local workbench shows a redacted trace tree and phase P50/P95 without requiring an external telemetry backend"
+    "success": "local Phoenix receives correlated OpenInference agent, model and tool spans over OTLP"
   },
   {
     "case_id": "phase1-observability-slo-contract",

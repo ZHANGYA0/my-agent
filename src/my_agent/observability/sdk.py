@@ -5,10 +5,12 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 
 from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
 from opentelemetry.sdk.trace.sampling import ParentBased, TraceIdRatioBased
 
 from my_agent.observability.audit import (
@@ -17,9 +19,11 @@ from my_agent.observability.audit import (
     LoggingAuditSink,
     NoopAuditSink,
 )
+from my_agent.observability.content import ContentEncoder
 from my_agent.observability.opentelemetry import OpenTelemetryObservability
+from my_agent.observability.phoenix import DEFAULT_PORT, PhoenixExporter
+from my_agent.observability.phoenix_http import HttpJournal
 from my_agent.observability.protocol import Observability
-from my_agent.observability.recent import RecentSpanProcessor, RecentSpanStore
 
 
 @dataclass(frozen=True, slots=True)
@@ -29,18 +33,21 @@ class TelemetryOptions:
     environment: str
     sample_ratio: float
     audit_console_enabled: bool
+    phoenix_port: int | None = DEFAULT_PORT
+    http_archive: Path | None = None
 
 
 @dataclass(slots=True)
 class TelemetryBundle:
     observability: Observability
     audit: AuditSink
-    recent_spans: RecentSpanStore
     shutdown: Callable[[], None]
 
 
-def build_telemetry(options: TelemetryOptions) -> TelemetryBundle:
-    """Build local trace projection and in-process metrics."""
+def build_telemetry(
+    options: TelemetryOptions, *, content: ContentEncoder | None = None
+) -> TelemetryBundle:
+    """Export asynchronously to the local Phoenix instance, never the global provider."""
 
     resource = Resource.create(
         {
@@ -53,13 +60,30 @@ def build_telemetry(options: TelemetryOptions) -> TelemetryBundle:
         resource=resource,
         sampler=ParentBased(TraceIdRatioBased(options.sample_ratio)),
     )
-    recent_spans = RecentSpanStore()
-    trace_provider.add_span_processor(RecentSpanProcessor(recent_spans))
+    if options.phoenix_port is not None:
+        journal = (
+            HttpJournal(options.http_archive, content)
+            if content is not None and options.http_archive is not None
+            else None
+        )
+        trace_provider.add_span_processor(
+            BatchSpanProcessor(
+                PhoenixExporter(
+                    options.phoenix_port,
+                    resource=resource,
+                    include_content=content is not None,
+                    http_journal=journal,
+                ),
+                max_export_batch_size=16 if content is not None else 512,
+                schedule_delay_millis=1000,
+            )
+        )
 
     meter_provider = MeterProvider(resource=resource)
     observability = OpenTelemetryObservability(
         trace_provider.get_tracer("my_agent.runtime"),
         meter=meter_provider.get_meter("my_agent.runtime"),
+        content=content if options.phoenix_port is not None else None,
     )
 
     handlers: list[logging.Handler] = []
@@ -97,4 +121,4 @@ def build_telemetry(options: TelemetryOptions) -> TelemetryBundle:
         meter_provider.shutdown()
         trace_provider.shutdown()
 
-    return TelemetryBundle(observability, audit, recent_spans, shutdown)
+    return TelemetryBundle(observability, audit, shutdown)

@@ -397,15 +397,18 @@ class AgentLoop:
     def tool_specs(self) -> list[ToolSpec]:
         """返回组合根实际注册的公开 Tool Contract 快照。"""
 
-        return [*self._registry.specs(), *([plan_tool_spec()]
-                if self._options.task_planning_enabled else [])]
+        return [
+            *self._registry.specs(),
+            *([plan_tool_spec()] if self._options.task_planning_enabled else []),
+        ]
 
     def _specs_for_state(self, state: RunState) -> list[ToolSpec]:
         if state.task_planning_policy is None:
             return self._registry.specs()
         if state.task_planning_policy != planning_policy():
             raise ValueError(
-                "Persisted planning contract differs; refusing to change an active Run.")
+                "Persisted planning contract differs; refusing to change an active Run."
+            )
         return [*self._registry.specs(), plan_tool_spec()]
 
     async def read_current_plan(self, run_id: UUID) -> dict[str, object]:
@@ -413,8 +416,11 @@ class AgentLoop:
         return await self._plans.read_current_plan(run_id)
 
     def _new_planning_snapshot(self) -> dict[str, Any]:
-        return ({"task_planning_policy": planning_policy().model_dump(mode="json")}
-                if self._options.task_planning_enabled else {})
+        return (
+            {"task_planning_policy": planning_policy().model_dump(mode="json")}
+            if self._options.task_planning_enabled
+            else {}
+        )
 
     def _build_planning_request(self, state: RunState) -> ModelRequest:
         request = self._context_builder.build(state, self._specs_for_state(state))
@@ -475,8 +481,9 @@ class AgentLoop:
         self, workspace: Path, supplied: str
     ) -> tuple[str, dict[str, object] | None]:
         if self._instruction_assembler is None:
-            return (f"{supplied}\n\n{PLAN_PROMPT}"
-                    if self._options.task_planning_enabled else supplied), None
+            return (
+                f"{supplied}\n\n{PLAN_PROMPT}" if self._options.task_planning_enabled else supplied
+            ), None
         snapshot = await asyncio.to_thread(
             self._instruction_assembler.assemble, workspace, supplied
         )
@@ -485,10 +492,16 @@ class AgentLoop:
         text = f"{snapshot.text}\n\n{PLAN_PROMPT}"
         payload = snapshot.event_payload()
         payload["sha256"] = hashlib.sha256(text.encode()).hexdigest()
-        payload["sources"] = [*payload["sources"], {  # type: ignore[misc]
-            "kind": "runtime", "path": None, "version": "task-planning-v1",
-            "sha256": planning_policy().prompt_sha256, "bytes": len(PLAN_PROMPT.encode()),
-        }]
+        payload["sources"] = [
+            *payload["sources"],  # type: ignore[misc]
+            {
+                "kind": "runtime",
+                "path": None,
+                "version": "task-planning-v1",
+                "sha256": planning_policy().prompt_sha256,
+                "bytes": len(PLAN_PROMPT.encode()),
+            },
+        ]
         return text, payload
 
     async def start(
@@ -954,8 +967,11 @@ class AgentLoop:
                 "input": str(source_events[0].payload["input"]),
                 "model": source.model,
                 "instructions": source.instructions,
-                **({"task_planning_policy": source.task_planning_policy.model_dump(mode="json")}
-                   if source.task_planning_policy else {}),
+                **(
+                    {"task_planning_policy": source.task_planning_policy.model_dump(mode="json")}
+                    if source.task_planning_policy
+                    else {}
+                ),
                 **(
                     {"instruction_snapshot": source_events[0].payload["instruction_snapshot"]}
                     if "instruction_snapshot" in source_events[0].payload
@@ -1818,7 +1834,9 @@ class AgentLoop:
                 capacity = self._v2_context_budget(request, budget, output_cap or 4096)
                 if not self._v2_request_fits(request, capacity.input_budget):
                     async for event in self._emit_budget_exhausted(
-                        run_id, dimension="context_window", limit=max(1, capacity.input_budget),
+                        run_id,
+                        dimension="context_window",
+                        limit=max(1, capacity.input_budget),
                         observed=self._token_estimator.estimate_request(request),
                     ):
                         yield event
@@ -1969,6 +1987,7 @@ class AgentLoop:
                     },
                 ) as model_span,
             ):
+                model_span.set_io("input", request)
                 model_emitted_content = False
                 model_emitted_text = False
                 pending_delta = ""
@@ -2109,8 +2128,9 @@ class AgentLoop:
                     return
                 except TimeoutError:
                     # Keep the local coroutine type explicit on exception-flow paths.
-                    pending_event = await cast(Callable[[], Awaitable[AgentEvent | None]],
-                                               flush_delta)()
+                    pending_event = await cast(
+                        Callable[[], Awaitable[AgentEvent | None]], flush_delta
+                    )()
                     if pending_event is not None:
                         yield pending_event
                     reserve_available = (
@@ -2121,6 +2141,7 @@ class AgentLoop:
                     model_span.set_error(
                         "TerminalReserveReached" if reserve_available else "WallTimeBudgetExceeded"
                     )
+                    model_span.set_io("output", {"error": "timeout"})
                     yield await self._record(
                         run_id,
                         EventType.MODEL_FAILED,
@@ -2155,8 +2176,9 @@ class AgentLoop:
                     return
                 except Exception as error:
                     # Keep the local coroutine type explicit on exception-flow paths.
-                    pending_event = await cast(Callable[[], Awaitable[AgentEvent | None]],
-                                               flush_delta)()
+                    pending_event = await cast(
+                        Callable[[], Awaitable[AgentEvent | None]], flush_delta
+                    )()
                     if pending_event is not None:
                         yield pending_event
                     model_span.set_error(type(error).__name__)
@@ -2177,6 +2199,7 @@ class AgentLoop:
                                 "attempt_diagnostics": error.attempt_diagnostics,
                             }
                         )
+                    model_span.set_io("output", payload)
                     yield await self._record(
                         run_id,
                         EventType.MODEL_FAILED,
@@ -2243,6 +2266,7 @@ class AgentLoop:
                 if response is None:
                     message = "Model stream ended without a completed response."
                     model_span.set_error("IncompleteModelStreamError")
+                    model_span.set_io("output", {"error": message})
                     yield await self._record(
                         run_id,
                         EventType.MODEL_FAILED,
@@ -2251,6 +2275,7 @@ class AgentLoop:
                     )
                     yield await self._record(run_id, EventType.RUN_FAILED, {"error": message})
                     return
+                model_span.set_io("output", response)
                 model_span.set_attribute(INPUT_TOKENS, response.usage.input_tokens)
                 model_span.set_attribute(OUTPUT_TOKENS, response.usage.output_tokens)
                 self._token_calibrator.observe(
@@ -2526,14 +2551,30 @@ class AgentLoop:
                     )
                     try:
                         async with asyncio.timeout(self._remaining_wall_time(budget)):
-                            with api_capture_scope(
-                                store=self._api_capture,
-                                run_id=str(run_id),
-                                conversation_id=str(state.conversation_id or run_id),
-                                model_call_id=str(recovery_call_id),
-                                purpose="model_recovery",
+                            with (
+                                api_capture_scope(
+                                    store=self._api_capture,
+                                    run_id=str(run_id),
+                                    conversation_id=str(state.conversation_id or run_id),
+                                    model_call_id=str(recovery_call_id),
+                                    purpose="model_recovery",
+                                ),
+                                self._observability.start_span(
+                                    MODEL_SPAN,
+                                    {
+                                        RUN_ID: str(run_id),
+                                        MODEL_CALL_ID: str(recovery_call_id),
+                                        MODEL_NAME: recovery_request.model,
+                                        OPERATION: "model_recovery",
+                                    },
+                                ) as recovery_span,
                             ):
+                                recovery_span.set_io("input", recovery_request)
                                 recovered = await self._provider.generate(recovery_request)
+                                recovery_span.set_io("output", recovered)
+                                usage = recovered.usage
+                                recovery_span.set_attribute(INPUT_TOKENS, usage.input_tokens)
+                                recovery_span.set_attribute(OUTPUT_TOKENS, usage.output_tokens)
                     except TimeoutError:
                         yield await self._record(
                             run_id,
@@ -2780,7 +2821,9 @@ class AgentLoop:
             (
                 item
                 for item in reversed(request.items)
-                if item.kind == "message" and item.role == "user" and not item.output_continuation
+                if item.kind == "message"
+                and item.role == "user"
+                and not item.output_continuation
                 and item.runtime_source != "task_plan"
             ),
             None,
@@ -2883,8 +2926,14 @@ class AgentLoop:
             return await self._event_store.append(
                 run_id,
                 EventType.RUN_COMPLETED,
-                {"output": output, **({"plan_at_final": current_plan_view(state)}
-                    if state.task_planning_policy else {})},
+                {
+                    "output": output,
+                    **(
+                        {"plan_at_final": current_plan_view(state)}
+                        if state.task_planning_policy
+                        else {}
+                    ),
+                },
                 expected_sequence=state.last_sequence,
                 conversation_id=state.conversation_id,
             )
@@ -2969,25 +3018,39 @@ class AgentLoop:
             return False, None
 
     async def _handle_plan_call(
-        self, run_id: UUID, call: ToolCall,
+        self,
+        run_id: UUID,
+        call: ToolCall,
     ) -> AsyncGenerator[AgentEvent, None]:
         """Trusted Run-metadata control; no executor, filesystem or external permission grant."""
         events = await self._state_reader.load(run_id)
         state = reduce_run(events, run_id=run_id)
         if state.status != RunStatus.RUNNING:
             return
-        if not any(e.type == EventType.TOOL_PROPOSED
-                   and e.payload.get("call", {}).get("call_id") == call.call_id for e in events):
-            yield await self._record(run_id, EventType.TOOL_PROPOSED,
-                                     {"call": call.model_dump(mode="json")})
+        if not any(
+            e.type == EventType.TOOL_PROPOSED
+            and e.payload.get("call", {}).get("call_id") == call.call_id
+            for e in events
+        ):
+            yield await self._record(
+                run_id, EventType.TOOL_PROPOSED, {"call": call.model_dump(mode="json")}
+            )
         spec = plan_tool_spec()
         contract = self._tool_contract_snapshot(spec)
         response = next((e for e in reversed(events) if e.type == EventType.MODEL_COMPLETED), None)
-        multiple = response is not None and sum(
-            c.get("name") == PLAN_TOOL_NAME for c in response.payload.get("tool_calls", [])
-        ) > 1
-        prior_started = next((e for e in events if e.type == EventType.TOOL_STARTED
-                              and e.payload["call"]["call_id"] == call.call_id), None)
+        multiple = (
+            response is not None
+            and sum(c.get("name") == PLAN_TOOL_NAME for c in response.payload.get("tool_calls", []))
+            > 1
+        )
+        prior_started = next(
+            (
+                e
+                for e in events
+                if e.type == EventType.TOOL_STARTED and e.payload["call"]["call_id"] == call.call_id
+            ),
+            None,
+        )
         error = None
         if state.task_planning_policy is None:
             error = "plan_not_enabled"
@@ -3001,40 +3064,80 @@ class AgentLoop:
         ):
             error = "contract_changed_on_recovery"
         if error:
-            yield await self._record(run_id, EventType.TOOL_FAILED, {
-                "call": call.model_dump(mode="json"), "error_code": error,
-                "execution_status": "not_executed", "contract": contract,
-                "output": json.dumps({"error_code": error, **current_plan_view(state)},
-                                     ensure_ascii=False),
-            })
+            yield await self._record(
+                run_id,
+                EventType.TOOL_FAILED,
+                {
+                    "call": call.model_dump(mode="json"),
+                    "error_code": error,
+                    "execution_status": "not_executed",
+                    "contract": contract,
+                    "output": json.dumps(
+                        {"error_code": error, **current_plan_view(state)}, ensure_ascii=False
+                    ),
+                },
+            )
             return
         if prior_started is None:
-            if not any(e.type == EventType.TOOL_AUTHORIZED
-                       and e.payload.get("call_id") == call.call_id for e in events):
-                yield await self._record(run_id, EventType.TOOL_AUTHORIZED, {
-                    "call_id": call.call_id, "tool_name": PLAN_TOOL_NAME,
-                    "risk_level": spec.risk_level.value, "basis": "internal_run_plan_only",
-                })
-            yield await self._record(run_id, EventType.TOOL_STARTED, {
-                "call": call.model_dump(mode="json"), "contract": contract,
-                "idempotency_key": f"{run_id}:{call.call_id}", "recovery": False,
-            })
-        outcome = await self._plans.update(
-            run_id, call, self._record_locks.setdefault(run_id, asyncio.Lock()),
-        )
+            if not any(
+                e.type == EventType.TOOL_AUTHORIZED and e.payload.get("call_id") == call.call_id
+                for e in events
+            ):
+                yield await self._record(
+                    run_id,
+                    EventType.TOOL_AUTHORIZED,
+                    {
+                        "call_id": call.call_id,
+                        "tool_name": PLAN_TOOL_NAME,
+                        "risk_level": spec.risk_level.value,
+                        "basis": "internal_run_plan_only",
+                    },
+                )
+            yield await self._record(
+                run_id,
+                EventType.TOOL_STARTED,
+                {
+                    "call": call.model_dump(mode="json"),
+                    "contract": contract,
+                    "idempotency_key": f"{run_id}:{call.call_id}",
+                    "recovery": False,
+                },
+            )
+        with self._observability.start_span(
+            TOOL_SPAN,
+            {
+                RUN_ID: str(run_id),
+                TOOL_CALL_ID: call.call_id,
+                TOOL_NAME: call.name,
+            },
+        ) as plan_span:
+            plan_span.set_io("input", call.arguments)
+            outcome = await self._plans.update(
+                run_id,
+                call,
+                self._record_locks.setdefault(run_id, asyncio.Lock()),
+            )
+            plan_span.set_io("output", outcome.output)
+            if outcome.error_code:
+                plan_span.set_error(outcome.error_code)
         if outcome.event is not None:
             yield outcome.event
         latest = await self._event_store.load_latest(run_id)
         if latest and latest.type in {
-            EventType.RUN_CANCELLED, EventType.RUN_COMPLETED,
-            EventType.RUN_FAILED, EventType.RUN_BUDGET_EXHAUSTED,
+            EventType.RUN_CANCELLED,
+            EventType.RUN_COMPLETED,
+            EventType.RUN_FAILED,
+            EventType.RUN_BUDGET_EXHAUSTED,
         }:
             return
         yield await self._record(
-            run_id, EventType.TOOL_FAILED if outcome.error_code else EventType.TOOL_COMPLETED, {
+            run_id,
+            EventType.TOOL_FAILED if outcome.error_code else EventType.TOOL_COMPLETED,
+            {
                 "call": call.model_dump(mode="json"),
                 "output": json.dumps(outcome.output, ensure_ascii=False),
-                "contract": contract, "output_format": "complete-v1",
+                "contract": contract,
+                "output_format": "complete-v1",
                 "idempotency_key": f"{run_id}:{call.call_id}",
                 "recovery": prior_started is not None,
                 **({"error_code": outcome.error_code} if outcome.error_code else {}),
@@ -3503,12 +3606,14 @@ class AgentLoop:
                 TOOL_MAX_RESULT_BYTES: spec.max_result_bytes,
             },
         ) as tool_span:
+            tool_span.set_io("input", call.arguments)
             execution = asyncio.create_task(execute())
             try:
                 while (progress_event := await progress_queue.get()) is not None:
                     yield progress_event
                 outcome = await execution
                 output = outcome.output
+                tool_span.set_io("output", output)
             except ToolExecutionError as error:
                 tool_span.set_error(type(error).__name__)
                 source_response = (
@@ -3526,6 +3631,7 @@ class AgentLoop:
                     )
                 if error.output is not None:
                     error_output = error.output
+                tool_span.set_io("output", error_output)
                 # 工具失败不会在这里抛穿 Runtime. 失败结果会在下一轮交给模型处理.
                 yield await self._record(
                     run_id,

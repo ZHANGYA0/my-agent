@@ -19,11 +19,9 @@ from __future__ import annotations
 import asyncio
 import shutil
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from importlib.util import find_spec
 from pathlib import Path
-
-from pydantic import SecretStr
 
 from my_agent.application.service import AgentService
 from my_agent.artifacts.service import ArtifactService
@@ -49,8 +47,8 @@ from my_agent.models.routing import (
     RouterOptions,
 )
 from my_agent.observability.api_capture import ApiCaptureStore
+from my_agent.observability.content import ContentEncoder
 from my_agent.observability.protocol import Observability
-from my_agent.observability.recent import RecentSpanStore
 from my_agent.observability.sandbox import ObservedSandboxBackend
 from my_agent.observability.sdk import TelemetryOptions, build_telemetry
 from my_agent.policy.default import DefaultPolicyEngine
@@ -122,7 +120,6 @@ class ApplicationComponents:
     runtime: AgentLoop
     event_store: EventStore
     observability: Observability
-    recent_spans: RecentSpanStore = field(default_factory=RecentSpanStore)
     projection_store: ProjectionStore | None = None
     artifact_service: ArtifactService | None = None
     project_service: ProjectService | None = None
@@ -165,11 +162,7 @@ async def build_container(
 
     # 第一阶段: 解析配置并准备运行目录。后续 adapter 都只读取这个不可变配置快照。
     resolved = settings or Settings()
-    catalog_secrets = resolved.model_catalog.secrets_for(
-        {route.provider for route in resolved.model_routes}
-        if resolved.model_routes
-        else {resolved.provider}
-    )
+    secrets = resolved.capture_secrets()
     model_profile = None
     if not resolved.model_routes:
         if configured := resolved.catalog_model(resolved.provider, resolved.model):
@@ -208,6 +201,7 @@ async def build_container(
     workspace.mkdir(parents=True, exist_ok=True)
     database_url = resolve_database_url(resolved.database_url)
     ensure_database_parent(database_url)
+    archive = resolved.api_capture_directory or system_home() / "api-exchanges"
     telemetry = build_telemetry(
         TelemetryOptions(
             service_name=resolved.telemetry_service_name,
@@ -215,7 +209,10 @@ async def build_container(
             environment=resolved.telemetry_environment,
             sample_ratio=resolved.telemetry_sample_ratio,
             audit_console_enabled=resolved.telemetry_audit_console_enabled,
-        )
+            phoenix_port=resolved.phoenix_port if resolved.phoenix_enabled else None,
+            http_archive=archive if resolved.phoenix_capture_http else None,
+        ),
+        content=ContentEncoder(secrets) if resolved.phoenix_capture_content else None,
     )
 
     # 第二阶段: 创建事实存储。先执行迁移, 保证后续 append/load 面对最新表结构。
@@ -229,16 +226,7 @@ async def build_container(
         transactional_stream=resolved.model_stream_transactional,
         max_stream_buffer_bytes=resolved.model_stream_buffer_max_bytes,
     )
-    api_capture = ApiCaptureStore(
-        resolved.api_capture_directory or system_home() / "api-exchanges",
-        secrets=[
-            value.get_secret_value()
-            for value in resolved.__dict__.values()
-            if isinstance(value, SecretStr)
-        ]
-        + [item.value.get_secret_value() for item in resolved.secret_definitions]
-        + catalog_secrets,
-    )
+    api_capture = ApiCaptureStore(archive, secrets=secrets)
 
     # 第三阶段: 创建模型调用链。
     # 有 model_routes 时, 每个候选先包一层 ModelGateway, 再由 RoutedModelProvider 选路;
@@ -606,6 +594,7 @@ async def build_container(
             LLMContextCompactor(
                 provider,
                 resolved.resolved_model,
+                observability=observability,
                 max_output_tokens=summary_output_reservation,
                 max_retry_output_tokens=(
                     max(summary_output_reservation, output_reservation)
@@ -636,7 +625,6 @@ async def build_container(
         runtime=runtime,
         event_store=event_store,
         observability=observability,
-        recent_spans=telemetry.recent_spans,
         projection_store=projection_store,
         artifact_service=artifact_service,
         project_service=project_service,

@@ -66,7 +66,17 @@ status: completed
 这里实际发生了两次模型循环：第一次 `demo` Provider 请求 `echo` 工具，Runtime 执行并回填结果；
 第二次 Provider 根据工具结果给出最终答复。
 
-启动 API：
+### 本地观测
+
+在一个终端运行 `uv run my-agent observe`，等待 [Phoenix](http://127.0.0.1:6006)
+启动后，在另一个终端正常使用 `uv run my-agent`。打开 Phoenix 的 `my-agent` 项目，
+按 Session 查看会话，按 Trace 查看运行、模型和工具耗时。只需启动一个 Phoenix 实例。
+首次启动由 uvx 单独安装服务端。未启动时 Agent 照常运行，错过的 Trace 不会自动补传。
+
+默认仅向本机导出脱敏元数据。开启模型和工具正文采集、补录历史记录与关闭方法见
+[Phoenix 使用指南](docs/guides/phoenix.md)。
+
+### 启动 API
 
 ```powershell
 uv run my-agent serve

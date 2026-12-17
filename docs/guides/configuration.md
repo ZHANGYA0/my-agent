@@ -15,7 +15,7 @@
 
 工作区是启动时所在目录，也可以用 `--workspace` 或 `MY_AGENT_WORKSPACE` 指定。`settings.json` 中的 `workspace` 会被忽略，避免把每个工程钉死在同一个目录。工具读写边界仍然是当前工作区。产物、项目附件、浏览器临时文件和 TUI 输入历史继续留在 `<workspace>/.my-agent/`。
 
-会话存在系统库 `~/.my-agent/events.db`，不在工作区目录里。`/resume` 和观测工作台默认列出全部会话，并标出各自所属目录。在另一个目录里继续同一条会话会被拒绝，避免工具写到错误的目录。新事件会记下工作区绝对路径供列表展示；这条路径不进入模型上下文。
+会话存在系统库 `~/.my-agent/events.db`，不在工作区目录里。`/resume` 默认列出全部会话，并标出各自所属目录。在另一个目录里继续同一条会话会被拒绝，避免工具写到错误的目录。新事件会记下工作区绝对路径供列表展示；这条路径不进入模型上下文。
 
 下表的环境变量是可选覆盖。未设置时使用 JSON，JSON 也没有则使用默认值。
 
@@ -58,6 +58,10 @@
 | `MY_AGENT_CONTEXT_RECOVERY_INDEX_MAX_TOKENS` | `2048` | 摘要后来源提示、来源预览与完整索引入口的估算 token 上限，范围 128～10000；仍受总输入预算和压缩收益限制。完整来源索引存事件，正文由模型按需重读 |
 | `MY_AGENT_CONVERSATION_HISTORY_MAX_MESSAGES` | `20` | Follow-up 携带的最近先前用户/助手消息上限；`0` 表示不携带 |
 | `MY_AGENT_TELEMETRY_ENVIRONMENT` | `local` | 本机 Trace 的环境资源标签 |
+| `MY_AGENT_PHOENIX_ENABLED` | `true` | 是否异步导出脱敏 Trace 到本机 Phoenix |
+| `MY_AGENT_PHOENIX_CAPTURE_CONTENT` | `false` | 将模型请求、响应、工具参数和结果保存到本机 Phoenix。开启前阅读[正文采集说明](phoenix.md) |
+| `MY_AGENT_PHOENIX_CAPTURE_HTTP` | `false` | 同时开启正文采集后，将模型的每次 HTTP 收发与重试导出到 Phoenix |
+| `MY_AGENT_PHOENIX_PORT` | `6006` | Phoenix 界面和 OTLP/HTTP 共用的回环端口 |
 | `MY_AGENT_TELEMETRY_SAMPLE_RATIO` | `1.0` | 本机 Span 采样比例，范围 `0..1` |
 | `MY_AGENT_TELEMETRY_AUDIT_CONSOLE_ENABLED` | `false` | 是否向当前控制台输出脱敏事件信封审计 |
 | `MY_AGENT_AUTO_APPROVE_WORKSPACE_WRITES` | `true` | 是否自动允许 R1 工作区写入 |
@@ -532,12 +536,12 @@ R3 只提供本次允许和拒绝，保留二次确认。
 授权当前工具，或 `--scope conversation_all` 授权当前会话全部 R1/R2 工具。
 授权和撤销均保存在当前会话的事件记录中，重启后仍可查看和恢复。
 
-Phase 1 已覆盖 Run/Turn/Model/Context/Policy/Approval/Sandbox/Storage Span、事件派生 Metrics、脱敏审计和
-本机 Trace/P50/P95 面板。默认可观测为 **纯本地**：AgentEvent 时间线 + RecentSpan，经 `my-agent serve`
-打开 **只读** Web Workbench 查看（不含 Agent 运行；运行请用 TUI/CLI）。详见
-[本地可观测方案](../development/observability-local-plan.md)。
+## 本地观测
 
-GAIA 批量评测的独立事件库可在工作台“GAIA 评测”中只读核验，不合并进系统会话库。
+`my-agent observe` 启动 [Phoenix](phoenix.md)。CLI、TUI 和 API 共享同一个本机接收端。
+`my-agent serve` 继续提供 Runtime API，根路径跳转到 Phoenix，关闭导出时跳转到 API 文档。
+
+GAIA 批量评测的独立事件库可通过 `GET /v1/gaia/attempts` 只读核验，不合并进系统会话库。
 默认发现服务工作目录下 `workspace/` 中带 GAIA manifest 的记录；需要其他目录时，
 设置 `MY_AGENT_GAIA_RECORD_ROOTS` 为 JSON 路径数组。该设置不进入模型上下文。
 详见 [GAIA 历史记录接入](../development/gaia-record-observability-2026-10-18.md)。

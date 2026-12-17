@@ -155,22 +155,16 @@ async def test_authenticated_search_timeline_and_artifact_delivery_share_event_s
 
 
 @pytest.mark.asyncio
-async def test_built_workbench_is_served_without_bypassing_api_auth(tmp_path: Path) -> None:
-    application = create_app(_settings(tmp_path))
+async def test_root_redirect_does_not_bypass_api_auth(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    settings.phoenix_enabled = True
+    application = create_app(settings)
     async with application.router.lifespan_context(application):
         transport = httpx.ASGITransport(app=application)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
             page = await client.get("/")
-            asset_path = next(
-                part.removeprefix('src="')
-                for part in page.text.split()
-                if part.startswith('src="/assets/')
-            ).removesuffix('"></script>')
-            asset = await client.get(asset_path)
             protected = await client.get("/v1/protocol")
 
-    assert page.status_code == 200
-    assert "My Agent 可观测工作台" in page.text
-    assert asset.status_code == 200
-    assert "javascript" in asset.headers["content-type"]
+    assert page.status_code == 307
+    assert page.headers["location"] == "http://127.0.0.1:6006"
     assert protected.status_code == 401

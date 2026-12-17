@@ -198,7 +198,8 @@ def apply_run_event(state: RunState, event: AgentEvent) -> None:
         state.status = RunStatus.RUNNING
         if payload.get("task_planning_policy") is not None:
             state.task_planning_policy = PlanningPolicy.model_validate(
-                payload["task_planning_policy"])
+                payload["task_planning_policy"]
+            )
         state.conversation_id = event.resolved_conversation_id
         state.parent_run_id = event.parent_run_id
         state.operation = str(payload.get("operation", "start"))
@@ -224,18 +225,21 @@ def apply_run_event(state: RunState, event: AgentEvent) -> None:
             raise ValueError("Plan update requires a Run-start planning policy.")
         update = PlanUpdate.model_validate(payload["update"])
         arguments = payload["call"]["arguments"]
-        if (PlanUpdate.model_validate(arguments) != update
-                or hashlib.sha256(canonical_json(arguments).encode()).hexdigest()
-                != payload.get("arguments_sha256")):
+        if PlanUpdate.model_validate(arguments) != update or hashlib.sha256(
+            canonical_json(arguments).encode()
+        ).hexdigest() != payload.get("arguments_sha256"):
             raise ValueError("Plan event does not match its source call arguments.")
         current_revision = state.plan.revision if state.plan else 0
         if update.expected_revision != current_revision:
             raise ValueError("Plan event was committed against a stale revision.")
         check_transition(state.plan, update)
         snapshot = PlanSnapshot.model_validate(payload["plan"])
-        if (snapshot.revision != current_revision + 1
-                or snapshot.updated_sequence != event.sequence
-                or snapshot.objective != update.objective or snapshot.steps != update.steps):
+        if (
+            snapshot.revision != current_revision + 1
+            or snapshot.updated_sequence != event.sequence
+            or snapshot.objective != update.objective
+            or snapshot.steps != update.steps
+        ):
             raise ValueError("Plan snapshot does not match its committed update.")
         state.plan = snapshot
     elif event.type == EventType.TURN_STARTED:
