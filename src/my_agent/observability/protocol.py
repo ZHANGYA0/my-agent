@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Generator, Mapping
 from contextlib import AbstractContextManager, contextmanager
-from typing import Protocol
+from typing import Literal, Protocol
 
 type TelemetryValue = str | bool | int | float
 
@@ -19,6 +19,8 @@ class SpanHandle(Protocol):
     def set_attribute(self, name: str, value: TelemetryValue) -> None: ...
 
     def set_error(self, error_type: str) -> None: ...
+
+    def set_io(self, direction: Literal["input", "output"], value: object) -> None: ...
 
 
 class Observability(Protocol):
@@ -46,6 +48,9 @@ class Observability(Protocol):
 
 
 class _NoopSpan:
+    def set_io(self, direction: Literal["input", "output"], value: object) -> None:
+        pass
+
     def set_attribute(self, name: str, value: TelemetryValue) -> None:
         del name, value
 

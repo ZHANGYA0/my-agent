@@ -73,6 +73,11 @@ def current_capture_store() -> ApiCaptureStore | None:
     return _STORE.get()
 
 
+def current_capture_run_id() -> str | None:
+    run_id = _CONTEXT.get().get("run_id")
+    return run_id if isinstance(run_id, str) else None
+
+
 class SecretFilter:
     """Remove configured/transport credentials, including split and escaped echoes."""
 

@@ -32,6 +32,7 @@ class CatalogModel(BaseModel):
     name: str | None = None
     context_window_tokens: int = Field(default=16_384, alias="contextWindow", ge=4_096)
     max_output_tokens: int = Field(default=4_096, alias="maxTokens", ge=1)
+    image_tokens: int = Field(default=8_192, alias="imageTokens", strict=True, ge=1)
     input: list[Literal["text", "image"]] = Field(default_factory=lambda: ["text"], min_length=1)
 
     @model_validator(mode="after")

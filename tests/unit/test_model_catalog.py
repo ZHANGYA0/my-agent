@@ -49,6 +49,19 @@ def test_output_fallback_only_applies_when_model_limit_is_omitted() -> None:
     assert configured.default_output_tokens == 65536
 
 
+def test_observe_accepts_image_tokens_and_hides_invalid_config(
+    catalog_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write_catalog(catalog_file, models=[{"id": "vision", "imageTokens": 2048}])
+    assert Settings().model_catalog.providers["coding-plan"].models[0].image_tokens == 2048
+    monkeypatch.setenv("MY_AGENT_VOLCENGINE_API_KEY", "secret-marker")
+    write_catalog(catalog_file, models=[{"id": "vision", "imageTokens": -1}])
+    with pytest.raises(ValueError, match="imageTokens") as error:
+        Settings()
+    assert "secret-marker" not in str(error.value)
+    assert "input_value=" not in str(error.value)
+
+
 def test_custom_selection_and_settings_precedence(
     catalog_file: Path,
     monkeypatch: pytest.MonkeyPatch,

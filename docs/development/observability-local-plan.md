@@ -1,6 +1,6 @@
 # my-agent 可观测方案：纯本地 + Web 工作台
 
-状态：**L1 已实施（Phase 3 后当前产品合同）**
+> 历史方案。自研工作台已下线，当前入口与数据迁移说明见 [Phoenix 使用指南](../guides/phoenix.md)。
 
 更新日期：2026-10-17
 适用范围：本地 TUI、HTTP/Web Runtime

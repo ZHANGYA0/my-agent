@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 from typing import Literal
+from uuid import uuid4
 
 from pydantic import BaseModel, Field, ValidationError
 
@@ -17,7 +18,17 @@ from my_agent.context.tool_text import render_tool_result
 from my_agent.domain.models import ModelInputItem, ModelRequest
 from my_agent.models.errors import ModelResponseIncompleteError
 from my_agent.models.protocol import ModelProvider
-from my_agent.observability.api_capture import api_capture_scope
+from my_agent.observability.api_capture import api_capture_scope, current_capture_run_id
+from my_agent.observability.protocol import NoopObservability, Observability
+from my_agent.observability.semantics import (
+    INPUT_TOKENS,
+    MODEL_CALL_ID,
+    MODEL_NAME,
+    MODEL_SPAN,
+    OPERATION,
+    OUTPUT_TOKENS,
+    RUN_ID,
+)
 
 
 class ContextSummary(BaseModel):
@@ -65,12 +76,14 @@ Do not invent facts."""
         max_output_tokens: int = 4_096,
         max_retry_output_tokens: int | None = None,
         reasoning_effort: Literal["minimal", "low", "medium", "high"] | None = None,
+        observability: Observability | None = None,
     ) -> None:
         if max_output_tokens < 1:
             raise ValueError("Summary output cap must be positive.")
         if max_retry_output_tokens is not None and max_retry_output_tokens < max_output_tokens:
             raise ValueError("Summary retry cap cannot be below its initial cap.")
         self._provider = provider
+        self._observability = observability or NoopObservability()
         self._model = model
         self._max_output_tokens = max_output_tokens
         self._max_retry_output_tokens = max_retry_output_tokens or max_output_tokens
@@ -149,11 +162,31 @@ Do not invent facts."""
         attempted_caps: list[int] = []
         while True:
             attempted_caps.append(cap)
+            call_id = str(uuid4())
+            run_id = current_capture_run_id()
             try:
-                with api_capture_scope(summary_attempt=len(attempted_caps), summary_output_cap=cap):
-                    response = await self._provider.generate(
-                        transport.model_copy(update={"max_output_tokens": cap})
-                    )
+                with (
+                    api_capture_scope(
+                        model_call_id=call_id,
+                        summary_attempt=len(attempted_caps),
+                        summary_output_cap=cap,
+                    ),
+                    self._observability.start_span(
+                        MODEL_SPAN,
+                        {
+                            MODEL_NAME: transport.model,
+                            OPERATION: "summary",
+                            MODEL_CALL_ID: call_id,
+                            **({RUN_ID: run_id} if run_id else {}),
+                        },
+                    ) as span,
+                ):
+                    request = transport.model_copy(update={"max_output_tokens": cap})
+                    span.set_io("input", request)
+                    response = await self._provider.generate(request)
+                    span.set_io("output", response)
+                    span.set_attribute(INPUT_TOKENS, response.usage.input_tokens)
+                    span.set_attribute(OUTPUT_TOKENS, response.usage.output_tokens)
                     if response.stop_reason == "output_limit":
                         raise ModelResponseIncompleteError("max_output_tokens")
             except Exception as error:

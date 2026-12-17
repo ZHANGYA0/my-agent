@@ -21,7 +21,6 @@ import sqlite3
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Generator, Mapping
 from contextlib import asynccontextmanager, contextmanager, suppress
 from decimal import Decimal
-from pathlib import Path
 from typing import Annotated, Any, Literal, cast
 from urllib.parse import quote
 from uuid import UUID, uuid4
@@ -38,12 +37,11 @@ from fastapi import (
     WebSocketDisconnect,
 )
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, Response, StreamingResponse
+from fastapi.responses import JSONResponse, RedirectResponse, Response, StreamingResponse
 from opentelemetry.context import attach, detach
 from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.middleware.base import RequestResponseEndpoint
-from starlette.staticfiles import StaticFiles
 
 from my_agent.application.service import (
     AgentService,
@@ -71,7 +69,7 @@ from my_agent.domain.models import (
     RunBudget,
 )
 from my_agent.observability.gaia_records import GaiaRecordArchive
-from my_agent.observability.recent import ObservabilitySnapshot
+from my_agent.observability.phoenix import local_url
 from my_agent.observability.semantics import (
     API_AUTH_CONFIGURED,
     API_REQUEST_SPAN,
@@ -901,17 +899,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return events
         return [event for event in events if event.sensitivity != SensitivityLevel.RESTRICTED]
 
-    @application.get("/v1/observability", response_model=ObservabilitySnapshot)
-    async def observability_snapshot(
-        container: Annotated[ApplicationComponents, Depends(_container)],
-        conversation_id: UUID | None = None,
-        limit: Annotated[int, Query(ge=1, le=1_000)] = 200,
-    ) -> ObservabilitySnapshot:
-        return container.recent_spans.snapshot(
-            conversation_id=str(conversation_id) if conversation_id is not None else None,
-            limit=limit,
-        )
-
     @application.get("/v1/api-exchanges")
     async def api_exchanges(
         container: Annotated[ApplicationComponents, Depends(_container)],
@@ -1217,10 +1204,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         finally:
             detach(trace_token)
 
-    web_root = Path(__file__).with_name("web_dist")
-    if web_root.is_dir():
-        # API 路由先注册; 根 mount 仅交付由 1.9b 构建并随 wheel 打包的静态工作台.
-        application.mount("/", StaticFiles(directory=web_root, html=True), name="web")
+    @application.get("/", include_in_schema=False)
+    async def index(request: Request) -> RedirectResponse:
+        config = _container(request).settings
+        url = local_url(config.phoenix_port) if config.phoenix_enabled else "/docs"
+        return RedirectResponse(url)
 
     return application
 

@@ -1987,6 +1987,7 @@ class AgentLoop:
                     },
                 ) as model_span,
             ):
+                model_span.set_io("input", request)
                 model_emitted_content = False
                 model_emitted_text = False
                 pending_delta = ""
@@ -2140,6 +2141,7 @@ class AgentLoop:
                     model_span.set_error(
                         "TerminalReserveReached" if reserve_available else "WallTimeBudgetExceeded"
                     )
+                    model_span.set_io("output", {"error": "timeout"})
                     yield await self._record(
                         run_id,
                         EventType.MODEL_FAILED,
@@ -2197,6 +2199,7 @@ class AgentLoop:
                                 "attempt_diagnostics": error.attempt_diagnostics,
                             }
                         )
+                    model_span.set_io("output", payload)
                     yield await self._record(
                         run_id,
                         EventType.MODEL_FAILED,
@@ -2263,6 +2266,7 @@ class AgentLoop:
                 if response is None:
                     message = "Model stream ended without a completed response."
                     model_span.set_error("IncompleteModelStreamError")
+                    model_span.set_io("output", {"error": message})
                     yield await self._record(
                         run_id,
                         EventType.MODEL_FAILED,
@@ -2271,6 +2275,7 @@ class AgentLoop:
                     )
                     yield await self._record(run_id, EventType.RUN_FAILED, {"error": message})
                     return
+                model_span.set_io("output", response)
                 model_span.set_attribute(INPUT_TOKENS, response.usage.input_tokens)
                 model_span.set_attribute(OUTPUT_TOKENS, response.usage.output_tokens)
                 self._token_calibrator.observe(
@@ -2546,14 +2551,30 @@ class AgentLoop:
                     )
                     try:
                         async with asyncio.timeout(self._remaining_wall_time(budget)):
-                            with api_capture_scope(
-                                store=self._api_capture,
-                                run_id=str(run_id),
-                                conversation_id=str(state.conversation_id or run_id),
-                                model_call_id=str(recovery_call_id),
-                                purpose="model_recovery",
+                            with (
+                                api_capture_scope(
+                                    store=self._api_capture,
+                                    run_id=str(run_id),
+                                    conversation_id=str(state.conversation_id or run_id),
+                                    model_call_id=str(recovery_call_id),
+                                    purpose="model_recovery",
+                                ),
+                                self._observability.start_span(
+                                    MODEL_SPAN,
+                                    {
+                                        RUN_ID: str(run_id),
+                                        MODEL_CALL_ID: str(recovery_call_id),
+                                        MODEL_NAME: recovery_request.model,
+                                        OPERATION: "model_recovery",
+                                    },
+                                ) as recovery_span,
                             ):
+                                recovery_span.set_io("input", recovery_request)
                                 recovered = await self._provider.generate(recovery_request)
+                                recovery_span.set_io("output", recovered)
+                                usage = recovered.usage
+                                recovery_span.set_attribute(INPUT_TOKENS, usage.input_tokens)
+                                recovery_span.set_attribute(OUTPUT_TOKENS, usage.output_tokens)
                     except TimeoutError:
                         yield await self._record(
                             run_id,
@@ -3082,11 +3103,23 @@ class AgentLoop:
                     "recovery": False,
                 },
             )
-        outcome = await self._plans.update(
-            run_id,
-            call,
-            self._record_locks.setdefault(run_id, asyncio.Lock()),
-        )
+        with self._observability.start_span(
+            TOOL_SPAN,
+            {
+                RUN_ID: str(run_id),
+                TOOL_CALL_ID: call.call_id,
+                TOOL_NAME: call.name,
+            },
+        ) as plan_span:
+            plan_span.set_io("input", call.arguments)
+            outcome = await self._plans.update(
+                run_id,
+                call,
+                self._record_locks.setdefault(run_id, asyncio.Lock()),
+            )
+            plan_span.set_io("output", outcome.output)
+            if outcome.error_code:
+                plan_span.set_error(outcome.error_code)
         if outcome.event is not None:
             yield outcome.event
         latest = await self._event_store.load_latest(run_id)
@@ -3573,12 +3606,14 @@ class AgentLoop:
                 TOOL_MAX_RESULT_BYTES: spec.max_result_bytes,
             },
         ) as tool_span:
+            tool_span.set_io("input", call.arguments)
             execution = asyncio.create_task(execute())
             try:
                 while (progress_event := await progress_queue.get()) is not None:
                     yield progress_event
                 outcome = await execution
                 output = outcome.output
+                tool_span.set_io("output", output)
             except ToolExecutionError as error:
                 tool_span.set_error(type(error).__name__)
                 source_response = (
@@ -3596,6 +3631,7 @@ class AgentLoop:
                     )
                 if error.output is not None:
                     error_output = error.output
+                tool_span.set_io("output", error_output)
                 # 工具失败不会在这里抛穿 Runtime. 失败结果会在下一轮交给模型处理.
                 yield await self._record(
                     run_id,
