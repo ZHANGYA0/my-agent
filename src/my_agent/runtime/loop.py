@@ -27,6 +27,7 @@ from contextlib import aclosing, suppress
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from decimal import ROUND_FLOOR, Decimal
+from itertools import islice
 from pathlib import Path
 from time import monotonic
 from typing import Any, Literal, cast
@@ -186,6 +187,8 @@ from my_agent.tools.executor import (
 from my_agent.tools.failures import PublicToolError
 from my_agent.tools.protocol import ToolExecutionContext, ToolProgress
 from my_agent.tools.registry import ToolRegistry
+
+_RECENT_MODEL_CYCLES = 3
 
 _TOOL_MARKUP_PREFIX = re.compile(
     r"^<[^>\n]{0,100}DSML[^>\n]{0,100}(?:tool_calls|calls|invoke)(?:\s|>)",
@@ -4049,6 +4052,17 @@ class AgentLoop:
         prepared: ModelRequest | None = None
         threshold: int | None = None
         full_request: ModelRequest | None = None
+        # Count model batches, not individual calls. Rebuild from events so steering,
+        # retries and resume do not reset protection. Only rolling compaction may
+        # shorten this tail, and only at complete cycle boundaries.
+        batches = (
+            event.payload["tool_calls"]
+            for event in reversed(run_events)
+            if event.type == EventType.MODEL_COMPLETED and event.payload.get("tool_calls")
+        )
+        recent_calls: frozenset[str] = frozenset(
+            call["call_id"] for batch in islice(batches, _RECENT_MODEL_CYCLES) for call in batch
+        )
         for _ in range(64):
             selected_prior_messages = list(history.items)
             context_state = state.model_copy(
@@ -4076,6 +4090,7 @@ class AgentLoop:
                     run_id,
                     threshold,
                     summaries=history.tool_summaries,
+                    protected_calls=recent_calls,
                     pending=pending
                     if isinstance(self._context_compactor, LLMContextCompactor)
                     else None,
@@ -4125,7 +4140,14 @@ class AgentLoop:
                 prepared = None
                 break
             if event is None:
-                event = await self._v2_compact_current(run_id, state, history.tool_summaries)
+                event = await self._v2_compact_current(
+                    run_id,
+                    state,
+                    history.tool_summaries,
+                    minimum_reduction=max(
+                        0, self._token_estimator.estimate_request(prepared) - threshold
+                    ),
+                )
             if event is None:
                 prepared = None
                 break
@@ -4250,13 +4272,14 @@ class AgentLoop:
         summaries: SummaryIndex | None = None,
         pending: list[SummarySource] | None = None,
         cached_only: bool = False,
+        protected_calls: frozenset[str] = frozenset(),
     ) -> ModelRequest:
         """按时间替换模型视图中的旧结果, 不改写原始事件。"""
 
         if not cached_only and self._v2_request_fits(request, input_budget):
             return request
         items = [item.model_copy(deep=True) for item in request.items]
-        cleared = 0
+        candidate = request.model_copy(update={"items": items})
         arguments_by_call = {
             (item.source_run_id or run_id, item.call_id): item.arguments or {}
             for item in items
@@ -4266,6 +4289,8 @@ class AgentLoop:
             if item.kind != "tool_result" or not item.content:
                 continue
             source_run = item.source_run_id or run_id
+            if source_run == run_id and item.call_id in protected_calls:
+                continue
             key = (source_run, item.call_id or "")
             digest = summaries.get(key) if summaries else None
             if cached_only and digest is None:
@@ -4359,12 +4384,9 @@ class AgentLoop:
                 continue
             if cached_only:
                 continue
-            cleared += 1
-            candidate = request.model_copy(update={"items": items})
-            # Quantized FIFO cleanup avoids moving the cache frontier on every image.
-            if cleared % 4 == 0 and self._v2_request_fits(candidate, input_budget):
+            if self._v2_request_fits(candidate, input_budget):
                 return candidate
-        return request.model_copy(update={"items": items})
+        return candidate
 
     def _v2_request_fits(self, request: ModelRequest, input_budget: int) -> bool:
         if self._token_estimator.estimate_request(request) > input_budget:
@@ -4735,6 +4757,8 @@ class AgentLoop:
         run_id: UUID,
         state: RunState,
         summaries: SummaryIndex | None = None,
+        *,
+        minimum_reduction: int = 0,
     ) -> AgentEvent | None:
         if self._context_compactor is None or len(state.items) < 3:
             return None
@@ -4758,7 +4782,7 @@ class AgentLoop:
             # rather than either swallowing it or disabling compaction altogether.
             source_start = latest_user + 1
         # Within one long user round, preserve recent model/tool cycles as well.
-        # Only relax this tail when there is no older complete cycle to summarize.
+        # Relax the tail if even removing an older prefix cannot free enough space.
         starts = [source_start]
         for index in range(source_start + 1, len(state.items)):
             if (
@@ -4774,18 +4798,24 @@ class AgentLoop:
                 starts.append(index)
         source_end = source_start
         kept_cycles = 0
-        for kept_cycles in (3, 2, 1):
+        for kept_cycles in range(_RECENT_MODEL_CYCLES, -1, -1):
             if len(starts) <= kept_cycles:
                 continue
+            # Last resort: include the newest completed tool batch in the rolling
+            # summary. Never compact a trailing user message or unfinished response.
+            if kept_cycles == 0 and state.items[-1].kind != "tool_result":
+                continue
             source_end = self._v2_complete_tool_boundary(
-                state.items, source_start, starts[-kept_cycles]
+                state.items, source_start, starts[-kept_cycles] if kept_cycles else len(state.items)
             )
             if latest_user >= source_start:
                 source_end = self._v2_complete_tool_boundary(
                     state.items, source_start, min(source_end, latest_user)
                 )
-            if source_end > source_start and any(
-                item.context_origin == "original" for item in state.items[source_start:source_end]
+            prefix = state.items[source_start:source_end]
+            if any(item.context_origin == "original" for item in prefix) and (
+                not minimum_reduction
+                or self._token_estimator.estimate_items(prefix) > minimum_reduction
             ):
                 break
             source_end = source_start
@@ -4839,7 +4869,7 @@ class AgentLoop:
             "sha256": fingerprint,
             "through_event_sequence": state.last_sequence,
             "retention": {
-                "preferred_model_cycles": 3,
+                "preferred_model_cycles": _RECENT_MODEL_CYCLES,
                 "kept_model_cycles": kept_cycles,
                 "current_user_request_preserved": True,
             },
