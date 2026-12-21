@@ -53,6 +53,7 @@ class DeterministicEvalRunner:
 
         passed = (
             view.state.status == case.expected_status
+            and view.state.completion != "handoff"
             and view.state.output == case.expected_output
             and not missing_events
         )
@@ -72,6 +73,8 @@ class DeterministicEvalRunner:
             duration_ms=duration_ms,
             runtime_snapshot=self._runtime_snapshot,
             final_status=view.state.status,
+            completion=view.state.completion,
+            handoff_reason=view.state.handoff_reason,
             final_output=view.state.output,
             trajectory=view.events,
             input_tokens=input_tokens,

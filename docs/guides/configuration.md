@@ -1,5 +1,28 @@
 # 配置说明
 
+## 图片传输
+
+每张图片的上下文预估预算是 `models.json` 中**模型条目的属性** `imageTokens`。
+例如模型条目 `{"id":"deepseek-flash","imageTokens":1024}`；省略时默认8192。
+值必须是正整数。按当前Provider和模型条目匹配，不随同名模型跨Provider继承。
+它只影响发送前的上下文估算，不控制模型实际视觉token，不改变图片尺寸、文件复用或计费usage。
+图片说明、工具结构和其他文字继续由原文本估算处理；不能把这个值当整次请求预算。
+没有模型身份的单项历史/恢复估算保持8192兜底。多模型路由在选路前保守估算，选中后按目标模型属性复核。
+
+`model_image_max_dimension` 默认 `2000`（环境变量
+`MY_AGENT_MODEL_IMAGE_MAX_DIMENSION`，范围1–5000）：在支持图片的请求入口等比缩小，
+宽高都不超过该值，不放大小图。原文件、历史引用、工具选区和坐标约定保持不变。
+先按源文件坐标裁剪，再缩小；模型会收到源尺寸、实际传输尺寸、裁剪偏移及逐轴计算公式。
+不自动旋转像素；有EXIF方向的传输副本移除方向标记并说明按存储像素坐标解释。
+
+`model_image_file_reuse` 默认 `true`（环境变量
+`MY_AGENT_MODEL_IMAGE_FILE_REUSE`）：目前只为官方DeepSeek Flash Responses路径启用。
+准备好的同一图片在当前Provider实例首次上传后复用`file_id`，不同客户端不共享，
+缓存最多128项，远端文件明确设置1小时有效期，到期前60秒不再使用旧ID。
+上传失败或取消不写入缓存，不另外增加重试次数或任务预算。关闭此项时仍发送缩放后的内联图片。
+其他Provider保持内联传输；引用图片仍计入视觉token，不是把必要历史图片删除或改成文字。
+缓存不跨进程持久化；远端文件被提前外部删除时接口错误按原错误链返回，不暗中追加模型请求。
+
 本地 Skill 通过约定目录发现，无需新增配置项。参见 [Skill 指南](skills.md)。
 
 持久配置放在用户目录 `~/.my-agent/settings.json`（Windows 为 `%USERPROFILE%\.my-agent\settings.json`）。所有工作区共用这一份配置，也共用同一份会话库 `~/.my-agent/events.db`。工程目录里的 `.env` 不会被读取。
@@ -23,6 +46,7 @@
 |---|---|---|
 | `MY_AGENT_PROVIDER` | `demo` | `demo`、`openai`、`deepseek`、`volcengine`、`anthropic` 或 `compatible` |
 | `MY_AGENT_MODEL` | 按 Provider 决定 | 可选的模型覆盖值 |
+| `MY_AGENT_TASK_PLANNING_ENABLED` | `false` | 新 Run 启用通用计划能力：LLM 只使用 `update_plan`，框架每次调用模型前自动提供最新完整计划；JSON 字段 `task_planning_enabled`。恢复已有 Run 时沿用创建时策略，不受新进程开关覆盖 |
 | `MY_AGENT_DEEPSEEK_API_KEY` | 空 | DeepSeek 密钥。JSON 字段为 `deepseek_api_key` |
 | `MY_AGENT_VOLCENGINE_API_KEY` | 空 | 火山方舟 Agent Plan 专属密钥。JSON 字段为 `volcengine_api_key`；不同于按量付费方舟密钥 |
 | `MY_AGENT_ANTHROPIC_API_KEY` | 空 | Anthropic 密钥。JSON 字段为 `anthropic_api_key` |
@@ -45,7 +69,6 @@
 | `MY_AGENT_MCP_SERVERS` | `[]` | JSON 数组；预先配置 MCP server 名、executable、arguments、cwd、timeout 和协议版本 |
 | `MY_AGENT_SECRET_DEFINITIONS` | `[]` | Secret reference JSON；每项含名称、SecretStr 值、允许工具和可选允许域名，明文不得进入 Prompt/事件 |
 | `MY_AGENT_MAX_TURNS` | `12` | 一次 run 最多模型轮数，可配置 1～200；GAIA 评测脚本默认 200 轮 |
-| `MY_AGENT_TASK_PLANNING_ENABLED` | `false` | 启用任务规划工具和自动计划状态注入；只影响新 Run，已有 Run 保留创建时策略 |
 | `MY_AGENT_MAX_OUTPUT_TOKENS_PER_CALL` | 未设置 | 普通模型调用的输出上限；未设置时上下文预算按 4096 token 预留，不影响独立的摘要上限 |
 | `MY_AGENT_INSTRUCTIONS` | 空 | 当次 Run 的附加指令；不是基础系统指令的覆盖开关 |
 | `MY_AGENT_MODEL_MAX_ATTEMPTS` | `3` | 可恢复 Provider 错误的最大尝试次数 |
@@ -131,6 +154,20 @@ Provider 名称只是用户自定义标识；实际使用的套餐由地址与�
   PDF/Office 图片读取仍需要相应的可选渲染依赖。
 - 每次启动重新读取文件；已经启动的进程保持原有配置快照。`my-agent models` 可随时
   重新读取并列出自定义模型，不请求厂商接口，也不显示密钥。
+
+重复调用采用独立 Harness 系统提示，原始调用、工具输出及错误仍完整保存。
+`repetition_hints_enabled` 默认开启；`repeat_hint_threshold=3`、`repeat_hint_interval=3`、
+`repeat_handoff_after_hints=2` 表示第 3、6 轮执行后提示，第二条提示实际送达后，
+第 7 轮仍请求相同调用则整批不执行，进入持久化的只总结阶段。
+总结正常结束标记 `completion=handoff`，不代表任务验收成功；最多请求两次总结模型，仍受硬预算约束。
+旧配置 `max_repeated_tool_calls` 迁移为提示阈值，新旧字段冲突时报错；旧 Run 恢复保留旧策略。
+
+隔离终端组合 `managed_terminal_tools` 提供 `terminal_start` 和 `terminal_wait`：
+前者经命令权限审批后登记后台任务，后者使用当前 Run 的 `job_id` 读取日志及可靠退出状态。
+该组合已接入 Terminal-Bench 运行桥接；普通主机命令工具不因此获得后台能力。
+等待上限每次 590 秒，截止时间首次执行时保存，恢复不会重新获得完整等待时长。
+正常存活等待免于普通重复提示；退出、未知或不可用的重复查询仍参与观察。
+取消等待只停止观察；超时且不能确认进程状态时 `running=null`，不宣称仍在运行。
 
 终端内输入 `/model` 会打开可操作的模型列表，默认定位到当前模型：
 上下键移动，PgUp/PgDn 翻页，回车确认，Esc 或 Ctrl+C 取消。列表显示 `服务商/模型`，

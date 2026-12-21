@@ -18,6 +18,7 @@ from my_agent.models.errors import (
     ModelResponseIncompleteError,
     ProviderErrorKind,
 )
+from my_agent.models.image_preparation import DEFAULT_IMAGE_MAX_DIMENSION
 from my_agent.models.lazy_client import LazyClient
 from my_agent.models.profiles import (
     VolcengineModelProfile as VolcengineModelProfile,
@@ -46,6 +47,7 @@ class VolcengineResponsesProvider(OpenAIResponsesProvider):
         *,
         client: AsyncArk | AsyncOpenAI | None = None,
         api_capture: ApiCaptureStore | None = None,
+        image_max_dimension: int = DEFAULT_IMAGE_MAX_DIMENSION,
     ) -> None:
         def create_client() -> AsyncArk:
             from arkruntime import AsyncArk  # pyright: ignore[reportMissingTypeStubs]
@@ -65,7 +67,11 @@ class VolcengineResponsesProvider(OpenAIResponsesProvider):
         resolved_client = client if client is not None else LazyClient(create_client)
         # Both SDKs expose the Responses create contract. Keep request conversion
         # and normalization shared while isolating the wire client to this provider.
-        super().__init__(cast("AsyncOpenAI", resolved_client), provider_name="volcengine")
+        super().__init__(
+            cast("AsyncOpenAI", resolved_client),
+            provider_name="volcengine",
+            image_max_dimension=image_max_dimension,
+        )
 
     @property
     def capabilities(self) -> ModelProviderCapabilities:
@@ -97,7 +103,8 @@ class VolcengineResponsesProvider(OpenAIResponsesProvider):
         # Ark's raw event iterator tolerates Agent Plan's initial null function
         # arguments; the OpenAI SDK's higher-level stream accumulator does not.
         client = cast(Any, self._client)
-        stream: Any = await client.responses.create(**self._request_arguments(request), stream=True)
+        arguments = await self._prepare_request_arguments(request)
+        stream: Any = await client.responses.create(**arguments, stream=True)
         completed: Any | None = None
         reasoning_text: list[str] = []
         reasoning_summary: list[str] = []

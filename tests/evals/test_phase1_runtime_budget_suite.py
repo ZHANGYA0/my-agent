@@ -118,8 +118,29 @@ async def test_versioned_runtime_budget_cases(tmp_path: Path) -> None:
             "repeat",
             model="test",
             instructions="safe",
-            budget=RunBudget(max_repeated_tool_calls=3),
+            budget=RunBudget(max_repeated_tool_calls=3, repetition_policy_version="legacy"),
         )
+    ]
+
+    current_provider = _Provider(
+        [
+            ModelResponse(
+                tool_calls=[ToolCall(call_id=f"poll-{i}", name="echo", arguments={"text": "x"})]
+            )
+            for i in range(7)
+        ]
+        + [ModelResponse(final_text="Still waiting.")]
+    )
+    current = [
+        event
+        async for event in _runtime(tmp_path, current_provider, with_echo=True).start(
+            "repeat", model="test", instructions="safe"
+        )
+    ]
+    hint_rounds = [
+        event.payload["observations"][0]["consecutive_rounds"]
+        for event in current
+        if event.type == EventType.RUNTIME_REPETITION_HINT
     ]
 
     model_started = next(event for event in wall if event.type == EventType.MODEL_STARTED)
@@ -139,6 +160,12 @@ async def test_versioned_runtime_budget_cases(tmp_path: Path) -> None:
         "no_progress": len(repeated_provider.requests) == 3
         and sum(event.type == EventType.TOOL_STARTED for event in repeated) == 2
         and repeated[-1].payload["dimension"] == "repeated_tool_calls",
+        "repetition_handoff": hint_rounds == [3, 6]
+        and sum(event.type == EventType.TOOL_STARTED for event in current) == 6
+        and len(current_provider.requests) == 8
+        and not current_provider.requests[-1].tools
+        and current[-1].type == EventType.RUN_COMPLETED
+        and current[-1].payload["completion"] == "handoff",
     }
 
     assert len({case["task_id"] for case in cases}) == len(cases)

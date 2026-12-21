@@ -15,7 +15,7 @@ from decimal import Decimal
 from typing import Literal, cast
 
 from my_agent.context.budget import ContextBudget
-from my_agent.context.media import ContextMediaLimits
+from my_agent.context.media import ContextMediaLimits, image_references
 from my_agent.context.tokens import HeuristicTokenEstimator
 from my_agent.domain.models import (
     ModelProviderCapabilities,
@@ -75,6 +75,7 @@ class RoutedModelProvider:
         *,
         monotonic: Callable[[], float] = time.monotonic,
         default_context_window_tokens: int = 16_384,
+        image_token_budgets: dict[str, dict[str, int]] | None = None,
         default_max_input_tokens: int | None = None,
         default_context_window_is_input_only: bool = False,
     ) -> None:
@@ -91,6 +92,15 @@ class RoutedModelProvider:
         self._default_max_input_tokens = default_max_input_tokens
         self._default_context_window_is_input_only = default_context_window_is_input_only
         self._token_estimator = HeuristicTokenEstimator()
+        self._image_token_budgets = image_token_budgets or {}
+
+    def _estimate_route_input(self, route: ModelRoute, request: ModelRequest) -> int:
+        if self._image_token_budgets and any(image_references(item) for item in request.items):
+            estimator = HeuristicTokenEstimator(
+                image_token_budgets=self._image_token_budgets.get(route.provider, {}),
+            )
+            return estimator.estimate_request(request.model_copy(update={"model": route.model}))
+        return request.estimated_input_tokens or self._token_estimator.estimate_request(request)
 
     def context_budget(self, request: ModelRequest) -> ContextBudget:
         """Budget for the route currently selected by the same eligibility order."""
@@ -148,9 +158,7 @@ class RoutedModelProvider:
                     retryable=False,
                     attempts=0,
                 )
-        estimated = request.estimated_input_tokens or self._token_estimator.estimate_request(
-            request
-        )
+        estimated = self._estimate_route_input(route, routed)
         if estimated > self._route_budget(route, routed).input_budget:
             raise ModelProviderError(
                 f"Route {route.route_id} input exceeds its context budget.",
@@ -158,6 +166,8 @@ class RoutedModelProvider:
                 retryable=False,
                 attempts=0,
             )
+        if self._image_token_budgets and any(image_references(item) for item in request.items):
+            return routed.model_copy(update={"estimated_input_tokens": estimated})
         return routed
 
     @property
@@ -311,8 +321,7 @@ class RoutedModelProvider:
         )
         return [candidate for _, candidate in eligible]
 
-    @staticmethod
-    def _estimated_cost(route: ModelRoute, request: ModelRequest) -> Decimal | None:
+    def _estimated_cost(self, route: ModelRoute, request: ModelRequest) -> Decimal | None:
         if (
             route.pricing is None
             or request.estimated_input_tokens is None
@@ -321,7 +330,8 @@ class RoutedModelProvider:
             return None
         million = Decimal(1_000_000)
         return (
-            Decimal(request.estimated_input_tokens) * route.pricing.input_usd_per_million_tokens
+            Decimal(self._estimate_route_input(route, request))
+            * route.pricing.input_usd_per_million_tokens
             + Decimal(request.max_output_tokens) * route.pricing.output_usd_per_million_tokens
         ) / million
 

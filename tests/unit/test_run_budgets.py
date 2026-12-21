@@ -1137,7 +1137,7 @@ async def test_reasoning_is_forwarded_when_capability_is_snapshotted(tmp_path: P
 
 
 @pytest.mark.asyncio
-async def test_repeated_identical_tool_call_stops_before_third_execution(tmp_path: Path) -> None:
+async def test_legacy_repeated_call_policy_is_preserved(tmp_path: Path) -> None:
     provider = _Provider(
         [
             ModelResponse(
@@ -1156,7 +1156,7 @@ async def test_repeated_identical_tool_call_stops_before_third_execution(tmp_pat
             "repeat",
             model="test",
             instructions="safe",
-            budget=RunBudget(max_repeated_tool_calls=3),
+            budget=RunBudget(max_repeated_tool_calls=3, repetition_policy_version="legacy"),
         )
     ]
 

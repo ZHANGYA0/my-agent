@@ -113,7 +113,33 @@ def test_task_text_web_paywalls_and_temporary_rate_limits_do_not_stop_as_account
     assert provider_blocker(result) is None
 
 
-def test_actual_dispatcher_stops_new_cases_after_quota_and_drains_inflight(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    "provider_failure",
+    [
+        quota_result(),
+        {
+            "status": "failed",
+            "exception": None,
+            "failure_events": [
+                {
+                    "type": "model.failed",
+                    "payload": {
+                        "category": "invalid_request",
+                        "error": (
+                            "ModelProviderError: Error code: 400 - "
+                            "{'error': {'code': 'InvalidSubscription'}}"
+                        ),
+                    },
+                }
+            ],
+        },
+    ],
+)
+def test_actual_dispatcher_stops_new_cases_after_quota_and_drains_inflight(
+    tmp_path,
+    monkeypatch,
+    provider_failure,
+):
     """Run the real two-worker dispatcher with local synthetic child receipts."""
     script = Path(__file__).resolve().parents[2] / "scripts/run_gdpval_eval.py"
     spec = importlib.util.spec_from_file_location("gdpval_quota_dispatch_test", script)
@@ -140,7 +166,7 @@ def test_actual_dispatcher_stops_new_cases_after_quota_and_drains_inflight(tmp_p
         def __init__(self, args, **kwargs):
             task = args[-1]
             launched.append(task)
-            result = {**quota_result(), "deliverables": [], "Agent_seconds": 0.01}
+            result = {**provider_failure, "deliverables": [], "Agent_seconds": 0.01}
             (tmp_path / "cases" / task / "result.json").write_text(json.dumps(result))
 
         def wait(self, timeout=None):

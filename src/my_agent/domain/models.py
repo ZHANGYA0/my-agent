@@ -10,7 +10,7 @@ import hashlib
 from datetime import datetime
 from decimal import Decimal
 from enum import StrEnum
-from typing import Any, Literal
+from typing import Any, Literal, cast
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -112,6 +112,7 @@ class ToolSpec(BaseModel):
     idempotency: ToolIdempotency = ToolIdempotency.NONE
     timeout_seconds: float = Field(default=30, gt=0, le=600)
     max_concurrency: int = Field(default=1, ge=1, le=100)
+    repetition_observation: Literal["normal", "expected_wait"] = "normal"
     retry: ToolRetryPolicy = Field(default_factory=ToolRetryPolicy)
     max_result_bytes: int = Field(default=65_536, ge=1_024, le=10_000_000)
 
@@ -164,8 +165,7 @@ class ModelInputItem(BaseModel):
     phase: Literal["commentary"] | None = None
     # Runtime-owned recovery context; never a user message or provider wire field.
     output_continuation: bool = False
-    # Runtime-projected plan data; never a persisted user request.
-    runtime_source: Literal["task_plan"] | None = None
+    runtime_source: Literal["repetition_hint", "summary_only", "task_plan"] | None = None
     call_id: str | None = None
     item_id: str | None = None
     name: str | None = None
@@ -296,9 +296,30 @@ class RunBudget(BaseModel):
     task_difficulty: Literal["simple", "standard", "complex"] | None = None
     require_prompt_caching: bool = False
     max_repeated_tool_calls: int = Field(default=3, ge=2, le=20)
+    repetition_policy_version: Literal["legacy", "repetition_observation_v2"] = (
+        "repetition_observation_v2"
+    )
+    repetition_hints_enabled: bool = True
+    repeat_hint_threshold: int = Field(default=3, ge=2, le=20)
+    repeat_hint_interval: int = Field(default=3, ge=1, le=20)
+    repeat_handoff_after_hints: int = Field(default=2, ge=1, le=20)
+
+    @model_validator(mode="before")
+    @classmethod
+    def migrate_repetition_config(cls, value: Any) -> Any:
+        if not isinstance(value, dict):
+            return value
+        value = dict(cast(dict[str, Any], value))
+        if "max_repeated_tool_calls" in value:
+            old = value["max_repeated_tool_calls"]
+            if "repeat_hint_threshold" in value and value["repeat_hint_threshold"] != old:
+                raise ValueError("Conflicting repetition threshold configuration.")
+            value["repeat_hint_threshold"] = old
+        return value
 
     @model_validator(mode="after")
     def validate_cost_budget(self) -> RunBudget:
+        self.max_repeated_tool_calls = self.repeat_hint_threshold
         if self.deadline_at is not None and self.deadline_at.tzinfo is None:
             raise ValueError("deadline_at must include a timezone.")
         if self.max_cost_usd is not None and self.pricing is None:
@@ -442,6 +463,12 @@ class RunState(BaseModel):
     status: RunStatus = RunStatus.NEW
     task_planning_policy: PlanningPolicy | None = None
     plan: PlanSnapshot | None = None
+    execution_phase: Literal["tools", "summary_only"] = "tools"
+    summary_reason: str | None = None
+    summary_evidence: dict[str, Any] = Field(default_factory=dict)
+    summary_attempts: int = 0
+    completion: Literal["task_completed", "handoff"] = "task_completed"
+    handoff_reason: str | None = None
     model: str = ""
     instructions: str = ""
     workspace_path: str = "."
@@ -509,6 +536,8 @@ class ConversationRunProjection(BaseModel):
     undo_of_run_id: UUID | None = None
     undone: bool = False
     status: RunStatus
+    completion: Literal["task_completed", "handoff"] = "task_completed"
+    handoff_reason: str | None = None
     model: str
     workspace_path: str = "."
     workspace_key: str = ""

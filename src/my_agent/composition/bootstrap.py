@@ -292,6 +292,7 @@ async def build_container(
             default_context_window_tokens=resolved.model_context_window_tokens,
             default_max_input_tokens=resolved.model_max_input_tokens,
             default_context_window_is_input_only=resolved.model_context_window_is_input_only,
+            image_token_budgets=resolved.image_token_budgets_by_provider,
         )
     else:
         provider = ModelGateway(build_provider(resolved, api_capture=api_capture), gateway_options)
@@ -502,7 +503,9 @@ async def build_container(
             SearchToolResultTool(tool_result_store, source_event_store),
         ]
     registry = ToolRegistry(tools)
-    token_estimator = HeuristicTokenEstimator()
+    token_estimator = HeuristicTokenEstimator(
+        image_token_budgets=resolved.resolved_image_token_budgets,
+    )
     executor = DefaultToolExecutor(
         registry,
         result_store=tool_result_store,
@@ -579,6 +582,10 @@ async def build_container(
             task_difficulty=resolved.task_difficulty,
             require_prompt_caching=resolved.require_prompt_caching,
             max_repeated_tool_calls=resolved.max_repeated_tool_calls,
+            repetition_hints_enabled=resolved.repetition_hints_enabled,
+            repeat_hint_threshold=resolved.repeat_hint_threshold,
+            repeat_hint_interval=resolved.repeat_hint_interval,
+            repeat_handoff_after_hints=resolved.repeat_handoff_after_hints,
             compaction_threshold_tokens=resolved.compaction_threshold_tokens,
             compaction_keep_recent_items=resolved.compaction_keep_recent_items,
             context_recovery_index_max_tokens=resolved.context_recovery_index_max_tokens,
@@ -652,6 +659,20 @@ def build_provider(
         model_aliases = {
             model.id: model.api_model for model in entry.models if model.api_model is not None
         }
+        if (
+            settings.provider == "deepseek"
+            and entry.api == "openai-responses"
+            and entry.base_url.rstrip("/") == "https://api.deepseek.com"
+        ):
+            from my_agent.models.providers.deepseek import DeepSeekResponsesProvider
+
+            return DeepSeekResponsesProvider(
+                key or "local-compatible",
+                api_capture=api_capture,
+                model_aliases=model_aliases,
+                image_max_dimension=settings.model_image_max_dimension,
+                image_file_reuse=settings.model_image_file_reuse,
+            )
         if entry.api == "openai-completions":
             from my_agent.models.providers.compatible import OpenAICompatibleChatProvider
 
@@ -662,6 +683,7 @@ def build_provider(
                 supports_image_input=profile.supports_image_input,
                 api_capture=api_capture,
                 model_aliases=model_aliases,
+                image_max_dimension=settings.model_image_max_dimension,
             )
         from my_agent.models.providers.openai import OpenAIResponsesProvider
 
@@ -671,6 +693,7 @@ def build_provider(
             provider_name=settings.provider,
             api_capture=api_capture,
             model_aliases=model_aliases,
+            image_max_dimension=settings.model_image_max_dimension,
         )
     if settings.provider == "deepseek":
         # 在创建 SDK client 前失败, 给出明确配置错误且不打印 SecretStr 内容.
@@ -684,6 +707,8 @@ def build_provider(
         return DeepSeekResponsesProvider(
             settings.deepseek_api_key.get_secret_value(),
             api_capture=api_capture,
+            image_max_dimension=settings.model_image_max_dimension,
+            image_file_reuse=settings.model_image_file_reuse,
             max_retries=(0 if settings.model_stream_transactional else None),
         )
     if settings.provider == "volcengine":
@@ -695,7 +720,9 @@ def build_provider(
         from my_agent.models.providers.volcengine import VolcengineResponsesProvider
 
         return VolcengineResponsesProvider(
-            settings.volcengine_api_key.get_secret_value(), api_capture=api_capture
+            settings.volcengine_api_key.get_secret_value(),
+            api_capture=api_capture,
+            image_max_dimension=settings.model_image_max_dimension,
         )
     if settings.provider == "anthropic":
         if settings.anthropic_api_key is None:
@@ -717,7 +744,9 @@ def build_provider(
         from my_agent.models.providers.openai import OpenAIResponsesProvider
 
         return OpenAIResponsesProvider(
-            api_key=settings.openai_api_key.get_secret_value(), api_capture=api_capture
+            api_key=settings.openai_api_key.get_secret_value(),
+            api_capture=api_capture,
+            image_max_dimension=settings.model_image_max_dimension,
         )
     if settings.provider == "compatible":
         if settings.compatible_base_url is None:
@@ -727,6 +756,7 @@ def build_provider(
         return OpenAICompatibleChatProvider(
             base_url=settings.compatible_base_url,
             api_capture=api_capture,
+            image_max_dimension=settings.model_image_max_dimension,
             api_key=(
                 settings.compatible_api_key.get_secret_value()
                 if settings.compatible_api_key is not None

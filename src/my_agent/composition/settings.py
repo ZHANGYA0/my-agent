@@ -100,6 +100,8 @@ class Settings(BaseSettings):
     anthropic_api_key: SecretStr | None = None
     compatible_base_url: str | None = None
     compatible_api_key: SecretStr | None = None
+    model_image_max_dimension: int = Field(default=2000, ge=1, le=5000)
+    model_image_file_reuse: bool = True
     database_url: str = Field(default_factory=system_database_url)
     workspace: Path = Field(default_factory=Path.cwd)
     sandbox_backend: Literal["local", "container", "wsl_bubblewrap"] = "local"
@@ -136,6 +138,29 @@ class Settings(BaseSettings):
     task_difficulty: Literal["simple", "standard", "complex"] | None = None
     require_prompt_caching: bool = False
     max_repeated_tool_calls: int = Field(default=3, ge=2, le=20)
+    repetition_hints_enabled: bool = True
+    repeat_hint_threshold: int = Field(default=3, ge=2, le=20)
+    repeat_hint_interval: int = Field(default=3, ge=1, le=20)
+    repeat_handoff_after_hints: int = Field(default=2, ge=1, le=20)
+
+    @model_validator(mode="before")
+    @classmethod
+    def migrate_repetition_threshold(cls, value: Any) -> Any:
+        if not isinstance(value, dict):
+            return value
+        value = dict(cast(dict[str, Any], value))
+        if "max_repeated_tool_calls" in value:
+            old = value["max_repeated_tool_calls"]
+            if "repeat_hint_threshold" in value and value["repeat_hint_threshold"] != old:
+                raise ValueError("Conflicting repetition threshold configuration.")
+            value["repeat_hint_threshold"] = old
+        return value
+
+    @model_validator(mode="after")
+    def synchronize_repetition_threshold(self) -> Self:
+        self.max_repeated_tool_calls = self.repeat_hint_threshold
+        return self
+
     model_routes: list[ModelRoute] = Field(default_factory=list[ModelRoute])
     route_failure_threshold: int = Field(default=2, ge=1, le=20)
     route_cooldown_seconds: float = Field(default=30.0, gt=0, le=3600)
@@ -287,6 +312,27 @@ class Settings(BaseSettings):
         if self.exa_api_key is not None:
             return "exa"
         return None
+
+    @property
+    def image_token_budgets_by_provider(self) -> dict[str, dict[str, int]]:
+        """Derived from model attributes; not a second user-configured mapping."""
+        return {
+            name: {model.id: model.image_tokens for model in entry.models}
+            for name, entry in self._model_catalog.providers.items()
+        }
+
+    @property
+    def resolved_image_token_budgets(self) -> dict[str, int]:
+        configured = self.image_token_budgets_by_provider
+        if not self.model_routes:
+            return dict(configured.get(self.provider, {}))
+        # Before selection, do not assume that auto/fallback chooses the cheapest image budget.
+        budgets: dict[str, int] = {}
+        for route in self.model_routes:
+            value = configured.get(route.provider, {}).get(route.model, 8192)
+            for key in (route.model, route.route_id, "auto"):
+                budgets[key] = max(budgets.get(key, 0), value)
+        return budgets
 
     @property
     def resolved_model(self) -> str:

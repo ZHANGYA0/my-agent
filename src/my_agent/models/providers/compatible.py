@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import TYPE_CHECKING, Any, cast
 
@@ -13,6 +14,7 @@ from my_agent.domain.models import (
     TokenUsage,
     ToolCall,
 )
+from my_agent.models.image_preparation import DEFAULT_IMAGE_MAX_DIMENSION
 from my_agent.models.lazy_client import LazyClient
 from my_agent.models.providers.openai import tool_result_image_parts
 from my_agent.models.tool_arguments import decode_tool_arguments
@@ -36,6 +38,7 @@ class OpenAICompatibleChatProvider:
         provider_name: str = "compatible",
         supports_image_input: bool = False,
         model_aliases: dict[str, str] | None = None,
+        image_max_dimension: int = DEFAULT_IMAGE_MAX_DIMENSION,
     ) -> None:
         def create_client() -> AsyncOpenAI:
             from openai import AsyncOpenAI
@@ -58,6 +61,9 @@ class OpenAICompatibleChatProvider:
         self._provider_name = provider_name
         self._supports_image_input = supports_image_input
         self._model_aliases = dict(model_aliases or {})
+        if image_max_dimension < 1:
+            raise ValueError("Image max dimension must be positive.")
+        self._image_max_dimension = image_max_dimension
 
     @property
     def name(self) -> str:
@@ -71,7 +77,9 @@ class OpenAICompatibleChatProvider:
     async def generate(self, request: ModelRequest) -> ModelResponse:
         response = cast(
             Any,
-            await self._client.chat.completions.create(**self._request_arguments(request)),
+            await self._client.chat.completions.create(
+                **await asyncio.to_thread(self._request_arguments, request)
+            ),
         )
         raw = cast(dict[str, Any], response.model_dump())
         choices = cast(list[dict[str, Any]], raw.get("choices") or [])
@@ -161,7 +169,7 @@ class OpenAICompatibleChatProvider:
         message = self._message(item)
         if not self._supports_image_input or item.kind != "tool_result" or item.is_error:
             return [message]
-        parts = tool_result_image_parts(item) or []
+        parts = tool_result_image_parts(item, max_dimension=self._image_max_dimension) or []
         images = [
             {"type": "image_url", "image_url": {"url": part["image_url"]}}
             for part in parts

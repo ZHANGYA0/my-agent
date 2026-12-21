@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from my_agent.composition.bootstrap import build_container
 from my_agent.composition.settings import Settings
 from my_agent.domain.models import ApprovalDecision, RiskLevel
-from my_agent.tools.builtin.remote_terminal import RemoteTerminalTool
+from my_agent.tools.managed_terminal import managed_terminal_tools
 
 
 class TerminalPeer:
@@ -70,7 +70,7 @@ def reviewed_terminal_digest(state: Any) -> str:
         state.pending_approval_stage == "approval"
         and call is not None
         and preview is not None
-        and call.name == "terminal_exec"
+        and call.name in {"terminal_exec", "terminal_start"}
         and preview.details.get("tool") == call.name
         and preview.details.get("arguments") == call.arguments
         and preview.details.get("risk_level") == RiskLevel.R2_EXTERNAL_OR_COMMAND.value
@@ -97,7 +97,10 @@ async def run_runtime(
         max_wall_time_seconds=None,
         terminal_synthesis_enabled=False,
     )
-    components = await build_container(settings, isolated_tools=[RemoteTerminalTool(peer.execute)])
+    components = await build_container(
+        settings,
+        isolated_tools=managed_terminal_tools(peer.execute),
+    )
     (output / "runtime-config.json").write_text(
         json.dumps(
             {
@@ -155,6 +158,8 @@ async def run_runtime(
         result = {
             "status": view.state.status.value,
             "run_id": str(run_id),
+            "completion": view.state.completion,
+            "handoff_reason": view.state.handoff_reason,
             "output": view.state.output,
             "error": view.state.error,
             "turns": view.state.turns,

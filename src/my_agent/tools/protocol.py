@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 from uuid import UUID
@@ -37,6 +38,7 @@ class ToolExecutionContext(BaseModel):
     skill_snapshot: dict[str, Any] = Field(default_factory=dict[str, Any])
     idempotency_key: str | None = None
     is_recovery: bool = False
+    wait_deadline_at: datetime | None = None
     preconditions: dict[str, str] = Field(default_factory=dict[str, str])
     session_permission: SessionPermission | None = None
     session_authorizations: list[ConversationToolGrant] = Field(
