@@ -427,6 +427,10 @@ def apply_run_event(state: RunState, event: AgentEvent) -> None:
         )
         state.pending_human_input = None
         state.status = RunStatus.RUNNING
+    elif event.type == EventType.TOOL_RESULT_SUMMARY:
+        # A digest only changes the model view. Keep the tool event intact for recovery.
+        _add_compaction_usage(state, payload)
+        state.estimated_cost_usd += Decimal(str(payload.get("estimated_cost_usd", "0")))
     elif event.type == EventType.CONTEXT_COMPACTED:
         # 压缩事件必须明确声明替换范围和替代项; Reducer 不调用模型, 只按已验证事件执行
         # 切片替换, 因此重放时不会再次压缩, 也不会产生摘要嵌套。

@@ -75,6 +75,7 @@ class EventType(StrEnum):
     EVAL_ATTEMPT_RECORDED = "eval.attempt_recorded"
     EVAL_GATE_EVALUATED = "eval.gate_evaluated"
     EVAL_RUN_COMPLETED = "eval.run_completed"
+    TOOL_RESULT_SUMMARY = "context.tool_result_summary"
     CONTEXT_COMPACTED = "context.compacted"
     CONTEXT_COMPACTION_FAILED = "context.compaction_failed"
     CONVERSATION_CONTEXT_COMPACTED = "context.conversation_compacted"

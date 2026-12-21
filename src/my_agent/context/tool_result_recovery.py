@@ -24,8 +24,10 @@ _STORED_REF = re.compile(r"^tool-result://(?P<run>[0-9a-fA-F-]{36})/[0-9a-f]{64}
 _COMPACTIONS = {EventType.CONTEXT_COMPACTED, EventType.CONVERSATION_CONTEXT_COMPACTED}
 _RESULTS = {EventType.TOOL_COMPLETED, EventType.TOOL_FAILED, EventType.HUMAN_INPUT_RESUMED}
 REREAD_GUIDANCE = (
-    "Read/search the saved result if exact content is needed; do not rerun the original action "
-    "to recover saved output. Read the file/source again only when current state is needed."
+    "Verify details via tool_result_read or tool_result_search. Rerun only for current state."
+)
+SUMMARY_GUIDANCE = (
+    "Original output removed from context. Summary is for reference only. " + REREAD_GUIDANCE
 )
 RECOVERY_NOTICE = (
     "Historical tool-result messages below were replaced by a summary. The summary does not "

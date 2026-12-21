@@ -126,6 +126,8 @@ class EventMetricProjector:
                     )
                 },
             )
+        elif event_type == EventType.TOOL_RESULT_SUMMARY:
+            self._record_usage(event.payload)
         elif event_type == EventType.ARTIFACT_CREATED:
             source_kind = event.payload.get("source_kind")
             artifact_attributes = (
