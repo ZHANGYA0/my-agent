@@ -87,6 +87,8 @@ class RealEvalRunner:
             duration_ms=(perf_counter() - started) * 1_000,
             runtime_snapshot=self._runtime_snapshot,
             final_status=view.state.status,
+            completion=view.state.completion,
+            handoff_reason=view.state.handoff_reason,
             final_output=view.state.output,
             trajectory=view.events,
             input_tokens=input_tokens,
@@ -118,7 +120,7 @@ class RealEvalRunner:
         artifact_paths: list[str] = []
         evidence.append(
             "pass:status=completed"
-            if view.state.status.value == "completed"
+            if view.state.status.value == "completed" and view.state.completion != "handoff"
             else f"fail:status={view.state.status.value}"
         )
         output = view.state.output or ""

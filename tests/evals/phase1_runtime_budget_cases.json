@@ -31,8 +31,17 @@
     "schema_version": 1,
     "scenario": "no_progress",
     "success_conditions": [
-      "three consecutive identical calls terminate the run",
+      "the legacy policy terminates the run on three consecutive identical calls",
       "the third duplicate side effect is not started"
+    ]
+  },
+  {
+    "task_id": "phase1-repetition-handoff-v1",
+    "schema_version": 1,
+    "scenario": "repetition_handoff",
+    "success_conditions": [
+      "the default policy reports the third and sixth executed rounds",
+      "the seventh call is not executed and the final tool-free response is a handoff"
     ]
   }
 ]

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import zipfile
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
@@ -77,8 +78,8 @@ def exclusive_claim(path: Path, payload: dict[str, Any]) -> None:
 def provider_blocker(result: dict[str, Any]) -> str | None:
     """Account-level provider failures stop a batch; task/tool errors do not.
 
-    The string fallback supports already-recorded SDK402 errors which predate
-    the typed account_quota category. Untrusted task or tool text is not scanned.
+    String fallbacks support historical SDK402 and structured subscription
+    errors. Untrusted task or tool text is not scanned.
     """
     for event in result.get("failure_events", []):
         if event.get("type") not in {"model.failed", "run.failed"}:
@@ -87,6 +88,12 @@ def provider_blocker(result: dict[str, Any]) -> str | None:
         if payload.get("category") == "account_quota":
             return "provider_account_quota"
         message = str(payload.get("error", "")).casefold()
+        if (
+            "modelprovidererror" in message
+            and "error code: 400" in message
+            and re.search(r"['\"]code['\"]\s*:\s*['\"]invalidsubscription['\"]", message)
+        ):
+            return "provider_subscription"
         if "modelprovidererror" in message and (
             "error code: 402" in message or "insufficient_balance_error" in message
         ):

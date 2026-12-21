@@ -92,6 +92,8 @@ async def test_native_runtime_records_offline_run_and_only_remote_tools(tmp_path
     )
     assert {spec["name"] for spec in config["tools"]} == {
         "terminal_exec",
+        "terminal_start",
+        "terminal_wait",
         "tool_result_read",
         "tool_result_search",
     }

@@ -27,7 +27,7 @@ def attempt_from_record(record: EvalRecord, *, eval_run_id: UUID) -> EvalAttempt
         grader_id="workspace-contract",
         grader_version="1",
         kind=GraderKind.DETERMINISTIC,
-        passed=record.grader_passed,
+        passed=record.grader_passed and record.completion != "handoff",
         evidence=record.grader_evidence,
     )
     return EvalAttempt(
@@ -40,6 +40,8 @@ def attempt_from_record(record: EvalRecord, *, eval_run_id: UUID) -> EvalAttempt
         ended_at=record.ended_at,
         duration_ms=record.duration_ms,
         final_status=record.final_status,
+        completion=record.completion,
+        handoff_reason=record.handoff_reason,
         input_tokens=record.input_tokens,
         output_tokens=record.output_tokens,
         human_interventions=record.human_interventions,
@@ -68,6 +70,7 @@ def evaluate_quality_gate(
     metrics = QualityGateMetrics(
         canonical_attempts=count,
         completed=completed,
+        handoffs=sum(attempt.completion == "handoff" for attempt in canonical),
         passed=passed,
         completion_rate=completed / count if count else 0,
         pass_rate=passed / count if count else 0,
@@ -102,6 +105,11 @@ def evaluate_quality_gate(
 
 
 def _classify_record_failure(record: EvalRecord) -> FailureClassification | None:
+    if record.completion == "handoff":
+        return FailureClassification(
+            category=FailureCategory.EXECUTION,
+            root_cause=record.handoff_reason or "runtime_handoff",
+        )
     if record.grader_passed:
         return None
     if record.final_status != RunStatus.COMPLETED:

@@ -1,0 +1,193 @@
+{
+  "H1": {
+    "three_distinct_no_match_probes": [
+      "allow",
+      "allow",
+      "same_tool_failure_warning"
+    ],
+    "matching_grep_failure_flag": false
+  },
+  "H2": {
+    "shrinking_failure_count": [
+      "steer",
+      "repeated_exact_failure_steer",
+      false
+    ],
+    "same_failure": [
+      "steer",
+      "repeated_exact_failure_steer",
+      false
+    ]
+  },
+  "H3": {
+    "only_job_id_changes": [
+      "steer",
+      "repeated_successful_call_steer",
+      false
+    ],
+    "also_progress_changes": [
+      "allow",
+      "allow",
+      true
+    ],
+    "identical_success": [
+      "steer",
+      "repeated_successful_call_steer",
+      false
+    ]
+  },
+  "H4": {
+    "Error budget remaining: 99%": true,
+    "Remaining error budget: 99%": false,
+    "{\"status\":\"failed\",\"job_id\":7}": true,
+    "{\"result\":{\"status\":\"failed\",\"job_id\":7}}": false,
+    "{\"success\":false,\"error\":\"Bad request\"}": true
+  },
+  "H5": [
+    "[search_files] content search for 'RULE' in . -> 1 matches",
+    "[search_files] content search for 'RULE' in . -> 1 matches"
+  ],
+  "H6": [
+    "[clarify] user responded: \"Background. Background. Background. Background. Background. Background. Backgroun⟪HERMES-CONTEXT-COMPRESSION: 284 of 392 chars omitted here by Hermes's context compressor.⟫",
+    "[clarify] user responded: \"Background. Background. Background. Background. Background. Background. Backgroun⟪HERMES-CONTEXT-COMPRESSION: 284 of 392 chars omitted here by Hermes's context compressor.⟫",
+    "[clarify] user responded: \"KEEPBackground. Background. Background. Background. Background. Background. Backg⟪HERMES-CONTEXT-COMPRESSION: 284 of 392 chars omitted here by Hermes's context compressor.⟫"
+  ],
+  "H7": "[skill_manage] create demo FAILED: content is required for createxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx (361 chars)",
+  "H8": {
+    "after_click": "allow",
+    "no_click": "idempotent_no_progress_steer"
+  },
+  "H9": {
+    "changing_text_accepted": 20
+  },
+  "O1": {
+    "stream": {
+      "events": [
+        "note@3",
+        "stop@20"
+      ],
+      "executed_in_fixture": 19,
+      "unique_values": 19
+    },
+    "stuck": {
+      "events": [
+        "note@3",
+        "stop@20"
+      ],
+      "executed_in_fixture": 19,
+      "unique_values": 1
+    },
+    "repeatable": {
+      "events": [],
+      "executed_in_fixture": 20,
+      "unique_values": 20
+    },
+    "cursor": {
+      "events": [],
+      "executed_in_fixture": 20,
+      "unique_values": 20
+    }
+  },
+  "O2": [
+    [
+      {
+        "status": "failed",
+        "job_id": 7
+      },
+      "failed"
+    ],
+    [
+      {
+        "status": "failed",
+        "job_id": 7,
+        "ok": true
+      },
+      null
+    ],
+    [
+      {
+        "exitCode": 1
+      },
+      "failed"
+    ],
+    [
+      {
+        "exitCode": 1,
+        "status": "completed"
+      },
+      null
+    ],
+    [
+      {
+        "status": "completed",
+        "timedOut": true
+      },
+      "timed_out"
+    ]
+  ],
+  "O3": {
+    "short": {
+      "reason": "short-text",
+      "attempted": true,
+      "used": "provider",
+      "contains_fact": false
+    },
+    "at_limit": {
+      "reason": null,
+      "attempted": false,
+      "used": "direct",
+      "contains_fact": true
+    },
+    "no_script": {
+      "reason": null,
+      "attempted": false,
+      "used": "direct",
+      "contains_fact": true
+    },
+    "with_headers": {
+      "reason": "short-text",
+      "attempted": false,
+      "used": "direct",
+      "contains_fact": true
+    },
+    "real_placeholder": {
+      "reason": "js-placeholder",
+      "attempted": true,
+      "used": "provider",
+      "contains_fact": true
+    }
+  },
+  "O4": {
+    "length": 4000,
+    "same_preview": true,
+    "early_code_kept": true
+  },
+  "O5": {
+    "direct": {
+      "ok": false,
+      "status": 404,
+      "text": "retired"
+    },
+    "with_alternate": {
+      "status": 200,
+      "text": "cached document",
+      "extractor": "fixture"
+    },
+    "falls_through_without_alternate": true
+  },
+  "M1": {
+    "default": {
+      "executed": 6,
+      "equal": [
+        false,
+        false
+      ],
+      "reason": "repeated_tool_calls"
+    },
+    "threshold_8": {
+      "executed": 7,
+      "equal": [],
+      "reason": null
+    }
+  }
+}

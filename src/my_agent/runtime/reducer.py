@@ -217,7 +217,15 @@ def apply_run_event(state: RunState, event: AgentEvent) -> None:
             state.model_capabilities = ModelProviderCapabilities.model_validate(raw_capabilities)
         raw_budget = payload.get("budget")
         if isinstance(raw_budget, dict):
-            state.budget = RunBudget.model_validate(raw_budget)
+            raw_budget = cast(dict[str, Any], raw_budget)
+            state.budget = RunBudget.model_validate(
+                {
+                    **raw_budget,
+                    "repetition_policy_version": raw_budget.get(
+                        "repetition_policy_version", "legacy"
+                    ),
+                }
+            )
         if state.operation not in CONTROL_RUN_OPERATIONS:
             state.items.append(ModelInputItem.message("user", str(payload["input"])))
     elif event.type == EventType.PLAN_UPDATED:
@@ -245,6 +253,8 @@ def apply_run_event(state: RunState, event: AgentEvent) -> None:
     elif event.type == EventType.TURN_STARTED:
         state.turns += 1
     elif event.type == EventType.MODEL_STARTED:
+        if state.execution_phase == "summary_only":
+            state.summary_attempts += 1
         state.pending_model_call_id = event.model_call_id or legacy_correlation_id(
             "model_call", event.id
         )
@@ -453,6 +463,12 @@ def apply_run_event(state: RunState, event: AgentEvent) -> None:
         state.status = RunStatus.PAUSED
     elif event.type == EventType.RUN_COMPLETED:
         state.status = RunStatus.COMPLETED
+        state.completion = payload.get("completion", "task_completed")
+        state.handoff_reason = payload.get("handoff_reason")
+    elif event.type == EventType.RUN_SUMMARY_REQUESTED:
+        state.execution_phase = "summary_only"
+        state.summary_reason = str(payload["reason"])
+        state.summary_evidence = dict(payload)
     elif event.type == EventType.RUN_FAILED:
         state.status = RunStatus.FAILED
         state.error = str(payload.get("error", "Unknown runtime error."))
@@ -575,6 +591,8 @@ def reduce_conversation(
                 undo_of_run_id=state.undo_of_run_id,
                 undone=current_run_id in undone_run_ids,
                 status=state.status,
+                completion=state.completion,
+                handoff_reason=state.handoff_reason,
                 model=state.model,
                 workspace_path=state.workspace_path,
                 workspace_key=state.workspace_key,

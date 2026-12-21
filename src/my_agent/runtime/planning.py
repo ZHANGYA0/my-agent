@@ -63,6 +63,7 @@ class PlanService:
                 state = reduce_run(events, run_id=run_id)
                 if (
                     state.status != RunStatus.RUNNING
+                    or state.execution_phase == "summary_only"
                     or state.task_planning_policy != planning_policy()
                 ):
                     return self.error(

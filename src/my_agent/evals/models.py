@@ -51,6 +51,8 @@ class EvalRecord(BaseModel):
     duration_ms: float = Field(ge=0)
     runtime_snapshot: dict[str, str]
     final_status: RunStatus
+    completion: Literal["task_completed", "handoff"] = "task_completed"
+    handoff_reason: str | None = None
     final_output: str | None
     trajectory: list[AgentEvent]
     input_tokens: int = Field(default=0, ge=0)
@@ -227,6 +229,8 @@ class EvalAttempt(BaseModel):
     ended_at: datetime
     duration_ms: float = Field(ge=0)
     final_status: RunStatus
+    completion: Literal["task_completed", "handoff"] = "task_completed"
+    handoff_reason: str | None = None
     canonical: bool = True
     retry_of_attempt_id: UUID | None = None
     input_tokens: int = Field(default=0, ge=0)
@@ -239,7 +243,7 @@ class EvalAttempt(BaseModel):
 
     @model_validator(mode="after")
     def validate_failure(self) -> Self:
-        passed = all(grader.passed for grader in self.graders)
+        passed = self.passed
         if passed and self.failure is not None:
             raise ValueError("Passing attempts cannot have a failure classification.")
         if not passed and self.failure is None:
@@ -250,7 +254,7 @@ class EvalAttempt(BaseModel):
 
     @property
     def passed(self) -> bool:
-        return all(grader.passed for grader in self.graders)
+        return self.completion != "handoff" and all(grader.passed for grader in self.graders)
 
 
 class QualityGatePolicy(BaseModel):
@@ -267,6 +271,7 @@ class QualityGatePolicy(BaseModel):
 class QualityGateMetrics(BaseModel):
     canonical_attempts: int = Field(ge=0)
     completed: int = Field(ge=0)
+    handoffs: int = Field(default=0, ge=0)
     passed: int = Field(ge=0)
     completion_rate: float = Field(ge=0, le=1)
     pass_rate: float = Field(ge=0, le=1)

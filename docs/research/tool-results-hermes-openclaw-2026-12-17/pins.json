@@ -1,0 +1,34 @@
+{
+  "repos": {
+    "h": "NousResearch/hermes-agent/c2f4dd97f0cc6fa264f2b5ba0effd1f0e1e3f717",
+    "o": "openclaw/openclaw/8391e3aa5a86f625db9223cc573c5069e799dd81"
+  },
+  "files": {
+    "h/plugins/web/_common.py": "fa3afacec7f44de9d652ae54437a46f81e451f2af1cb3259bee173a035cebb4d",
+    "h/plugins/web/searxng/provider.py": "37e78daf39cd2d35b6690664eefa2f9ccc17de9a2840513fed2b71ba68bfbac7",
+    "h/plugins/web/brave_free/provider.py": "5fc2564df1ab1ae8aea5e1d0e3a9674472176d26778aa19c19e2366e82d99a73",
+    "h/tools/registry.py": "9361ac043fc411a231b6d7ecfde64610d7cb39c2b82c9210fc21b161b9eacf5c",
+    "h/tools/mcp/schema.py": "490c95c7477e1535a402a0b83712c2624459795ce322eeda147d141d2b5bb468",
+    "h/tools/mcp/handlers.py": "4f0dac0156e1516160ebb590516d7a38c774a0bad2cecb2ca5ecca529e9b255f",
+    "h/tools/mcp/models.py": "0e78591aa1b343aa614b6b97a894b16d1a8cf851cca4a801a5184be096972379",
+    "h/tools/results.py": "67dd0488cda19a1a67ad8454cb7da666869a492f5795994c57ad4ad4e779674a",
+    "h/tools/web_tools_truncate.py": "b257ed2afb356959a1ccaa33cc0b04ba2cd92e29cde2e6726ef36e274fd6dd7f",
+    "h/tools/web_result_cache.py": "9c923a1f89391cc6699822aa7a1f2400f4b37555e7233f1308214221e6662344",
+    "h/utils/text.py": "d898da023e6ecb6693610de84dc13ffefe0cc2329196f411e46cd28d1e10a223",
+    "h/tools/web_tools.py": "273d5b0343c0962c4b5dcdfb42efe55997d4daa1980881d8dc4b2b34de2bb441",
+    "h/agent/tool_executor.py": "d37d828466a1a6307860a97bcd2da6e518f0dea0f51f84536533ca0c708fa2e0",
+    "o/extensions/clawrouter/web-search-runtime.ts": "5862aa795e2715882a8b269e0a881f1a6f5f14e0865fb964c9a38badeeb977a8",
+    "o/src/agents/tools/web-fetch.ts": "ff72de3e9ef0ef73c0f6069597184a19574d23f7f5fa69376118622131826109",
+    "o/src/agents/tools/web-search-output.ts": "b6f8d9576f610b5e21d3195d9c4530ff7c050ae9a8538fd11b1f674324ba4f74",
+    "o/src/agents/tools/web-search.ts": "4ad347832d399edabb30a140ee83d478cfab5f8bc68c075b5582eeedf6e1ea49",
+    "o/src/agents/tools/web-fetch-utils.ts": "fb47017f44039056acff2b02e2b54a6324c73abf3ea8e4f04ffe0b6325348e9e",
+    "o/src/security/external-content.ts": "d7fd76f4bd62282ecb33237c52f741642507d74651830ab9b3cc3816f58c9dc8",
+    "o/src/shared/regexp.ts": "b38ab77df9cdaa119e76501ebfb6e5e919762fe8dc02aff8ea7298e0b1955ce1",
+    "o/packages/normalization-core/src/utf16-slice.ts": "d3a4a5d0de01b850fdce2d80272be3295fa9ae5126c513b1c5005536533189dc",
+    "o/packages/normalization-core/src/record-coerce.ts": "6435f91a87c98f761538473c9d0f452cbc53425d8f1876fca15b5ec444ebb78b",
+    "o/packages/normalization-core/src/string-coerce.ts": "4ad3709798b5dc3bbd95d978ce08f1c34abfab15b076f7593d81b013289c2dc5",
+    "o/packages/normalization-core/src/number-coercion.ts": "6b3633ac1bd48a9b3a0984ae9565ca9160d649632c5b941d74052781317973b1",
+    "o/src/agents/tools/web-search-provider-common.ts": "5e429092a7aa4aa0291fd09e3d8e1d0f717a7a6faa071c0e706f8591b419cdc3",
+    "o/src/web-search/runtime-error.ts": "f8d3b66ee28e4da8b4a31d542f6260209b2ee02459926a7b166b12b59ec90567"
+  }
+}

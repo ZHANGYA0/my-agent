@@ -1,0 +1,216 @@
+{
+  "user_chars": 368,
+  "agents": {
+    "my-agent": {
+      "system_chars": 7847,
+      "tool_schema_chars": 446,
+      "names": [
+        "read_text_file"
+      ],
+      "user_chars": 368,
+      "prompt_present": true,
+      "sections": [],
+      "roles": [
+        "user"
+      ]
+    },
+    "hermes": {
+      "system_chars": 13644,
+      "tool_schema_chars": 1156,
+      "names": [
+        "read_file"
+      ],
+      "user_chars": 368,
+      "prompt_present": true,
+      "sections": [
+        [
+          "# Finishing the job",
+          771
+        ],
+        [
+          "# Parallel tool calls",
+          620
+        ],
+        [
+          "## Mid-turn user steering",
+          773
+        ],
+        [
+          "# Tool-use enforcement",
+          826
+        ],
+        [
+          "# Execution discipline",
+          23
+        ],
+        [
+          "<tool_persistence>",
+          426
+        ],
+        [
+          "<mandatory_tool_use>",
+          472
+        ],
+        [
+          "<act_dont_ask>",
+          390
+        ],
+        [
+          "<prerequisite_checks>",
+          316
+        ],
+        [
+          "<verification>",
+          584
+        ],
+        [
+          "<external_state_verification>",
+          682
+        ],
+        [
+          "<literal_preservation>",
+          277
+        ],
+        [
+          "<missing_context>",
+          4366
+        ],
+        [
+          "# Hermes runtime environment",
+          2053
+        ]
+      ],
+      "roles": [
+        "system",
+        "user"
+      ]
+    },
+    "openclaw": {
+      "system_chars": 8272,
+      "tool_schema_chars": 764,
+      "names": [
+        "read"
+      ],
+      "user_chars": 883,
+      "prompt_present": true,
+      "sections": [
+        [
+          "## Execution Bias",
+          610
+        ],
+        [
+          "## Promised Work",
+          214
+        ],
+        [
+          "## Runtime Context",
+          313
+        ],
+        [
+          "## Workspace",
+          340
+        ],
+        [
+          "## Workspace Files (injected)",
+          86
+        ],
+        [
+          "# Project Context",
+          121
+        ],
+        [
+          "## AGENTS.md",
+          176
+        ],
+        [
+          "## SOUL.md",
+          172
+        ],
+        [
+          "## IDENTITY.md",
+          248
+        ],
+        [
+          "## Tooling",
+          322
+        ],
+        [
+          "## Tool Call Style",
+          445
+        ],
+        [
+          "## Care",
+          1025
+        ],
+        [
+          "## OpenClaw Control",
+          1231
+        ],
+        [
+          "## Skills",
+          595
+        ],
+        [
+          "<available_skills>",
+          720
+        ],
+        [
+          "## Documentation",
+          569
+        ],
+        [
+          "## Assistant Output Directives",
+          404
+        ],
+        [
+          "## Messaging",
+          342
+        ],
+        [
+          "## Runtime",
+          252
+        ]
+      ],
+      "roles": [
+        "system",
+        "user",
+        "user"
+      ]
+    },
+    "pi": {
+      "system_chars": 1873,
+      "tool_schema_chars": 802,
+      "names": [
+        "read"
+      ],
+      "user_chars": 368,
+      "prompt_present": true,
+      "sections": [
+        [
+          "<tools>",
+          81
+        ],
+        [
+          "<rules>",
+          150
+        ],
+        [
+          "<docs>",
+          1328
+        ],
+        [
+          "<model>",
+          109
+        ],
+        [
+          "<cwd>",
+          77
+        ]
+      ],
+      "roles": [
+        "system",
+        "user"
+      ]
+    }
+  }
+}

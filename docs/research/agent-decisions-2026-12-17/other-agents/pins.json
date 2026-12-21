@@ -1,0 +1,18 @@
+{
+  "repos": {
+    "a": "Aider-AI/aider/5dc9490bb35f9729ef2c95d00a19ccd30c26339c",
+    "p": "anomalyco/opencode/99d7f455f2bfc6a0223799eecedcba3d37be77a7",
+    "g": "google-gemini/gemini-cli/34a994f4e4b4017ff3682df2a6da949073b3cbea",
+    "m": "huggingface/smolagents/7393bed0cc26469a4308cc85a3f2fd234ac4abe3"
+  },
+  "files": {
+    "a/aider/coders/base_coder.py": "04a7b38c4f1d2b1684ac958f40bcd81a28b00139eae88afed59d2c970bef1ee1",
+    "a/aider/coders/editblock_coder.py": "244df08f5ccd19928bcdac1901ae591a7a786d12a6f70d31400baaefb5a136a3",
+    "p/packages/core/src/tool/html-markdown.ts": "fe9f5004e88e0b5d1989070abb0561804b9eb575c45a2ac0c848ae37ec318b93",
+    "p/packages/core/src/tool/plugin/edit.ts": "ba6d1934b58887bbcd80d6218b89f37a1e75468f297a84c8e6db5058690e2380",
+    "p/packages/core/src/tool/plugin/read.ts": "482ea22114368ac6877d56f3aa826218d13670f25b628e4bd78eb4ce2e2b0a45",
+    "g/packages/core/src/tools/web-fetch.ts": "c827dbf0177560455673d34378e15e7bb5c377fc19efc072f82b1bb6f4d556f7",
+    "g/packages/core/src/utils/textUtils.ts": "2b6cc406adb3d8483568f27a1b3d5aa945402aba76e94d5b1f1aa358811a182b",
+    "m/src/smolagents/default_tools.py": "84e0bcb9c2aae16f493fd0f9553da4d4442bcfc7f832be840228c4b8a3f9f14c"
+  }
+}

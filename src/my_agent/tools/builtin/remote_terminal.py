@@ -14,8 +14,9 @@ TerminalExecutor = Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]
 class RemoteTerminalTool:
     """No host shell fallback: the trusted adapter owns the destination."""
 
-    def __init__(self, execute: TerminalExecutor) -> None:
+    def __init__(self, execute: TerminalExecutor, *, managed_jobs_available: bool = False) -> None:
         self._execute = execute
+        self._managed_jobs_available = managed_jobs_available
 
     @property
     def spec(self) -> ToolSpec:
@@ -25,9 +26,14 @@ class RemoteTerminalTool:
                 "Execute a bash command only in the assigned isolated task container. "
                 "Use commands to inspect, edit files, run programs and validate work. "
                 "cwd is a container path; omitted cwd uses the task default. Commands do "
-                "not share shell state: use explicit cwd or persistent files. For long jobs, "
-                "start a background process with redirected logs, then inspect its state. "
-                "Timeout does not prove a side effect was rolled back: inspect before retrying. "
+                "not share shell state: use explicit cwd or persistent files. "
+                + (
+                    "For long jobs use terminal_start, then terminal_wait with the returned "
+                    "job_id and cursor. "
+                    if self._managed_jobs_available
+                    else ""
+                )
+                + "Timeout does not prove a side effect was rolled back: inspect before retrying. "
                 "Long output is saved; use tool_result_read/search when delivery is partial. "
                 "No access to the host project, credentials or Docker socket is granted."
             ),

@@ -1,0 +1,85 @@
+{
+  "my-agent": {
+    "requests": 13,
+    "next_request": true,
+    "sentinel": true,
+    "pages": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      11
+    ],
+    "endpoint": "/v1/responses"
+  },
+  "pi": {
+    "requests": 12,
+    "next_request": false,
+    "sentinel": false,
+    "pages": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11
+    ],
+    "endpoint": "/v1/chat/completions"
+  },
+  "openclaw": {
+    "requests": 13,
+    "next_request": true,
+    "sentinel": true,
+    "pages": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      11
+    ],
+    "endpoint": "/v1/chat/completions"
+  },
+  "hermes": {
+    "requests": 13,
+    "next_request": true,
+    "sentinel": true,
+    "pages": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      11
+    ],
+    "endpoint": "/v1/chat/completions"
+  }
+}

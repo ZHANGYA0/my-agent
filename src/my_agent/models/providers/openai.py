@@ -6,15 +6,15 @@ ModelResponse, 因此更换 Provider 不会改变核心状态机.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
-import io
 import json
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
-from PIL import Image, UnidentifiedImageError
+from PIL import UnidentifiedImageError
 
 from my_agent.context.tool_text import decode_tool_result
 from my_agent.domain.models import (
@@ -27,6 +27,7 @@ from my_agent.domain.models import (
     ToolCall,
 )
 from my_agent.models.errors import ModelResponseIncompleteError
+from my_agent.models.image_preparation import DEFAULT_IMAGE_MAX_DIMENSION, prepare_image
 from my_agent.models.lazy_client import LazyClient
 from my_agent.models.stream_activity import record_response_frame
 from my_agent.models.tool_arguments import decode_tool_arguments
@@ -55,6 +56,7 @@ class OpenAIResponsesProvider:
         base_url: str | None = None,
         model_aliases: dict[str, str] | None = None,
         max_retries: int | None = None,
+        image_max_dimension: int = DEFAULT_IMAGE_MAX_DIMENSION,
     ) -> None:
         def create_client() -> AsyncOpenAI:
             from openai import AsyncOpenAI
@@ -80,6 +82,9 @@ class OpenAIResponsesProvider:
         )
         self._provider_name = provider_name
         self._model_aliases = dict(model_aliases or {})
+        if image_max_dimension < 1:
+            raise ValueError("Image max dimension must be positive.")
+        self._image_max_dimension = image_max_dimension
 
     @property
     def name(self) -> str:
@@ -92,9 +97,8 @@ class OpenAIResponsesProvider:
     async def generate(self, request: ModelRequest) -> ModelResponse:
         """发起一次模型调用, 将输出归一化为文本、ToolCall 和 TokenUsage."""
 
-        response = cast(
-            Any, await self._client.responses.create(**self._request_arguments(request))
-        )
+        arguments = await self._prepare_request_arguments(request)
+        response = cast(Any, await self._client.responses.create(**arguments))
         return self._normalize(response)
 
     async def stream(self, request: ModelRequest) -> AsyncIterator[ModelStreamEvent]:
@@ -103,7 +107,8 @@ class OpenAIResponsesProvider:
         terminal_response: Any = None
         text_parts: list[str] = []
         reasoning_parts: list[str] = []
-        async with self._client.responses.stream(**self._request_arguments(request)) as stream:
+        arguments = await self._prepare_request_arguments(request)
+        async with self._client.responses.stream(**arguments) as stream:
             async for event in stream:
                 event_type = getattr(event, "type", None)
                 # Observe SDK frames, retaining only fixed categories and timings.
@@ -140,6 +145,10 @@ class OpenAIResponsesProvider:
         )
         yield ModelStreamEvent.completed(normalized)
 
+    async def _prepare_request_arguments(self, request: ModelRequest) -> dict[str, Any]:
+        # Pillow/file IO must not block the caller's deadline/cancellation guard.
+        return await asyncio.to_thread(self._request_arguments, request)
+
     def _request_arguments(self, request: ModelRequest) -> dict[str, Any]:
         """构造 Responses API 参数, 流式和非流式路径保持完全一致."""
 
@@ -149,7 +158,10 @@ class OpenAIResponsesProvider:
             "instructions": request.instructions,
             "input": cast(
                 "ResponseInputParam",
-                [self._to_openai_item(item) for item in request.items],
+                [
+                    self._to_openai_item(item, image_max_dimension=self._image_max_dimension)
+                    for item in request.items
+                ],
             ),
             "tools": [
                 {
@@ -242,7 +254,11 @@ class OpenAIResponsesProvider:
         )
 
     @staticmethod
-    def _to_openai_item(item: ModelInputItem) -> dict[str, Any]:
+    def _to_openai_item(
+        item: ModelInputItem,
+        *,
+        image_max_dimension: int = DEFAULT_IMAGE_MAX_DIMENSION,
+    ) -> dict[str, Any]:
         """把领域历史项转换为 Responses API input item."""
 
         if item.kind == "message":
@@ -266,7 +282,7 @@ class OpenAIResponsesProvider:
                 "name": item.name,
                 "arguments": json.dumps(item.arguments or {}, ensure_ascii=False),
             }
-        if image_output := tool_result_image_parts(item):
+        if image_output := tool_result_image_parts(item, max_dimension=image_max_dimension):
             return {
                 "type": "function_call_output",
                 "call_id": item.call_id,
@@ -280,18 +296,28 @@ class OpenAIResponsesProvider:
         }
 
 
-def tool_result_image_parts(item: ModelInputItem) -> list[dict[str, Any]] | None:
+def tool_result_image_parts(
+    item: ModelInputItem,
+    *,
+    max_dimension: int = DEFAULT_IMAGE_MAX_DIMENSION,
+) -> list[dict[str, Any]] | None:
     """Materialize verified local images for either Responses or Chat Completions."""
     if item.kind != "tool_result" or item.is_error:
         return None
     if item.name == "read_document":
-        return _document_output(item.content or "")
+        return _document_output(item.content or "", max_dimension=max_dimension)
     if item.name in {"view_image", "view_pdf_page"}:
-        return _view_image_output(item.content or "", tool_name=item.name)
+        return _view_image_output(
+            item.content or "", tool_name=item.name, max_dimension=max_dimension
+        )
     return None
 
 
-def _document_output(content: str) -> list[dict[str, Any]]:
+def _document_output(
+    content: str,
+    *,
+    max_dimension: int = DEFAULT_IMAGE_MAX_DIMENSION,
+) -> list[dict[str, Any]]:
     """Keep textual evidence and materialize bounded, hash-checked source pages."""
     try:
         parsed: object = decode_tool_result(content)
@@ -327,7 +353,12 @@ def _document_output(content: str) -> list[dict[str, Any]]:
         if not isinstance(page, dict):
             continue
         payload = {**cast(dict[str, Any], page), "path": result.get("path")}
-        rendered = _view_image_output(json.dumps(payload), tool_name="view_pdf_page") or []
+        rendered = (
+            _view_image_output(
+                json.dumps(payload), tool_name="view_pdf_page", max_dimension=max_dimension
+            )
+            or []
+        )
         attached += sum(part.get("type") == "input_image" for part in rendered)
         output.extend(rendered)
     output.append(
@@ -349,11 +380,15 @@ def _document_output(content: str) -> list[dict[str, Any]]:
 
 
 def _view_image_output(
-    content: str, *, tool_name: str = "view_image"
+    content: str,
+    *,
+    tool_name: str = "view_image",
+    max_dimension: int = DEFAULT_IMAGE_MAX_DIMENSION,
 ) -> list[dict[str, Any]] | None:
     """Materialize a validated image only at the provider boundary, never in events."""
 
     region: dict[str, object] | None = None
+    selected_region: tuple[int, int, int, int] | None = None
     try:
         parsed: object = decode_tool_result(content)
         if not isinstance(parsed, dict):
@@ -389,16 +424,16 @@ def _view_image_output(
             x, y, width, height = cast(list[int], coordinates)
             if x < 0 or y < 0 or width < 1 or height < 1:
                 raise ValueError("Invalid image region.")
-            with Image.open(io.BytesIO(raw)) as original:
-                if original.size != (int(image["width"]), int(image["height"])):
-                    raise ValueError("Image dimensions changed.")
-                if x + width > original.width or y + height > original.height:
-                    raise ValueError("Image region exceeds image bounds.")
-                cropped = original.crop((x, y, x + width, y + height))
-                output = io.BytesIO()
-                cropped.save(output, format="PNG")
-                raw = output.getvalue()
-                media_type = "image/png"
+            selected_region = (x, y, width, height)
+        prepared = prepare_image(
+            raw,
+            media_type,
+            int(image["width"]),
+            int(image["height"]),
+            selected_region,
+            max_dimension=max_dimension,
+        )
+        raw, media_type = prepared.data, prepared.media_type
     except (KeyError, OSError, TypeError, ValueError, json.JSONDecodeError, UnidentifiedImageError):
         return [
             {
@@ -428,7 +463,9 @@ def _view_image_output(
         {
             "type": "input_text",
             "text": (
-                f"{source_description} Original dimensions: {dimensions}.{region_description}"
+                f"{source_description} Original dimensions: {dimensions}.{region_description} "
+                f"Source file: {result.get('rendered_path') or result.get('path') or path}. "
+                f"{prepared.note}"
             ),
         },
         {

@@ -14,7 +14,7 @@ from my_agent.composition.bootstrap import build_container, build_provider
 from my_agent.composition.model_catalog import CatalogModel, load_model_catalog
 from my_agent.composition.settings import Settings
 from my_agent.domain.models import ModelInputItem, ModelRequest, RunState
-from my_agent.models.providers.openai import OpenAIResponsesProvider
+from my_agent.models.providers.deepseek import DeepSeekResponsesProvider
 
 
 @pytest.fixture
@@ -219,7 +219,7 @@ def test_models_command_does_not_require_or_display_credentials(catalog_file: Pa
 
 
 @pytest.mark.parametrize("model_id", ["deepseek-flash", "deepseek-v4.1-flash"])
-def test_deepseek_example_uses_generic_adapter_and_configured_wire_model(
+def test_deepseek_example_keeps_native_transport_and_configured_wire_model(
     monkeypatch: pytest.MonkeyPatch,
     model_id: str,
 ) -> None:
@@ -228,7 +228,7 @@ def test_deepseek_example_uses_generic_adapter_and_configured_wire_model(
     monkeypatch.setenv("MY_AGENT_DEEPSEEK_API_KEY", "deepseek-test-secret")
     settings = Settings(provider="deepseek", model=model_id)
     provider = build_provider(settings)
-    assert type(provider) is OpenAIResponsesProvider
+    assert type(provider) is DeepSeekResponsesProvider
     assert provider.name == "deepseek"
     request = ModelRequest(model=model_id, instructions="test", items=[])
     assert provider._request_arguments(request)["model"] == "deepseek-flash"

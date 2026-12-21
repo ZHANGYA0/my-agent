@@ -22,7 +22,7 @@ import asyncio
 import hashlib
 import json
 import re
-from collections.abc import AsyncGenerator, Awaitable, Callable
+from collections.abc import AsyncGenerator, Callable
 from contextlib import aclosing, suppress
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
@@ -168,6 +168,7 @@ from my_agent.runtime.reducer import (
     reduce_run,
     unresolved_tool_calls,
 )
+from my_agent.runtime.repetition import POLICY, SUMMARY_INSTRUCTION, hint_item_text, observe
 from my_agent.storage.protocol import ConcurrencyError, EventStore
 from my_agent.storage.state_view import RuntimeStateReader
 from my_agent.tools.builtin.planning import (
@@ -295,7 +296,11 @@ class RunOptions:
     reasoning_effort: Literal["minimal", "low", "medium", "high"] | None = None
     task_difficulty: Literal["simple", "standard", "complex"] | None = None
     require_prompt_caching: bool = False
-    max_repeated_tool_calls: int = 3
+    max_repeated_tool_calls: int | None = None
+    repetition_hints_enabled: bool = True
+    repeat_hint_threshold: int = 3
+    repeat_hint_interval: int = 3
+    repeat_handoff_after_hints: int = 2
     compaction_threshold_tokens: int | None = 8_000
     compaction_keep_recent_items: int = 4
     context_recovery_index_max_tokens: int = 2_048
@@ -308,6 +313,12 @@ class RunOptions:
     model_context_window_is_input_only: bool = False
 
     def __post_init__(self) -> None:
+        if self.max_repeated_tool_calls is not None:
+            if self.repeat_hint_threshold != 3 and (
+                self.repeat_hint_threshold != self.max_repeated_tool_calls
+            ):
+                raise ValueError("Conflicting repetition threshold configuration.")
+            object.__setattr__(self, "repeat_hint_threshold", self.max_repeated_tool_calls)
         if self.max_turns < 1:
             raise ValueError("max_turns must be at least 1.")
         if not 128 <= self.context_recovery_index_max_tokens <= 10_000:
@@ -337,7 +348,11 @@ class RunOptions:
             reasoning_effort=self.reasoning_effort,
             task_difficulty=self.task_difficulty,
             require_prompt_caching=self.require_prompt_caching,
-            max_repeated_tool_calls=self.max_repeated_tool_calls,
+            max_repeated_tool_calls=self.repeat_hint_threshold,
+            repeat_hint_threshold=self.repeat_hint_threshold,
+            repetition_hints_enabled=self.repetition_hints_enabled,
+            repeat_hint_interval=self.repeat_hint_interval,
+            repeat_handoff_after_hints=self.repeat_handoff_after_hints,
         )
 
 
@@ -437,10 +452,6 @@ class AgentLoop:
             else {}
         )
 
-    def _build_planning_request(self, state: RunState) -> ModelRequest:
-        request = self._context_builder.build(state, self._specs_for_state(state))
-        return project_plan(request, state)
-
     def _capability_snapshot(self) -> dict[str, bool]:
         return cast(dict[str, bool], self.model_capabilities.model_dump(mode="json"))
 
@@ -462,6 +473,11 @@ class AgentLoop:
             "idempotency": spec.idempotency.value,
             "timeout_seconds": spec.timeout_seconds,
             "max_concurrency": spec.max_concurrency,
+            **(
+                {"repetition_observation": spec.repetition_observation}
+                if spec.repetition_observation != "normal"
+                else {}
+            ),
             "retry": spec.retry.model_dump(mode="json"),
             "max_result_bytes": spec.max_result_bytes,
             "output_schema_sha256": output_schema_hash,
@@ -479,7 +495,11 @@ class AgentLoop:
             reasoning_effort=self._options.reasoning_effort,
             task_difficulty=self._options.task_difficulty,
             require_prompt_caching=self._options.require_prompt_caching,
-            max_repeated_tool_calls=self._options.max_repeated_tool_calls,
+            max_repeated_tool_calls=self._options.repeat_hint_threshold,
+            repeat_hint_threshold=self._options.repeat_hint_threshold,
+            repetition_hints_enabled=self._options.repetition_hints_enabled,
+            repeat_hint_interval=self._options.repeat_hint_interval,
+            repeat_handoff_after_hints=self._options.repeat_handoff_after_hints,
         )
 
     def _materialize_budget(self, budget: RunBudget) -> RunBudget:
@@ -1433,6 +1453,9 @@ class AgentLoop:
             for event in await self._state_reader.load_after(run_id, final_state.last_sequence):
                 apply_run_event(final_state, event)
             run_span.set_attribute(RUN_STATUS, final_state.status.value)
+            run_span.set_attribute("agent.run.completion", final_state.completion)
+            if final_state.handoff_reason:
+                run_span.set_attribute("agent.run.handoff_reason", final_state.handoff_reason)
             run_span.set_attribute(STEERING_APPLIED_COUNT, steering_applied_count)
 
             # Drop cancellation state only after an irreversible terminal event. Paused or
@@ -1464,7 +1487,7 @@ class AgentLoop:
         """
 
         run_events = list(initial_events)
-        state = reduce_run(run_events, run_id=run_id)
+        state: RunState = reduce_run(run_events, run_id=run_id)
         context_retry_count = sum(
             1
             for event in run_events
@@ -1525,6 +1548,9 @@ class AgentLoop:
             # model.completed 后崩溃时, 重启后可以从未完成工具处继续.
             unresolved = unresolved_tool_calls(state)
             budget = state.budget or self._default_budget()
+            repetition_policy = budget.repetition_policy_version if state.budget else "legacy"
+            repetition = observe(run_events)
+            observation_enabled = repetition_policy == POLICY and budget.repetition_hints_enabled
             deadline_expired = self._deadline_expired(budget)
             if state.pending_steering and not unresolved:
                 # Steering 只能在“没有工具悬空、下一步尚未调用模型”的边界生效。这就是验收
@@ -1542,6 +1568,64 @@ class AgentLoop:
                 )
                 continue
             if unresolved:
+                triggers = repetition.trigger(unresolved, budget) if observation_enabled else []
+                if state.execution_phase == "summary_only":
+                    for call in unresolved:
+                        started = any(
+                            e.type == EventType.TOOL_STARTED
+                            and e.payload["call"]["call_id"] == call.call_id
+                            for e in run_events
+                        )
+                        yield await self._record(
+                            run_id,
+                            EventType.TOOL_FAILED,
+                            {
+                                "call": call.model_dump(mode="json"),
+                                "output": (
+                                    "Execution outcome unknown; no replay in summary phase."
+                                    if started
+                                    else "Not executed: tools disabled for summary."
+                                ),
+                                "execution_status": "unknown" if started else "not_executed",
+                                "error_code": "summary_only",
+                            },
+                        )
+                        if started:
+                            yield await self._record(
+                                run_id,
+                                EventType.RUN_FAILED,
+                                {
+                                    "error": (
+                                        "Cannot complete summary with an unresolved started tool."
+                                    ),
+                                },
+                            )
+                            return
+                    continue
+                if triggers and not self._tool_execution_active(run_events):
+                    summary_event = await self._record_boundary(
+                        state,
+                        EventType.RUN_SUMMARY_REQUESTED,
+                        {
+                            "reason": "repeated_tool_calls",
+                            "policy_version": POLICY,
+                            "trigger_signatures": triggers,
+                            "delivered_hint_ids": sorted(
+                                {
+                                    hint
+                                    for key in triggers
+                                    for hint in repetition.streaks[key].delivered
+                                }
+                            ),
+                            "decision_turn_id": (
+                                str(repetition.decision.id) if repetition.decision else None
+                            ),
+                            "call_ids": [call.call_id for call in unresolved],
+                        },
+                    )
+                    if summary_event is not None:
+                        yield summary_event
+                    continue
                 # MODEL_COMPLETED 已把 tool_calls 写成事实; 即使进程此时退出, 恢复后也会再次
                 # 发现这些 unresolved calls, 而不会重复请求模型。
                 tool_active = self._tool_execution_active(run_events)
@@ -1566,7 +1650,7 @@ class AgentLoop:
                     ),
                     None,
                 )
-                if not tool_active and repeated is not None:
+                if repetition_policy == "legacy" and not tool_active and repeated is not None:
                     async for event in self._emit_budget_exhausted(
                         run_id,
                         dimension="repeated_tool_calls",
@@ -1592,6 +1676,91 @@ class AgentLoop:
                 if paused:
                     return
                 continue
+
+            if state.execution_phase == "summary_only" and not state.pending_model_call_id:
+                last_response = next(
+                    (e for e in reversed(run_events) if e.type == EventType.MODEL_COMPLETED), None
+                )
+                summary_sequence = max(
+                    e.sequence for e in run_events if e.type == EventType.RUN_SUMMARY_REQUESTED
+                )
+                if (
+                    last_response
+                    and last_response.sequence > summary_sequence
+                    and not last_response.payload.get("tool_calls")
+                    and last_response.payload.get("stop_reason") != "output_limit"
+                    and str(last_response.payload.get("final_text") or "").strip()
+                    and not _is_serialized_tool_invocation(str(last_response.payload["final_text"]))
+                    and not any(
+                        e.type == EventType.STEERING_APPLIED and e.sequence > last_response.sequence
+                        for e in run_events
+                    )
+                ):
+                    # A crash after model.completed must not lose a valid summary,
+                    # or consume another provider call simply to persist completion.
+                    if (
+                        (
+                            budget.max_total_tokens is not None
+                            and state.usage.total_tokens > budget.max_total_tokens
+                        )
+                        or (
+                            budget.max_output_tokens_per_call is not None
+                            and last_response.payload.get("usage", {}).get("output_tokens", 0)
+                            > budget.max_output_tokens_per_call
+                        )
+                        or (
+                            budget.max_cost_usd is not None
+                            and state.estimated_cost_usd > budget.max_cost_usd
+                        )
+                    ):
+                        yield await self._record(
+                            run_id,
+                            EventType.RUN_FAILED,
+                            {
+                                "error": "Recovered summary exceeded the persisted budget.",
+                            },
+                        )
+                        return
+                    output = join_continuation(
+                        state.output_continuation_text,
+                        str(last_response.payload["final_text"]),
+                    )
+                    if state.output != output:
+                        yield await self._record(
+                            run_id,
+                            EventType.MESSAGE_COMPLETED,
+                            {"role": "assistant", "content": output},
+                        )
+                    completed = await self._complete_if_no_pending_steering(
+                        run_id,
+                        output,
+                        state=state,
+                        run_events=run_events,
+                    )
+                    if completed is not None:
+                        yield completed
+                        return
+                    continue
+            if state.execution_phase == "summary_only" and state.summary_attempts >= 2:
+                yield await self._record(
+                    run_id,
+                    EventType.RUN_FAILED,
+                    {
+                        "error": "Summary did not produce an answer within two model attempts.",
+                    },
+                )
+                return
+            if observation_enabled and state.execution_phase != "summary_only":
+                hint = repetition.next_hint(budget)
+                if hint is not None:
+                    hint_event = await self._record_boundary(
+                        state,
+                        EventType.RUNTIME_REPETITION_HINT,
+                        hint,
+                    )
+                    if hint_event is not None:
+                        yield hint_event
+                    continue
 
             if deadline_expired:
                 async for event in self._emit_budget_exhausted(
@@ -1645,13 +1814,47 @@ class AgentLoop:
                     yield event
                 return
 
+            runtime_hint_ids: list[str] = []
+            runtime_items: list[ModelInputItem] = []
+            latest_hint = repetition.latest_hint
+            if state.execution_phase == "summary_only":
+                runtime_items = [
+                    ModelInputItem(
+                        kind="message",
+                        role="system",
+                        content=f"{SUMMARY_INSTRUCTION}\nRun: {state.run_id}.",
+                        runtime_source="summary_only",
+                    )
+                ]
+            elif (
+                observation_enabled
+                and latest_hint is not None
+                and any(
+                    str(latest_hint.id) in streak.hints for streak in repetition.streaks.values()
+                )
+            ):
+                runtime_hint_ids = [str(latest_hint.id)]
+                runtime_items = [
+                    ModelInputItem(
+                        kind="message",
+                        role="system",
+                        content=hint_item_text(latest_hint)
+                        + (
+                            " Registered tasks can be observed with terminal_wait."
+                            if any(spec.name == "terminal_wait" for spec in self._registry.specs())
+                            else ""
+                        ),
+                        runtime_source="repetition_hint",
+                    )
+                ]
             if v2_history is not None:
                 ready: _PreparedContext | None = None
                 async for step in self._prepare_v2_context(
                     state,
                     budget,
-                    v2_history,
+                    cast(_V2History, v2_history),
                     run_events,
+                    runtime_items,
                     context_retry_limit,
                 ):
                     if isinstance(step, AgentEvent):
@@ -1675,7 +1878,8 @@ class AgentLoop:
                 context_state = state.model_copy(
                     update={"items": [*selected_prior_messages, *state.items]}
                 )
-                request = self._build_planning_request(context_state)
+                request = self._context_builder.build(context_state, self._specs_for_state(state))
+                request = self._with_runtime_items(request, runtime_items, state)
                 threshold = self._options.compaction_threshold_tokens
                 while (
                     selected_prior_messages
@@ -1688,7 +1892,61 @@ class AgentLoop:
                     context_state = state.model_copy(
                         update={"items": [*selected_prior_messages, *state.items]}
                     )
-                    request = self._build_planning_request(context_state)
+                    request = self._context_builder.build(
+                        context_state, self._specs_for_state(state)
+                    )
+                    request = self._with_runtime_items(request, runtime_items, state)
+
+            # Once repetition is observed, reserve two bounded model requests in
+            # all configured dimensions. Never call the provider past a hard budget.
+            if observation_enabled and latest_hint and state.execution_phase != "summary_only":
+                reserve_input = self._token_estimator.estimate_request(request) + 1024
+                reserve_output = self._effective_output_cap(request, budget) or 1024
+                remaining_wall_for_summary = self._remaining_wall_time(budget)
+                token_reserve = 3 * (reserve_input + reserve_output)
+                reserve_cost = self._usage_cost(
+                    budget.pricing,
+                    TokenUsage(
+                        input_tokens=3 * reserve_input,
+                        output_tokens=3 * reserve_output,
+                    ),
+                )
+                if (
+                    budget.max_turns - effective_turns <= 2
+                    or (
+                        remaining_wall_for_summary is not None
+                        and remaining_wall_for_summary
+                        <= 2 * self._options.model_call_timeout_seconds
+                    )
+                    or (
+                        budget.max_total_tokens is not None
+                        and budget.max_total_tokens - state.usage.total_tokens <= token_reserve
+                    )
+                    or (
+                        budget.max_cost_usd is not None
+                        and budget.max_cost_usd - state.estimated_cost_usd <= reserve_cost
+                    )
+                ):
+                    summary_event = await self._record_boundary(
+                        state,
+                        EventType.RUN_SUMMARY_REQUESTED,
+                        {
+                            "reason": "repetition_budget_reserve",
+                            "policy_version": POLICY,
+                            "generated_hint_ids": runtime_hint_ids,
+                            "delivered_hint_ids": sorted(
+                                {
+                                    hint
+                                    for streak in repetition.streaks.values()
+                                    for hint in streak.delivered
+                                }
+                            ),
+                            "call_ids": [],
+                        },
+                    )
+                    if summary_event is not None:
+                        yield summary_event
+                    continue
             # Reserve a final synthesis call when either turns or wall time run low.
             # A late tool call may complete, but leave no time to use its result.
             # Omit tool schemas at this boundary. Some providers ignore
@@ -1718,10 +1976,14 @@ class AgentLoop:
                 and terminal_reserve is not None
                 and remaining_wall <= terminal_reserve
             )
-            structured_terminal = self._options.terminal_json_output and (
-                final_turn or final_window or force_terminal
+            structured_terminal = (
+                state.execution_phase != "summary_only"
+                and self._options.terminal_json_output
+                and (final_turn or final_window or force_terminal)
             )
-            if final_turn or final_window or force_terminal:
+            if (final_turn or final_window or force_terminal) and (
+                state.execution_phase != "summary_only"
+            ):
                 reason = (
                     "This is the last model turn allowed for this run."
                     if final_turn
@@ -2078,12 +2340,8 @@ class AgentLoop:
                 except _RunCancelled:
                     return
                 except TimeoutError:
-                    # Keep the local coroutine type explicit on exception-flow paths.
-                    pending_event = await cast(
-                        Callable[[], Awaitable[AgentEvent | None]], flush_delta
-                    )()
-                    if pending_event is not None:
-                        yield pending_event
+                    if event := await flush_delta():
+                        yield event
                     reserve_available = (
                         not (final_turn or final_window or force_terminal)
                         and terminal_reserve is not None
@@ -2126,12 +2384,8 @@ class AgentLoop:
                         yield event
                     return
                 except Exception as error:
-                    # Keep the local coroutine type explicit on exception-flow paths.
-                    pending_event = await cast(
-                        Callable[[], Awaitable[AgentEvent | None]], flush_delta
-                    )()
-                    if pending_event is not None:
-                        yield pending_event
+                    if event := await flush_delta():
+                        yield event
                     model_span.set_error(type(error).__name__)
                     # Provider 异常被规范化成领域事件, 避免 SDK 异常类型泄漏到 API 层.
                     message = f"{type(error).__name__}: {error}"
@@ -2276,6 +2530,7 @@ class AgentLoop:
                 EventType.MODEL_COMPLETED,
                 {
                     "response_id": response.response_id,
+                    "runtime_hint_ids": runtime_hint_ids,
                     "stop_reason": response.stop_reason,
                     **(
                         {
@@ -2289,7 +2544,7 @@ class AgentLoop:
                     "reasoning": response.reasoning,
                     "reasoning_id": response.reasoning_id,
                     "tool_calls": []
-                    if terminal_tool_violation
+                    if (terminal_tool_violation and state.execution_phase != "summary_only")
                     else [call.model_dump(mode="json") for call in response.tool_calls],
                     "usage": response.usage.model_dump(mode="json"),
                     "estimated_cost_usd": str(response_cost),
@@ -2349,6 +2604,15 @@ class AgentLoop:
                     EventType.TURN_COMPLETED,
                     {"turn": state.turns, "outcome": "output_continuation"},
                 )
+                continue
+
+            if state.execution_phase == "summary_only" and (
+                response.tool_calls
+                or not (response.final_text or "").strip()
+                or _is_serialized_tool_invocation(response.final_text or "")
+            ):
+                # Calls are durable and paired by the summary dispatcher on the
+                # next iteration. The attempt count is durable across crashes.
                 continue
 
             if response.tool_calls and not terminal_tool_violation:
@@ -2860,6 +3124,42 @@ class AgentLoop:
         for event in ModelStreamEvent.synthesized_from(response):
             yield event
 
+    @staticmethod
+    def _with_runtime_items(
+        request: ModelRequest,
+        items: list[ModelInputItem],
+        state: RunState,
+    ) -> ModelRequest:
+        request = project_plan(request, state)
+        return request.model_copy(
+            update={
+                "items": [*request.items, *items],
+                **(
+                    {"tools": [], "tool_choice": "none"}
+                    if state.execution_phase == "summary_only"
+                    else {}
+                ),
+            }
+        )
+
+    async def _record_boundary(
+        self,
+        state: RunState,
+        event_type: EventType,
+        payload: dict[str, Any],
+    ) -> AgentEvent | None:
+        """A stale observation must be recomputed, not appended after concurrent facts."""
+        try:
+            return await self._event_store.append(
+                state.run_id,
+                event_type,
+                payload,
+                expected_sequence=state.last_sequence,
+                conversation_id=state.conversation_id,
+            )
+        except ConcurrencyError:
+            return None
+
     async def _complete_if_no_pending_steering(
         self,
         run_id: UUID,
@@ -2882,6 +3182,15 @@ class AgentLoop:
                     **(
                         {"plan_at_final": current_plan_view(state)}
                         if state.task_planning_policy
+                        else {}
+                    ),
+                    **(
+                        {
+                            "completion": "handoff",
+                            "handoff_reason": state.summary_reason,
+                            "summary_evidence": state.summary_evidence,
+                        }
+                        if state.execution_phase == "summary_only"
                         else {}
                     ),
                 },
@@ -3418,8 +3727,20 @@ class AgentLoop:
     ) -> AsyncGenerator[AgentEvent, None]:
         """执行已经获准的工具, 并把成功或失败统一转换成领域事件."""
 
-        spec = self._registry.get(call.name).spec
         prior_events = await self._state_reader.load(run_id)
+        if any(e.type == EventType.RUN_SUMMARY_REQUESTED for e in prior_events):
+            yield await self._record(
+                run_id,
+                EventType.TOOL_FAILED,
+                {
+                    "call": call.model_dump(mode="json"),
+                    "output": "Not executed: tools disabled for summary.",
+                    "execution_status": "not_executed",
+                    "error_code": "summary_only",
+                },
+            )
+            return
+        spec = self._registry.get(call.name).spec
         prior_started = next(
             (
                 event
@@ -3492,6 +3813,22 @@ class AgentLoop:
                 },
             )
             return
+        wait_deadline = None
+        if spec.repetition_observation == "expected_wait":
+            wait_deadline = (
+                datetime.fromisoformat(prior_started.payload["wait_deadline_at"])
+                if prior_started and prior_started.payload.get("wait_deadline_at")
+                else self._now()
+                + timedelta(
+                    seconds=min(
+                        float(call.arguments.get("max_wait_seconds", 590)),
+                        590,
+                    )
+                )
+            )
+            run_deadline = reduce_run(prior_events).budget
+            if run_deadline and run_deadline.deadline_at:
+                wait_deadline = min(wait_deadline, run_deadline.deadline_at)
         yield await self._record(
             run_id,
             EventType.TOOL_STARTED,
@@ -3500,6 +3837,7 @@ class AgentLoop:
                 "idempotency_key": idempotency_key,
                 "recovery": recovery,
                 "contract": current_contract,
+                **({"wait_deadline_at": wait_deadline.isoformat()} if wait_deadline else {}),
             },
         )
         progress_queue: asyncio.Queue[AgentEvent | None] = asyncio.Queue()
@@ -3526,6 +3864,7 @@ class AgentLoop:
             ),
             idempotency_key=idempotency_key,
             is_recovery=recovery,
+            wait_deadline_at=wait_deadline,
             preconditions=preconditions,
             progress_reporter=report_progress,
         )
@@ -3701,6 +4040,7 @@ class AgentLoop:
         budget: RunBudget,
         history: _V2History,
         run_events: list[AgentEvent],
+        runtime_items: list[ModelInputItem],
         forced_threshold: int | None,
     ) -> AsyncGenerator[AgentEvent | _PreparedContext, None]:
         """Recheck the actual model view after tool summaries and rolling compaction."""
@@ -3714,7 +4054,8 @@ class AgentLoop:
             context_state = state.model_copy(
                 update={"items": [*selected_prior_messages, *state.items]}
             )
-            full_request = self._build_planning_request(context_state)
+            full_request = self._context_builder.build(context_state, self._specs_for_state(state))
+            full_request = self._with_runtime_items(full_request, runtime_items, state)
             output_reservation = self._effective_output_cap(full_request, budget) or 4_096
             full_request = full_request.model_copy(update={"max_output_tokens": output_reservation})
             capacity = self._v2_context_budget(full_request, budget, output_reservation)
@@ -4261,7 +4602,10 @@ class AgentLoop:
             raw_items = _flatten_history_items(history.items_by_message_id, segment)
             source_items = ([previous] if previous is not None else []) + raw_items
             source_request = self._v2_compaction_request(
-                source_items, "compaction", run_id, history.tool_summaries
+                source_items,
+                "compaction",
+                run_id,
+                history.tool_summaries,
             )
             capacity = self._v2_context_budget(
                 source_request,
@@ -4387,7 +4731,10 @@ class AgentLoop:
         return event
 
     async def _v2_compact_current(
-        self, run_id: UUID, state: RunState, summaries: SummaryIndex | None = None
+        self,
+        run_id: UUID,
+        state: RunState,
+        summaries: SummaryIndex | None = None,
     ) -> AgentEvent | None:
         if self._context_compactor is None or len(state.items) < 3:
             return None
@@ -4683,7 +5030,8 @@ class AgentLoop:
         threshold = self._options.compaction_threshold_tokens
         if self._context_compactor is None or threshold is None:
             return None
-        request = self._build_planning_request(state)
+        tools = self._specs_for_state(state)
+        request = self._context_builder.build(state, tools)
         before_tokens = self._token_estimator.estimate_request(request)
         if before_tokens < threshold:
             return None

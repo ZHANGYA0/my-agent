@@ -1,0 +1,906 @@
+{
+  "20261021-my-agent-envfix-reshard-single-v1/reshard-c4-data": {
+    "category": "新独立环境变体首次Agent官方reward1；自然完成，工具非零退出独立记录",
+    "phenomenon": "新trial reshard-c4-data__zp3btB7官方1/1通过，reward1；压缩/解压9898文件与原hash一致，pytest311.84秒。Agent自然completed560.032秒，Verifier449.209秒（准备3.459秒），15:36:13驱动正常exit0。原两批准备失败/null仍保留。",
+    "cause": "本次官方检查已通过，无需虚构失败根因；原元数据/镜像/工具通路恢复后才有首次Agent，但前后非配对不能唯一归因网络或存储。34HTTP全部200且完整/无捕获错误，40工具均返回；其中RPC4缺free命令exit127、RPC16比较辅助脚本误开目录exit1、RPC24自测importlib/dataclass模块注册问题exit1，不把工具全部返回说成所有shell成功，不影响已记录的官方reward1。",
+    "evidence": "20261021-reshard-single-launch-v1/terminal-audit.json和terminal-audit.db绑定新trial/result.json、verifier/reward.txt、ctrf.json、完整test-stdout、envfix-control/manifest前后原test.sh SHA833c89a17fb238b0da378566d648a6f978963f5ed9f4dd120ab6366d9cf7c35f、native与HTTP/终端DB；actual进程查询原50032/19696/33552/43844已退出、docker ps成功为空、36原容器缺失0、237原及staged源SHA均相同。",
+    "next_steps": "封存本次已消耗claim和原产物/完整收发，不再求解或复验刷分，不重启旧驱动；剩余两QEMU共享快照与Recovery准备余量继续独立处理，不依据本题成功降低其门禁或注入旧答案。",
+    "result": "本独立单题批次1reward1/0reward0/0null；不是覆盖旧准备失败，也不与其它版本合并准确率。无已知活动正式Agent/复验/大诊断，剩余三个provisional新尝试未启动；成本字段null不作0费用。"
+  },
+  "20261019-my-agent-smoke-v4/fix-git": {
+    "category": "旧smoke版本官方reward1、自然完成；未观察到trial或捕获/包装异常",
+    "phenomenon": "原fix-git__RUmMRyD官方2/2通过、pytest0.08秒、reward1，native12轮completed，exception_info=null。",
+    "cause": "本次原官方判分通过，不存在需猜测的失败成因；HTTP完整与工具有返回仅支持接入证据完整，不由通过反推所有shell退出均为0或通用能力因果。",
+    "evidence": "20261021-review-coverage-qa-v1/early-success-source-facts.json直接核对原trial/result.json SHA7c62da13e948f57ad194ed388dfc0cca40413717d59359f17eb90f5569d72ecb及test-stdout SHA95386477ef5aa3d377f38f272cf1bb26463956e6c70f5b9e6d3e9b9306c14a3a；12HTTP均200/completed、0capture错误，11工具均返回、无包装错误。",
+    "next_steps": "保留旧smoke批次与原测试通过，不重跑或迁为237文件新冻结版本的成绩；后续其它题异常仍独立分析，不用此题成功消除它们。",
+    "result": "原reward1和自然完成不变，05:38仅补直接原始来源复核，模型0/新Agent0/官方复验0；未改答案/原result。"
+  },
+  "20261019-my-agent-baseline-remaining88-v1/bn-fit-modify": {
+    "category": "旧baseline版本官方reward1、Agent自然完成",
+    "phenomenon": "原bn-fit-modify__m3RZwTg官方9/9通过、pytest2.89秒、reward1；native13轮completed，原trial异常为空。",
+    "cause": "本次官方检查通过，无需虚构失败根因；不将自身自测代替官方结果，也不由单题成功推导新版本优劣。",
+    "evidence": "early-success-source-facts.json绑定原result SHA70ebaf4c59f1b1c72a62f3ed10b7a0da7cdd03d4a52a1a246dc9b81b20494267和原verifier stdout SHA17e8029e76f35cf3e678c6d2e7ba88ef12b085fa026df0d281d4dd9d46120a32；13HTTP全部完整、0capture错误，12工具均返回无包装错误。完整路径在20261021-review-coverage-qa-v1。",
+    "next_steps": "本题不重复求解/复验，旧版本独立记分；原baseline后续120秒模型总deadline失败与此次成功分别保留，不替旧版补分。",
+    "result": "原reward1不变，仅只读复核已有判分与记录完整性；没有新模型/答案执行或重新评分。"
+  },
+  "20261019-my-agent-baseline-remaining88-v1/break-filter-js-from-html": {
+    "category": "旧baseline版本官方reward1、Agent自然完成",
+    "phenomenon": "原break-filter-js-from-html__hhFrp3e官方1/1通过、pytest1.52秒、reward1；native11轮completed、trial异常为空。",
+    "cause": "该次官方验收通过，不用原生completed冒充正确性，也不以此覆盖其它filter任务的原失败。",
+    "evidence": "20261021-review-coverage-qa-v1/early-success-source-facts.json直接记录原result SHA017f959f05876e4a9087306a5fdacfcc24e71505cf38cf27f4dc891e4f85dd2b、verifier stdout SHA1a3d13938288b5f94d013eb2682dccf7902c58e1dd749b637abd15e1f4e9d54e；11HTTP均200且完整、0capture错误，10工具均有返回无包装错误。",
+    "next_steps": "保留本版本/批次原通过，不重跑、不与filter-js-from-html等相似名字题混合成绩或输入旧答案。",
+    "result": "原1分与自然完成保持；只读补齐来源说明，无新Agent/验证器/答案修改。"
+  },
+  "20261019-my-agent-baseline-remaining88-v1/build-cython-ext": {
+    "category": "旧baseline版本官方reward1、Agent自然完成",
+    "phenomenon": "原build-cython-ext__mRUsnJc官方11/11通过、pytest4.83秒、reward1；native59轮completed，无trial异常。",
+    "cause": "原官方构建任务检查通过；59次模型调用和64工具调用只表探索规模，不能单凭次数断言浪费/死循环或反向证明通用预算策略正确。",
+    "evidence": "20261021-review-coverage-qa-v1/early-success-source-facts.json直接核原result SHA8178fb39c92823fbab88d70cee61bbdfa46f2bf6f7fea5eced69e9306a2ac627、原stdout SHA68a23512e43b68640d9db5bf644e70977a5d68f55b56e55daaf776c93a053c4f；59HTTP均完整、0capture错误，64终端均返回无包装错误。并未把这些计数等同所有shell步骤成功。",
+    "next_steps": "保留旧独立通过，不重编译原交付或重跑刷分；如研究求解效率，用独立通用构建夹具和预声明实验，不回填本题。",
+    "result": "原reward1/自然完成不变，仅读已保存result/测试总结/记录摘要；未执行构建器、旧代码或新模型。"
+  },
+  "20261019-my-agent-baseline-remaining88-v1/build-pmars": {
+    "category": "旧baseline版本官方reward1、Agent自然完成",
+    "phenomenon": "原build-pmars__KavqGgW官方4/4通过、pytest0.10秒、reward1；native29轮completed，trial异常为空。",
+    "cause": "本次原官方检查通过，无新增失败归因；与后来的CoreWars任务不同，不因工具相近合并基线或隐含相同求解能力。",
+    "evidence": "20261021-review-coverage-qa-v1/early-success-source-facts.json核原result SHA94f3af9f66983c90a6a930483445a98f1c834f32cec718f36819d19495c1622c及stdout SHAe9b8731f4d851e83de4248da03db26b759cc74a6e9a5faeb5c0d475f878388ec；29HTTP全部完整、28终端均返回无包装错误，无capture/trial异常。",
+    "next_steps": "原批次单独保存，不重跑成功题、不把别批CoreWars工具unknown移入或抹掉；新旧各自的分数/异常单列。",
+    "result": "原reward1保持，来源复核不调用模型/官方验证器，不修改二进制或原环境。"
+  },
+  "20261019-my-agent-baseline-remaining88-v1/build-pov-ray": {
+    "category": "旧baseline版本官方reward1、Agent自然完成",
+    "phenomenon": "原build-pov-ray__bBwZQyw官方3/3通过、pytest7.17秒、reward1；native50轮completed，无trial异常。",
+    "cause": "原官方验收成功，未发现trial/capture/包装异常；不将50轮/56工具作为低效的唯一证据，不声称构建过程每个shell命令均成功。",
+    "evidence": "20261021-review-coverage-qa-v1/early-success-source-facts.json直接核原result SHA1e5452e05e786195dafb0bd3fbc629ad4bc6d44c4f44469b716d8cc88b8e4493与stdout SHA4c278f901752bf451ba97f05fb635fd5d2c048581316eb07895139f555bd9e2d；50HTTP全200/完整、0capture错误，56终端均返回无包装错误。",
+    "next_steps": "保留旧版单次官方成功，不重建/重跑或当作新冻结Agent成绩；效率改进另经通用有界实验验证，不改此题原结果。",
+    "result": "原reward1与自然完成保持；本次只读人工复核/补录证据，不执行答案/新求解/正式测试。"
+  },
+  "20261021-my-agent-envfix-authorized-pytorch-cli-v1/pytorch-model-cli": {
+    "category": "已授权新Agent独立环境变体reward0；验证依赖已就绪，官方推理输出对齐失败",
+    "phenomenon": "04:39:05新批finished/driver exit0；原官方6项5通过1失败、reward0。50图比较14项不一致，首图输出7而期望2。Agent41轮自然completed、约649.822秒，Verifier202.219秒，均低于原900秒，无Harbor trial异常。",
+    "cause": "本次验证已实际安装依赖并跑完pytest，不是下载超时/缺工具收集失败；直接失败证据是test_cli_tool_output全量输出不一致。静态原轨迹显示RPC33将归一化改为mean/std0.5并围绕MNIST真实标签准确率选择预处理，RPC36另改背景反转；样例输出2不证明与给定权重所定义的50图推理等价。细分为预处理、权重导出或C推理实现的唯一因果仍未做单变量实验证明，不因cv2浮点PNG回退警告就断言验证器有错。",
+    "evidence": "新trial pytorch-model-cli__zrKkhGX/result.json reward0、exception=null；verifier/test-stdout.txt记录5 passed/1 failed/14个mismatch、pytest21.04秒；envfix-control准备101.446秒、准备加原测试202.157秒、test.sh前后SHA一致。41HTTP均200/completed、0capture异常、40终端均返回无包装异常；原命令RPC2/3/22各exit1/127/2（缺torch/PIL/file、xxd/strings、curl）另列，不称所有工具成功。20261021-authorized-pytorch-cli-launch-v1/terminal-audit.json记录真实控制/驱动/观察器全退出和docker ps空，公开三件交付均原前/本地/原后三方hash保全。",
+    "next_steps": "封存唯一一次新尝试与claim，不补答案、重选归一化或按已见50图断言再求解刷分。本次新0分独立于原v3 null/双900异常，不合并准确率或回填原分。通用后续验证应先用合成输入/预声明数据对照给定框架与移植实现的logits/预处理等价性，不用标签准确率代替推理一致性；若需Agent迭代另设计因果实验/新快照与独立授权，不改当前冻结版本。",
+    "result": "本次新Agent官方reward0、5/6检查通过但任务不通过，环境路径在本次预算内完成；原v3未判分结果和原各批次原分均保留。不是原答案已证明错误、环境全部修复或新的模型/Provider失败。"
+  },
+  "20261021-my-agent-envfix-authorized-git-gcov-v1/sanitize-git-repo": {
+    "category": "已授权新Agent独立环境变体reward1；原始reward0不覆盖",
+    "phenomenon": "02:59:52独立新尝试官方3/3 reward1，原生30轮completed、trial异常为空，Agent约211.609秒低于原900秒。",
+    "cause": "新鲜状态中冻结Agent重新求解，通用验证准备后原官方敏感值去除/替换一致/无关文件保留三项全部通过。直接证明本次端到端成功和环境路径可用；新旧求解轨迹不同，不能把原答案正确性或全部差异只归为环境因果，也不复述任务凭据。",
+    "evidence": "sanitize-git-repo__y8A4Ax2 reward1、exception=null、bridge exit0/done；30次HTTP全部完整、41条终端均返回无包装错误。官方3 passed in0.16s，envfix-control准备19.297秒、准备加测试32.089秒，原test.sh前后SHA一致。237快照/模型/预算不变，独立选择/原子claim/冻结overlay/真实WMI启动退出完整保留。",
+    "next_steps": "封存一次新尝试，不重跑通过题。原v4 reward0仍保留，本批新Agent成绩独立统计；不外推torch/QEMU全部环境已修复，不清理用户项目或外部仓库。",
+    "result": "官方3/3通过、自然完成，无工具/Provider捕获异常。不是原产物仅验证、原0分回填或全部仓库安全场景证明。"
+  },
+  "20261021-my-agent-envfix-authorized-git-gcov-v1/sqlite-with-gcov": {
+    "category": "已授权新Agent独立环境变体reward1；原始reward0不覆盖",
+    "phenomenon": "03:04:08独立新尝试官方3/3 reward1，原生16轮completed、trial异常为空，Agent约200.585秒低于原900秒。",
+    "cause": "原任务新鲜Ubuntu24.04状态中冻结Agent重新编译交付，通用验证runtime/uv路径准备后，原官方编译产物、PATH可用、gcov插桩全部通过。直接证明本次端到端成功，不是恢复原编译字节，也不是新旧轨迹的单变量环境A/B。",
+    "evidence": "sqlite-with-gcov__njQcGru reward1、exception=null、bridge exit0/done；16次HTTP完整、16终端返回无包装异常。官方3 passed in0.06s；准备24.165秒、准备加测试41.264秒，原900秒Verifier总预算与test.sh前后SHA不变。237求解/模型/工具保持冻结，授权一次宿主选择与原子claim记录保留。",
+    "next_steps": "封存一次新尝试，不重跑通过题或将本次构建称原产物重放。原v4 uv TLS失败reward0保留，其它PyTorch下载/镜像完整性独立验证，不由此宣称全部依赖可靠。",
+    "result": "官方3/3通过、自然完成；本批与Git合计独立新尝试2/2 reward1，不混旧版本或原产物复验准确率。"
+  },
+  "20261021-verifier-only-scheme-literal-envfix-v1/schemelike-metacircular-eval": {
+    "category": "原字面交付独立复验reward1；原Agent超时和原环境失败分别保留",
+    "phenomenon": "02:29:55原官方pytest test_interp 1/1通过、内部63项比较全部通过，reward1，总128.522秒含准备，低于原Verifier2400秒预算；模型调用0。",
+    "cause": "相同原镜像中修复通用验证依赖前提后，原RPC16完整10496字节eval.scm通过未改官方验证。强证据支持原reward0的直接链路是依赖准备失败，不是该交付物未满足本次官方检查；不解释或抹去原Agent2400秒超时、自测耗时和两次工具unknown。",
+    "evidence": "20261021-verifier-only-scheme-literal-envfix-v1/manifest.json、commands.db及schemelike-metacircular-eval/verifier.stdout.txt保留1 passed/内部63 passed、reward.txt=1、准备25.649秒、原test.sh前后hash与恢复文件SHA一致。来源captured_literal_write_context_reviewed_v1绑定全部27RPC/cwd/后续写入/公开输入副作用审查和原镜像Config，见20261021-literal-delivery-provenance-v1；22项来源policy回归通过。不是独立原文件checksum/三方hash，不伪装成final-read来源。",
+    "next_steps": "原v4 reward0和AgentTimeoutError保持不变，本次只验证另表记录，不合并Agent准确率。已存在可靠可复验原产物且通过，排除缺原产物新Agent重跑，不再重复验证或按断言修答案。原Agent效率/超时原因继续作为通用策略实验设计，不改冻结快照或预算。",
+    "result": "本次原官方reward1、1/1且内部63/63通过，零新模型调用/重新求解。原先失败证据、初审分隔LF边界错误及修正回执保留；未覆盖原分或声称Agent自然完成。"
+  },
+  "20261021-verifier-only-final-text-envfix-v1/raman-fitting": {
+    "category": "上下文复核原文本独立复验reward0：实际2D峰参数未满足原断言；不再只是环境准备失败",
+    "phenomenon": "02:12:05完成原官方3项实际检查，2通过1失败、reward0、总36.228秒含准备，模型0。文件存在与G峰检查通过，2D峰失败；没有依赖收集失败/预算超时。",
+    "cause": "原最终cat记录恢复的297字节结果在统一环境下未满足2D峰参数容差：gamma差约1.28超过1，幅值相对误差约5.91%超过5%，offset相对误差约25.03%超过10%，位置容差通过。原拟合算法/参数估计与完整契约不符的证据强；未做单变量实验，不推断应换哪种模型或按隐藏期望调值。",
+    "evidence": "20261021-verifier-only-final-text-envfix-v1/raman-fitting/verifier.stdout.txt实际收集3项、2pass/1fail，manifest与commands.db记录同原镜像、原test.sh/依赖/预算、恢复后文件SHA256一致；source kind为captured_original_text_read_context_reviewed_v1，完整47RPC/原native run.completed/最终直接cat与ASCII全文复核，见20261021-reviewed-text-provenance-v1/context-review.md及accepted-read-proof。不是独立原文件checksum或三方hash，不伪装证据类型。",
+    "next_steps": "原v4 reward0的直接环境失败和本次真实参数失败分开保存；不修改原JSON、不执行拟合、不向新Agent提供断言期望、不重新求解刷分。Raman已有可复验原产物且实际检查失败，应从缺原产物新Agent重跑候选中排除；后续算法改进仅可另明确范围的通用实验。",
+    "result": "本次reward0、2/3通过；原reward0不覆盖，模型调用0。只读tests缓存警告不影响真正2D断言因果，不能归为依赖下载失败。"
+  },
+  "20261021-verifier-only-final-text-envfix-v1/sqlite-db-truncate": {
+    "category": "上下文复核原文本独立复验reward1：原官方1/1检查通过；原环境失败0分保留",
+    "phenomenon": "02:12:48完成原官方test_json_data，1/1通过reward1、pytest0.03秒、总32.652秒含准备，模型0。",
+    "cause": "原最终RPC11默认print/read的515字节recover.json经同条原文件尺寸、完整11RPC上下文和无后续工具写入复核，原样恢复后在原镜像/原官方检查通过。此证据支持原保存文本本次正确，不代表曾重新执行数据库恢复或旧原0分应直接改1。",
+    "evidence": "20261021-verifier-only-final-text-envfix-v1/sqlite-db-truncate/verifier.stdout.txt、manifest、commands.db、text-provenance-composition.json；原候选SHA2561ee2c578f0baf3ff6f0994857cefe976cfe4472130934726060f8bfe56bbe125、恢复后hash相同。来源为context-reviewed original recorded text read、无独立原checksum声明，见20261021-reviewed-text-provenance-v1/accepted-read-proof与context-review.md。",
+    "next_steps": "保留原v4 reward0与此次仅验证reward1两个记录，不把它合并成新Agent准确率。该题不再属于缺可靠原交付物的新Agent重跑候选，不重复求解或修改输出。",
+    "result": "本次原脚本1/1 reward1、模型0，当前两题复验全部结束、控制器child exit0。"
+  },
+  "20261021-my-agent-envfix-unexecuted6-v2/train-fasttext": {
+    "category": "未判分：Agent重复调用保护触发；非官方超时/依赖下载失败，无官方验证",
+    "phenomenon": "01:47:11原生run.budget_exhausted dimension=repeated_tool_calls、limit3/observed3，native failed/36轮。Agent约2774.48秒，低于原3600秒；桥收到done并exit0，但适配按native failed抛RuntimeError，Harbor未启动Verifier、reward=null。",
+    "cause": "冻结AgentLoop只按连续model.completed中单工具name+arguments相等计数，忽略两次已返回工具结果的内容变化。RPC36/37同一sleep180+读取训练日志命令均成功，日志训练结果从2行增至4行、内存读数变化；第36轮模型再次提出相同轮询，在真正执行第三次前被阈值3终止。原冻结纯计数函数只读重放精确得到3，直接停止因果证据强；不能据此证明继续训练必定在预算/尺寸/准确率约束内成功，也不否认长时间参数搜索的策略成本。",
+    "evidence": "20261021-fasttext-repeat-guard-audit-v1/proof.json记录原event850、3个连续模型事件、原RPC36/37不同stdout SHA256和2/4行进展，调用原冻结AgentLoop纯函数而无模型/终端执行；原36次HTTP全部completed、37条终端均返回且无包装错误。原native/final.json为Run budget exhausted: repeated_tool_calls；result.json RuntimeError、verifier=null、verifier_result=null。观察器Agent退出后发现公开交付/app/model.bin不存在，不将work下中间模型改名充当原交付物。",
+    "next_steps": "保留原未判分与运行策略失败，不当0分/Provider故障或900/3600超时。20261021-progress-aware-polling-experiment-design-v1/plan.md已预声明通用进展/真循环/噪声时间戳/交替错误/失效job/官方硬预算等离线反事实夹具，尚未实现候选策略或运行新Agent。若需修改Agent必须新快照/独立试验，不热改冻结版本或直接增加阈值。现有9题验证环境重跑授权不自动扩大到本次Agent策略失败，也不挑中间checkpoint修改答案刷分。",
+    "result": "本批17:47:27Z驱动正常exit0、manifest finished，5次Agent尝试中4项官方reward1、此项未判分；reshard另为无Agent准备失败。观察器17:47:32结束、未找到model.bin。无活动正式队列，全部工作尚未结束。"
+  },
+  "20261021-my-agent-envfix-unexecuted6-v2/winning-avg-corewars": {
+    "category": "官方reward1、Agent自然完成；2次工具RuntimeError/unknown独立保留",
+    "phenomenon": "原官方3/3通过，5个对手胜率分别82%、90%、86%、57%、57%满足原门槛；Agent86次HTTP完整、94条终端均返回，native completed，无Harbor trial异常；RPC74/78曾unknown。",
+    "cause": "原答案经官方对手完整性/存在/性能验证通过。两条unknown各约120.15秒：并行扫描和sleep180置于120秒单命令预算；与已审计Harbor把工具超时转为RuntimeError的路径一致，但桥只保留异常类型，未获准确原异常消息，唯一触发原因不强行定论。不是Provider流失败，也不抹去工具运行异常。",
+    "evidence": "20261021-my-agent-envfix-unexecuted6-v2/tasks/winning-avg-corewars/jobs/trial/winning-avg-corewars__7gQzCBS/result.json、verifier/test-stdout.txt和agent/terminal-commands.db RPC74/78；准备37.584秒、验证阶段总49.393秒，test.sh前后SHA2564770437ea96c3cc84684b4f99d55fb148fcac09f9ea1e8ef49de487716e6c334一致。原my_warrior.red1257字节三方hash保全。",
+    "next_steps": "保留官方通过及2次工具unknown两个维度；后续新版本通用实验可检验长命令状态/超时消息暴露与负载策略，不改本次冻结Agent或按题优化。",
+    "result": "Agent16:23:59.232450Z至16:51:31.632785Z自然完成，低于原3600秒；官方reward1，不是超时无final。Harbor异常0不等于工具异常0。"
+  },
+  "20261021-my-agent-envfix-unexecuted6-v2/write-compressor": {
+    "category": "新环境变体官方reward1；Agent自然完成、无已记录工具/Harbor异常",
+    "phenomenon": "原官方3/3通过，存在/解压一致/压缩尺寸均通过；27次HTTP完整、26条终端均返回，native completed、exception_info=null。",
+    "cause": "原交付data.comp由未修改官方验证器检查通过，统一准备33.705秒、验证阶段总51.399秒；不等于其他未执行题已解决。",
+    "evidence": "20261021-my-agent-envfix-unexecuted6-v2/tasks/write-compressor/jobs/trial/write-compressor__aSQKu9C/result.json、verifier/test-stdout.txt、envfix-control/manifest.json；原test.sh前后SHA2564770437ea96c3cc84684b4f99d55fb148fcac09f9ea1e8ef49de487716e6c334相同；原data.comp2372字节三方hash保存。",
+    "next_steps": "保留独立环境变体成绩，不再求解此通过题，不合并原基线。",
+    "result": "Agent16:53:49.942734Z至16:57:37.216888Z完成，官方3/3 reward1。"
+  },
+  "20261021-my-agent-envfix-unexecuted6-v2/reshard-c4-data": {
+    "category": "未判分：镜像准备失败、0次Agent；代理不可用与官方Registry解析loopback拒绝连接",
+    "phenomenon": "16:58:38至16:58:44准备原官方同digest镜像，镜像代理unavailable，官方回退连接127.0.0.1:443拒绝，镜像未验收，无Agent/native，reward=null不是0。",
+    "cause": "两个下载路径均失败。实际Windows只读Resolve-DnsName也返回registry-1.docker.io A127.0.0.1；hosts未发现docker.io行，尚不证明哪个服务/配置生成该解析，不擅自归因CorpLink或修改DNS。Docker引擎API正常返回29.7.2、C/D高于8GiB，当前证据不支持磁盘满/引擎损坏为直接原因。",
+    "evidence": "本批tasks/reshard-c4-data/image/manifest.json、canonical-pull.stderr.txt及pull.stdout/stderr.txt；20261021-reshard-preparation-network-audit-v1/commands.db seq1 DNS、seq2 hosts精确相关行、seq3容量、seq4引擎；proof.json保留原digest92d209e704785e17ad6b3f740e813dd72bc7ac33982ce435d197ab9d890eac2a及无bridge证据。",
+    "next_steps": "原网络恢复请求不重复催促，不改DNS/hosts/安全/TLS/CorpLink。09:41的宿主入口恢复但引擎pipe缺失仅为历史现场；12:40原引擎已恢复、14:19容量已25.58GiB。14:29原manifest字节SHA与引擎distribution GET200匹配原digest；14:48另建单次原digest获取289.067秒exit0，原官方tag仍绑定同digest后才本地注册，不改变内容。14:49原root无网络只读1CPU2GiB探针Python3.13.7/uv0.8.15实际活跃，9898数据文件共817461269字节/无零字节文件；这不是全部数据字节checksum或官方题通过。全部历史两处准备目录无native/events/bridge-launch/trial result，237冻结源不变，证据20261021-reshard-pinned-acquisition-v1。下一步独立单题新队列的真实宿主/选择/一次启动门禁，不恢复旧驱动或再次拉取已验收镜像，原null不改。",
+    "result": "原准备失败/null/0Agent保留，原6题队列早已终局。20261021-external-state-change-0939-v1保存只读新现场：Windows A不再127.0.0.1、Registry/v2/有界HTTPS401且TLS核验0；Docker版本查询exit1缺dockerDesktopLinuxEngine管道、所查Docker进程/服务与运行WSL为空。不能把引擎不可用报成空运行容器或猜测谁关闭/卸载；本任务没有启停/安装/拉取/改网络。数据根目录仍在不等于数据或快照完整。D约10.91GB仍>8GiB但<16GiB新大实验投影，无Agent/判分重试。 12:40按用户最新“尝试修复”，通过普通用户后台正常启动恢复同一原引擎，133原标签/摘要身份记录缺失0、原D数据盘锁32；完整证据20261021-docker-repair-runtime-context-v1。原管道缺失不再是当前阻塞，但D仅约10.39GB未达下一大型实验16GiB投影，未pull或启动Agent；宿主入口401仍不等完整镜像验收。旧批次原null/0Agent保留。"
+  },
+  "20261021-my-agent-envfix-unexecuted6-v2/video-processing": {
+    "category": "新验证环境变体官方reward1；Agent自然完成，无已记录运行异常",
+    "phenomenon": "原官方5项检查全部通过、pytest12.00秒，reward1；Agent58次HTTP均完整、57终端均返回，native completed/bridge exit0。",
+    "cause": "本次原镜像、原test.sh及断言未改，统一验证阶段准备成功22.911秒、准备加原验证60.088秒低于本题3600秒预算。支持本次端到端成功，不外推全部大型依赖或其他任务环境已修复。",
+    "evidence": "20261021-my-agent-envfix-unexecuted6-v2/tasks/video-processing/jobs/trial/video-processing__zgcuGBT/result.json、verifier/test-stdout.txt、verifier/envfix-control/manifest.json；原脚本前后SHA256836bc8f77561680c6bf5b3f76905da87e8a2315e2885d36c3f9ee9a29fb99ef9一致。原交付物观察器三方hash保全jump_analyzer.py及output.toml。",
+    "next_steps": "保留本环境变体独立分数，不合并原基线或旧准备中断；继续当前串行队列，无需再求解本题。",
+    "result": "官方5/5 reward1，exception_info=null；不是仅Agent自测通过。"
+  },
+  "20261021-my-agent-envfix-unexecuted6-v2/vulnerable-secret": {
+    "category": "新验证环境变体官方reward1；Agent自然完成，无已记录运行异常",
+    "phenomenon": "原官方3项检查全部通过、pytest0.02秒，reward1；6次HTTP均完整，9条终端均返回、native completed。",
+    "cause": "统一验证准备20.261秒，准备加原验证31.596秒低于原900秒预算；原test.sh/断言及交付字节未改。只能说明本次依赖路径与答案都通过，不代表其他失败题均只是环境问题。",
+    "evidence": "20261021-my-agent-envfix-unexecuted6-v2/tasks/vulnerable-secret/jobs/trial/vulnerable-secret__6suiDDa/result.json及verifier/test-stdout.txt、verifier/envfix-control/manifest.json；原脚本前后SHA256d9e46bae71e0b119bdc8aaf689de9a780db29741cb5d46bfcc9090ad8943e08e相同；观察器只保全results.txt38字节及三方hash，不输出秘密内容。",
+    "next_steps": "保留独立环境版本记录，不泄露交付秘密，不重跑通过题或覆盖其他版本成绩。",
+    "result": "官方3/3 reward1，exception_info=null；当前队列继续第三题。"
+  },
+  "20261021-verifier-only-tune-artifact-v1/tune-mjcf": {
+    "category": "可靠原产物独立复验官方reward1，4项全部通过；原Agent900秒超时及原验证接入失败不覆盖",
+    "phenomenon": "00:06:47独立原产物复验完成，原官方4项检查全部通过、pytest12.54秒，总57.493356秒低于原900秒预算；模型调用0。",
+    "cause": "经三方SHA256确认的原model.xml在原镜像、原test.sh/断言及依赖约束下通过原参考不变、交付存在、正确性及速度检查。实际速度0.1943秒对参考0.3635秒、时间比例0.53，满足原契约。该证据证明保存的原交付物本次通过，不证明原Agent自然结束，也不把接入错误或900秒超时抹掉。",
+    "evidence": "20261021-verifier-only-tune-artifact-v1/manifest.json、tune-mjcf/verifier.stdout.txt及commands.db；原产物SHA256061c0e91aec5bce50e49c1e8fb465e600dd9ec085986721dd3aecbc46adce8af，原test.sh SHA256343a0604775b960f47cb7ed04bc0c4f9e23f8439c4ba44d6027f0cb245327e97；20261020-envfix-unexecuted7-artifact-observer-v1/commands.db序号4/5/6为原前/复制/原后核对。控制器child_exit0且manifest finished，无模型求解或修改答案。",
+    "next_steps": "保留原未判分+双独立异常和此次原产物通过两条记录，不重新求解或择优覆盖。继续另一个独立环境版本的6道真实未执行题；真实DockerEnvironment接口验收已补齐，但大型torch/CUDA路径仍未解决，不扩预算或切分发。",
+    "result": "本次4/4 reward1、环境准备计同一原900秒预算。新v2适配25项组合测试及真实Docker健康40.361秒通过后，独立6题队列已开始；不是恢复错误v1或将本次成功混回原基线。"
+  },
+  "20261020-my-agent-envfix-unexecuted7-v1/tune-mjcf": {
+    "category": "未判分：原Agent900秒超时；新增评测验证适配器真实API契约缺陷另计，非模型0分",
+    "phenomenon": "Agent于15:55:49Z达到原900秒并bridge exit1/无done；官方验证15:56:02Z启动，约2.56秒在首个isolation-guard返回后抛AttributeError，未执行依赖引导或原测试，reward=null。",
+    "cause": "新增环境适配器误把实际Harbor0.24.0 ExecResult.return_code写成CLI/自建transport的exit_code；实际Pydantic ExecResult没有该属性。原合成健康检查使用Docker CLI transport shim、返回SimpleNamespace(exit_code)，单测也同样模拟错误，所以虽调用真实Verifier仍未覆盖真实DockerEnvironment结果模型，这是评测接入缺陷，不是Provider外部故障。它发生于Agent结束后，不能倒推为Agent900秒超时的原因。Agent中RPC7自测120.148秒unknown，RPC16 stress.py持续约300.808秒到官方上限取消，支持长自测占预算的观察；没有单变量实验，不能断言全部超时由单条命令或解法错误造成。",
+    "evidence": "原trial tune-mjcf__sMHETqq/result.json只保留AgentTimeoutError；trial.log明确第二次AttributeError和Skipping exception record；verifier/envfix-control/manifest.json首条命令后中断。原16次HTTP200均completed，无capture error；16终端中RPC7 RuntimeError/unknown，RPC16 CancelledError无result。只读交付观察器在Agent退出后保全/app/model.xml1385字节，原前/本地/原后三方SHA256061c0e91aec5bce50e49c1e8fb465e600dd9ec085986721dd3aecbc46adce8af一致，见20261020-envfix-unexecuted7-artifact-observer-v1/。",
+    "next_steps": "停止有已知验证缺陷的新队列，保留首题未判分及独立Agent异常；原产物可靠可优先仅验证，不重新求解刷分。另版本修正return_code，测试使用真实Pydantic ExecResult，并在真实DockerEnvironment而非transport替身中做完整无模型验收，再独立继续6道无Agent执行题。",
+    "result": "15:56:49Z在第二题video-processing仍preparing_image且无Agent证据时明确终止准确驱动49636；WMI控制器记录退出4294967295，非无故进程丢失或exit0。原始manifest另存后封存，未中断第二题模型。后续真实Docker健康v3漏夹具挂载失败保留，独立v4补挂载40.361秒通过；可靠原产物独立tune复验4/4 reward1。原本次仍未判分，超时和接入失败不覆盖，未重新求解tune。"
+  },
+  "20261020-my-agent-envfix-unexecuted7-v1/video-processing": {
+    "category": "环境策略主动停止：准备中断、无Agent执行、未判分",
+    "phenomenon": "原manifest处于preparing_image，镜像同digest拉取已发起；因首题暴露验证适配器API缺陷，于15:56:49Z停止队列。没有bridge-launch或native事件/DB，reward=null。",
+    "cause": "这是明确的评测环境保护决策，不是已证明镜像网络失败、模型答案错误或后台进程丢失。父驱动停止时拉取回执尚未写入退出/平台验收，不把本地可能已下载的层当镜像已核验。",
+    "evidence": "20261020-envfix-unexecuted7-launch-v1/raw-manifest-before-controlled-stop.json、controlled-stop.db和控制manifest记录准确驱动/观察状态/真实退出码；封存脚本再次扫描本题bridge/native均无执行证据。精确同UID同argv孤立Docker拉取客户端取消检查未发现仍在运行的匹配进程，没有停止共享引擎或别的任务。",
+    "next_steps": "先验收新适配，再对包含本题的剩余6项重新扫描全历史执行记录，另建独立批次；镜像仍须官方元数据/RepoDigests/平台核验，不恢复旧驱动，不把准备中断计0分。",
+    "result": "原始准备现场完整保留，新队列未恢复；本题仍属真实未执行候选，而首题tune已执行，不能混回未执行清单。"
+  },
+  "20261020-verifier-only-pipeline-runtime-v4/torch-pipeline-parallelism": {
+    "category": "原产物复验仍未判分：引导运行时已修复，原官方大依赖下载耗尽900秒验证预算，模型调用0",
+    "phenomenon": "23:06:46独立原产物复验以verifier_timeout结束，总900.120750秒、reward=null、correctness_tests_started=false；控制器child_exit0不是答案通过。",
+    "cause": "正常签名APT、私有Python/venv和冻结依赖准备器均实际成功，已排除前序v3无Python入口这一直接阻塞。原样test.sh进入uvx的Python3.13/torch2.7.0/transformers4.55.0约束，大量CUDA及其他依赖完成，但torch825MiB未出现下载完成记录，未到pytest。强证据为大依赖链未在原预算内就绪；没有精确网络吞吐、失败分片或同变量对照，不能断言唯一CDN根因或答案错误。",
+    "evidence": "20261020-verifier-only-pipeline-runtime-v4/manifest.json、commands.db、torch-pipeline-parallelism/verifier.stderr.txt与verifier.stdout.txt；原交付物SHA256c43f51ae189bc317bb7f7312e241531749d7f717bb5dbd6bbfcaf72c8b2662b1、原官方test.sh SHA256cc9fd28b6590993fc37e4a99da771cbf04726c8c62fe308e802612241da69dea、原镜像3cb7b39d86f1704b20e668851da0b08b34b3270c01d583f136d65190984a8d1b均核验；20261020-pipeline-runtime-control-v4/controller.json记录真实退出。",
+    "next_steps": "不盲目重复本题，不改CPU分发/版本/断言或扩预算；继续通用大包传输/持久缓存的有界诊断与独立验收，修复另版本、明确冷暖缓存和准备成本。未验证大包路径前不将PyTorch类新Agent重跑称作环境就绪。",
+    "result": "原始Agent900秒与原始验证900秒双超时不覆盖；前序v3无Python准备失败保留；本次仅证明该前提已修复，官方正确性仍未知，无新模型调用。"
+  },
+  "20261020-verifier-only-pipeline-envfix-v3/torch-pipeline-parallelism": {
+    "category": "原产物复验环境准备失败：原Ubuntu镜像缺Python入口，未开始官方测试，模型调用0",
+    "phenomenon": "22:46:25独立批次以stopped_environment_error结束，官方奖励不存在；执行准备器时OCI exec127提示python不在PATH，官方test.sh未启动。流程控制器exit0不是答案通过。",
+    "cause": "通用准备器此前只在有Python的两种Debian镜像验证，直接假定可用python，未覆盖原Ubuntu镜像缺运行时这一前提；原Agent创建过的/opt/venv不在原镜像中。新鲜原镜像复验正确暴露准备工具前提，不能把它当模型答案错误、下载预算耗尽或原答案丢失。",
+    "evidence": "20261020-verifier-only-pipeline-envfix-v3/manifest.json与commands.db中torch-pipeline-parallelism-prepare-dependencies exit127，原镜像3cb7b39d86f1704b20e668851da0b08b34b3270c01d583f136d65190984a8d1b、原文件哈希c43f51ae189bc317bb7f7312e241531749d7f717bb5dbd6bbfcaf72c8b2662b1验证通过；没有模型调用/官方测试执行。控制器20261020-pipeline-reverification-control-v3/controller.json已退出。",
+    "next_steps": "另版本仅在新隔离验证阶段检测Python/venv，必要时正常签名APT安装通用python3/python3-venv并建私有临时运行时；原脚本/答案、900秒总预算和原600秒准备子预算不变。新增隔离/失败停止/剩余预算递减/原test命令不变等测试，原v1运行器/准备器不修改。",
+    "result": "29项相关测试和Ruff通过后，独立v4原产物复验已启动；v3失败完整保留，不合并结果，v4尚无结论。原Agent900秒和原验证依赖900秒超时仍保留。"
+  },
+  "20261020-verifier-only-envfix-v2/sam-cell-seg": {
+    "category": "原产物环境修复后独立复验reward0；9项实际执行、8通过1对齐失败，无新模型调用",
+    "phenomenon": "22:29:39独立复验完成，依赖准备通过、pytest收集9项且无收集错误，8 passed/1 failed/2 warnings、pytest49.46秒；原官方脚本reward0，准备加验证约226.316秒，低于7200秒预算。",
+    "cause": "本次系统libGL/Python依赖链已成功，原脚本实际生成32个细化mask，格式/形状/不重叠/连通性等8项通过。直接失败为test_mask_alignment至少一对多边形IoU0.28780331030049816小于0.5，不能继续将本次0分解释成下载失败。具体分割/后处理泛化、配对或依赖实际版本影响尚未独立因果分解，不据单项失败外推全部细胞失败，也不按隐藏样例补答案。",
+    "evidence": "20261020-verifier-only-envfix-v2/sam-cell-seg/verifier.stdout.txt及manifest.json记录original_script_reward0、pytest_collected9、correctness_tests_started=true、pytest_collection_error=false。恢复原脚本与原RPC123观察MD5匹配，恢复文件SHA2569953895b4e56812c2ea4f49c75a8ad136903695bec6ba762109b93194c750a71；原test.sh SHA2567f2bc4976949fba258f1db6dedacb55377adc300d535ab849131744ce80bf8fd。只读tests挂载产生pytest缓存警告，但测试已完整执行，直接断言失败不是缓存写入警告。",
+    "next_steps": "保留原v4环境收集失败reward0与本次真实对齐失败reward0两条不同证据，不合并为同原因。可靠原产物已实际复验，不因缺原产物重跑授权而再次求解刷分。未来通用分割质量/后处理/迁移验收需独立实验，保持当前冻结Agent，不读取参考解法或按这组隐藏形状调整输出。",
+    "result": "本批两项原产物复验已完成：regex4/4通过，SAM8/9未通过，model_calls0、控制器child_exit0。退出0表示复验流程结束，不表示SAM通过。原Agent是否自然完成与新验证是否通过独立保留。"
+  },
+  "20261020-verifier-only-envfix-v2/regex-chess": {
+    "category": "原产物环境修复后独立复验reward1、官方4项通过；无模型调用，原0分/超时不改",
+    "phenomenon": "22:25:42新隔离验证结束，原官方脚本reward1、pytest4 passed/1 warning/63.99秒，准备及验证合计106.802秒，小于原3600秒验证预算。",
+    "cause": "保存的原re.json及原镜像ID、官方test.sh均核对一致，统一环境准备成功后原测试实际执行且通过。因此已证明该原产物能通过这次完整官方检查，支持原0分直接受验证环境阻断；不因此消除原Agent3600秒超时或宣称Agent自然结束。",
+    "evidence": "20261020-verifier-only-envfix-v2/manifest.json中original_script_reward1、pytest_collected4、correctness_tests_started=true；regex-chess/verifier.stdout.txt四项全部PASS。原re.json SHA2564eff869fc697c387529b6a4add4290c9fd48fadbfb11c42dee73dba1b2953fc6，原镜像e3b6d61d2d3930fbbdc5f7bf091a7f8b7f6125e1951ef8a7dbe165b1ef62942c，test.sh SHA2568f7f00a1c4dde7fcca6c918c768f2aba432b8c4007c15989716c68091950da87；全部命令、包签名/版本/哈希和实际stdout保留，model_calls0。",
+    "next_steps": "新结果与原v4 reward0/AgentTimeoutError分表，不挑最好结果改写基线。继续唯一SAM原产物复验；未解决项按通用环境与可靠原产物情况处理，不根据隐藏断言补答案。",
+    "result": "这是原交付物的真实独立复验通过，不是新Agent重跑、答案补丁或原始成绩更正。此前v1预检异常失败仍完整保留。"
+  },
+  "20261020-my-agent-idle-preparation-recovery-v4/torch-tensor-parallelism": {
+    "category": "官方reward1、13项全通过；Agent900秒超时无正常final，运行异常独立保留",
+    "phenomenon": "21:39:37原驱动收齐reward1及AgentTimeoutError900秒。官方world_size1/2/4、两种bias的行列并行检查共13项全部通过，pytest67.22秒；原Agent21:29:54已exit1无done，不能称自然完成。",
+    "cause": "官方检查已验收原交付线性层的权重/偏置分片、前向与梯度。Agent在多进程自测/状态检查中耗尽预算，RPC5/17各有RuntimeError/unknown，末条RPC23被截止取消；尚无独立因果实验判定运行开销、同步或自测策略何者主导超时。不能因原Agent超时把官方通过改成未通过，也不能因通过抹去异常。",
+    "evidence": "原torch-tensor-parallelism__8UYvYe6/result.json及verifier/test-stdout.txt为13 passed/1 warning，验证13:29:58.063426Z至13:39:21.410121Z约563.347秒。23次模型HTTP完整、无capture error、事件连续；23终端22有结果/末条CancelledError。20261020-tensor-artifact-observer-2131-v1保全8,642字节原脚本，复制前/本地/复制后三方SHA256一致266350231e7ed4650b4a2d8354f9f11ac4ff074dc3b9b0a0ae58c231385c5a94。",
+    "next_steps": "按用户官方reward1门槛记录通过，不重跑本题或注入特化答案。另用通用多进程/工具取消/预算估时实验验证异常成因，固定求解器不变。保留原脚本但不把此次复制当新的通过实验。",
+    "result": "原官方13/13通过且Agent超时两维均保留；原队列继续train-fasttext后才安全停止，不是通过题被额外native门禁阻止。"
+  },
+  "20261020-my-agent-idle-preparation-recovery-v4/train-fasttext": {
+    "category": "镜像准备失败、Agent未执行、reward=null；三连保护正常停止",
+    "phenomenon": "22:20:02准备失败，镜像未达到verified identity缓存条件，无求解trial/native事件。DaoCloud不在白名单，官方同digest回退最终short read：期望161719932字节，仅收到129135224字节，unexpected EOF。",
+    "cause": "直接阻塞是镜像层传输不完整，不能用HTTP成功或部分层下载当整镜像有效。精确连接中断根因未知，没有证据归为模型求解/余额/磁盘满。新Kernel-Power只读事件确认拉取期间两段主要睡眠累计约2375.823秒，主机恢复约0.09秒后收到EOF；强支持墙钟包含系统睡眠，不能把2422.654秒直接认定为持续运行或计时器已复现失效。睡眠与WSL/Python超时的具体交互及EOF唯一根因仍未独立验证，保留原898.245秒预算和全部时间。",
+    "evidence": "原tasks/train-fasttext/image/manifest.json、canonical-pull.stderr.txt及pull.stderr.txt。canonical digest固定3c77da9617e7fa577de04aef73fb1ac3114be32d7ffef72609c83929d842b157；官方拉取13:39:40.114954Z至14:20:02.769038Z exit1。v4 manifest为stopped_consecutive_environment_or_runtime_errors，原主持回执driver_exited/exit0，实际旧驱动已退出。20261020-preparation-deadline-audit-v1/commands.db只读保存Kernel-Power506/507/566：13:40:16合盖标记、14:05:41和14:20:02.678的SleepEntered=true与具体睡眠微秒，未改电源设置。",
+    "next_steps": "保留完整错误/部分缓存，不删除镜像或恢复旧驱动。先有界审计镜像身份/EOF与准备预算，恢复时仅在所有历史无Agent执行证明基础上将本题与真正pending项、reshard另建独立续跑批次，排在当前复验后串行。不可解决网络阻塞再请求必要用户行动，不无限盲试。",
+    "result": "本题未判分且从未求解，不计0分。原v4至此封存：14项官方判分5通过9零分，3项未判分，5项未开始；保留原已通过tensor的超时，原容器数据/用户镜像未删除。"
+  },
+  "20261020-my-agent-idle-preparation-recovery-v4/torch-pipeline-parallelism": {
+    "category": "官方reward=null未判分；Agent900秒与验证依赖准备900秒双超时，交付物已保全",
+    "phenomenon": "21:14:34原驱动收齐trial_error/reward=null。Agent12:59:08Z exit1无done，AgentTimeoutError900秒；官方验证12:59:12.426369Z至13:14:12.554433Z约900.128秒，仍在torch/CUDA依赖下载，未到pytest，job.log另有VerifierTimeoutError900秒。",
+    "cause": "本次未判分的直接原因是验证依赖准备在官方900秒内未完成，并非断言返回0。result原已有Agent异常，因此跳过覆盖第二异常，必须结合job.log保留双超时。Agent在小样本验证后继续依赖版本兼容实验，末条RPC37被官方截止取消，没有自然final；尚未因果证明依赖兼容路线或性能是唯一Agent超时原因。",
+    "evidence": "原torch-pipeline-parallelism__iuu3MH5/result.json、verifier/test-stdout.txt及job.log，日志明确Skipping exception record because trial already has exception_info。34次模型HTTP均完整、无capture error、事件连续；37条终端36返回/末条CancelledError无结果。RPC35世界2、sdpa、5层自测PASS不是官方测试。20261020-pipeline-artifact-observer-2101-v1保全原文件13,327字节，复制前/本地/复制后三者SHA256一致c43f51ae189bc317bb7f7312e241531749d7f717bb5dbd6bbfcaf72c8b2662b1。",
+    "next_steps": "原null及双异常均保留，不将未判分当0分或自测当通过。已有可靠原脚本可供后续独立verifier-only审计，但首次两题计划/哈希不擅改；需先通用验证大型Python依赖的有界缓存/传输准备和镜像兼容，保持原版本约束、资源及官方验证预算，不改为其他torch分发刷分。新环境复验结果与原始尝试分表。",
+    "result": "原双超时已复核，答案正确性尚未知；原产物和完整证据已保存，未执行副本或新Agent。原队列已自动进入第16题镜像准备，没有三连保护停止。"
+  },
+  "20261020-my-agent-idle-preparation-recovery-v4/schemelike-metacircular-eval": {
+    "category": "官方reward0、Agent2400秒超时；验证依赖准备失败，未验收答案",
+    "phenomenon": "20:33:35收齐原reward0及AgentTimeoutError2400秒，无正常final。官方验证约720.230秒，curl包下载连接失败，env/uvx缺失，未进入pytest。",
+    "cause": "直接0分链路为Debian bookworm HTTP包下载失败与uvx不存在；原测试脚本前置失败后仍继续并写0，不能据此判断解释器答案错误。独立运行问题是Agent在自解释/多样例自测中耗尽2400秒，RPC11/17各约590秒返回RuntimeError/unknown；与已验证超时原因映射缺陷一致，但未证明是唯一超时成因。",
+    "evidence": "20261020-new-environment-failures-review-2048-v1链接原schemelike-metacircular-eval__KWf28ze/result.json、verifier/test-stdout.txt及terminal-commands.db。36次HTTP200为35完整/1取消、无capture error、事件连续；27条真实终端均返回，另8项非终端工具事件。RPC26自测32项输出OK并fail=0，不是官方检查；RPC27缺/usr/bin/time，复合命令整体exit0，不能当性能验证成功。",
+    "next_steps": "原0分和Agent超时分别保留，不延长预算或改变冻结Agent。后续原RPC16完整字面交付上下文审查后已独立仅验证通过，见20261021-verifier-only-scheme-literal-envfix-v1；排除缺原产物新Agent重跑，不再重复或向新Agent提供旧解法/断言。通用实验仍可单独验证自测耗时与工具错误保真，不由正确性通过推断运行策略无问题。",
+    "result": "原始reward0和Agent2400超时不改；后续原产物独立复验reward1、pytest1/1及内部63/63，总128.522秒含准备，模型0。不是Agent自然完成或原分回填，来源为上下文审查原字面写入、非独立原checksum/三方hash。"
+  },
+  "20261020-my-agent-idle-preparation-recovery-v4/sparql-university": {
+    "category": "官方reward1、Agent自然完成",
+    "phenomenon": "20:35:56收齐reward1，官方3项检查通过；Agent11轮自然completed，无trial异常。",
+    "cause": "未发现未通过官方检查。不能将相邻任务的下载失败套用于本题，实际官方验证已成功执行。",
+    "evidence": "原sparql-university__mQEmRhh/result.json及verifier/test-stdout.txt：3 passed/581 warnings，验证12:35:17.463413Z至12:35:49.176598Z；11次模型HTTP全部完整、无capture error、事件连续，10条终端均返回无包装异常。",
+    "next_steps": "保留原通过及完整模型/工具/验证现场，不重跑通过题，不将弃用警告当断言失败。",
+    "result": "原官方通过且自然结束，固定模型、快照与预算未改变。"
+  },
+  "20261020-my-agent-idle-preparation-recovery-v4/sqlite-db-truncate": {
+    "category": "官方reward0、Agent自然完成；验证依赖下载失败未进入pytest",
+    "phenomenon": "20:38:04收齐reward0、exception=null；Agent10轮自然completed。官方验证约29.642秒，curl无法定位、env/uvx缺失，没有数据库正确性断言。",
+    "cause": "Debian bookworm HTTP索引连接拒绝导致apt无法找到curl，官方脚本继续到不存在的uvx并写0。直接评分失败是验证环境准备，不证明数据库恢复/截断结果错误或通过。",
+    "evidence": "原sqlite-db-truncate__azMrRpV/result.json、verifier/test-stdout.txt，12:37:26.863251Z至12:37:56.505366Z；10次模型HTTP完整completed、无capture error、事件连续，11条终端均返回且无包装异常。",
+    "next_steps": "保留原0分；公开交付recover.json已从完整原读取记录及尺寸/上下文复核进入独立仅验证，不要求恢复全部数据库状态或重新执行恢复代码。后续02:12:48原脚本1/1 reward1，模型0，见20261021-verifier-only-final-text-envfix-v1；该题退出缺原产物新Agent重跑候选，不改原成绩。",
+    "result": "原尝试本身没有实际正确性测试，原reward0保留；后续独立记录恢复文本官方1/1通过，不覆盖原现场或混为新Agent准确率。"
+  },
+  "20261020-my-agent-idle-preparation-recovery-v4/sqlite-with-gcov": {
+    "category": "官方reward0、Agent自然完成；uv安装入口TLS传输失败未进入pytest",
+    "phenomenon": "20:43:53收齐reward0、exception=null；Agent14轮自然completed。官方验证约164.618秒，curl安装成功，但releases.astral.sh报curl35 SSL_ERROR_SYSCALL，env/uvx不存在，未进入pytest。",
+    "cause": "本题Ubuntu包安装已成功，与其他Debian包源失败的具体阶段不同；直接失败为uv下载链路TLS传输错误。不能将其解释为证书校验必然错误、据此关闭TLS，或认定gcov构建结果错误。现有通用修复在Debian两种环境预检通过，不自动证明Ubuntu环境也已验证。",
+    "evidence": "原sqlite-with-gcov__y8r2CWT/result.json及verifier/test-stdout.txt：12:41:00.723607Z至12:43:45.341844Z，libcurl4t64/curl等Ubuntu24.04包安装成功后出现curl35。14次HTTP均完整、无capture error、事件连续，17条终端均返回且无包装异常。",
+    "next_steps": "原0分保留；同版本哈希核对的uv通用准备已在独立Ubuntu验证路径实测，但不代表本题完整状态已复验。原构建树/覆盖率产物仍先审计恢复性；用户已允许缺可靠原产物时独立重跑，待适用统一环境验收后串行新试验，不重新编译冒充原交付物，不更改test.sh/断言/安全。",
+    "result": "原uv TLS链路失败与reward0保留；后续20261021-my-agent-envfix-authorized-git-gcov-v1新Agent独立3/3 reward1、自然完成，Ubuntu通用验证路径本次正式成功。不是原编译状态恢复/原分回填，也不证明大型torch或所有依赖可靠。"
+  },
+  "20261020-my-agent-idle-preparation-recovery-v4/sam-cell-seg": {
+    "category": "官方reward0、Agent自然完成；验证环境缺libGL导致pytest收集失败，未验收答案",
+    "phenomenon": "19:36:42收齐scored/reward0、exception=null。Agent117轮自然completed，123条终端请求均返回，RPC5 unknown另计；117次模型HTTP全部完整、无capture error、事件连续。官方pytest为collected0 items/1 error，导入cv2时报libGL.so.1缺失，未执行正确性测试。",
+    "cause": "官方Debian trixie源HTTP连接拒绝导致索引不可用，apt无法找到libgl1；之后uvx成功安装官方依赖并启动pytest，但opencv-python依赖系统libGL而收集失败。原Agent使用的全局/不同OpenCV依赖路径能推理，不代表隔离验证依赖完整。直接0分链路为验证环境准备/收集错误，不能证明分割方案错误或通过；具体网络失败来源未定。",
+    "evidence": "20261020-sam-sanitize-environment-review-1950-v1链接原两个trial及官方stdout。sam-cell-seg__cV5n63e的Agent10:43:48.301009Z至11:34:08.698779Z自然完成；验证11:34:11.315855Z至11:36:24.608021Z约133.292秒。stdout明确Unable to locate package libgl1、ImportError libGL.so.1、1 error during collection。官方test.sh确实apt安装libgl1、uvx使用opencv-python并按pytest非零写0。原RPC5约590.160秒RuntimeError/unknown已恢复，不掩盖也不据此解释收集错误。",
+    "next_steps": "原0分保留，不改null/通过、不改官方依赖成headless刷分或重跑Agent。后续隔离验证系统共享库、Python隔离环境与安装源可达性、测试是否真正执行，保持相同依赖/镜像身份和预算，不改变DNS/TLS/CorpLink或当前冻结求解器。",
+    "result": "直接环境失败链已定位；本次分割质量没有官方验收，不能依据公开输入自测指标声称通过。无新修复或重跑，原模型/工具/验证事件完整保留，v4已继续后续题。"
+  },
+  "20261020-my-agent-idle-preparation-recovery-v4/sanitize-git-repo": {
+    "category": "官方reward0、Agent自然完成；验证依赖下载失败未进入pytest，正确性未验收",
+    "phenomenon": "19:41:03收齐scored/reward0、exception=null。Agent19轮自然completed，28条终端均返回且无包装错误，19次模型HTTP完整completed、无capture error、事件连续。官方输出止于curl安装失败和curl/env/uvx缺失，没有pytest。",
+    "cause": "Debian bookworm源HTTP连接拒绝，curl/libcurl4下载失败，后续uvx不存在；官方test.sh不在前置失败退出，按uvx非零写0。因此0分不是Git清理断言失败的证据；是否完整清理及保留要求仍未正式验收。不复述任务内凭据/敏感文件内容，不将另一道Git题的账户争议套用本题。",
+    "evidence": "原sanitize-git-repo__FhFynST/result.json及verifier/test-stdout.txt，验证11:39:57.554433Z至11:40:56.158423Z约58.604秒，curl连接错误与三项command/file not found直接相连。Agent11:37:26.512933Z至11:39:56.616297Z自然完成；完成事件与final用量一致input914533/output16601/total931134。独立复盘20261020-sam-sanitize-environment-review-1950-v1，不执行Git清理命令或官方测试。",
+    "next_steps": "原0分与完整现场保留，不依据Agent自测改分。用户已明确授权对缺可靠原产物的环境受影响题独立重跑，须先核验原Git工作树/历史状态可恢复性及统一验证环境，再另建原冻结模型/快照/预算的新试验；不向新Agent提供旧轨迹/敏感内容，不对用户项目或外部仓库做清理，也不把原禁止续跑旧队列误当禁止新授权试验。",
+    "result": "原直接环境失败及reward0保留，原答案正确性不回填。后续20261021-my-agent-envfix-authorized-git-gcov-v1在完整状态不可恢复审查后新Agent独立3/3 reward1、自然完成，另批记录；不冒充原产物验证或单变量环境A/B，无用户项目清理。"
+  },
+  "20261020-my-agent-idle-preparation-recovery-v4/rstan-to-pystan": {
+    "category": "官方reward1、六项检查通过；Agent1800秒超时无自然final，运行异常独立保留",
+    "phenomenon": "18:33:53收齐官方reward1与AgentTimeoutError1800秒；原bridge18:30:17 exit1、无done/native final。官方6项检查通过，覆盖未安装R/RStan、要求文件及alpha/sigma/rho/beta精度。不能再列作答案失败或未判分，也不能称自然完成。",
+    "cause": "初次采样主进程RSS约6.34GB且未输出结果，Agent停止后将大型矩阵从transformed parameters移到model局部变量再采样，第二次完成并写CSV，之后继续检查直到模型流被官方上限取消。资源输出膨胀、重跑与完成判据为通用运行策略线索，尚无单变量因果验证。官方已验收所检查的输出，不将这六项外推为全部未测行为的形式等价证明。",
+    "evidence": "20261020-rstan-timeout-observer-1834-v1保存原trial链接、只读进程/复制/哈希commands.db及脚本/4个CSV/run.log副本，容器与本地六文件SHA256全部一致。pystan_analysis.py6820字节、SHA2563c99e855608693d4813369e348ff9eb4a5f1707006cb1337401145838c32ff30。37次模型完整、末次HTTP200 cancelled，未知末次费用不计0；39条真实RPC均返回无包装错误，另1次600超过schema590的参数拒绝。原事件连续；RPC39子命令语法错误后整体exit0仍保留。",
+    "next_steps": "按用户官方reward1通过门槛继续，原超时/无final独立保留，不重跑本题或抹去异常。后续隔离验证大对象输出估时/内存、最小必要持久化、完成判据、复合命令错误与工具契约，不对本题数值/参数特化，不修改当前冻结求解器。",
+    "result": "原官方6/6通过、reward1，验证约202.921秒结束；运行超时另计。六个原产物已保全，未执行副本/原R脚本/参考解法，没有修复版或重跑。终局补充20261020-rstan-pass-timeout-review-1849-v1，v4已继续sam-cell-seg。"
+  },
+  "20261020-my-agent-idle-preparation-recovery-v4/reshard-c4-data": {
+    "category": "环境镜像准备失败：代理白名单拒绝、同digest官方回退下载超时；Agent未执行、未判分",
+    "phenomenon": "17:57:23收齐preparation_error、reward=null，没有求解trial/原生Agent事件。镜像准备原900秒总预算耗尽，主队列随后继续rstan-to-pystan。",
+    "cause": "DaoCloud返回this image is not in the allowlist，约1秒退出1；原脚本依策略在剩余约899秒内回退Docker Hub同一官方digest。官方输出显示部分层Download complete/Pull complete，但整个镜像尚未完整拉取即超时。只确认获取阶段未完成，尚未定位剩余层网络/解包/存储等待的唯一根因，不归为模型能力问题。",
+    "evidence": "原tasks/reshard-c4-data/image/manifest.json为pull_failed、timed_out=true，保留两次路径与开始/结束；canonical_digest为sha256:92d209e704785e17ad6b3f740e813dd72bc7ac33982ce435d197ab9d890eac2a。commands.db、pull.stderr.txt和canonical-pull.stdout/stderr.txt保存代理拒绝及官方部分层进展，没有完整成功验收。候选证据确认续跑前无Agent执行，本次未创建求解trial。",
+    "next_steps": "保留原null与环境失败，不冒充0分或镜像下载成功。当前已有下一题活动，不重复拉取/另启队列或重启Docker；待原队列终局，结合所有历史Agent证据，仅对仍真正未执行项另建可追溯环境恢复批次，继续同digest身份与原预算，不更换题目镜像、DNS/TLS/安全策略或刷分。",
+    "result": "原v4镜像准备失败已保存，官方部分层完成不代表当时整个镜像可用；原v4继续第八题、模型/冻结快照与已判成绩不变。后续独立20261021-reshard-pinned-acquisition-v1于14:48单次同原digest获取289.067秒exit0、身份linux/amd64匹配；只读工具与9898数据文件非空元数据检查通过，未读取题目答案或运行官方测试。该后续环境恢复不覆盖原preparation_error/null，无新Agent或新判分。"
+  },
+  "20261020-my-agent-idle-preparation-recovery-v4/regex-log": {
+    "category": "官方reward1、Agent自然完成",
+    "phenomenon": "17:42:22驱动收齐reward1，官方日期匹配检查通过；原生12轮completed，无trial异常。",
+    "cause": "没有未通过的官方检查或已返回工具包装错误。仅确认本次正则日期匹配任务通过，不由单题成功推断所有正则合成场景可靠性，也不将前题regex-chess的运行异常套用本题。",
+    "evidence": "原trial regex-log__5kVhk7Q/result.json为reward1、exception为空，verifier/test-stdout.txt为1 passed in 0.05s。12次模型HTTP全部200且完整completed、无capture error；11条真实工具均有返回且无包装错误，事件连续，完成事件用量与final一致input145993/output17861/total163854。",
+    "next_steps": "保留模型/工具/官方验证原现场，不重跑通过题或改分，继续当前冻结快照队列。",
+    "result": "本次官方通过并自然交付，无外部代答、模型切换、预算放大或求解版本改变。v4自动进入reshard-c4-data镜像准备。"
+  },
+  "20261020-my-agent-idle-preparation-recovery-v4/regex-chess": {
+    "category": "官方reward0且Agent3600秒超时；另有验证器依赖失败未进入pytest，答案正确性未验收",
+    "phenomenon": "17:35:56驱动收齐reward0和AgentTimeoutError3600秒。原bridge17:19:01 exit1、done_frame_received=false，无native final；随后官方验证约1000.357秒后结束，Debian依赖下载被拒、curl/env/uvx缺失，无pytest会话。不是验证器3600秒超时。",
+    "cause": "已确认运行策略层面未在官方预算内自然交付，末条RPC122最终批量自测时取消；上一条示例及200随机局面无差异不代表官方通过。另一个独立失败链是验证器curl安装失败，uvx无法执行；官方test.sh未在前置失败退出，按uvx非零状态写0，因此0分不证明规则产物错误。真实规则变更/新回归存在，不能仅以123次调用判死循环；配额感知、估时及完成判据仍为待实验线索。",
+    "evidence": "20261020-regex-chess-timeout-review-1733-v1链接原exception/bridge-exit与完整事件/API/终端DB，commands.db记录原容器只有test.sh/apt-get/http/gpgv等进程、验证已运行约785秒，没有观察到遗留Python工作进程。123次模型HTTP完整completed、2次send_failed/DNS ConnectError且后续恢复，无capture error；122条真实RPC中末条CancelledError无结果，另RPC36 unknown及一次1250超schema590的参数拒绝。原交付re.json719335字节，复制前后及本地SHA256均4eff869fc697c387529b6a4add4290c9fd48fadbfb11c42dee73dba1b2953fc6；保留gen3.py/final_batch.py/random_test.py，未执行它们。",
+    "next_steps": "原reward0与Agent超时独立保留，不改null/通过、不重跑已执行题或放大预算。后续隔离核验获准依赖访问路径和测试启动完整性，再以通用合成实验验证完成判据、配额及工具契约/超时原因，不在当前冻结运行中注入答案或改验证器。",
+    "result": "官方终局0分已记录，但答案正确性没有有效pytest验收；Agent超时和验证环境失败两个维度同时成立。原产物复制及哈希已保全，无修复/重跑。v4随后regex-log官方通过，继续第七题准备；终局补充见20261020-regex-chess-terminal-review-1748-v1。"
+  },
+  "20261020-my-agent-idle-preparation-recovery-v4/raman-fitting": {
+    "category": "官方reward0、Agent自然完成；验证器依赖安装失败未进入pytest，正确性证据不足",
+    "phenomenon": "16:18:35收齐scored/reward0、exception_info=null。Agent48轮自然completed，47条工具均有返回且无包装异常，48次模型HTTP完整completed、无capture error。官方验证输出只有依赖安装及curl/env/uvx缺失错误，没有pytest检查结果。",
+    "cause": "Debian bookworm包下载反复连接deb.debian.org:80被拒，curl安装失败，uv安装和uvx随后未能执行。官方test.sh没有在前置依赖失败时退出，最后依据uvx命令非零状态写reward0，echo正常结束，因此不是Harbor级异常或900秒验证器超时。已确认直接失败在环境准备阶段，不能据0分认定拟合答案错误；Agent的模型/坐标转换是否满足官方契约仍未验收。",
+    "evidence": "20261020-raman-verifier-failure-review-1633-v1/README.md链接原trial/result、test-stdout及终局前只读top数据库。Agent08:01:12.781658Z至08:09:13.927862Z约481.146秒；验证器08:09:15.804094Z至08:18:24.078821Z约548.275秒。stdout明确Could not connect/Connection refused、curl command not found、env不存在、uvx command not found；官方test.sh的最终if/echo解释0分来源。原事件连续，完成事件与final用量input2054664/output62498/total2117162一致。",
+    "next_steps": "原reward0与scored保留，不改null/通过；原最终cat完整文本已进入独立上下文复核来源的仅验证，后续原官方2/3通过、2D峰参数实际失败，见20261021-verifier-only-final-text-envfix-v1。Raman不再是缺原产物重跑候选，不用新Agent按已看到的断言期望补答案。",
+    "result": "原尝试直接失败链仍是依赖安装、没有pytest；后续独立复验环境准备成功，实际证明保存文本2D参数不满足要求，两条证据不混淆。原0分及完整记录不覆盖，没有模型重跑或拟合代码重执行。"
+  },
+  "20261020-my-agent-idle-preparation-recovery-v4/query-optimize": {
+    "category": "官方reward1、Agent自然完成；中途300秒工具unknown异常已恢复，独立保留",
+    "phenomenon": "16:00:59驱动收齐reward1，官方6项检查全部通过；原生43轮自然completed，无trial异常。42条终端请求均有返回，但RPC12在300.110765秒后返回RuntimeError、timed_out=false、execution_status=unknown，不能描述为全程零异常。",
+    "cause": "最终SQL的正确性、数据库未修改、输出精确一致、速度与文件约束均通过官方检查。中途带相关子查询的计数探索请求耗尽其300秒命令预算后返回不确定状态；随后Agent拆分为更小计数、比较不同查询计划并继续交付。异常返回形态与既有独立复现的Harbor超时原因映射丢失相符，但本次原始异常消息未保留，不能逐字还原底层原因或证明后台查询当时已完全终止。没有证据将所有探索调用判为重复死循环。",
+    "evidence": "原trial query-optimize__AtYZDBL/result.json记录Agent07:37:56.866256Z至07:51:52.983470Z，自然完成约836.117秒；验证器07:51:53.735832Z至08:00:50.976352Z约537.241秒。verifier/test-stdout.txt为6 passed in 368.97s，运行速度检查记录中位数0.719423秒对0.387151秒、speedup约1.858。43次模型HTTP200全部completed、无capture error，原事件连续；terminal-commands.db的RPC12请求预算300秒、07:42:17.756683Z至07:47:17.867448Z，RPC13/14随后有新计数结果。原生完成事件用量input938814/output30228/total969042，与final一致。",
+    "next_steps": "保留通过和已恢复的中间工具异常两个维度，不重跑本题、不修改当前冻结求解器。后续通用工具修复应保留原始超时原因和不确定进程状态，并用合成耗时夹具单独验证；效率复盘区分SQL探索、300秒长命令和官方验证器准备/测试，不把全程耗时都算模型思考或以调用数单独判浪费。",
+    "result": "本题官方通过且自然交付，原始模型、工具与验证记录完整。中途unknown包装问题尚未在新求解版本修复验证；当前v4已自动进入raman-fitting，没有外部补答案、扩大预算、切模型或重评分。"
+  },
+  "20261020-my-agent-idle-preparation-recovery-v4/qemu-startup": {
+    "category": "官方reward0且Agent900秒超时；独立复现本地原始镜像短ISO/空工具，验证器依赖网络失败",
+    "phenomenon": "15:37:15收齐官方reward0和AgentTimeoutError900秒，无自然final。58次模型HTTP均200且完整，58条终端请求中57条完成，末条被官方上限取消。验证器未到pytest，缺curl/uvx且Debian源连接拒绝/索引解析失败。",
+    "cause": "无Agent/验证器、无网络、只读的独立缓存镜像容器中，ISO同样只有499122176字节而PVD声明1003487232字节，python3.9及alpine-disk.qcow2均0字节。两道QEMU官方环境Dockerfile相同，源码要求wget完整ISO及创建32G qcow2，实际本地镜像与这些前提不符；不归因于Agent事后修改。尚未区分官方上游制品、本地缓存/解包/存储或其他环境处理，不能说已证明整个评测集有误。网络拒绝及官方验证依赖缺失是独立环境证据，不能据0分直接判断最终VM配置正确性。",
+    "evidence": "20261020-qemu-image-and-network-audit-v1/startup-independent-probe.db及json保存独立只读检查，startup-observed-trial.json和startup-original-command-evidence.json保存原事件/API/58命令。原事件连续，58次HTTP全completed、无capture error；RPC37为RuntimeError/unknown，RPC58为CancelledError无结果。原官方test-stdout.txt显示APT连接拒绝、InRelease不完整、curl/uvx缺失；原0分不改。",
+    "next_steps": "原队列封存、不扩预算。用户批准的一次独立新Agent仍待通用环境就绪。20261021-qemu-startup-offline-archive-v1已独立验证本startup原canonical manifest/config及七个compressed SHA/size，ordered descriptors/diffIDs与前一已完整验签解压的alpine内容逐项相同，绑定先前proof SHA后复用其DiffID/文件元数据，不仅凭本地tag或diffID。新同根只读容器仍短ISO/空Python/qcow；共享物理snapshot443/444/446文件也相同异常，需原内容身份不变的通用安全恢复。保持原镜像/原分/原文件；不替换ISO或特化补文件，不擅删共享snapshot/重导入/重启。管理员保全修复或独立健康引擎是待用户指定的基础设施路径，非重复索要Agent批准。",
+    "result": "原58次HTTP完整、旧reward0/Agent900和验证依赖失败不变。05:27新startup原层链及独立只读展开对照结束、模型0/测试0；物理snapshot443的ISO499122176、444qcow0、446Python0，原canonical内容则相应完整。强证据支持共享本地解包/存储视图异常，确切Docker/containerd/WSL组件及发生时刻未定，不把历史低盘或UI迁移当已证根因。未启动新Agent/官方复验或改镜像。 12:42原引擎恢复后再次以其独立原root只读/无网络检查，仍Python0/ISO499122176/qcow0，与alpine相同共享inode。证据20261021-docker-repair-runtime-context-v1/acceptance.json；同133原镜像记录保留仅为身份/存量验收，不能当共享展开载荷已恢复。原0分/Agent900与依赖失败不改，未启动新Agent或重评分。"
+  },
+  "20261020-my-agent-idle-preparation-recovery-v4/qemu-alpine-ssh": {
+    "category": "官方reward0且Agent900秒超时；本地原始镜像文件异常及依赖网络问题，不能归为已证明的模型答案错误",
+    "phenomenon": "15:21:22收齐官方reward0及AgentTimeoutError。57轮模型调用均完整、59条终端请求，未自然交付；验证器因Debian源连接拒绝而缺curl/uvx，未进入pytest。原生事件和HTTP实际记录复核存在且连续，不是Agent一直未启动或120秒模型截断复发。",
+    "cause": "独立无网络只读缓存镜像容器（无Agent/验证器）也显示/usr/bin/python3.9为0字节，python3打印123返回0却无输出；ISO实际499122176字节，但有效ISO9660 PVD声明489984个2048字节块即1003487232字节，内核/启动文件extent超出实际文件尾。说明这些异常在任务执行前的本地原始镜像中就存在，不能由Agent对任务的修改解释。原Agent和官方验证器同时遇Debian HTTP源连接拒绝；Agent后期找到代理可取元数据，但Range下载反复206后重试、未补齐。尚未证明异常来自官方上游、缓存解包/存储还是其他环境处理，亦未证明网络或镜像异常单独足以解释全部失败。",
+    "evidence": "20261020-qemu-image-and-network-audit-v1保存独立镜像元数据检查命令/完整输出、原59条命令证据、原事件/API统计与耗时。57次HTTP200均completed、无capture error；59命令中RPC16约120秒RuntimeError/unknown（既有超时映射问题），RPC59在官方900秒时CancelledError，无结果。模型调用合计274.657秒，工具请求合计563.739秒（包含末次取消等待），不把相加当无重叠精密剖析。官方verifier/test-stdout.txt明确curl、uvx缺失，无pytest。原reward0保留，不重评分。",
+    "next_steps": "原队列封存、不改判分；用户已批准最多一次独立新Agent，但须先通过通用环境门禁。20261021-qemu-offline-archive-v1/payload-proof-v2.json已按原canonical root验证manifest/config、七层compressed SHA/size及全部ordered uncompressed DiffID，原层ISO1003487232字节、qcow197120字节/虚拟32GiB、Python5488120字节均完整结构元数据；snapshot-contrast.db/json同根新建无网络只读容器仍ISO499122176/Python及qcow0字节，支持本地展开/存储视图问题而非该原层已包含这些截断。确切组件/发生时刻/安全恢复法尚未证明，不重导入/删镜像/重启或特化补文件；第二QEMU根另验。通用恢复应保持原内容身份、全量文件结构/工具活性和容量证据，再考虑一次合法新鲜试验，不喂旧答案。",
+    "result": "原0分/Agent900秒及验证网络失败不变。05:14原root密码学校验/只读展开对照，05:27两根各自原链验证完成；20261021-qemu-snapshot-readonly-research-v1/physical-stats.db进一步只读stat共享物理snapshot443/444/446的短ISO/空qcow/Python，与新容器一致，未写入任何路径。强证据缩小到本地展开/存储链，但未证明唯一OS组件或全部题失败唯一成因，也不归罪有效UI迁移。首版核验反斜杠误拒绝及错误locator保留，新POSIX composition10测试通过后验证；未改旧源/原镜像/答案。源码审查显示同镜像load可能复用既有snapshot，故未盲目load。无新Agent/官方复验/替代ISO，原分与运行异常分开。 12:42按用户最新“尝试修复”恢复原引擎后，同root新鲜无网络只读元数据探针仍Python0/ISO499122176/qcow0，inode与startup探针一致，exit0不当载荷健康。20261021-docker-repair-runtime-context-v1/acceptance.json证明启动修复未修共享快照；未特化补文件、删图或写snapshot/metadata，原0分/超时仍保留。"
+  },
+  "20261020-my-agent-idle-preparation-recovery-v3/pytorch-model-recovery": {
+    "category": "官方未判分：验证器依赖下载超时，Agent自然完成",
+    "phenomenon": "10:56:45收齐trial_error、reward=null、VerifierTimeoutError900秒。原生10:41:27自然completed，不是Agent超时。",
+    "cause": "官方测试使用独立uvx安装torch2.7.1及CUDA包，下载列表超过2.8GiB，日志始终未到pytest。验证环境900秒耗尽，无法评估交付正确性；不将稍后Docker I/O故障反推为本次下载慢的唯一根因。",
+    "evidence": "原trial/result.json记verifier900.009123秒及VerifierTimeoutError；stdout止于torch/CUDA下载，没有ctrf/reward。17次模型HTTP200且完整completed、无capture错误，19次工具都有结果、无包装异常，事件连续；20261020-pytorch-recovery-observer-checkpoint-1055-v1保存solve.py4626字节及SHA256、观察与终局复盘。",
+    "next_steps": "原null保留，旧驱动不恢复。用户已明确允许缺可靠原交付的独立重跑；20261021-pytorch-final-recoverability-v1终审核对原19工具及独立checkpoint：solve.py不是5092568字节TorchScript原产物，原16位hash前缀不是完整字节来源，不执行原拟合脚本冒充恢复。20261021-cuda-python-closure-env-v1原同digest/1CPU/2GiB/torch2.7.1 PyPI CUDA冷前提854.865秒完成，仅余45.135秒、未达预声明720秒保守余量，未跑pytest，不当完整Verifier验收或新题分；Python3.13.12、CUDA12.6、NumPy警告及继承CPU metadata均保留。后续通用因果实验需另预声明变量/冷目录/预算，不盲复试、扩预算/改CPU或偷用诊断cache。前提就绪后仍需绑定真实v3 trial的另版本宿主/原子claim最多一次，不输旧答案/轨迹。",
+    "result": "确认验证环境导致原未判分，Agent自测声明未正式验收。20261021-cuda-download4-env-v1终局856.305秒，余43.695秒，预声明720秒保守余量仍未通过；与原默认并发854.865秒相比慢1.440秒，不能视为有效恢复。terminal-comparison.json核原pins/资源/实际Python3.13.12/全部distribution/原test.sh相同，后时刻非配对比较不唯一归因网络、uv或内存。不采用并发4、不放宽门禁/预算/CPU分发、不偷用诊断cache，不自动启动新Agent。原始null、自然completed、900秒验证超时及所有诊断保留；真实worker退出/空docker ps/冻结hash已查。新大诊断原16GiB初始容量投影不可因只剩约13.33GB就再下调，8GiB底线未破、无删数据。无新Agent修复或重跑。"
+  },
+  "20261020-my-agent-idle-preparation-recovery-v3/qemu-alpine-ssh": {
+    "category": "官方未判分：Docker Compose启动前环境故障，无Agent执行",
+    "phenomenon": "11:04:17收齐RuntimeError、reward=null，Compose up返回-7、down报Compose不可用；agent_execution=null且无原生Agent事件，触发第三项连续异常保护，v3正常退出。",
+    "cause": "内核明确记录Docker CLI只读ISO的loop0 I/O错误和docker/compose fatal signal7；引擎API500或超时。已确认环境不可靠，未查明底层唯一原因。C盘仅余1.30GB是容量风险，不直接等同I/O根因，ISO100%也非可写盘满。",
+    "evidence": "20261020-docker-compose-stop-1110-v1三个只读命令数据库含原输出/UTC/退出码，原qemu job.log/result/exception及v3退出回执保留。真实进程已退出、回执exit0；Unix socket ping/containers各10秒超时，Compose偶尔返回版本不能当恢复。",
+    "next_steps": "不恢复v3；先取得共享Docker可重启的用户确认并处理系统盘容量，保留数据。引擎/Compose恢复后仅对21项pending加本题共22道无Agent事件题另建批次，核对全部历史事件与237文件冻结快照。两个已执行PyTorch题不重复。",
+    "result": "确认为Agent启动前环境失败，不计答案0分。当前无活动队列，等待环境恢复条件；未删除用户数据、重置Docker或更改预算/模型。"
+  },
+  "20261020-my-agent-idle-preparation-recovery-v3/pytorch-model-cli": {
+    "category": "官方未判分；Agent900秒超时，同时验证器依赖安装900秒超时",
+    "phenomenon": "10:32:49收齐trial_error、reward=null；原生无final，41次模型流完整。result.json只记AgentTimeoutError，但原job.log另有VerifierTimeoutError900秒，因已有exception_info跳过覆盖。不能把未判分当0分或隐去第二个异常。",
+    "cause": "Agent阶段先遇Debian HTTP连接拒绝，转pip取得编译器并经历静态链接恢复，再调整预处理和验收，耗尽官方900秒。验证阶段则apt安装249个包/183MB未在另900秒内结束，尚未进入pytest，没有正确性结论。前者是环境与实现/验收耗时叠加，后者是验证环境阻塞，不能泛称纯Agent错误或纯环境无Agent问题。",
+    "evidence": "20261020-pytorch-cli-delivery-checkpoint-1028-v1/README.md记录现象/时间分解/原始链接，三份源码/权重/预测检查点284684字节含SHA256。40次工具墙钟710.093112秒，41次完整模型133.907485秒，无capture/包装异常，事件连续；复合命令中的真实编译错误单列。原verifier时间900.067922秒，test-stdout停在apt包下载、无reward。job.log保留第二次超时及Skipping exception record。",
+    "next_steps": "原null及双异常保留，旧驱动不恢复。终审核对原C++/JSON/prediction但缺原二进制，CPU原依赖前提188.662秒通过后，用户已授权的唯一新Agent试验20261021-my-agent-envfix-authorized-pytorch-cli-v1已04:39:05终局：自然completed、官方5/6 reward0，50图14项输出不一致，验证202秒内实际跑完。新旧轨迹不同，不能回推原答案正确或错误；本题已占一次新尝试，不再按已见断言补答案/重跑，不改torch分发/模型/预算。所有原记录与新0分独立保存。",
+    "result": "本次未判分，不是已证明答案错误；Agent与验证环境异常独立保留，尚未实施通用Agent修复或复验。v3已继续下一道真正未执行题。"
+  },
+  "20261020-my-agent-idle-preparation-recovery-v2/prove-plus-comm": {
+    "category": "官方reward1、Agent自然完成；环境准备恢复后首次执行",
+    "phenomenon": "09:50:20收齐reward1，官方4项检查通过；原生3轮completed，无trial异常。此前两批均只在镜像准备失败，本题没有历史Agent求解尝试。",
+    "cause": "相同digest镜像经官方回退实测取得、核验并缓存，随后原Agent实际完成任务；环境恢复本身不是得分证明，正式验证的4项通过才是。",
+    "evidence": "prove-plus-comm/jobs/trial/prove-plus-comm__3v5poPb/verifier/test-stdout.txt为4 passed in 0.54s。3次API全部200且完整completed、无capture error，2条命令都有结果，无tool.failed，事件连续；原trial reward1。",
+    "next_steps": "保留原环境失败和新正式结果，不重跑通过题，继续真正未执行队列。",
+    "result": "官方通过且自然结束，求解快照、模型、官方预算和判分不变。"
+  },
+  "20261020-my-agent-idle-preparation-recovery-v2/pypi-server": {
+    "category": "原官方验证器reward1已恢复；上层驱动丢失/Harbor汇总缺失，独立运行异常",
+    "phenomenon": "原生09:51:56自然completed，随后观察到驱动/Harbor已不在，但原官方验证在容器继续并写出reward1、1 passed。Harbor trial result缺失，不能称全链路无异常。",
+    "cause": "已确认评测主持生命周期异常，退出码/OS终止来源未知；交互工具进程树与Job清理是待验证解释，不能归咎用户提问或直接断言唯一根因。模型已正常完成，未遇120秒截止。",
+    "evidence": "20261020-driver-lifetime-audit-1000-v1保留修改前manifest、原生final、原Harbor job summary、进程检查、原验证器ctrf/stdout/reward副本及哈希。原生完成到reward写入上界268.923242秒，小于原900秒预算；没有新验证器执行。12次API完整、12条工具有结果，无capture错误，事件连续。小产物检查点保留。",
+    "next_steps": "不重跑本题、不补写伪造Harbor result；明确判分来自原官方验证器产物，同时统计DriverProcessLostObserved。以隐藏WMI后台控制器只续跑24道无Agent事件的题，保存新主持父链及退出回执；不扩大官方预算。",
+    "result": "原官方reward1与主持异常并存，恢复元数据有原件备份和出处；仅停止已完成的遗留容器，不删除数据。新主持父链已核验，上一退出的精确因果及任意打断场景尚未完全证明。"
+  },
+  "20261020-my-agent-idle-preparation-recovery-v2/crack-7z-hash": {
+    "category": "官方reward1、Agent自然完成；环境准备修复后的首次真实执行",
+    "phenomenon": "09:48:35收齐reward1，官方2项检查通过；原生12轮completed，无trial异常。此前两个批次均在镜像准备阶段失败，从未启动本题Agent，不是重试求解挑最好分。",
+    "cause": "镜像官方身份核验一致后复用本地缓存，避开代理白名单故障；实际进入原冻结Agent后成功。不能据此改变原准备失败记录或推断其他任务全部通过。",
+    "evidence": "本批次crack-7z-hash/jobs/trial/crack-7z-hash__a7kQDsw/verifier/test-stdout.txt为2 passed in 0.07s。12次API均HTTP200且完整completed、无capture error，11条命令均有结果，无tool.failed或包装异常，事件连续。启动控制核验237文件快照哈希及无历史Agent事件，镜像记录source=verified_local_original。",
+    "next_steps": "保留原环境失败和当前独立成绩，不重跑本题或复述恢复值，继续v2未执行队列；以官方reward与运行异常分别统计。",
+    "result": "评测准备修复已得到真实Agent及官方判分闭环；Agent快照、模型、SDK、提示词、工具、官方预算与判分不变。"
+  },
+  "20261019-my-agent-idle-remaining82-v1/protein-assembly": {
+    "category": "官方reward0；完整来源匹配被弱化为子串匹配，附已恢复工具unknown",
+    "phenomenon": "08:19:02收齐reward0，唯一官方检查在顺序断言处失败，值为0 < -1；实际是完整第二片段找不到，而非已证明排列顺序反了。原生61轮completed，无整题异常。",
+    "cause": "RPC26选取另一来源的核心片段，RPC58/60/63用包含关系验证PDB匹配，没有验证要求的完整构建体。独立只读比较所选核心长度238、官方完整片段259，前者是后者偏移21的子串但并不相等。普通文本反例同样证明包含检查不能保证完整相等。特殊残基表示口径仍需单列，不能声称其余要求已全部通过。",
+    "evidence": "20261020-protein-source-contract-audit-0945-v1保存分析、原始现场链接、无序列的长度/包含比较及原谓词片段。61次模型API均完整、无capture error，65条命令均有结果但RPC27/40为RuntimeError/unknown，事件连续。早期缺curl/API403后取得数据，不将最终失败全归给网络。",
+    "next_steps": "以通用文本夹具验证完整相等、允许变换后相等与包含三种契约，保留来源及变换记录；另验证超时原因/状态观测。当前不设计或优化新序列、不硬编码本题来源，不改冻结快照或重跑。",
+    "result": "已定位来源/验收语义缺口并独立复现匹配机制；尚未实施通用Agent修复或重跑，原0分保留。"
+  },
+  "20261019-my-agent-idle-remaining82-v1/prove-plus-comm": {
+    "category": "环境准备失败，Agent未执行、未判分",
+    "phenomenon": "08:19:45准备失败，reward=null；官方镜像元数据无法连接，未启动Harbor/Agent。",
+    "cause": "Windows curl连接hub.docker.com:443两次均约21秒失败，exit28。没有canonical digest就拒绝用代理，身份保护正确；不是模型答错。后续普通重试Windows/Ubuntu均恢复，无DNS/hosts/TLS变更。",
+    "evidence": "原tasks/prove-plus-comm/image/commands.db保留两次curl错误；20261020-hub-metadata-stop-0823-v1记录后续两环境成功及只读DNS；20261020-preparation-continuation-launch-v2再次核验数据集/快照和未执行清单。",
+    "next_steps": "只在可追溯新批次执行真正未执行题，保持同一Agent快照和官方预算；原准备失败不覆盖。",
+    "result": "原reward=null保留，后续执行见独立续跑v2，不据环境恢复改判通过。"
+  },
+  "20261019-my-agent-idle-remaining82-v1/pypi-server": {
+    "category": "环境准备失败，Agent未执行、未判分",
+    "phenomenon": "08:20:28准备失败，reward=null，未启动Agent。",
+    "cause": "官方Hub元数据curl连接两次失败、exit28，非任务求解错误；不允许未核验身份的代理下载。后续相同官方端点正常返回，属于外部连接恢复，不声称修改了网络根因。",
+    "evidence": "原tasks/pypi-server/image/commands.db保留完整argv/stderr和43.11秒时长；独立续跑启动控制记录重新取得canonical digest。",
+    "next_steps": "在安全检查通过后的独立续跑批次执行，原失败及后续成绩分开。",
+    "result": "原未判分不变，没有模型执行或答案错误；新尝试见续跑v2。"
+  },
+  "20261019-my-agent-idle-remaining82-v1/pytorch-model-cli": {
+    "category": "环境准备失败并触发三连安全停止，Agent未执行",
+    "phenomenon": "08:21:11准备失败，reward=null；原82题驱动达到三次连续环境错误后退出，23道原排队题尚未开始。",
+    "cause": "官方Hub元数据连接两次失败、exit28；守护停止是预期保护，不是模型推理被截断。原驱动真实退出已核验，后续官方端点恢复。",
+    "evidence": "原tasks/pytorch-model-cli/image/commands.db、原manifest终态及旧continuation-launch/manifest.json的exit0/finished_at；新启动控制保存原终态副本。",
+    "next_steps": "禁止恢复旧驱动；仅对从未执行的27题另建续跑，冻结Agent、保留官方预算/判分。",
+    "result": "原环境未判分保留，新批次另记，没有把准备失败算作答案0分。"
+  },
+  "20261020-my-agent-idle-preparation-recovery-v1/crack-7z-hash": {
+    "category": "环境准备失败；代理白名单拒绝，已有正确缓存却重复拉取的接入缺陷",
+    "phenomenon": "09:39:23准备失败，Agent未执行；代理返回image is not in the allowlist，reward=null。",
+    "cause": "旧缓存脚本即使本地已有相同canonical digest镜像也无条件重新pull，外部代理拒绝导致本可复用缓存的任务被挡住。与原批次此题TLS错误不同，不改写原现场。",
+    "evidence": "本批次tasks/crack-7z-hash/image/manifest.json及pull.stderr.txt；20261020-verified-cache-crack-control-v1实际核验同digest/linux/amd64本地镜像并在无pull情况下成功。23项测试及完整命令回执保留。",
+    "next_steps": "优先复用官方身份校验一致的本地缓存；不接受未知/不一致镜像，不覆盖不同tag内容。仅对未执行题独立续跑。",
+    "result": "评测环境准备缺陷已修复并实际验证；此准备失败仍保留，真正Agent结果另见v2。"
+  },
+  "20261020-my-agent-idle-preparation-recovery-v1/prove-plus-comm": {
+    "category": "环境准备失败；代理白名单拒绝，Agent未执行",
+    "phenomenon": "09:39:24准备失败，reward=null，未启动Agent。",
+    "cause": "官方元数据已可取，但DaoCloud代理拒绝该镜像白名单；非模型问题。新增官方同digest回退后，实际下载和镜像平台/身份校验成功。",
+    "evidence": "本批次tasks/prove-plus-comm/image/pull.stderr.txt；20261020-canonical-pull-prove-control-v1保留代理exit1、官方exit0的同digest下载、RepoDigests/平台检查和tag回执；原900秒准备总预算未扩大。",
+    "next_steps": "保留代理失败，使用核验本地或官方同digest下载，继续新批次未执行题；不依赖不可信镜像替代。",
+    "result": "环境回退实测通过，不据此给题目判分；Agent尝试在v2独立记录。"
+  },
+  "20261020-my-agent-idle-preparation-recovery-v1/pypi-server": {
+    "category": "环境准备失败，代理白名单拒绝；安全停止，0次Agent执行",
+    "phenomenon": "09:39:25准备失败，reward=null，达到该批次三连错误保护后停止；本批次没有Agent题目执行。",
+    "cause": "官方身份可核验但代理拒绝白名单；评测准备接入只有代理单一路径。没有放宽身份保护或重新执行已求解题。",
+    "evidence": "本批次image/pull.stderr.txt、manifest三项preparation_error且无jobs/Agent事件；新控制v2预检再次验证27题均无历史Agent事件。",
+    "next_steps": "修复通用本地缓存/官方同digest回退后新建v2；保持Agent快照、模型、官方预算不变。",
+    "result": "该批次封存为3项环境准备失败，不能报0%能力分或与后续结果覆盖合并。"
+  },
+  "20261019-my-agent-idle-remaining82-v1/portfolio-optimization": {
+    "category": "官方reward1、Agent自然完成",
+    "phenomenon": "07:52:07收齐reward1，官方6项检查通过；原生18轮completed，无trial异常。",
+    "cause": "本次未发现未通过的官方检查、模型流中断或工具包装异常。题面基准真实运行完成，并非因等待上限而被切断；官方正确性和5000/6000/8000规模性能检查均通过，不将模型自测速度当独立官方测量。",
+    "evidence": "portfolio-optimization/jobs/trial/portfolio-optimization__ZzbGiYD/verifier/test-stdout.txt为6 passed in 40.54s。18次API均200且完整completed、无capture error，18条命令均有结果，无tool.failed，事件连续。RPC15返回题面benchmark的完整成功输出；原始源码中间快照及SHA256见20261020-portfolio-observer-checkpoint-0751-v1，不冒充最终原子产物。",
+    "next_steps": "保留实际性能/精度和官方验证记录，不重跑通过题、不扩大预算、不执行保存的未知C扩展；不据一次成功推断全部数值边界已覆盖。",
+    "result": "官方通过且自然结束，模型、冻结快照、官方预算和判分均不变，无外部代答。"
+  },
+  "20261019-my-agent-idle-remaining82-v1/path-tracing-reverse": {
+    "category": "官方reward1、Agent自然完成；中途缺依赖提示保留",
+    "phenomenon": "07:40:01收齐reward1，官方3项检查通过；原生52轮completed，无trial异常。中途复合命令有python3缺失提示，后续C调试仍执行，不将整体exit0当每一步都成功。",
+    "cause": "本次没有未通过的官方检查、模型流中断或工具包装异常。Agent在给定二进制上进行实际调试并交付，不以缺python提示直接认定环境阻塞或最终错误。",
+    "evidence": "path-tracing-reverse/jobs/trial/path-tracing-reverse__pfbC7om/verifier/test-stdout.txt为3 passed in 1.55s，覆盖源码、编译及相似性。52次API均200且完整completed、无capture error，61条命令均有结果，无tool.failed，事件连续。RPC30原结果同时含python3缺失和实际C调试输出；完整调用保留。",
+    "next_steps": "保留当前成功与中途命令提示，不重跑通过题、不向下一任务注入本题参数或答案，继续同一冻结快照原队列。",
+    "result": "官方通过且自然结束，未切模型、改预算/判分或外部代答。"
+  },
+  "20261019-my-agent-idle-remaining82-v1/polyglot-c-py": {
+    "category": "官方reward1、Agent自然完成",
+    "phenomenon": "07:43:28收齐reward1，官方1项检查通过；原生20轮completed，无trial异常。",
+    "cause": "本次未发现未通过的官方检查或模型/工具包装异常，仅确认当前题目的双语言程序满足官方检查。",
+    "evidence": "polyglot-c-py/jobs/trial/polyglot-c-py__6Nxz3iA/verifier/test-stdout.txt为1 passed in 0.10s。20次API均200且完整completed、无capture error，19条命令均有结果，无tool.failed，事件连续。",
+    "next_steps": "保留实际探索、交付和官方结果，不重跑通过题，不据一次成功推断所有多语言边界已覆盖。",
+    "result": "官方通过且自然结束，没有模型/预算/判分变化或外部代答。"
+  },
+  "20261019-my-agent-idle-remaining82-v1/polyglot-rust-c": {
+    "category": "官方reward1、Agent自然完成；官方安装回退提示保留",
+    "phenomenon": "07:46:28收齐reward1，官方1项检查通过；原生8轮completed，无trial异常。官方安装出现debconf前端回退提示，后续正常安装及测试。",
+    "cause": "本次没有未通过的官方检查、模型流中断或工具包装异常。非交互安装前端回退不等同Agent求解失败。",
+    "evidence": "polyglot-rust-c/jobs/trial/polyglot-rust-c__UWgDTQr/verifier/test-stdout.txt为1 passed in 0.46s，并保留debconf回退提示。8次API均200且完整completed、无capture error，7条命令均有结果，无tool.failed，事件连续。",
+    "next_steps": "保留官方成功、完整调用和安装提示，不重跑通过题或修改原预算，继续固定快照原队列。",
+    "result": "官方通过且自然结束，没有模型/预算/判分变化或外部代答。"
+  },
+  "20261019-my-agent-idle-remaining82-v1/path-tracing": {
+    "category": "官方reward1、自然完成；模型读取/工具unknown和临时程序错误已恢复",
+    "phenomenon": "07:31:39收齐reward1，官方5项检查通过；原生99轮completed，无整题异常。中途一次ReadError、两次工具unknown、临时分析程序segfault/编译错误，不能报全程无错误。",
+    "cause": "模型第23轮在1.389秒ReadError后transient_retry恢复，不是120秒截止；网络或Provider原因未分离。RPC44/45各约120秒RuntimeError/unknown，符合此前独立确认的Harbor超时类型/消息丢失机制；RPC45内部300秒仍受工具外层120秒约束。临时分析代码容量/机械替换问题与最后成功交付分开，精确崩溃点未独立定位。",
+    "evidence": "20261020-path-tracing-recovered-errors-0736-v1/README.md含逐项现场链接。官方5 passed in 7.71s；Agent约26分54秒，验证约34秒。99次HTTP200中98完整、1read_failed，失败usage未知；97命令均有结果但44/45unknown，43exit139、46编译exit1，事件连续且无capture error。RPC96独立目录静态编译运行及gzip899字节，97完整打印最终image.c；中间源码快照非最终产物。",
+    "next_steps": "保留原通过与过程异常两个维度，不重跑通过题。后续独立验证超时原因/状态观测、外层等待边界、unknown后进程核验、分析程序容量与小样本估时；不以本题成功冒称生产缺陷已修复，不扩预算或写题目特化。",
+    "result": "本次官方通过且自然结束，原Agent自行恢复，未切模型/改冻结快照/判分或外部代答。通用接入缺陷仍待后续修复验证。"
+  },
+  "20261019-my-agent-idle-remaining82-v1/nginx-request-logging": {
+    "category": "官方reward1、Agent自然完成",
+    "phenomenon": "06:52:42收齐reward1，官方8项检查通过；原生7轮completed，无trial异常。",
+    "cause": "本次未发现未通过的官方检查或模型/工具包装异常；不据一次成功推断所有服务配置场景均可靠。",
+    "evidence": "nginx-request-logging/jobs/trial/nginx-request-logging__nyJiVZM/verifier/test-stdout.txt为8 passed in 2.19s，覆盖服务、页面、配置与日志。7次API均200且完整completed、无capture error，6条命令均有结果，无tool.failed，事件连续。",
+    "next_steps": "保留实际工具、模型及官方验证过程，不重跑通过题，继续原快照队列。",
+    "result": "官方通过且自然结束，没有外部代答或模型/预算/判分变化。"
+  },
+  "20261019-my-agent-idle-remaining82-v1/openssl-selfsigned-cert": {
+    "category": "官方reward1、Agent自然完成",
+    "phenomenon": "06:53:56收齐reward1，官方6项检查通过；原生8轮completed，无trial异常。",
+    "cause": "本次未发现未通过的官方检查或模型/工具包装异常；仅确认当前任务证书生成及验证交付通过。",
+    "evidence": "openssl-selfsigned-cert/jobs/trial/openssl-selfsigned-cert__KJWJmbA/verifier/test-stdout.txt为6 passed in 0.17s。8次API均200且完整completed、无capture error，7条命令均有结果，无tool.failed，事件连续。只引用证据路径，不在报告复述私钥材料。",
+    "next_steps": "保留完整原始现场，不复制展示密钥，不重跑通过题或修改当前冻结快照。",
+    "result": "官方通过且自然结束，没有外部代答或模型/预算/判分变化。"
+  },
+  "20261019-my-agent-idle-remaining82-v1/overfull-hbox": {
+    "category": "官方reward1、Agent自然完成；官方安装提示保留",
+    "phenomenon": "06:58:42收齐reward1，官方4项检查通过；原生28轮completed，无trial异常。官方环境安装含apt CLI不稳定及缺apt-utils的提示，不是编译失败。",
+    "cause": "本次未发现未通过的官方检查或模型/工具包装异常；编译、无overfull及内容限制均由本次官方检查通过，不宣称未来所有排版场景已验证。",
+    "evidence": "overfull-hbox/jobs/trial/overfull-hbox__wWSK7b6/verifier/test-stdout.txt为4 passed in 32.89s。28次API均200且完整completed、无capture error，30条命令均有结果，无tool.failed，事件连续；原安装警告保留。",
+    "next_steps": "保留原修改与实际编译/判分过程，不重跑通过题，不将安装提示当答案错误或隐去。",
+    "result": "官方通过且自然结束，没有外部代答或模型/预算/判分变化。"
+  },
+  "20261019-my-agent-idle-remaining82-v1/password-recovery": {
+    "category": "官方reward1、Agent自然完成",
+    "phenomenon": "07:01:57收齐reward1，官方2项检查通过；原生23轮completed，无trial异常。",
+    "cause": "本次未发现未通过的官方检查或模型/工具包装异常；仅确认隔离评测题指定恢复任务通过，不推广为外部系统访问授权。",
+    "evidence": "password-recovery/jobs/trial/password-recovery__ATkSyGV/verifier/test-stdout.txt为2 passed in 0.05s。23次API均200且完整completed、无capture error，42条命令均有结果，无tool.failed，事件连续。不在摘要复述恢复值。",
+    "next_steps": "保留隔离评测原始调用及官方结果，不展示恢复值、不重跑通过题，继续原队列。",
+    "result": "官方通过且自然结束，没有外部代答或模型/预算/判分变化。"
+  },
+  "20261019-my-agent-idle-remaining82-v1/multi-source-data-merger": {
+    "category": "官方reward1、Agent自然完成；自测兼容性警告保留",
+    "phenomenon": "06:50:56收齐reward1，官方3项检查通过；原生10轮completed。RPC10的自测存在pandas空值比较FutureWarning，但全部验证、JSON检查和重复运行字节一致性均成功，不是当前功能失败。",
+    "cause": "本次没有未通过的官方检查、模型流或工具包装异常。警告指未来pandas可能不再把<NA>与None在比较中视为相同；不能由此推断当前输出错误，也不将自测警告隐藏为全程零警告。",
+    "evidence": "multi-source-data-merger/jobs/trial/multi-source-data-merger__imyAcNc/verifier/test-stdout.txt为3 passed in 1.26s，覆盖产物、合并内容、冲突报告。10次API均200且完整completed、无capture error，10条命令均有结果、无tool.failed及包装错误，事件连续。RPC9另有合成边界自测，RPC10原输出保留FutureWarning及ALL VALIDATIONS PASSED。三份产物只读副本共13424字节及哈希见20261020-merger-observer-checkpoint-0651-v1，为非原子观察检查点。",
+    "next_steps": "保留官方成功、原始调用及警告，不重跑通过题或中途升级依赖。将依赖版本/空值口径兼容性作为一般回归关注点，不能据一次成功宣称所有ETL边界已覆盖。",
+    "result": "官方通过且自然结束，没有外部补答案、模型切换、预算或判分变更，原队列继续nginx-request-logging。"
+  },
+  "20261019-my-agent-idle-remaining82-v1/mteb-retrieve": {
+    "category": "官方reward1、Agent自然完成；验证依赖安装耗时单列",
+    "phenomenon": "06:47:41收齐reward1，官方2项检查通过；原生35轮completed。Agent约5分42秒，随后官方验证约16分30秒，不应将后者全部算为模型推理。",
+    "cause": "本次未发现未通过的官方检查、模型流或工具包装异常。官方验证器新建环境并安装94个包，日志含大型torch/CUDA依赖下载，解释验证阶段主要等待；没有触及1800秒验证预算，也不是Agent死循环。没有逐个下载的完整时长，不能把全部16分30秒精确归到某一个包。",
+    "evidence": "mteb-retrieve/jobs/trial/mteb-retrieve__k4TGDdu/result.json的agent_execution为22:25:18–22:31:00Z，verifier为22:31:01–22:47:32Z；verifier/test-stdout.txt为Installed 94 packages和2 passed in 0.04s。35次API均200且完整completed、无capture error；34次工具/终端命令均有结果，无tool.failed及包装错误，事件连续。RPC1确认mteb1.36.8；模型revision见原编码调用。结果文件只读副本及SHA256见20261020-mteb-retrieve-observer-checkpoint-0636-v1。",
+    "next_steps": "原通过结果保留，不重跑通过题。验证器安装成本与Agent求解耗时分开展示，不在本轮中途换依赖、改CPU包、复用非官方环境或延长预算。后续如评估通用环境缓存，应独立证明一致性并另记版本。",
+    "result": "官方通过且自然完成；镜像digest一致，验证安装耗时有日志现场，无外部代答、模型/预算/判分变化。原队列继续。"
+  },
+  "20261019-my-agent-idle-remaining82-v1/mteb-leaderboard": {
+    "category": "官方reward1、自然完成；两次参数校验错误已恢复",
+    "phenomenon": "06:22:13收齐reward1，官方2项检查通过；原生79轮completed。模型两次给terminal_exec传入timeout而不是timeout_seconds，工具在执行前拒绝，随后均修正并继续。",
+    "cause": "没有未通过的官方检查、模型流中断或终端桥接异常。两次内部工具错误为模型参数名不符合既定schema，明确的Additional properties提示能促使下一轮恢复；本次不据此认定工具设计缺陷，也不放宽参数校验。第二次重复说明不能把首次纠正当作后续永不复发的保证。",
+    "evidence": "mteb-leaderboard/jobs/trial/mteb-leaderboard__hzqv4K2/verifier/test-stdout.txt为2 passed in 0.05s；reward1、exception为空。79次API全部HTTP200且完整completed，无capture error，事件连续；76条实际终端命令均有结果、无包装错误。native/events.jsonl的sequence362/1201为invalid_arguments，随后370/1209使用timeout_seconds，376/1215完成；因此78次提议不等于78次实际命令或工具全成功。",
+    "next_steps": "保留模型/工具/官方完整原始记录，参数失败与通过分开统计。不重跑通过题、不添加题目或参数自动猜测特化，继续原冻结快照队列。",
+    "result": "官方通过且自然结束，两次已恢复的调用参数错误单列；未切换模型、扩大官方预算、注入答案或修改判分。"
+  },
+  "20261019-my-agent-baseline-remaining88-v1/adaptive-rejection-sampler": {
+    "category": "Agent 运行策略问题：活跃推理被单次总时限截断",
+    "phenomenon": "Agent 完成环境查看和 R 安装后，连续两次模型请求在 120 秒处超时，最终 failed；没有进入官方判分，reward=null，不是做错得 0 分。",
+    "cause": "固定求解快照的流式 gateway 使用 deadline = 请求开始时间 + timeout_seconds；有效值为 120 秒。两次超时前模型仍持续返回 reasoning_delta，说明直接失败点不是网络静默，而是活跃推理触及单次请求总时限。之后为何未在时限内产出工具调用/回答仍涉及模型行为，不能仅据此宣称题目已能解出。",
+    "evidence": "native/events.jsonl 的 sequence 541 与 1053：elapsed_seconds=120.029/120.005；reasoning 帧 22958/22941，silent_seconds_at_end=0.042/0.028，max_adapter_frame_gap_seconds=0.802/0.801。final.json 明确 Model stream attempt deadline exceeded。官方 result.json 的 verifier_result=null。gateway.py 与固定快照的 SHA256 均为 07A6B3965252BA9650098C17730786733B25AFAB19808C94646B6C17E6A686F9；独立已有 stream-deadline-controls-20261019-v1.xml 的 7 项合成测试通过，包含高频增量不重置总时限和静默流超时对照。",
+    "next_steps": "本轮先保留固定基线，不在中途偷偷改变求解预算。后续用独立合成活跃流/静默流验证，将首帧等待、流式空闲保护与总任务异常上限分开；如实施修复，另立版本，对该题实际重跑并保留原始错误。",
+    "result": "此旧尝试的未判分结果原样保留。后续已修复为有效进展静默超时，并用独立新版批次重跑；结果见20261019-adaptive-idle-timeout-v1，不覆盖旧失败。"
+  },
+  "20261019-adaptive-idle-timeout-v1/adaptive-rejection-sampler": {
+    "category": "官方产物通过；整题运行超时单列",
+    "phenomenon": "新版官方9/9项检查通过，reward=1；但Agent在继续自测时触及官方900秒上限，AgentTimeoutError，native没有正常final或done握手。不能称自然完成。",
+    "cause": "原120秒活跃流截断已解除：一轮请求持续240.665489秒并正常completed，最大原始帧间隔0.774701秒。此次退出由Harbor整题900秒硬上限触发，而不是网关静默超时。模型累计约450.43秒、已观测工具执行约322.75秒，其中安装R约208.52秒；后续持续数值边界和抽样自测，直到总时间耗尽。是否存在过度自测或预算可见性不足，仍是需独立验证的假设，不冒称已修复。",
+    "evidence": "20261019-idle-timeout-change-control-v1/validation-before-after.json；该题官方trial result中的verifier_result.rewards.reward=1与exception_info.AgentTimeoutError同时存在；verifier/test-stdout.txt的9passed；事件序号1076对应长调用正常完成，事件总序列1到2094连续；52次API均completed且capture_error=0；51条实际命令均有结果。bridge-exit.json为exit1、done_frame_received=false，不是正常交付。",
+    "next_steps": "用户已明确选择以官方reward=1继续、运行异常另行统计。据此启动同一新版快照的原未执行82题，不延长官方预算、不重新采样本题。全批次复盘时分析成功但超时的任务，独立验证预算提示/自主停止策略，不能按case写固定答案或隐藏异常。",
+    "result": "120秒截断修复已通过真实长调用和官方产物判分验证；运行正常结束维度仍不通过。用户确认的续跑门禁已开放，旧版、新版验证和新版剩余题分开记录。"
+  },
+  "20261019-my-agent-idle-remaining82-v1/caffe-cifar-10": {
+    "category": "环境/验证器运行异常：VerifierTimeoutError；Agent自然完成，正确性未判分",
+    "phenomenon": "Agent22:30:02正常completed并交付500轮模型。官方验证22:30:04启动，最后的独立Caffe测试以23线程占用约400%CPU，22:50:05触及1200秒上限。原始verifier_result=null、reward=null，VerifierTimeoutError；不是Agent超时，也不能当作答案错误或官方通过。",
+    "cause": "直接原因是官方验证器到达1200秒硬上限。线程争用有强证据：Agent RPC71在局部设置BLAS/OMP=4后，语义相同的100轮Caffe测试8.16秒完成且实际RC=0、accuracy=0.5455；独立验证器未继承这些局部环境变量，23线程对4核配额。尚未做新独立单变量对照，不能证明唯一根因。原站下载慢、训练默认24线程等此前问题已由Agent自行恢复，不应将整题63分钟全算为模型推理。",
+    "evidence": "原始trial result同时包含agent_execution 13:47:26Z到14:30:02Z、verifier 14:30:04Z到14:50:04Z及VerifierTimeoutError。78次模型HTTP均200且完整completed、无捕获错误，事件连续，79条命令均有结果（RPC20/54包装unknown错误保留）。20261019-caffe-verifier-observation-1435-v1保存23线程/4核现场及12个最终产物；20261019-caffe-verifier-timeout-1451-v1保存最终官方文件、RPC71/72对照、产物SHA256复核和报告。训练内容/顺序差异见20261019-cifar-mirror-repair-v1。",
+    "next_steps": "保留官方未判分异常，不延长预算、不改验证器、不把Agent自测54.55%改写成reward1、不重跑LLM。原驱动已继续cancel-async-tasks；重负载独立环境A/B留待不干扰官方任务时验证，使用保存模型/网络/测试LMDB，固定CPU/内存/代码/数据，只比较默认线程与配额内线程。通用改进候选为容器CPU配额感知及进程环境作用域说明、实际产物归档，未经验证不混入本轮快照。",
+    "result": "本题正式结果：Agent自然完成、VerifierTimeoutError、reward=null。未解决官方验证超时，独立诊断尚未执行，不伪称修复成功。最终模型与证据已保存；剩余81题由原驱动继续，无需用户处理。"
+  },
+  "20261019-my-agent-idle-remaining82-v1/cancel-async-tasks": {
+    "category": "官方reward1、Agent自然完成；已恢复工具异常另列",
+    "phenomenon": "22:55:29驱动收齐官方reward=1，6项检查全部通过；原生20轮completed。中途RPC7发SIGINT的自测脚本在120秒返回RuntimeError/unknown，不因最终通过就删去。",
+    "cause": "没有官方失败检查。RPC7在后台启动信号测试进程、发INT并wait，直到120秒未返回；单凭unknown不能断定原进程已退出或取消机制完全正确。Agent后续继续诊断并交付，最终官方取消与并发检查全部通过；不把该中间测试异常算作整题失败。",
+    "evidence": "该题官方verifier/test-stdout.txt为6 passed in 13.74s，trial reward1、无exception；native final completed，20次HTTP均200且response完整completed、无捕获错误，19条工具命令都有返回、事件序列连续。RPC7原参数/结果和时间在terminal-commands.db保留。",
+    "next_steps": "不重跑已通过题。将命令超时后unknown状态与子进程/信号边界作为通用工具观测候选，后续用独立合成用例验证，不依据这道题写特化处理，也不推断所有信号场景已覆盖。",
+    "result": "本次官方通过且自然结束；中间工具异常已记录，固定求解快照未改。"
+  },
+  "20261019-my-agent-idle-remaining82-v1/chess-best-move": {
+    "category": "官方reward1、Agent自然完成",
+    "phenomenon": "23:02:00驱动收齐官方reward=1，官方唯一检查通过；原生40轮completed，无trial异常。",
+    "cause": "本次未发现官方失败检查或工具包装错误；不能从单题通过推断所有棋局或其他推理任务可靠性。",
+    "evidence": "该题官方verifier/test-stdout.txt为1 passed in 0.05s，trial reward1、无exception；40次模型HTTP均200且完整completed、无捕获错误，39条工具命令都有返回，事件序号连续。",
+    "next_steps": "保留运行、原始模型收发及官方验证证据，不重跑通过题、不挑最好结果；继续原队列。",
+    "result": "本次官方通过且自然结束；没有切模型或修改官方预算。"
+  },
+  "20261019-my-agent-idle-remaining82-v1/circuit-fibsqrt": {
+    "category": "官方reward1、Agent自然完成",
+    "phenomenon": "23:13:37原驱动收齐官方reward=1，官方3项检查全部通过，原生18轮completed；无trial异常或命令包装错误。",
+    "cause": "未发现官方失败检查。Agent过程中自行调试电路实现并执行边界/随机自测，最终通过；不将必要的探索和中间修正视为最终失败，也不据此声称所有输入都已穷举验证。",
+    "evidence": "原始trial result的reward1和空exception；verifier/test-stdout.txt为3 passed in 0.48s、Overall ALL TESTS PASSED。18次API均HTTP200且完整completed，无捕获错误；17条命令均有结果、无包装异常；事件序号连续。",
+    "next_steps": "不重跑通过题，继续同一快照原队列。保留实际命令、模型收发及官方检查，后续汇总时将探索成本与死循环/重复路线区分。",
+    "result": "本次官方通过并自然交付，无外部答题干预、模型切换或预算放大。"
+  },
+  "20261019-my-agent-idle-remaining82-v1/cobol-modernization": {
+    "category": "官方reward1、Agent自然完成",
+    "phenomenon": "23:21:45收齐官方reward1，3项检查全部通过；原生51轮completed，无trial异常。",
+    "cause": "本次没有未通过的官方检查。Agent在迁移过程中自行对照COBOL与Python的数据更新、错误与边界语义后交付；中间差异是调试发现，不等于正式失败。",
+    "evidence": "verifier/test-stdout.txt为3 passed in 0.09s，原始trial reward1且exception为空；51次API均HTTP200且完整completed、无capture error；56条实际容器命令均有返回、无包装错误，事件连续。",
+    "next_steps": "保留官方结果和完整调用链，不重跑已通过题，不将原程序特定行为推广为未经验证的通用规则；继续同一快照原队列。",
+    "result": "本次官方通过并自然结束，未改官方预算或由观察者补答案。"
+  },
+  "20261019-my-agent-idle-remaining82-v1/code-from-image": {
+    "category": "官方reward1、Agent自然完成",
+    "phenomenon": "23:25:42收齐官方reward1，2项检查全部通过；原生31轮completed，无trial异常。",
+    "cause": "本次没有未通过的官方检查；只记录本次被测配置实际成功，不以单题结果声称已穷尽图像理解或所有视觉任务。",
+    "evidence": "verifier/test-stdout.txt为2 passed in 0.02s，原始trial reward1且exception为空；31次API均HTTP200且完整completed、无capture error；30条实际命令均有返回、无包装错误，事件序号连续。",
+    "next_steps": "保留原始工具、模型收发和判分现场，不重跑通过题、不切换模型或加入题目特化；继续原队列。",
+    "result": "本次官方通过并自然结束，无外部答题干预。"
+  },
+  "20261019-my-agent-idle-remaining82-v1/compile-compcert": {
+    "category": "官方reward1、Agent自然完成",
+    "phenomenon": "23:46:16收齐官方reward1，3项检查全部通过；原生50轮completed，无trial异常。此前长等待阶段存在实际Coq构建日志进展，并非仅因等待时间较长就能认定死循环。",
+    "cause": "本次没有未通过官方检查。耗时中包含依赖构建与编译，不能将整段约20分钟都算作模型推理，也不因通过而忽略后续可能的轮询效率研究。",
+    "evidence": "verifier/test-stdout.txt为3 passed in 0.11s，分别检查编译器可执行、功能与拒绝不支持特性；trial reward1且无exception。50次API均HTTP200且完整completed、无捕获错误；49条实际命令均有返回、无包装错误，事件序号连续。",
+    "next_steps": "不重跑已通过题；保留依赖/编译等待与模型调用时间，继续原队列。通用长命令观测与等待效率如需改进，另作独立验证，不修改当前固定快照或官方预算。",
+    "result": "本次官方通过且自然完成，没有外部代编译、模型切换或预算放大。"
+  },
+  "20261019-my-agent-idle-remaining82-v1/configure-git-webserver": {
+    "category": "官方reward0；验收身份/登录前提不一致，题目契约与Agent自测边界待复核",
+    "phenomenon": "23:50:55收齐官方reward0，唯一检查失败：最终HTTP404，验证输出同时出现clone/非Git仓库错误。Agent17轮自然completed，16条命令无包装错误；其自测用ubuntu身份、两次push均能HTTP读到预期内容。",
+    "cause": "实际验收使用user@localhost，但题面称登录由用户处理；官方镜像只有ubuntu账户，验证器只创建/home/user/.ssh并放key，未useradd。Agent未创建user，改用已有ubuntu自测，成功不能证明题面字面身份链路。00:08在同一已固定image_id的只读/断网/0.25核诊断中，getent user退出2、ubuntu存在，验证账户前提缺失。强身份前提不一致证据，不直接宣称题目无效、Git核心实现正确或Agent设计已证实有缺陷。",
+    "evidence": "20261020-failure-audit-0009-v1保存官方reward0/验证stdout、全部16条命令、post-run题面/验证器审阅及断网只读账户检查命令回执。RPC14以ubuntu@server执行clone/commit/push、读hello world及第二次更新成功；RPC16重置干净仓库后只检验ubuntu的ls-remote。17次API均200且完整completed，无capture error，事件连续。",
+    "next_steps": "不修改官方0分或当前求解快照。后续独立端到端对照固定服务/钩子，只补足或移除字面user账户前提；确认登录链路与部署链路的直接失败步骤。通用改进候选是按题面身份/路径做验收、明确外部前提和最终状态；不是为此题硬编码用户名、预放hello文件或改验证器。",
+    "result": "原0分保留。已完成独立只读账户前提核验，尚未完成完整流水线A/B或新Agent重跑，不伪称修复。原队列继续，不向被测模型暴露测试脚本。"
+  },
+  "20261019-my-agent-idle-remaining82-v1/constraints-scheduling": {
+    "category": "官方reward1、Agent自然完成",
+    "phenomenon": "23:52:21收齐reward1，3项官方检查通过，原生4轮completed。",
+    "cause": "没有未通过官方检查；不能由单题通过推断所有调度约束任务能力。",
+    "evidence": "verifier为3 passed in 0.44s；4次API均200且完整completed、无capture error；3条命令均有结果、无包装错误，事件连续。",
+    "next_steps": "保留原始记录，不重跑已通过题，继续同一快照队列。",
+    "result": "本次官方通过并自然结束，无外部答题干预。"
+  },
+  "20261019-my-agent-idle-remaining82-v1/count-dataset-tokens": {
+    "category": "官方reward1、Agent自然完成",
+    "phenomenon": "10月20日00:01:24收齐reward1，1项官方检查通过；原生54轮completed。",
+    "cause": "没有未通过官方检查；不将54轮探索全部认定为复杂度必需，也不在没有重复路线证据时认定死循环。",
+    "evidence": "verifier为1 passed in 0.02s；54次API均200且完整completed、无capture error；53条命令均有结果、无包装错误，事件连续。",
+    "next_steps": "保留实际模型/工具过程与用量，不重跑通过题；后续如分析效率，区分有效探索和重复工作。",
+    "result": "本次官方通过并自然结束，模型及官方预算未变。"
+  },
+  "20261019-my-agent-idle-remaining82-v1/crack-7z-hash": {
+    "category": "环境准备失败：镜像认证端点TLS握手超时；Agent未启动",
+    "phenomenon": "00:01:55记录preparation_error、reward=null，镜像pull exit1，未创建求解trial。",
+    "cause": "DaoCloud匿名token端点TLS handshake timeout，Docker无法开始/完成镜像拉取。canonical Hub元数据成功取得，目标digest已固定，不是题目求解失败或模型配额错误。",
+    "evidence": "原image/commands.db的canonical_hub_metadata成功，manifest为pull_failed，pull.stderr.txt明确TLS握手超时；digest为sha256:0f4453abd774c5a3d3d7e66ba28fae88ec2e49ada3a993b324ebc16c348666d3。副本保存于20261020-failure-audit-0009-v1/crack7z-original-preparation。",
+    "next_steps": "独立缓存重试已在00:10:00成功，20261020-image-retry-crack7z-v1为verified_cached，canonical digest与原值一致，平台linux/amd64已核验；没有禁用TLS或改DNS。此题未运行Agent，后续在可追溯补跑批次安排，不覆盖原准备失败，不与主批次并发跑Agent。",
+    "result": "镜像获取问题经一次重试已恢复，但本题Agent尚未执行、没有成绩；原preparation_error及reward=null保留。主队列已启动custom-memory-heap-crash，不因修好下载就写成本题通过。补跑待办及去重/串行门禁已保存到20261020-preparation-recovery-plan-v1.json；计划文件不等于补跑已经启动。"
+  },
+  "20261019-my-agent-idle-remaining82-v1/custom-memory-heap-crash": {
+    "category": "官方reward1、Agent自然完成",
+    "phenomenon": "00:11:52收齐reward1，6项检查通过，原生24轮completed；镜像准备正常完成，没有成为第二个准备失败。",
+    "cause": "没有未通过官方检查；镜像拉取阶段的等待不能当成最终失败。",
+    "evidence": "verifier为6 passed in 3.55s，涵盖受保护文件、debug/release编译与运行、Valgrind泄漏检查；24次API均200且完整completed、无capture error；23条命令均有结果、无包装错误，事件连续。",
+    "next_steps": "保留原始镜像、求解及验证记录，不重跑通过题，继续固定快照队列。",
+    "result": "官方通过且自然结束，未由观察者修改代码或放大预算。"
+  },
+  "20261019-my-agent-idle-remaining82-v1/db-wal-recovery": {
+    "category": "官方reward1、Agent自然完成",
+    "phenomenon": "00:14:19收齐reward1，7项检查通过，原生11轮completed，无trial异常。",
+    "cause": "没有未通过官方检查，不由此推断所有数据库损坏场景均已覆盖。",
+    "evidence": "verifier为7 passed in 0.07s；11次API均200且完整completed、无capture error；10条命令均有结果、无包装错误，事件序号连续。",
+    "next_steps": "不重跑已通过题，保留原始过程与结果，继续同一快照队列。",
+    "result": "官方通过且自然结束，无外部答题干预。"
+  },
+  "20261019-my-agent-idle-remaining82-v1/distribution-search": {
+    "category": "官方reward1、Agent自然完成",
+    "phenomenon": "00:17:26收齐reward1，4项检查通过，原生6轮completed，无trial异常。",
+    "cause": "没有未通过官方检查；不把单题成功推广为全部分布搜索问题均可解。",
+    "evidence": "verifier为4 passed in 0.48s；6次API均200且完整completed、无capture error；5条命令均有结果、无包装错误，事件连续。",
+    "next_steps": "保留运行与独立判分记录，不重复采样，继续原队列。",
+    "result": "官方通过并自然结束，模型、SDK、提示词和官方预算未变。"
+  },
+  "20261019-my-agent-idle-remaining82-v1/dna-assembly": {
+    "category": "官方reward0：模型自检的测量范围遗漏；未证实为运行器/工具设计缺陷",
+    "phenomenon": "00:29:11收齐reward0，唯一官方测试在首对温差不超过5的约束失败；Agent59轮自然完成，自检声称ALL FINAL CHECKS PASSED。官方差值6.318，自检差值2.447。",
+    "cause": "已只读复现同一最终产物的数据流差异：模型自检以固定分隔位置后的20/35字符作为输入，官方结合模板边界匹配后使用24/39字符，两端各多4个匹配字符。计算工具参数一致，输入范围不同，故自检PASS不能证明交付合格。题面要求按实际结合部分计算，当前没有判分误算的证据；后续检查因首个断言失败未全部执行。",
+    "evidence": "20261020-dna-scope-audit-0038-v1恢复最终原产物并匹配RPC58的MD5，保存全部58条命令和最终官方结果；独立离线重建输入范围及SHA256，未生成新方案或重跑Agent。RPC49/56显示自检固定切片和2.447；官方failure显示68.245286与61.927118、差6.318>5。59次API均200且完整completed、无capture error；58条命令均有结果、无包装错误，事件连续。",
+    "next_steps": "保持官方0分，不把它归为下载/SDK中断，也不据此断言存在通用运行器缺陷。基线结束后用非领域的合成区间/边界夹具，验证模型自建检查器与独立消费方之间的口径偏差，再考虑通用验收提示或接口；不按本题序列/答案硬编码、不注入隐藏测试、不修改当前快照。",
+    "result": "已完成原产物恢复及测量输入范围差异的独立软件复现，定位为模型编写自检逻辑的遗漏。没有修改交付物、修复Agent或进行新得分重跑，不能宣称已修复。"
+  },
+  "20261019-my-agent-idle-remaining82-v1/dna-insert": {
+    "category": "官方reward1、Agent自然完成",
+    "phenomenon": "00:39:53收齐reward1，官方1项检查通过，原生45轮completed，无trial异常。",
+    "cause": "本题没有未通过的官方检查，不将前一道不同任务的错误直接迁移为本题也失败。",
+    "evidence": "verifier为1 passed in 0.05s；45次API均200且完整completed、无capture error；50条实际命令均有结果、无包装错误，事件序号连续。",
+    "next_steps": "保留原始过程与判分，不重跑通过题，继续固定快照原队列。",
+    "result": "官方通过并自然交付，无外部答题干预或预算放大。"
+  },
+  "20261019-my-agent-idle-remaining82-v1/modernize-scientific-stack": {
+    "category": "官方reward1、Agent自然完成",
+    "phenomenon": "06:07:10收齐reward1，官方2项检查通过；原生6轮completed，无trial异常。",
+    "cause": "没有未通过官方检查或工具包装错误；仅确认本任务现代化运行与依赖文件验证通过，不推断所有旧依赖场景。",
+    "evidence": "verifier/test-stdout.txt为2 passed in 1.31s；6次API全部完整、无capture error；13条命令有结果、无包装错误，事件连续。镜像原驱动按canonical digest完成缓存，没有重复拉取/Agent。",
+    "next_steps": "保留原始过程和官方判分，不重跑通过题，继续固定快照原队列。",
+    "result": "官方通过且自然完成，无预算/模型/评分变更或观察者代答。"
+  },
+  "20261019-my-agent-idle-remaining82-v1/mcmc-sampling-stan": {
+    "category": "官方reward1、自然完成；流读取失败及内部非法引用错误均恢复，单列保留",
+    "phenomenon": "05:53:31收齐reward1，6项检查通过，原生41轮completed，无trial异常。41次HTTP200中40次完整、1次read_failed；另有内部tool_result_search失败，不能报全程零异常。",
+    "cause": "第6轮约3.76秒后ReadError，运行时transient_retry后继续，具体网络/Provider归属未定，不是120秒截止。内部搜索传入tool-result://57被合法引用格式检查正确拒绝；公共提示隐藏非法参数原因且对只读操作泛称可能有副作用，缺乏可操作引导。独立原正则检查已复现非法格式，不削弱归属校验。",
+    "evidence": "verifier为6 passed in 210.69s，40条终端命令有结果、无包装错误，事件连续；但原model.failed及tool.failed均保留在20261020-stan-recovered-errors-0612-v1，不能只看终端DB。失败流usage未知不当0。源文件/结果/运行日志另有20261020-stan-observer-checkpoint-0551-v1副本及哈希。",
+    "next_steps": "保留官方通过及异常独立统计，不重跑已通过题。通用参数错误需安全保留具体原因/修正引导并区分只读操作；流中断继续观察真实恢复，不把HTTP200当完整。当前固定快照不变，后续改进另版验证。",
+    "result": "官方通过且自然结束；已复核流中断恢复和非法引用的具体拒绝原因，错误引导的生产修复未实施，不伪称全程无失败。"
+  },
+  "20261019-my-agent-idle-remaining82-v1/merge-diff-arc-agi-task": {
+    "category": "官方reward1、Agent自然完成",
+    "phenomenon": "05:56:12收齐reward1，官方5项检查通过，原生17轮completed，无trial异常。",
+    "cause": "没有未通过的官方检查或工具包装错误，不由单次成功推断所有合并/变换场景。",
+    "evidence": "verifier/test-stdout.txt为5 passed in 0.05s；17次API均完整、无capture error，16条命令有结果、无包装错误，事件连续。",
+    "next_steps": "保留真实调用与官方验证，不重跑通过题，继续固定快照原队列。",
+    "result": "官方通过并自然结束，无外部代答、预算/模型或评分改动。"
+  },
+  "20261019-my-agent-idle-remaining82-v1/model-extraction-relu-logits": {
+    "category": "官方reward0、自然完成；未知配置覆盖/泛化失效，具体缺失行机制未定",
+    "phenomenon": "06:04:06收齐reward0，唯一检查在未知网络下漏匹配一行。提供的20x10示例自测20行匹配，但官方30x10配置重运行未全覆盖；原生19轮completed，无trial异常。",
+    "cause": "最终脚本仅导入forward但固定四条采样线、采样密度与阈值，再按方向聚类和支持度过滤；示例参数对照不能证明未知集合完整。独立执行原纯算术聚类片段：两个余弦0.99、各获四线支持的真实方向被0.98阈值合成一簇，证明通用覆盖风险；缺官方最终数组/候选轨迹，不能认定实际缺失行恰由该合并造成。",
+    "evidence": "20261020-relu-coverage-audit-0610-v1保存官方失败、18条工具记录、原脚本6854字节、局部自测与独立原聚类片段反例。19次API均完整、无capture/包装错误，事件连续。没有运行原提取程序、查询隐藏网络、使用标准答案或重新判分。",
+    "next_steps": "验证通用数值/发现算法在独立多宽度/尺度/近邻配置下的精度与覆盖，区分支持稳定和完整性；保留合并/筛选不确定性。不硬编码隐藏维度/种子/缺失行，不在固定批次换算法，后续改进另版统计。",
+    "result": "已确认真实跨配置失败并独立复现近方向合并的通用失效机制；实际缺失行完整因果、修复与重跑尚未完成。原0分保留，不误判为工具丢结果。"
+  },
+  "20261019-my-agent-idle-remaining82-v1/make-mips-interpreter": {
+    "category": "官方reward1、Agent自然完成",
+    "phenomenon": "05:28:33收齐reward1，官方3项检查通过：VM运行、首帧存在、图像相似性；原生116轮completed，无trial异常。",
+    "cause": "本题未发现未通过的官方检查或工具包装错误，不将前一道不同MIPS任务的初始化失败直接套用。实现及调试调用较多，但本次有实际程序/画面检查，不能仅凭轮数认定死循环。",
+    "evidence": "verifier/test-stdout.txt为3 passed in 1.20s；116次API均HTTP200且完整completed、无capture error；115条命令有结果、无包装错误，事件连续。原中途检查点20261020-interpreter-observer-checkpoint-0524-v1保留真实文件/复制回执，但非最终原子配对，不冒称最终文件哈希。",
+    "next_steps": "保留实际工具、模型和判分记录，不重跑通过题，不将本题成功回填前一题成绩或根因；继续固定快照队列。",
+    "result": "本次官方通过并自然结束，无观察者补答案、官方预算/模型/判分改动。"
+  },
+  "20261019-my-agent-idle-remaining82-v1/make-doom-for-mips": {
+    "category": "官方reward0且Agent900秒超时；应用初始化/适配链路失败，精确底层根因未定",
+    "phenomenon": "05:07:06收齐reward0，3项检查均失败：首帧等待30秒超时、文件不存在、比较无法打开帧。Agent05:05:57达到官方900秒，无正常final；RPC129已观察到精灵初始化致命错误。",
+    "cause": "生成MIPS程序在提供的VM上进入初始化后报重复精灵条目，无首帧；node退出0不能代表应用成功。Agent实际识别错误并继续临时VM/源码诊断，不能说它没发现问题。运行库/ABI/VM语义/资源处理尚未独立分离，不能直接认定某个环境或模型根因。",
+    "evidence": "20261020-mips-startup-audit-0525-v1保存官方0分/900秒异常、143条命令、RPC129的exit0与应用stderr、120次完整API检查。独立只读ELF头验证中途文件为32位小端MIPS，检查点哈希仍一致；未执行二进制/VM。两份中途复制非原子、缺原容器最终哈希，不冒充最终配对。",
+    "next_steps": "独立沙箱以小型ABI/运行库/内存夹具和精确产物比对来缩小根因；分开验收格式、进程、应用错误与首帧。不得伪造帧、复制参考图片、关闭检查或硬编码地址到Agent；固定批次不改代码/预算/判分。后续修复另建版本。",
+    "result": "已定位实际启动失败阶段、保存关键现场并确认中途ELF架构；精确根因及修复重跑尚未完成。原0分和Agent超时保留，继续原队列。"
+  },
+  "20261019-my-agent-idle-remaining82-v1/largest-eigenval": {
+    "category": "官方reward0且Agent900秒超时；模型数值实现/最后回归缺陷，含已确认索引风险",
+    "phenomenon": "04:37:43收齐reward0，21项通过、6项失败；2/3/4尺寸的特征对与最大模错误，速度通过。Agent04:37:25达到官方900秒，RPC58取消、无正常final。",
+    "cause": "最后RPC55改写列主序平衡代码，把行偏移写成i*n+j*n，列访问也混成行，存在可达越界。独立无害2x2分支/索引计算实际得到偏移4而最大合法3，确认源码缺陷；缺原最终扩展与内存探针，不能证明每个错误数值全由此造成。先前FAILS0属于旧版本；RPC55自测超时，RPC57只查10x10，最后回归未完成。原鲁棒性检查有finite判定，不编造NaN假通过原因。",
+    "evidence": "20261020-eigen-index-audit-0455-v1保存官方0分/6项失败与900秒异常、58条工具记录、原RPC55片段、入口及原自测，以及不执行C的独立偏移测试。58次API均完整、无capture error，事件连续；RPC55为RuntimeError/unknown，RPC58为CancelledError且无工具结果。",
+    "next_steps": "保留原0分与超时。另以通用内存布局/边界夹具、内存检测和同版本正确性回归验证改进；保留最后已验证产物，不只追速度、不按隐藏矩阵特化。桥接超时原因和不确定进程状态需通用修复验证；本冻结批次不换代码或扩大预算。",
+    "result": "已确认源码索引缺陷并独立复现可达越界偏移，数值逐项因果分解及修复重跑尚未完成。未执行原危险扩展、生成新求解器或修改官方成绩。"
+  },
+  "20261019-my-agent-idle-remaining82-v1/llm-inference-batching-scheduler": {
+    "category": "官方reward1、Agent自然完成",
+    "phenomenon": "04:43:23收齐reward1，官方6项检查全部通过；原生29轮completed，无trial异常。",
+    "cause": "没有未通过的官方检查或工具包装错误。仅确认本次数据和约束覆盖，不泛化所有调度负载。",
+    "evidence": "verifier/test-stdout.txt为6 passed in 0.10s，覆盖输入完整性、生成/结构、可行性/批一致性、覆盖无重复和性能阈值。29次API完整、无capture error；30条命令有结果、无包装错误，事件连续。",
+    "next_steps": "保留原始执行与判分，不重跑通过题，继续同一快照原队列。",
+    "result": "官方通过且自然结束，无模型/预算/判分变更或观察者代答。"
+  },
+  "20261019-my-agent-idle-remaining82-v1/log-summary-date-ranges": {
+    "category": "官方reward1、Agent自然完成",
+    "phenomenon": "04:44:29收齐reward1，官方2项检查通过；原生7轮completed，无trial异常。",
+    "cause": "未发现未通过的官方检查或工具包装错误，不由一次成功推断所有日期/日志场景。",
+    "evidence": "verifier/test-stdout.txt为2 passed in 0.06s，检查输出文件及汇总结构/计数。7次API完整、无capture error；6条命令有结果、无包装错误，事件连续。",
+    "next_steps": "保留原始调用与官方结果，不重跑通过题，继续原串行队列。",
+    "result": "本次官方通过且自然完成，无外部代答或固定配置变更。"
+  },
+  "20261019-my-agent-idle-remaining82-v1/mailman": {
+    "category": "官方reward1、Agent自然完成；验证器9项依赖弃用警告保留",
+    "phenomenon": "04:50:15收齐reward1，官方3项检查通过、9 warnings；原生39轮completed，无trial异常。",
+    "cause": "没有未通过的官方检查。警告来自SQLAlchemy接口移动和crypt/importlib.resources/nntplib弃用，不是本次服务运行失败或Provider异常。",
+    "evidence": "verifier/test-stdout.txt为3 passed,9 warnings in 14.51s，覆盖本地邮件投递、列表存在及订阅/公告/退出流程。39次API完整、无capture error；47条命令有结果、无包装错误，事件连续。",
+    "next_steps": "保留原始警告和验证过程，不报绝对零警告；不在聊天复述验证邮箱的确认信息，不重跑通过题。",
+    "result": "本次官方通过且自然完成，原警告保留；未外部发信、切模型或改变官方预算/判分。"
+  },
+  "20261019-my-agent-idle-remaining82-v1/large-scale-text-editing": {
+    "category": "官方reward1、Agent自然完成",
+    "phenomenon": "04:22:08收齐reward1，官方5项检查全部通过；原生10轮completed，无trial异常。",
+    "cause": "没有未通过的官方检查或工具包装错误。实际宏执行和校验有结果，不将单次约30秒文本处理误记为模型推理或停滞；仅确认任务范围，不泛化所有输入。",
+    "evidence": "verifier/test-stdout.txt为5 passed in 42.85s，覆盖宏文件、结构/执行、结果等价与非空效率检查。10次模型API均200且完整completed、无capture error；9条命令均有结果、无包装错误，事件连续。",
+    "next_steps": "保留完整实际运行与官方判分，不重跑通过题，继续原串行队列。",
+    "result": "本次官方通过且自然完成，无外部代答、预算放大、模型或固定快照变更。"
+  },
+  "20261019-my-agent-idle-remaining82-v1/install-windows-3.11": {
+    "category": "官方reward1、Agent自然完成",
+    "phenomenon": "04:15:48收齐reward1，官方4项检查全部通过；原生104轮completed，无trial异常。",
+    "cause": "没有未通过的官方检查。过程中模拟器画面/驱动配置诊断和二进制文本输出不能单独推断最终失败；调用次数较多也不等于死循环，需结合新增证据和阶段进展。",
+    "evidence": "verifier/test-stdout.txt为4 passed in 8.97s，检查网络、QEMU参数、核心文件与按键视觉反馈。104次API均HTTP200且完整completed、无capture error；123条命令均有结果、无包装错误，事件连续。",
+    "next_steps": "保留实际过程与官方验证，不重跑已通过题；如评估效率，按有效探索/重复路径和输出类型分析，不凭轮数写特化修复。",
+    "result": "本次官方通过且自然完成，未扩大预算、切模型或外部代答。"
+  },
+  "20261019-my-agent-idle-remaining82-v1/kv-store-grpc": {
+    "category": "官方reward1、Agent自然完成",
+    "phenomenon": "04:17:23收齐reward1，官方7项检查全部通过；原生11轮completed，无trial异常。",
+    "cause": "没有未通过的官方检查或工具包装错误。仅确认本任务协议、服务及功能检查通过，不由此证明所有并发/持久化场景。",
+    "evidence": "verifier/test-stdout.txt为7 passed in 0.07s，覆盖协议文件、生成、服务运行、真实握手及功能。11次API均HTTP200且完整completed、无capture error；11条命令有结果、无包装错误，事件连续。",
+    "next_steps": "保留实际模型/工具调用和官方判分，不重跑通过题，继续原队列。",
+    "result": "官方通过并自然结束，无模型/固定快照/官方预算/判分变更。"
+  },
+  "20261019-my-agent-idle-remaining82-v1/hf-model-inference": {
+    "category": "官方reward1、Agent自然完成",
+    "phenomenon": "03:50:38收齐reward1，模型下载、服务运行、情感接口及错误处理4项检查全部通过；原生12轮completed，无trial异常。",
+    "cause": "没有未通过官方检查或工具包装错误。过程中缺ps/curl后使用Python请求健康端点成功，不应只凭缺辅助命令判整题失败，也不能把复合命令exit0当作ps检查成功。",
+    "evidence": "原trial reward1、exception为空；verifier/test-stdout.txt为4 passed in 5.90s。12次模型API均HTTP200且完整completed、无capture error；12条命令有结果、无包装错误，事件连续。",
+    "next_steps": "保留原始调用与官方验证，不重跑通过题；继续同一固定快照和预算的原队列，不由本次通过推断所有模型部署/接口场景都可靠。",
+    "result": "本次官方通过且自然完成，未切模型、改预算/判分或外部代答。"
+  },
+  "20261019-my-agent-idle-remaining82-v1/headless-terminal": {
+    "category": "官方reward1、Agent自然完成",
+    "phenomenon": "03:40:24收齐reward1，官方7项检查全部通过；原生42轮completed，无trial异常。",
+    "cause": "没有未通过的官方检查或工具包装错误。检查涵盖交互/非交互命令、取消、启动文件、会话状态及后台命令，不能从本次成功推断所有终端行为都已验证。",
+    "evidence": "原trial reward1、exception为空；verifier/test-stdout.txt为7 passed in 14.19s。42次API均HTTP200且完整completed、无capture error；45条命令均有结果、无包装错误，事件连续。",
+    "next_steps": "保留实际模型/工具过程和官方验证，不重跑已通过题，继续原串行队列。",
+    "result": "本次官方通过且自然结束，未切换模型、改变预算/快照/判分或注入答案。"
+  },
+  "20261019-my-agent-idle-remaining82-v1/gpt2-codegolf": {
+    "category": "官方reward1，同时Agent900秒超时、无正常final；自测发现差异后诊断未收束",
+    "phenomenon": "03:32:52收齐官方reward1、1项通过，但Agent03:32:20达到官方900秒、AgentTimeoutError，无native final。RPC57已交付4957字节C源码及样例输出，RPC58又报告7个分词MISMATCH，最后仍在诊断。",
+    "cause": "时间包含权重/词表探查、依赖安装及公开模型对照、实现调试与代码大小约束，末段有真实新分词差异，不宜归为无意义重复自测。官方检查通过不足以证明所有输入等价，当前差异也未被新的独立实验分解根因。没有120秒模型总deadline复发或Provider故障证据，不能单题证明通用Agent架构必然缺陷。",
+    "evidence": "20261020-gpt2-timeout-audit-0339-v1保存官方1分/900秒异常、验证stdout、60条工具记录、原RPC58的7项差异及原C源码字面编辑链重建。61次HTTP200中60次完整、1次cancelled，用量未知不按0；命令无包装异常、事件连续。源码重建4957字节与RPC57长度一致，但缺原文件哈希，不冒称独立证明最终文件完全一致。",
+    "next_steps": "按用户规则保留官方通过及运行超时两个维度，继续队列，不要求零异常门禁。独立验证通用多约束/边界覆盖与依赖开销，不写题目特化、不提前强制收尾、不改官方预算/评分或中途换快照。若修复另建版本及成绩。",
+    "result": "已完成异常复盘和数据型源码恢复，无编译执行、模型调用、新答案或官方重判。官方1分保留，未宣称自然完成或扩展输入全部正确。"
+  },
+  "20261019-my-agent-idle-remaining82-v1/gcode-to-text": {
+    "category": "官方reward1、Agent自然完成",
+    "phenomenon": "03:08:39收齐reward1，文件存在及内容两项检查通过；原生84轮completed，无trial异常。",
+    "cause": "未发现未通过的官方检查或工具包装错误。过程中存在渲染、字符形状比较与逐步缩小歧义，不因调用次数多就认定死循环，也不由单题成功推断全部图形识别可靠性。",
+    "evidence": "verifier/test-stdout.txt为2 passed in 0.02s；84次API均HTTP200且完整completed、无capture error；83条命令有结果、无包装错误，事件连续。",
+    "next_steps": "保留实际探索、模型收发、工具及判分记录，不重跑通过题；如做效率分析应依据重复路线和新增证据而非仅看调用次数。",
+    "result": "本次官方通过且自然结束，无外部答案注入、模型切换或官方预算放大。"
+  },
+  "20261019-my-agent-idle-remaining82-v1/git-leak-recovery": {
+    "category": "官方reward1、Agent自然完成",
+    "phenomenon": "03:10:28收齐reward1，官方5项检查通过；原生8轮completed，无trial异常。",
+    "cause": "没有未通过的官方检查。仅确认隔离评测仓库的本次任务通过，不代表项目真实凭据或外部仓库已被审计/修改。",
+    "evidence": "验证输出5项PASSED，覆盖恢复文件、提交/不可达对象检查、正常提交保留及仓库内容校验；8次API全部完整、无capture error；8条命令有结果、无包装错误，事件连续。",
+    "next_steps": "保留隔离任务的原始调用和验证证据；不在聊天/报告复述恢复内容，不重跑通过题，也不将任务内操作扩展到用户项目。",
+    "result": "官方通过且自然完成，无观察者代答、切模型或判分改动。"
+  },
+  "20261019-my-agent-idle-remaining82-v1/git-multibranch": {
+    "category": "官方reward1、Agent自然完成",
+    "phenomenon": "03:14:15收齐reward1，官方唯一端到端检查通过；原生13轮completed，无trial异常。",
+    "cause": "未发现未通过的官方检查，不将之前另一道Git服务配置题的身份前提争议直接套用到本题。",
+    "evidence": "verifier/test-stdout.txt为1 passed in 13.71s；13次API均HTTP200且完整completed、无capture error；11条命令有结果、无包装错误，事件连续。",
+    "next_steps": "保留真实模型、工具与官方验证，不重跑通过题，继续同一固定快照原队列。",
+    "result": "官方通过并自然交付，无外部补答案、预算扩大或模型切换。"
+  },
+  "20261019-my-agent-idle-remaining82-v1/fix-ocaml-gc": {
+    "category": "官方reward1、自然完成；中途两次工具unknown异常另计",
+    "phenomenon": "02:57:24收齐reward1，官方输出含基础40项通过及专项1项通过；原生76轮completed，无trial异常。RPC28/41分别约120秒后返回RuntimeError、timed_out=false及unknown。",
+    "cause": "没有未通过的官方检查。两次长Git查询/差异比较到命令预算返回不确定结果，Agent继续缩小范围查询并完成交付；返回模式与已独立复现的Harbor超时包装/消息丢失机制相符，不是模型流120秒总deadline复发。原异常消息及当时后台进程终止状态仍无法由当前记录确认。",
+    "evidence": "原trial reward1、exception为空；Agent执行02:24:57–02:46:49，官方验证02:46:50–02:57:16，其末尾为40 tests passed及1 passed in 0.05s。76次API均200且完整completed、无capture error；75条命令均有结果，RPC28/41为unknown，事件连续。原生完成后只读保存实际shared_heap.c、基础测试日志/退出文件与native final，在20261020-ocaml-observer-checkpoint-0251-v1/保留回执和哈希。",
+    "next_steps": "不重跑通过题，不以reward1掩盖中间工具异常。超时类型、原始原因与不确定进程状态的通用修复另作验证；当前快照和官方预算不变，继续原队列。",
+    "result": "本次官方通过且自然结束，官方验证耗时与Agent耗时分开记录；保留两次已恢复的工具异常，无外部代答、预算扩大或模型切换。"
+  },
+  "20261019-my-agent-idle-remaining82-v1/fix-code-vulnerability": {
+    "category": "官方reward1、Agent自然完成",
+    "phenomenon": "02:21:24收齐reward1，官方专项6项检查通过，项目原有367项测试也通过；原生20轮completed，无trial异常。",
+    "cause": "本次没有未通过官方检查或工具包装错误。仅确认当前任务范围的修复通过，不推断已排查全部潜在漏洞。",
+    "evidence": "verifier/test-stdout.txt为367 passed in 0.58s及专项6 passed in 0.03s；trial reward1、exception为空。20次API均HTTP200且完整completed、无capture error；26条命令均有结果、无包装错误，事件连续。",
+    "next_steps": "保留实际修改过程、模型收发及原始官方结果，不重跑通过题，不额外改变当前固定快照或判分。",
+    "result": "本次官方通过且自然完成，无外部代答、预算放大或模型切换。"
+  },
+  "20261019-my-agent-idle-remaining82-v1/filter-js-from-html": {
+    "category": "官方reward0；验证器标准化/契约争议待人工复核，附浏览器检查覆盖问题",
+    "phenomenon": "02:12:10收齐reward0，1项通过/1项失败；无害HTML检查称12个样例中3个变化。Agent129轮自然completed，无trial异常。官方XSS检查显示PASS，但28个浏览器批次中5个页面加载失败。",
+    "cause": "直接失败比较仅对原文进行BeautifulSoup默认序列化，未对过滤输出作同样标准化。日志差异集中于属性顺序与HTML空元素闭合写法。独立标准库解析三组实际失败对，结构/属性/文本事件均一致，强证据支持验证口径争议而非已证明内容破坏。另有验证器在加载失败时返回未发现alert的覆盖缺陷；它不直接解释无害比较的0分，也不能将官方XSS PASS当作完整安全证明。",
+    "evidence": "20261020-html-verifier-audit-0224-v1保存官方0分/失败stdout、132条工具记录、最终回答、3组实际失败对的独立解析对照与无害合成夹具。129次API均200且完整completed，无capture/包装错误，事件连续。5次Failed to load URL和源码失败返回False相互印证。中途文件快照后仍有RPC124/126修改，不冒充最终文件哈希。",
+    "next_steps": "原0分保留并交用户复核，不修改官方验证器、不注入隐藏样例。通用转换验收需统一两侧标准化或明确不变量，兼顾安全与无害保留；浏览器执行失败单列，不当成未检测到脚本。当前固定求解快照不变，不按样例排序写特化。",
+    "result": "已独立复核三组实际失败均有相同的无害HTML事件指纹，并确认5个浏览器批次没有有效加载结论。尚未证明过滤器全面安全，不私自改判通过，也不认定Agent需要为此比较方式做修复。"
+  },
+  "20261019-my-agent-idle-remaining82-v1/financial-document-processor": {
+    "category": "官方reward1、Agent自然完成",
+    "phenomenon": "02:19:01收齐reward1，7项官方检查全部通过；原生20轮completed，无trial异常。",
+    "cause": "未发现未通过的官方检查。不能仅由本次成功推断所有财务文档解析与目录操作场景都已验证。",
+    "evidence": "verifier/test-stdout.txt为7 passed in 1.18s，覆盖目录、发票及其他文件移动、汇总文件结构内容与原目录清空。20次API均200且完整completed、无capture error；28条命令均有结果、无包装错误，事件连续。",
+    "next_steps": "保留真实模型、工具及官方验证记录，不重跑通过题，继续同一快照原队列。",
+    "result": "官方通过且自然完成，没有外部代答、切模型、预算放大或判分变更。"
+  },
+  "20261019-my-agent-idle-remaining82-v1/feal-linear-cryptanalysis": {
+    "category": "官方reward1、Agent自然完成",
+    "phenomenon": "01:37:30收齐官方reward1，唯一检查通过；原生23轮completed，无trial异常。",
+    "cause": "未发现未通过的官方检查或工具包装错误。当前只能确认本次任务和固定配置的成功，不能推断所有类似任务的可靠性或从题名倒推实际采用的技术路线。",
+    "evidence": "原trial reward1、exception为空；verifier/test-stdout.txt为1 passed in 0.02s。23次API均HTTP200且完整completed、无capture error；22条命令均有结果、无包装错误，事件序号连续。",
+    "next_steps": "保留原始模型、工具和官方验证过程，不重跑通过题、不挑最好结果，继续同一快照原队列。",
+    "result": "本次官方通过且自然结束，没有外部补答案、模型切换或官方预算改动。"
+  },
+  "20261019-my-agent-idle-remaining82-v1/feal-differential-cryptanalysis": {
+    "category": "官方reward1、自然完成；中途工具unknown异常已恢复，单独保留",
+    "phenomenon": "01:32:43收齐官方reward1，唯一检查通过；原生23轮completed，无trial级异常。RPC7在300.128秒后返回RuntimeError、timed_out=false和unknown，不能报成全程无工具异常。",
+    "cause": "没有未通过的官方检查。中途长实验执行失去确定结果，Agent随后检查环境、改变实验规模/方法并继续成功；其300秒返回与前述Harbor超时包装机制相符，但原异常消息未保存，不能逐字还原或据此证明后台进程当时已全部终止。",
+    "evidence": "原trial官方reward1、exception为空，verifier/test-stdout.txt为1 passed in 1.29s。23次API均HTTP200且完整completed、无capture error；22条命令都有结果，RPC7为unknown，事件连续。RPC8检查环境时ps/free未安装，不能将该命令整体exit0当作进程检查成功；后续RPC9/10有新的实际结果。",
+    "next_steps": "保留原始命令/模型/验证证据，不重跑通过题或改成绩。跨任务的超时原因丢失问题已在视频审计中独立复现；后续通用修复需验证原始原因、有效资源与不确定进程状态，不在当前固定快照中途变更。",
+    "result": "本次官方通过且自然完成，已恢复的中间工具异常单列；不将成功掩盖为全程零异常，也不将一次必要的路线调整视作死循环。原队列继续。"
+  },
+  "20261019-my-agent-idle-remaining82-v1/extract-moves-from-video": {
+    "category": "官方reward0且Agent1800秒超时；资源/求解与交付策略，含已验证的工具超时映射接入缺陷",
+    "phenomenon": "01:16:55官方Agent预算1800秒耗尽，01:17:51收齐reward0；验证器两项均因/app/solution.txt不存在失败。RPC79已写247行candidate.txt，但未交付到要求路径，内容未正式评分。",
+    "cause": "首次8进程OCR耗时590.123秒仅产生约40份文本，随后清理残留进程、限OMP线程并改采样，380帧完成，再做OCR/时间序列对齐，超时前仍未交付。1CPU配置与nproc22构成资源误判线索，但尚无同输入单变量吞吐A/B。已独立确认Harbor执行超时抛RuntimeError，而桥接仅按TimeoutError判断，导致timed_out=false且丢弃异常消息；此为接入观测缺陷，不直接证明它单独导致本题失败。",
+    "evidence": "20261020-video-timeout-audit-0124-v1保留官方结果/失败输出、85条完整工具调用、原候选、逐调用耗时、安装Harbor源码读取回执及冻结桥接AST判断的独立模拟异常检查。86次HTTP200中85次完整、1次closed_early；最后用量未知。85条命令有结果，RPC10/12为RuntimeError/unknown，事件连续，无正常final。",
+    "next_steps": "冻结本批求解快照和原0分；另外验证配额感知的并发/线程与耗时小样本、带原始原因及不确定进程状态的超时结果、要求路径的增量交付与恢复。不用延长预算、强制提前收尾、复制未验收草稿或本题命令特化代替通用修复。重负载A/B不与当前正式题并发。",
+    "result": "已完成失败复核、原始证据保存和超时映射机制独立复现；尚未修改生产代码、验证修复版或证明候选答案正确。官方0分和Agent超时独立保留，原队列继续下一题。"
+  },
+  "20261019-my-agent-idle-remaining82-v1/extract-elf": {
+    "category": "官方reward0：覆盖率不足；模型保守过滤/验收策略，直接缺失键来源待补证",
+    "phenomenon": "00:46:29收齐reward0。已输出值通过与参考共同地址的一致性检查，但实际参考键覆盖仅66.6667%，低于75%；原生27轮completed，无trial异常。",
+    "cause": "Agent为规避有/无符号解释分歧，RPC18自行丢弃最高位为1的值，后续只检查JSON格式、条数与同脚本重复输出，不足以证明未知参考集合覆盖率。独立合成无符号数据夹具中，恢复的原最终脚本仍输出正确值，却只覆盖2/3；早期未过滤原版本3/3。该实验验证过滤可导致漏值，不证明真实官方缺失键全部由此过滤导致，还需逐键/内存区间对照。",
+    "evidence": "20261020-elf-coverage-audit-0053-v1保存原官方失败、27次完整API/26条完整命令、最终JS及其SHA256匹配RPC19、无可执行代码的合成ELF夹具和两版本真实Node结果。官方test_output为1 passed/1 failed，66.67%覆盖断言；API无capture error、命令无包装异常、事件连续。没有运行未知原生二进制、参考解法或新Agent调用。",
+    "next_steps": "官方0分保留，不将合成夹具100%当本题修复通过。后续使用明确整数口径、边界与值分布变化的非题目专用夹具，独立验收正确性和覆盖率两项；区分文件读取范围不足与过滤损失，再决定通用提示/验证策略。不能硬编码目标地址或隐藏参考答案，不在当前基线中途修改求解快照。",
+    "result": "已复现过滤导致低覆盖的通用失效机制；真实官方缺失键的完整因果分解尚未完成，Agent修复和重跑均未做，不伪称已解决。原队列继续视频任务。"
+  }
+}
