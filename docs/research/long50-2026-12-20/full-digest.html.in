@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>My-Agent · 50 道长任务复测</title>
+<style>
+:root{--ink:#162944;--muted:#576980;--green:#057063;--red:#b13e23;--line:#d9e2e9}
+*{box-sizing:border-box}
+body{margin:0;background:#f4f6f9;color:var(--ink);font:15px/1.55 system-ui,"Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1180px;margin:auto;padding:34px 22px 64px}
+header{border-top:4px solid var(--ink);padding:24px 0 15px}
+.caps{color:var(--green);font-size:13px;font-weight:700;letter-spacing:1.5px}
+h1,h2,p{margin:6px 0 10px}h1{font-size:clamp(25px,4vw,38px);letter-spacing:-.6px}
+h2{font-size:21px;margin-top:30px}
+p,small{color:var(--muted)}small{font-size:13px;display:block}
+.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+.card,section{background:white;border:1px solid var(--line);border-radius:10px}
+.card{padding:16px 18px}.card strong{display:block;font-size:27px}
+section{overflow-x:auto}table{border-collapse:collapse;width:100%;white-space:nowrap}
+th,td{text-align:right;padding:11px 14px;border-bottom:1px solid #e4eaf0}
+th{background:#eaf0f5;font-size:13px;color:#405574}
+th:first-child,td:first-child{text-align:left}tr:last-child td{border-bottom:none}
+tr.new{font-weight:650;background:#e8f6f3}tr.old{color:var(--muted)}
+.good{color:var(--green)}.bad{color:var(--red)}
+#list td:nth-child(2),#list th:nth-child(2){text-align:left}
+#list td{padding:10px 12px;font-size:14px}
+#list tr:hover{background:#edf5fa}
+nav{display:flex;gap:6px;flex-wrap:wrap;margin:12px 0}
+button,select,input{font:inherit;color:var(--ink);background:white;border:1px solid #bac9d6;border-radius:6px;padding:6px 12px}
+button,select{cursor:pointer}button[aria-pressed=true]{color:white;background:#1b3857;border-color:#1b3857}
+input{width:155px;margin-left:auto}
+a{color:var(--green);text-underline-offset:3px}
+#detail{max-height:660px}#detail th{position:sticky;top:0}
+footer{margin-top:16px;font-size:14px}
+@media(max-width:820px){.cards{grid-template-columns:repeat(2,1fr)}main{padding:16px 10px}.card{padding:10px}.card strong{font-size:22px}input{margin-left:0}}
+</style>
+<main>
+<header><div class="caps">LONGBENCH V2 &nbsp; / &nbsp; 50 道改编长任务</div>
+<h1>加入工具结果摘要后，哪些题发生了变化？</h1>
+<p>My-Agent 新旧版本逐题配对 · DeepSeek 官方 deepseek-flash · 64K 窗口 · 同一份题面与分页</p></header>
+<div id="cards" class="cards"></div>
+<h2>四套 Agent 的成绩</h2>
+<p>完全通过要求原题选项、三个历史编号及格式全部正确。新版 50 题各跑一次，其他记录均取自上轮。</p>
+<section><table><thead><tr><th>版本</th><th>完全通过</th><th>通过率</th><th>原题答对</th><th>编号全对</th><th>交卷</th><th>总 Token（万）</th><th>平均耗时</th></tr></thead><tbody id="ranking"></tbody></table></section>
+<h2>开销分解</h2>
+<section><table><thead><tr><th>指标</th><th>旧版</th><th>新版</th><th>相对变化</th></tr></thead><tbody id="cost"></tbody></table></section>
+<p>总 Token 包含重复历史、缓存和辅助请求。执行时间按每道题的实际耗时统计，受并发和服务响应速度影响。P90 取排序后第 45 个值。</p>
+<h2>逐题对照</h2>
+<p>下表按旧版 → 新版展示，编号按正确个数计。选择筛选条件可查看具体题目。</p>
+<nav><span id="filters"></span>
+<input id="search" placeholder="搜索题号或标题" aria-label="搜索题号或标题">
+<select id="order" aria-label="排列题目"><option value="0">原题顺序</option><option value="1">Token 增加最多</option><option value="2">Token 节省最多</option><option value="3">耗时增加最多</option><option value="4">耗时缩短最多</option></select></nav>
+<section id="detail"><table id="list"><thead><tr><th>题号</th><th>题目</th><th>变化</th><th>选项</th><th>编号</th><th>Token（万）</th><th>耗时（秒）</th><th>新版辅助调用</th></tr></thead><tbody id="tasks"></tbody></table></section>
+<footer><p>所有版本均沿用评测代理的 high 推理强度和 8,192 Token 生成上限，含辅助请求。新版工具结果描述和摘要分别限制为 64 和 192 Token。单次配对可用于定位差异，无法单独证明因果。</p>
+<a href="paired.csv">配对 CSV</a> · <a href="trace.json">新版请求轨迹</a> · <a href="summary.json">汇总数据</a> · <a href="../method.md">原评测方法</a></footer>
+</main>
+<script>
+const {scores,summary,names,titles}=__DATA__;
+const el=id=>document.getElementById(id), rows=Object.entries(scores), A=summary.old, B=summary.new;
+const fmt=n=>n.toLocaleString("zh-CN",{maximumFractionDigits:2}), wan=n=>(n/10000).toFixed(1);
+const pct=(a,b)=>a===0?'—':((b>a?'+':'')+((b/a-1)*100).toFixed(1)+'%');
+const win=A.joint_vs_new.won.length, loss=A.joint_vs_new.lost.length;
+el("cards").innerHTML=[
+ ["完全通过",A.joint+" → "+B.joint+" 题","新增 "+win+" 题，退化 "+loss+" 题"],
+ ["原通过题保留",(A.joint-loss)+" / "+A.joint,"保留率 "+((A.joint-loss)*100/A.joint).toFixed(1)+"%"],
+ ["总 Token",pct(A.total,B.total),wan(A.total)+" → "+wan(B.total)+" 万"],
+ ["平均耗时",pct(A.seconds,B.seconds),fmt(A.mean_seconds)+" → "+fmt(B.mean_seconds)+" 秒"]
+].map(([label,n,info])=>'<div class="card">'+label+'<strong>'+n+'</strong><small>'+info+'</small></div>').join('');
+const line=(cells,cls='')=>'<tr class="'+cls+'">'+cells.map(c=>'<td>'+c+'</td>').join('')+'</tr>';
+el("ranking").innerHTML=Object.keys(names).filter(k=>k!='old').sort((a,b)=>summary[b].joint-summary[a].joint).concat('old').map(k=>{
+ const r=summary[k];return line([names[k],r.joint+'/'+r.n,r.joint*2+'%',r.public,r.all_ids,r.completed,wan(r.total),fmt(r.mean_seconds)+' 秒'],k)
+}).join('');
+el("cost").innerHTML=Object.entries({main_tokens:'主请求 Token',summary_tokens:'辅助请求 Token',total:'总 Token',uncached:'未命中缓存的输入',cached:'缓存命中输入',output:'输出 Token',main_calls:'主请求次数',aux_calls:'辅助请求次数',calls:'总请求次数',seconds:'累计耗时（秒）',median_seconds:'耗时中位数（秒）',p90_seconds:'耗时 P90（秒）'}).map(([k,name])=>line([name,fmt(A[k]),fmt(B[k]),pct(A[k],B[k])])).join('');
+const states=['仍未通过','转为通过','退化','保持通过'];
+const change=r=>states[r.old.joint*2+r.new.joint];
+const group=['全部','退化','转为通过','保持通过','仍未通过','旧版通过','三道编号错题'];
+const match=(g,key,r)=>g==='全部'||g===change(r)||(g==='旧版通过'&&r.old.joint===1)||(g==='三道编号错题'&&['S197','S50','S55'].includes(key));
+const filter=el('filters'), search=el('search'), order=el('order');
+let mode='全部';
+function draw(){
+ const query=search.value.toLowerCase().trim();
+ const items=rows.filter(([key,r])=>match(mode,key,r)&&(key+titles[key]).toLowerCase().includes(query));
+ const i=+order.value, field=i>2?'seconds':'total',delta=r=>r.new[field]-r.old[field];
+ if(i)items.sort((a,b)=>(delta(b[1])-delta(a[1]))*(i%2?1:-1));
+ el('tasks').innerHTML=items.map(([key,r])=>{
+  const pair=fn=>fn(r.old)+' → '+fn(r.new), state=change(r);
+  const label=state==='退化'?'bad':state==='转为通过'?'good':'';
+  return line([key,titles[key],'<b class="'+label+'">'+state+'</b>',pair(x=>!x.completed?'未交':x.public?'对':'错'),pair(x=>x.completed?x.ids_correct:'—'),pair(x=>wan(x.total)),pair(x=>x.seconds.toFixed(1)),r.new.aux_calls])
+ }).join('')||'<tr><td colspan="8">没有符合条件的题目</td></tr>';
+ Array.from(filter.children).forEach((b,j)=>b.setAttribute("aria-pressed",String(group[j]===mode)));
+ el('detail').scrollTop=0;
+}
+group.forEach(g=>{const b=document.createElement('button');b.textContent=g+' '+rows.filter(([k,r])=>match(g,k,r)).length;b.onclick=()=>{mode=g;draw()};filter.appendChild(b)});
+search.oninput=draw;order.onchange=draw;draw();
+</script></html>
