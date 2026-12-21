@@ -44,11 +44,12 @@ def test_independent_limits_on_decoded_text(word):
 
 class Provider:
     name = "offline"
+    batches = ((1,), (2,), (3,), (4,), (5,))
 
-    def __init__(self, failure=None):
-        self.normal = []
-        self.digests = []
-        self.rolling = []
+    def __init__(self, failure: str | None = None):
+        self.normal: list[ModelRequest] = []
+        self.digests: list[ModelRequest] = []
+        self.rolling: list[ModelRequest] = []
         self.failure = failure
 
     async def generate(self, request: ModelRequest) -> ModelResponse:
@@ -66,19 +67,19 @@ class Provider:
             self.rolling.append(request)
             return ModelResponse(final_text='{"goal":"check orders"}')
         self.normal.append(request)
-        if len(self.normal) <= 3:
-            i = len(self.normal)
+        if len(self.normal) <= len(self.batches):
             return ModelResponse(
                 tool_calls=[
                     ToolCall(
                         call_id=f"read-{i}", name="read_text_file", arguments={"path": f"{i}.txt"}
                     )
+                    for i in self.batches[len(self.normal) - 1]
                 ]
             )
         return ModelResponse(final_text="done")
 
 
-async def build(root, provider, window=8192):
+async def build(root: Path, provider: Provider, window: int = 11500):
     store = SqlAlchemyEventStore(f"sqlite+aiosqlite:///{(root / 'test.db').as_posix()}")
     await store.initialize()
     results = LocalToolResultStore(root / "saved")
@@ -104,8 +105,8 @@ async def build(root, provider, window=8192):
     return loop, store, results
 
 
-def files(root):
-    for i in range(1, 4):
+def files(root: Path, count: int = 5) -> None:
+    for i in range(1, count + 1):
         (root / f"{i}.txt").write_text(f"RAW-{i}\n" + "log record\n" * 780, encoding="utf8")
 
 
@@ -113,15 +114,22 @@ def files(root):
 async def test_mask_replay_and_explicit_compaction(tmp_path: Path, failure):
     files(tmp_path)
     provider = Provider(failure)
-    loop, store, _ = await build(tmp_path, provider)
+    # Room for the three protected cycles and two older digests, not four files.
+    loop, store, _ = await build(tmp_path, provider, window=18000)
     try:
         result = await AgentService(loop, store).start(
             "check orders", model="offline", instructions=""
         )
         assert result.state.output == "done", result.state.error
         conversation = result.state.conversation_id
-        assert len(provider.normal) == 4
-        assert len(provider.digests) == 3
+        assert len(provider.normal) == 6
+        assert len(provider.digests) == 2
+        for i, req in enumerate(provider.normal[1:], 1):
+            for j in range(max(1, i - 2), i + 1):
+                assert any(
+                    item.call_id == f"read-{j}" and f"RAW-{j}" in (item.content or "")
+                    for item in req.items
+                )
         assert not provider.rolling
         for i, req in enumerate(provider.digests, 1):
             assert not req.tools
@@ -130,13 +138,15 @@ async def test_mask_replay_and_explicit_compaction(tmp_path: Path, failure):
             assert payload["task"] == ["check orders"]
             assert payload["arguments"] == {"path": f"{i}.txt"}
             assert f"RAW-{i}" in payload["output"]
-        assert result.state.usage.total_tokens == (0 if failure == "offline" else 3 * 243)
+        assert result.state.usage.total_tokens == (0 if failure == "offline" else 2 * 243)
         history = await store.load(result.state.run_id)
         metrics = measure_context_run(history, task_succeeded=True, elapsed_seconds=1)
-        assert metrics.summary_model_calls == 3
-        assert metrics.input_tokens == (0 if failure == "offline" else 600)
+        assert metrics.summary_model_calls == 2
+        assert metrics.input_tokens == (0 if failure == "offline" else 400)
         assert reduce_run(history).usage == result.state.usage
-        assert len([e for e in history if e.type == EventType.TOOL_RESULT_SUMMARY]) == 3
+        summaries = [e for e in history if e.type == EventType.TOOL_RESULT_SUMMARY]
+        assert [e.payload["call_id"] for e in summaries] == ["read-1", "read-2"]
+        assert all(e.payload["prompt_version"] == "tool-result-summary-v2" for e in summaries)
         assert any("RAW-1" in (i.content or "") for i in result.state.items)
         item = next(
             i
@@ -168,7 +178,9 @@ async def test_mask_replay_and_explicit_compaction(tmp_path: Path, failure):
         assert len(restarted.rolling) == 1
         body = restarted.rolling[0].model_dump_json()
         if not failure:
-            assert "RAW-" not in body and "timeout" in body and "日志" in body
+            assert "RAW-1" not in body and "RAW-2" not in body
+            assert all(f"RAW-{i}" in body for i in (3, 4, 5))
+            assert "timeout" in body and "日志" in body
         event = next(e for e in events if e.type == EventType.CONVERSATION_CONTEXT_COMPACTED)
         entries = event.payload["recovery_manifest"]["entries"]
         assert meta["result_ref"] in {e["result_ref"] for e in entries}
@@ -189,10 +201,10 @@ async def test_mask_replay_and_explicit_compaction(tmp_path: Path, failure):
 async def test_current_compaction_reuses_summaries(tmp_path):
     files(tmp_path)
     provider = Provider()
-    loop, store, _ = await build(tmp_path, provider)
+    loop, store, _ = await build(tmp_path, provider, window=17000)
     try:
         async for e in loop.start("check orders", model="offline", instructions=""):
-            if e.type == EventType.TOOL_RESULT_SUMMARY and e.payload["call_id"] == "read-3":
+            if e.type == EventType.TOOL_RESULT_SUMMARY and e.payload["call_id"] == "read-2":
                 state = reduce_run(await store.load(e.run_id))
                 event = await loop._v2_compact_current(e.run_id, state)
                 assert event.type == EventType.CONTEXT_COMPACTED
@@ -200,7 +212,115 @@ async def test_current_compaction_reuses_summaries(tmp_path):
         assert len(provider.rolling) == 1
         body = provider.rolling[0].model_dump_json()
         assert "timeout" in body and "RAW-" not in body
-        assert len(provider.digests) == 3
+        assert len(provider.digests) == 2
+    finally:
+        await store.close()
+
+
+async def test_three_batches_include_all_parallel_calls_after_rolling(tmp_path: Path):
+    files(tmp_path, count=6)
+    provider = Provider()
+    provider.batches = ((1,), (2,), (3, 4), (5,), (6,))
+    loop, store, _ = await build(tmp_path, provider, window=20100)
+    try:
+        result = await AgentService(loop, store).start(
+            "check orders", model="offline", instructions=""
+        )
+        assert result.state.output == "done", result.state.error
+        compacted = [e for e in result.events if e.type == EventType.CONTEXT_COMPACTED]
+        assert len(compacted) == 1
+        assert compacted[0].payload["source"]["retention"]["kept_model_cycles"] == 3
+        assert {e["call_id"] for e in compacted[0].payload["recovery_manifest"]["entries"]} == {
+            "read-1",
+            "read-2",
+        }
+        assert [
+            e.payload["call_id"] for e in result.events if e.type == EventType.TOOL_RESULT_SUMMARY
+        ] == ["read-1", "read-2"]
+        tail = provider.normal[-1].items
+        for i in (3, 4, 5, 6):
+            call, output = [item for item in tail if item.call_id == f"read-{i}"]
+            assert call.kind == "tool_call" and call.arguments == {"path": f"{i}.txt"}
+            assert output.kind == "tool_result" and f"RAW-{i}" in output.content
+    finally:
+        await store.close()
+
+
+@pytest.mark.parametrize(("window", "kept"), [(11500, 1), (14000, 2)])
+async def test_rolling_keeps_as_many_complete_batches_as_fit(tmp_path: Path, window, kept):
+    files(tmp_path)
+    if kept == 1:
+        # A tiny first cycle cannot free enough room even if removed in full.
+        (tmp_path / "1.txt").write_text("short", encoding="utf8")
+    provider = Provider()
+    provider.batches = ((1,), (2,), (3,))
+    loop, store, _ = await build(tmp_path, provider, window=window)
+    try:
+        result = await AgentService(loop, store).start(
+            "check orders", model="offline", instructions=""
+        )
+        assert result.state.output == "done", result.state.error
+        assert not provider.digests
+        assert len(provider.rolling) == 1
+        compacted = next(e for e in result.events if e.type == EventType.CONTEXT_COMPACTED)
+        assert compacted.payload["source"]["retention"]["kept_model_cycles"] == kept
+        for i in range(4 - kept, 4):
+            assert f"RAW-{i}" in provider.normal[-1].model_dump_json()
+        assert {e["call_id"] for e in compacted.payload["recovery_manifest"]["entries"]} == {
+            f"read-{i}" for i in range(1, 4 - kept)
+        }
+    finally:
+        await store.close()
+
+
+async def test_parallel_batch_compressed_together_keeps_both_originals(tmp_path: Path):
+    class BatchProvider(Provider):
+        async def generate(self, request: ModelRequest) -> ModelResponse:
+            if not request.tools:
+                return await super().generate(request)
+            self.normal.append(request)
+            if len(self.normal) == 1:
+                return ModelResponse(
+                    tool_calls=[
+                        ToolCall(
+                            call_id=f"file-{i}",
+                            name="read_text_file",
+                            arguments={"path": f"{i}.txt"},
+                        )
+                        for i in (1, 2)
+                    ]
+                )
+            return ModelResponse(final_text="done")
+
+    files(tmp_path)
+    provider = BatchProvider()
+    loop, store, results = await build(tmp_path, provider)
+    try:
+        result = await AgentService(loop, store).start(
+            "check orders", model="offline", instructions=""
+        )
+        assert result.state.output == "done", result.state.error
+        assert not provider.digests
+        assert len(provider.rolling) == 1
+        event = next(e for e in result.events if e.type == EventType.CONTEXT_COMPACTED)
+        assert event.payload["source"]["retention"]["kept_model_cycles"] == 0
+        assert event.payload["recovery"]["ref"] in provider.normal[-1].model_dump_json()
+        entries = event.payload["recovery_manifest"]["entries"]
+        assert {e["call_id"] for e in entries} == {"file-1", "file-2"}
+        context = ToolExecutionContext(run_id=result.state.run_id, workspace=tmp_path)
+        for entry in entries:
+            i = entry["call_id"][-1]
+            (tmp_path / f"{i}.txt").write_text("CHANGED", encoding="utf8")
+            ref = entry["result_ref"]
+            page = await ReadToolResultTool(results, store).execute(
+                {"ref": ref, "limit": 1}, context
+            )
+            assert f"RAW-{i}" in page["content"]
+            hits = await SearchToolResultTool(results, store).execute(
+                {"ref": ref, "query": f"RAW-{i}"}, context
+            )
+            assert hits["matches"]
+        validate_conversation_events(await store.load_conversation(result.state.conversation_id))
     finally:
         await store.close()
 
@@ -209,7 +329,7 @@ async def test_current_compaction_reuses_summaries(tmp_path):
 async def test_no_summaries_without_pressure_or_for_small_results(tmp_path, large):
     files(tmp_path)
     provider = Provider()
-    loop, store, _ = await build(tmp_path, provider, window=64000 if large else 8192)
+    loop, store, _ = await build(tmp_path, provider, window=64000 if large else 17000)
     try:
         if not large:
             (tmp_path / "1.txt").write_text("short", encoding="utf8")
@@ -220,7 +340,7 @@ async def test_no_summaries_without_pressure_or_for_small_results(tmp_path, larg
         if large:
             assert not provider.digests
         else:
-            assert len(provider.digests) == 2
+            assert len(provider.digests) == 1
             assert all("1.txt" not in req.items[0].content for req in provider.digests)
     finally:
         await store.close()

@@ -17,6 +17,7 @@ from my_agent.context.media import ContextMediaLimits, estimated_request_bytes, 
 from my_agent.context.protocol import ContextCompactionResult
 from my_agent.context.tokens import HeuristicTokenEstimator
 from my_agent.context.tool_data_boundary import TOOL_DATA_SYSTEM_RULE
+from my_agent.context.tool_summary import SummarySource
 from my_agent.context.tool_text import decode_tool_result
 from my_agent.domain.events import EventType
 from my_agent.domain.models import (
@@ -350,7 +351,7 @@ async def test_v2_does_not_drop_oversized_current_user_request(tmp_path: Path) -
 
 
 @pytest.mark.asyncio
-async def test_v2_clears_tool_result_before_summarizing(tmp_path: Path) -> None:
+async def test_v2_oversized_current_batch_goes_to_rolling_summary(tmp_path: Path) -> None:
     provider = _ToolProvider()
     compactor = _Compactor()
     store = InMemoryEventStore()
@@ -372,12 +373,13 @@ async def test_v2_clears_tool_result_before_summarizing(tmp_path: Path) -> None:
     )
     result = await AgentService(runtime, store).start("inspect", model="test", instructions="safe")
     assert result.state.status.value == "completed"
-    assert not compactor.inputs
+    assert len(compactor.inputs) == 1
     assert len(provider.requests) == 2
-    result_item = next(item for item in provider.requests[1].items if item.kind == "tool_result")
-    assert result_item.content is not None
-    assert "old_tool_result_cleared" in result_item.content
-    assert "tool-event://" in result_item.content
+    event = next(e for e in result.events if e.type == EventType.CONTEXT_COMPACTED)
+    assert event.payload["source"]["retention"]["kept_model_cycles"] == 0
+    assert event.payload["recovery_manifest"]["entries"][0]["call_id"] == "large-1"
+    assert not any(e.type == EventType.TOOL_RESULT_SUMMARY for e in result.events)
+    assert provider.requests[1].items[0].content == "inspect"
     saved = next(event for event in result.events if event.type == EventType.TOOL_COMPLETED)
     assert "LOG-DETAIL-" in saved.payload["output"]
     metrics = measure_context_run(
@@ -386,7 +388,7 @@ async def test_v2_clears_tool_result_before_summarizing(tmp_path: Path) -> None:
     assert metrics.task_succeeded
     assert metrics.model_calls == 2
     assert metrics.input_tokens == 220
-    assert metrics.summary_count == 0
+    assert metrics.summary_count == 1
     assert metrics.tool_result_reads == 0
 
 
@@ -480,6 +482,44 @@ def _image_result(index: int, *, name: str = "view_pdf_page") -> ModelInputItem:
     )
 
 
+def test_minimal_cleanup_protects_current_reads_and_searches_only_in_their_run(
+    tmp_path: Path,
+) -> None:
+    runtime = _runtime(tmp_path, _Provider([]), InMemoryEventStore(), _Compactor())
+    run_id, prior_id = uuid4(), uuid4()
+    old = ModelInputItem.tool_result("read", "read_text_file", "old" * 3000)
+    old.source_run_id = prior_id
+    previous = ModelInputItem.tool_result("previous", "read_text_file", "prior" * 1000)
+    current = [
+        ModelInputItem.tool_result("read", "tool_result_read", "raw" * 1500),
+        ModelInputItem.tool_result("search", "tool_result_search", "match" * 1000),
+    ]
+    request = ModelRequest(model="test", instructions="", items=[old, previous, *current])
+    protected = frozenset({"read", "search"})
+    pending: list[SummarySource] = []
+    masked = runtime._v2_mask_tool_results(
+        request,
+        run_id,
+        6500,
+        protected_calls=protected,
+        pending=pending,
+    )
+    assert runtime._v2_request_fits(masked, 6500)
+    assert [source.key for source in pending] == [(prior_id, "read")]
+    assert masked.items[1:] == request.items[1:]
+    pending.clear()
+    oversized = runtime._v2_mask_tool_results(
+        request,
+        run_id,
+        1000,
+        protected_calls=protected,
+        pending=pending,
+    )
+    assert not runtime._v2_request_fits(oversized, 1000)
+    assert oversized.items[-2:] == current
+    assert [source.key for source in pending] == [(prior_id, "read"), (run_id, "previous")]
+
+
 def test_unified_cleanup_is_fifo_across_text_and_images_and_preserves_sources(
     tmp_path: Path,
 ) -> None:
@@ -491,7 +531,7 @@ def test_unified_cleanup_is_fifo_across_text_and_images_and_preserves_sources(
     ]
     request = ModelRequest(model="test", instructions="safe", items=items)
     before = request.model_dump_json()
-    # Clearing the first batch (text + three images) leaves two images.
+    # The budget fits after clearing the text and three images.
     masked = runtime._v2_mask_tool_results(request, run_id, 19_000)
     assert runtime._v2_request_fits(masked, 19_000)
     assert all("old_tool_result_cleared" in (item.content or "") for item in masked.items[:4])
@@ -527,7 +567,7 @@ def test_provider_media_cap_triggers_cleanup_even_with_token_room(tmp_path: Path
     assert not runtime._v2_request_fits(request, 100_000)
     masked = runtime._v2_mask_tool_results(request, uuid4(), 100_000)
     assert runtime._v2_request_fits(masked, 100_000)
-    assert sum(len(image_references(item)) for item in masked.items) == 2
+    assert sum(len(image_references(item)) for item in masked.items) == 3
 
 
 def test_media_request_bytes_account_for_base64_and_crop_reencoding() -> None:
