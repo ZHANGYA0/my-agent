@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>上下文压缩后的长任务表现 · 四套 Agent 同题对照</title>
+<style>
+:root{--ink:#163336;--muted:#546469;--line:#d8e0dc;--teal:#006c62;--paper:#f4f5f0}
+*{box-sizing:border-box}body{margin:0;color:var(--ink);background:var(--paper);font:15px/1.6 "Segoe UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}main{max-width:1240px;margin:auto;padding:38px 32px}header{border-top:4px solid var(--teal)}small{font-size:12px;color:var(--teal);letter-spacing:1.5px;display:block;margin:14px 0 8px}
+h1{font-size:clamp(24px,3vw,37px);line-height:1.26;margin:8px 0 10px}h2{font-size:19px;margin:26px 0 10px}h3{font-size:16px;margin:0}p{margin:10px 0 15px}button,select,input{font:inherit;border:1px solid #b6c2c1;border-radius:6px;color:inherit;padding:7px 11px;background:white}button,select{cursor:pointer}button[aria-pressed=true]{background:#193d40;color:white;border-color:#193d40}#nav,#filters,#cards,.flex{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:14px 0}.flex{justify-content:space-between}.card,section{padding:16px;background:white;border:1px solid var(--line);border-radius:12px;min-width:0}.card{flex:1;min-width:205px}strong{font-size:34px}.card b{display:block;border-left:4px solid var(--color);padding-left:8px}.bar{height:6px;background:#e7edeb;margin:4px 0 11px;border-radius:4px;overflow:hidden}.bar div{background:var(--color);height:100%}.card p{font-size:14px;margin:3px 0}.muted,.note{font-size:13px;color:var(--muted)}section{overflow:auto}table{width:100%;border-collapse:collapse;white-space:nowrap;text-align:left;font-size:14px}td,th{border-bottom:1px solid #e7ece9;padding:9px 11px}th{color:var(--muted);font-weight:600;background:#fff}td button{background:none;padding:1px 0;border:0;color:var(--teal)}tbody tr:hover,tr.active{background:#f0f7f3}.sticky{max-height:430px;padding-top:0}.sticky th{position:sticky;top:0}td span{display:inline-block;border-radius:4px;padding:2px 7px;font-size:13px}.yes{background:#e0f3e9;color:#006046}.no{background:#f8ebdf;color:#943d17}.failed{background:#eeeef3;color:#555065}#charts{display:grid;grid-template-columns:1fr 1fr;gap:10px;min-width:720px}svg{display:block;width:100%;font-size:12px}.pair{display:flex;gap:2px;height:8px;min-width:110px}.pair i{display:block}a{color:#03685e}.status{font-weight:bold;color:#126e61}
+@media(max-width:790px){main{padding:20px 12px}.card{min-width:44%;padding:10px}.card p{font-size:12px}.card strong{font-size:29px}#nav button,select,input{font-size:13px;padding:6px}section{padding:10px}table{font-size:13px}}
+</style>
+<main>
+<header><small>LONG­BENCH V2　/　DEEPSEEK-FLASH　/　HIGH　/　64,000 TOKEN</small>
+<h1>上下文压缩后，还能答对并找回早期证据吗？</h1><div class="status" id="status"></div>
+<p>每题要求读完所有分页材料，回答原始选择题，并交回末页指定的早、中、晚三处版本编号。四套都使用 DeepSeek 官方 API。评测器不限制请求次数，每次最多输出 8,192 token。</p></header>
+<section id="findings" hidden></section>
+<div id="nav"></div><p class="note" id="desc"></p><div id="cards"></div>
+<h2>压缩、回读与交付</h2>
+<section><table><thead><tr><th>Agent</th><th>观察到压缩</th><th>清理旧结果</th><th>模型摘要</th><th>早期编号可见</th><th>消失后重现</th><th>超过 32 次</th><th>此后才通过</th></tr></thead><tbody id="evidence"></tbody></table>
+<p class="note">前三项统计题数，清理与摘要可以同时发生。“早期编号可见”的分母是模型输入里出现末页页尾的任务数，分子是第一次出现末页页尾时，早期编号仍在输入里的任务数。“消失后重现”统计早期编号曾在主要请求中消失、随后重现的题数。它不能单独证明模型用了哪一种回读工具。</p></section>
+<h2>逐题胜负</h2><section><table><thead><tr><th>对手</th><th>我们独自通过</th><th>结果相同</th><th>对手独自通过</th><th>精确双侧 p 值</th><th>胜 / 平 / 负</th></tr></thead><tbody id="paired"></tbody></table>
+<p class="note">比较同题是否完全通过。双侧 McNemar 精确检验只使用结果不同的配对，没有做多重比较校正。任务非随机抽样，每个条件只做一次，不能据此推断所有长任务的表现。</p></section>
+<h2>逐题检查</h2>
+<div id="filters"><input id="search" placeholder="搜索题号或题目" aria-label="搜索题号或题目"><select id="scope" aria-label="成绩筛选"><option value="all">全部成绩</option><option value="split">通过情况不同</option><option value="long">曾超过 32 次</option><option value="stop">有未交卷</option><option value="lost">有编号丢失后重现</option></select><span class="note" id="count"></span></div>
+<section class="sticky"><table><thead><tr><th>点击查看轨迹</th><th>页数</th><th>my-agent</th><th>Hermes</th><th>Pi</th><th>OpenClaw</th></tr></thead><tbody id="tasks"></tbody></table></section>
+<p class="note">每格依次显示选项结果、按位置正确的编号数、请求次数。未交卷记为未通过。题号使用原始数据中从 0 开始的行号。</p>
+<h2 id="title"></h2>
+<section id="view"><p class="note">横轴为请求次序，纵轴为可见的不同版本编号数。绿色竖线表示首次收到末页结尾，橙色竖线表示摘要相关请求，紫色圆点表示旧结果占位符增加。将鼠标放在圆点上查看用量。</p>
+<div id="charts"></div><table><thead><tr><th>Agent</th><th>结果</th><th>末次可见</th><th>编号正确</th><th>摘要次数</th><th>清理轮次</th><th>首次末页</th><th>请求次数</th><th>单次最大输入</th><th>总 token</th></tr></thead><tbody id="stats"></tbody></table>
+<p class="note" id="targets"></p></section>
+<h2>结果边界</h2>
+<p class="note">本实验改编了公开题，增加了文件导航和编号核对，不能直接与官方成绩比较。各自保留原生提示词、工具格式和上下文管理机制。旧结果被替换为引用和生成模型摘要分列。编号在输入中可见并不代表正文完整。服务端 token 统计包含缓存命中和重复历史。使用完整配对作分母。</p>
+<p><a href="README.md">研究结论</a>　<a href="method.md">方法</a>　<a href="per-task.csv">逐题 CSV</a>　<a href="summary.json">汇总</a>　<a href="trace.json">逐次请求</a></p></main>
+<script>
+const {rows,tracks,summary,manifest}=__DATA__;
+const names=['my-agent','Hermes','Pi','OpenClaw'], agents=names.map(v=>v.toLowerCase()),color=['#006859','#ae562b','#695595','#286392'];
+const $=s=>document.querySelector(s),all=s=>[...document.querySelectorAll(s)],fmt=x=>x.toLocaleString('en-US'),ratio=(n,d)=>d?n+' / '+d:'—';
+const outcome={answer:'已交卷',output_limit:'输出触顶',run_error:'运行异常',stream_failure:'响应流中断',timeout:'超时',other:'异常',balance:'余额不足',context_window:'上下文耗尽',native_turns:'内置轮数上限'};
+let group='full',current=[],selected='';
+const match=(a,code)=>rows.find(r=>r.agent===a&&r.case===code);
+const scopes={full:['全部配对','对所有已完成的四套同题记录计分。完全通过要求选对并按格式给出三个正确编号。'],compressed:['四套都发生压缩','仅保留能为四套框架都确认清理或摘要行为的题目。'],before_audit:['核对前已压缩','仅保留四套都在第一次读到核对清单前或同一请求中发生压缩的题目，以可见占位符或历史工具条数减少确认。'],old:['重跑的 10 题','使用上一轮完全相同的输入重跑，取消评测器的请求上限。'],new:['新增的 40 题','新增独立原文和问题，不包含上一轮题目。']};
+$('#status').textContent='已纳入 '+summary.ids.length+' / 50 道完整配对，已取得 '+summary.available+' / 200 条运行记录';
+const line=v=>v.completed?(v.public?'选对':'选错')+' · '+v.ids_correct+'/3':outcome[v.status]||v.status;
+function plot(v,i){
+ const call=tracks.filter(t=>t.case===v.case&&t.agent===v.agent),x=j=>31+j*405/Math.max(1,call.length-1),y=n=>126-90*n/v.pages;
+ let svg='<svg viewBox="0 0 464 154"><text x="8" y="18" fill="'+color[i]+'" font-size="15" font-weight="bold">'+names[i]+'</text>',dots='',prev=0,points='';
+ for(let n of [0,Math.ceil(v.pages/2),v.pages])svg+='<text x="5" y="'+(y(n)+3)+'">'+n+'</text><path stroke="#dde5e5" d="M31 '+y(n)+' H440"/>';
+ call.forEach((t,j)=>{
+ if(t.phase==='aux'||t.seq===v.audit_seq)svg+='<path d="M'+x(j)+' 28 V126" stroke="'+(t.phase==='aux'?'#efae53':'#79b796')+'" stroke-width="3"/>';
+ if(t.phase==='aux'||!t.input)return;
+ points+=x(j)+','+y(t.codes.length)+' ';
+ dots+='<circle cx="'+x(j)+'" cy="'+y(t.codes.length)+'" fill="'+(t.cleared>prev?'#ab2690':color[i])+'" r="'+(t.cleared>prev?4:2.8)+'"><title>第 '+t.seq+' 次 · '+t.codes.length+' 个编号 · 输入 '+fmt(t.input)+' · 输出 '+fmt(t.output||0)+'</title></circle>';prev=t.cleared;
+ });
+ return svg+'<polyline fill="none" stroke="'+color[i]+'" stroke-width="2" points="'+points+'"/>'+dots+'<text x="27" y="145">1</text><text x="420" y="145">'+call.length+'</text></svg>';
+}
+function select(k){selected=k;$('#view').hidden=!k;$('#title').textContent=k?k+'　'+manifest[k].title+' · 请求轨迹':'没有匹配题目';if(!k)return;
+all('#tasks tr').forEach(e=>e.classList.toggle('active',e.dataset.k===k));
+const vs=agents.map(a=>match(a,k));$('#charts').innerHTML=vs.map(plot).join('');
+const marks=str=>Array.from(str,x=>x==='1'?'✓':'×').join('　');
+$('#targets').textContent='两列标记按第 '+manifest[k].pick.join('、')+' 页的顺序排列。末次可见指最后一次主要请求中包含对应的编号文本，编号正确指最终交卷逐项匹配。';
+$('#stats').innerHTML=vs.map((v,i)=>'<tr>'+[names[i],line(v),marks(v.final_presence),v.completed?marks(v.hits):'未交卷',v.summary_events,v.clearing_steps,v.audit_seq||'未见',v.calls,fmt(v.peak),fmt(v.total)].map(z=>'<td>'+z+'</td>').join('')+'</tr>').join('')}
+function filter(){
+ const q=$('#search').value.trim().toLowerCase(),kind=$('#scope').value;
+ const ks=current.filter(k=>{if(!(k+manifest[k].title).toLowerCase().includes(q))return false;
+ const vs=agents.map(a=>match(a,k));return kind==='all'||(kind==='split'&&new Set(vs.map(v=>v.joint)).size>1)||(kind==='stop'&&vs.some(v=>!v.completed))||(kind==='long'&&vs.some(v=>v.over32))||(kind==='lost'&&vs.some(v=>v.returned_early))});
+ $('#count').textContent=ks.length+' 道';$('#tasks').innerHTML=ks.map(k=>'<tr data-k="'+k+'"><td><button>'+k+'　'+manifest[k].title+'</button></td><td>'+manifest[k].pages.length+'</td>'+agents.map(a=>{let v=match(a,k);return '<td><span class="'+(v.joint?'yes':v.completed?'no':'failed')+'">'+line(v)+' · '+v.calls+'次</span></td>'}).join('')+'</tr>').join('');
+ all('#tasks tr').forEach(b=>b.onclick=()=>select(b.dataset.k));select(ks.includes(selected)?selected:ks[0]);
+}
+function render(g){
+ group=g;current=summary.ids.filter(k=>g==='full'||g==='compressed'&&summary.confirmed.includes(k)||g==='before_audit'&&summary.preceded.includes(k)||g==='old'&&old.includes(k)||g==='new'&&!old.includes(k));
+ $('#desc').textContent=scopes[g][1];all('#nav button').forEach(b=>b.setAttribute('aria-pressed',String(g===b.dataset.group)));
+ const list=agents.map(a=>summary[g][a]);
+ $('#cards').innerHTML=list.map((v,i)=>'<div class="card" style="--color:'+color[i]+'"><b>'+names[i]+'</b><strong>'+ratio(v.joint,v.n)+'</strong> 完全通过<div class="bar"><div style="width:'+(v.n?100*v.joint/v.n:0)+'%"></div></div><p>已交卷 '+v.completed+'　选项对 '+v.public+'</p><p>编号全对 '+v.all_ids+'　摘要 '+v.summary_events+' 次</p><div class="note">'+fmt(v.total)+' token</div></div>').join('');
+ $('#evidence').innerHTML=list.map((v,i)=>'<tr>'+[names[i],v.compressed,v.elided,v.summarized,ratio(v.early_at_audit,v.audit_seen),v.returned_early,v.over32,v.correct_after32].map(x=>'<td>'+x+'</td>').join('')+'</tr>').join('');
+ $('#paired').innerHTML=agents.slice(1).map((a,i)=>{let w=0,l=0,n=current.length;for(let k of current){let d=match(agents[0],k).joint-match(a,k).joint;if(d>0)w++;if(d<0)l++}let p=1,b=1;for(let j=1;j<=Math.min(w,l);j++){b*=((w+l-j+1)/j);p+=b}p=Math.min(1,2*p/2**(w+l));return '<tr>'+[names[i+1],w,n-w-l,l,n?p.toPrecision(3):'—'].map(x=>'<td>'+x+'</td>').join('')+'<td><div class="pair">'+[w,n-w-l,l].map((x,j)=>'<i style="background:'+['#006859','#d5dedc','#b76539'][j]+';flex:'+x+'"></i>').join('')+'</div></td></tr>'}).join('');filter()}
+const old=['S15','S118','S278','S370','S38','S99','S109','S114','S210','S216'];
+for(const [k,v] of Object.entries(scopes)){let b=document.createElement('button');b.textContent=v[0];b.dataset.group=k;b.onclick=()=>render(k);$('#nav').append(b)}
+if(summary.ids.length===50){
+ const box=$('#findings');box.hidden=false;
+ const n=summary.preceded.length,m=summary.before_audit;
+ const joint=agents.map((a,i)=>names[i]+' '+m[a].joint).join('　·　');
+ box.innerHTML='<h3>核对前已处理上下文的 '+n+' 道题</h3><p>完全通过题数　'+joint+'</p><p class="note">这里的处理包括清理旧结果和生成摘要。my-agent 在 50 题中有 '+summary.full['my-agent'].summarized+' 题成功生成模型摘要。只看模型摘要，不能将窗口内的清理行为也算进去。</p><div id="examples" style="display:flex;flex-wrap:wrap;gap:8px"></div>';
+ for(const [k,t] of [['S444','编号重新出现'],['S197','早期编号未取回'],['S50','有编号却交错'],['S145','上下文耗尽'],['S473','响应流中断']]){
+  let b=document.createElement('button');b.textContent=k+'　'+t;
+  b.onclick=()=>{$('#search').value=k;$('#scope').value='all';render('full');select(k);$('#title').scrollIntoView({block:'start'})};
+  $('#examples').append(b)
+ }
+}
+$('#scope').onchange=filter;$('#search').oninput=filter;render('full')
+</script></html>

@@ -68,6 +68,7 @@ def measure_context_run(
         if event.type
         in {
             EventType.MODEL_COMPLETED,
+            EventType.TOOL_RESULT_SUMMARY,
             EventType.CONTEXT_COMPACTED,
             EventType.CONVERSATION_CONTEXT_COMPACTED,
             EventType.CONTEXT_COMPACTION_FAILED,
@@ -76,6 +77,7 @@ def measure_context_run(
     summary_model_calls = sum(
         event.type
         in {
+            EventType.TOOL_RESULT_SUMMARY,
             EventType.CONTEXT_COMPACTED,
             EventType.CONVERSATION_CONTEXT_COMPACTED,
             EventType.CONTEXT_COMPACTION_FAILED,

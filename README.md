@@ -25,6 +25,8 @@ Agents SDK 只作为对照组，不进入主 Runtime。
 
 统计方式、来源与原始单批成绩见[全题集评测结果汇总](docs/development/benchmark-results-2026-11-09.md)。均非官方榜单成绩。
 
+另见 [50 道长任务的新旧版配对复测](docs/research/long50-2026-12-20/full-digest/README.md)。在加入历史编号核对的 LongBench v2 改编题中，工具结果摘要版通过 33 题，旧版通过 28 题。总 Token 下降 23.2%，单题平均耗时增加 17.2%。
+
 ## 现在能做什么
 
 - 运行自研多轮 Agent loop；模型可在多轮中反复请求工具。

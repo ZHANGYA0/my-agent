@@ -13,9 +13,10 @@ from uuid import uuid4
 
 from pydantic import BaseModel, Field, ValidationError
 
+from my_agent.context import tool_summary
 from my_agent.context.protocol import ContextCompactionResult
 from my_agent.context.tool_text import render_tool_result
-from my_agent.domain.models import ModelInputItem, ModelRequest
+from my_agent.domain.models import ModelInputItem, ModelRequest, ModelResponse
 from my_agent.models.errors import ModelResponseIncompleteError
 from my_agent.models.protocol import ModelProvider
 from my_agent.observability.api_capture import api_capture_scope, current_capture_run_id
@@ -90,6 +91,34 @@ Do not invent facts."""
         self._reasoning_effort: Literal["minimal", "low", "medium", "high"] | None = (
             reasoning_effort
         )
+
+    def tool_summary_request(self, message: ModelInputItem, cap: int) -> ModelRequest:
+        # Reserve space for JSON and provider reasoning. Field limits are enforced
+        # separately on the decoded strings before they are saved or displayed.
+        return ModelRequest(
+            model=self._model,
+            instructions=tool_summary.PROMPT,
+            items=[message],
+            output_format="json_object",
+            reasoning_effort=self._reasoning_effort,
+            max_output_tokens=min(cap, self._max_output_tokens, 1024),
+        )
+
+    async def generate_tool_summary(self, request: ModelRequest) -> ModelResponse:
+        with self._observability.start_span(
+            MODEL_SPAN,
+            {
+                MODEL_NAME: request.model,
+                OPERATION: "tool_result_summary",
+                RUN_ID: current_capture_run_id() or "",
+            },
+        ) as span:
+            span.set_io("input", request)
+            response = await self._provider.generate(request)
+            span.set_io("output", response)
+            span.set_attribute(INPUT_TOKENS, response.usage.input_tokens)
+            span.set_attribute(OUTPUT_TOKENS, response.usage.output_tokens)
+            return response
 
     def request_for(self, items: list[ModelInputItem]) -> ModelRequest:
         """Reserve enough input room for the largest possible summary retry."""

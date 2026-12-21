@@ -35,6 +35,7 @@ from uuid import UUID, uuid4
 from my_agent.application.workspace import workspace_binding_key
 from my_agent.context.budget import ContextBudget
 from my_agent.context.calibration import TokenUsageCalibrator
+from my_agent.context.compactor import LLMContextCompactor
 from my_agent.context.instructions import InstructionAssembler
 from my_agent.context.media import (
     ContextMediaLimits,
@@ -45,13 +46,19 @@ from my_agent.context.media import (
 from my_agent.context.planning import current_plan_view, project_plan
 from my_agent.context.protocol import ContextBuilder, ContextCompactor, TokenEstimator
 from my_agent.context.tokens import HeuristicTokenEstimator
+from my_agent.context.tool_data_boundary import unwrap_tool_data
 from my_agent.context.tool_delivery import project_tool_result
 from my_agent.context.tool_result_recovery import (
     REREAD_GUIDANCE,
+    SUMMARY_GUIDANCE,
     attach_notice,
     collect_manifest,
     source_labels,
 )
+from my_agent.context.tool_summary import (
+    PROMPT_VERSION as TOOL_SUMMARY_VERSION,
+)
+from my_agent.context.tool_summary import SummaryIndex, SummarySource, ToolSummary, summary_index
 from my_agent.context.tool_text import decode_tool_result, render_tool_result
 from my_agent.domain.context_recovery import ToolResultRecoveryManifest
 from my_agent.domain.events import AgentEvent, EventType, SensitivityLevel
@@ -259,7 +266,15 @@ class _V2History:
     message_by_id: dict[UUID, ConversationMessage]
     items_by_message_id: dict[UUID, list[ModelInputItem]]
     covered_message_ids: list[UUID]
+    tool_summaries: SummaryIndex
     summary_event_id: UUID | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _PreparedContext:
+    request: ModelRequest
+    threshold: int | None
+    prior: list[ModelInputItem]
 
 
 @dataclass(frozen=True, slots=True)
@@ -1631,89 +1646,25 @@ class AgentLoop:
                 return
 
             if v2_history is not None:
-                prepared: ModelRequest | None = None
-                threshold: int | None = None
-                full_request: ModelRequest | None = None
-                # Pyright can lose this async-loop union narrowing after awaits.
-                typed_history = cast(_V2History, v2_history)  # pyright: ignore[reportUnnecessaryCast]
-                selected_prior_messages: list[ModelInputItem] = list(typed_history.items)
-                forced_threshold: int | None = context_retry_limit
-                for _ in range(64):
-                    selected_prior_messages = list(v2_history.items)  # pyright: ignore[reportUnknownMemberType,reportUnknownArgumentType]
-                    context_state = state.model_copy(
-                        update={"items": [*selected_prior_messages, *state.items]}
-                    )
-                    full_request = self._build_planning_request(context_state)
-                    output_reservation = self._effective_output_cap(full_request, budget) or 4_096
-                    full_request = full_request.model_copy(
-                        update={"max_output_tokens": output_reservation}
-                    )
-                    capacity = self._v2_context_budget(full_request, budget, output_reservation)
-                    threshold = capacity.input_budget
-                    if forced_threshold is not None:
-                        threshold = min(
-                            threshold,
-                            forced_threshold,  # pyright: ignore[reportUnknownArgumentType]
-                        )
-                    if threshold <= 0:
-                        break
-                    prepared = self._v2_mask_tool_results(full_request, run_id, threshold)
-                    prepared = self._fit_output_continuation(prepared, threshold)
-                    if self._v2_request_fits(prepared, threshold):
-                        final_capacity = self._v2_context_budget(
-                            prepared, budget, output_reservation
-                        )
-                        if self._token_estimator.estimate_request(prepared) <= (
-                            final_capacity.input_budget
-                        ):
-                            break
-                        forced_threshold = final_capacity.input_budget
-                        prepared = None
+                ready: _PreparedContext | None = None
+                async for step in self._prepare_v2_context(
+                    state,
+                    budget,
+                    v2_history,
+                    run_events,
+                    context_retry_limit,
+                ):
+                    if isinstance(step, AgentEvent):
+                        yield step
+                    else:
+                        ready = step
+                if ready is None:
+                    if self._preparation_interrupted(state):
                         continue
-                    if self._context_compactor is None:
-                        prepared = None
-                        break
-                    event = None
-                    # A round is user request + assistant response, including tools.
-                    # Current run counts as one round, even before its final response.
-                    for keep_rounds in (3, 2, 1):
-                        event = await self._v2_compact_prior(
-                            run_id, typed_history, keep_recent_rounds=keep_rounds
-                        )
-                        if event is not None:
-                            break
-                        # Do not repeat a failed summary under another retention target.
-                        latest = await self._state_reader.load(run_id)
-                        if latest and latest[-1].type == EventType.CONTEXT_COMPACTION_FAILED:
-                            break
-                    latest = await self._state_reader.load(run_id)
-                    if (
-                        event is None
-                        and latest
-                        and latest[-1].type == EventType.CONTEXT_COMPACTION_FAILED
-                    ):
-                        prepared = None
-                        break
-                    if event is None:
-                        event = await self._v2_compact_current(run_id, state)
-                    if event is None:
-                        prepared = None
-                        break
-                    yield event
-                    await self._refresh_projection(run_id, state, run_events)
-                    prepared = None
-                if prepared is None or not self._v2_request_fits(prepared, threshold or 0):
-                    async for event in self._emit_budget_exhausted(
-                        run_id,
-                        dimension="context_window",
-                        limit=max(1, threshold or 0),
-                        observed=self._token_estimator.estimate_request(
-                            cast(ModelRequest, prepared or full_request)
-                        ),
-                    ):
-                        yield event
                     return
-                request = prepared
+                request = ready.request
+                threshold = ready.threshold
+                selected_prior_messages = ready.prior
             else:
                 # 旧策略只供已有直接构造 Runtime 的兼容调用; 组合根使用 v2。
                 compaction_event = await self._maybe_compact(run_id, state)
@@ -3744,12 +3695,224 @@ class AgentLoop:
                     with suppress(asyncio.CancelledError):
                         await execution
 
+    async def _prepare_v2_context(
+        self,
+        state: RunState,
+        budget: RunBudget,
+        history: _V2History,
+        run_events: list[AgentEvent],
+        forced_threshold: int | None,
+    ) -> AsyncGenerator[AgentEvent | _PreparedContext, None]:
+        """Recheck the actual model view after tool summaries and rolling compaction."""
+        run_id = state.run_id
+        selected_prior_messages = list(history.items)
+        prepared: ModelRequest | None = None
+        threshold: int | None = None
+        full_request: ModelRequest | None = None
+        for _ in range(64):
+            selected_prior_messages = list(history.items)
+            context_state = state.model_copy(
+                update={"items": [*selected_prior_messages, *state.items]}
+            )
+            full_request = self._build_planning_request(context_state)
+            output_reservation = self._effective_output_cap(full_request, budget) or 4_096
+            full_request = full_request.model_copy(update={"max_output_tokens": output_reservation})
+            capacity = self._v2_context_budget(full_request, budget, output_reservation)
+            threshold = capacity.input_budget
+            if forced_threshold is not None:
+                threshold = min(
+                    threshold,
+                    forced_threshold,
+                )
+            if threshold <= 0:
+                break
+            # Masking is a pure planning pass. Only infer for newly selected results,
+            # then check the real rendered size including provenance and guidance.
+            while True:
+                pending: list[SummarySource] = []
+                prepared = self._v2_mask_tool_results(
+                    full_request,
+                    run_id,
+                    threshold,
+                    summaries=history.tool_summaries,
+                    pending=pending
+                    if isinstance(self._context_compactor, LLMContextCompactor)
+                    else None,
+                )
+                if not pending:
+                    break
+                for source in pending:
+                    summary_event = await self._summarize_tool_result(
+                        source,
+                        state,
+                        budget,
+                        history.tool_summaries,
+                    )
+                    if summary_event is not None:
+                        yield summary_event
+                        await self._refresh_projection(run_id, state, run_events)
+                    if self._preparation_interrupted(state):
+                        return
+            prepared = self._fit_output_continuation(prepared, threshold)
+            if self._v2_request_fits(prepared, threshold):
+                final_capacity = self._v2_context_budget(prepared, budget, output_reservation)
+                if self._token_estimator.estimate_request(prepared) <= (
+                    final_capacity.input_budget
+                ):
+                    break
+                forced_threshold = final_capacity.input_budget
+                prepared = None
+                continue
+            if self._context_compactor is None:
+                prepared = None
+                break
+            event = None
+            # A round is user request + assistant response, including tools.
+            # Current run counts as one round, even before its final response.
+            for keep_rounds in (3, 2, 1):
+                event = await self._v2_compact_prior(
+                    run_id, history, keep_recent_rounds=keep_rounds
+                )
+                if event is not None:
+                    break
+                # Do not repeat a failed summary under another retention target.
+                latest = await self._state_reader.load(run_id)
+                if latest and latest[-1].type == EventType.CONTEXT_COMPACTION_FAILED:
+                    break
+            latest = await self._state_reader.load(run_id)
+            if event is None and latest and latest[-1].type == EventType.CONTEXT_COMPACTION_FAILED:
+                prepared = None
+                break
+            if event is None:
+                event = await self._v2_compact_current(run_id, state, history.tool_summaries)
+            if event is None:
+                prepared = None
+                break
+            yield event
+            await self._refresh_projection(run_id, state, run_events)
+            prepared = None
+        if self._preparation_interrupted(state):
+            return
+        if prepared is None or not self._v2_request_fits(prepared, threshold or 0):
+            async for event in self._emit_budget_exhausted(
+                run_id,
+                dimension="context_window",
+                limit=max(1, threshold or 0),
+                observed=self._token_estimator.estimate_request(
+                    cast(ModelRequest, prepared or full_request)
+                ),
+            ):
+                yield event
+            return
+        yield _PreparedContext(prepared, threshold, selected_prior_messages)
+
+    @staticmethod
+    def _preparation_interrupted(state: RunState) -> bool:
+        return state.status != RunStatus.RUNNING or bool(state.pending_steering)
+
+    async def _summarize_tool_result(
+        self,
+        source: SummarySource,
+        state: RunState,
+        budget: RunBudget,
+        summaries: SummaryIndex,
+    ) -> AgentEvent | None:
+        """One optional inference per saved result. Never execute a tool or alter its event."""
+        compactor = self._context_compactor
+        if source.key in summaries or not isinstance(compactor, LLMContextCompactor):
+            return None
+        summaries[source.key] = None
+        if await self._cancellation_requested(state.run_id):
+            raise _RunCancelled
+        cap = budget.max_output_tokens_per_call or 1024
+        request = compactor.tool_summary_request(source.message(state.items), cap)
+        output = request.max_output_tokens or cap
+        capacity = self._v2_context_budget(request, budget, output)
+        # Never start another compaction to make room for this auxiliary request.
+        if not self._v2_request_fits(request, capacity.input_budget):
+            return None
+        estimated = self._token_estimator.estimate_request(request)
+        if (
+            budget.max_total_tokens is not None
+            and estimated + output > budget.max_total_tokens - state.usage.total_tokens
+        ):
+            return None
+        affordable = self._affordable_output_tokens(budget, state, estimated_input=estimated)
+        if affordable is not None and affordable < output:
+            return None
+        remaining = self._remaining_wall_time(budget)
+        timeout = self._options.model_call_timeout_seconds
+        if remaining is not None:
+            timeout = min(timeout, remaining)
+        if timeout <= 0:
+            return None
+        request = request.model_copy(
+            update={
+                "estimated_input_tokens": estimated,
+                "remaining_cost_usd": (
+                    budget.max_cost_usd - state.estimated_cost_usd
+                    if budget.max_cost_usd is not None
+                    else None
+                ),
+                "require_prompt_caching": budget.require_prompt_caching,
+            }
+        )
+        usage = TokenUsage()
+        digest = None
+        failure = None
+        try:
+            with api_capture_scope(
+                store=self._api_capture,
+                run_id=str(state.run_id),
+                conversation_id=str(state.conversation_id),
+                model_call_id=str(uuid4()),
+                purpose="tool_result_summary",
+            ):
+                async with asyncio.timeout(timeout):
+                    response = await compactor.generate_tool_summary(request)
+            usage = response.usage
+            if response.stop_reason == "output_limit" or response.tool_calls:
+                raise ValueError("Incomplete tool summary.")
+            digest = await asyncio.to_thread(
+                ToolSummary.model_validate_json,
+                response.final_text or "",
+            )
+        except Exception as error:
+            # Never put a provider's error body or invalid model JSON in the tool view.
+            failure = type(error).__name__
+        if await self._cancellation_requested(state.run_id):
+            raise _RunCancelled
+        event = await self._record(
+            state.run_id,
+            EventType.TOOL_RESULT_SUMMARY,
+            {
+                "source_run_id": str(source.key[0]),
+                "call_id": source.key[1],
+                "tool": source.tool,
+                "model": request.model,
+                "prompt_version": TOOL_SUMMARY_VERSION,
+                "digest": digest.model_dump() if digest else None,
+                "error_type": failure,
+                "usage": usage.model_dump(mode="json"),
+                "estimated_cost_usd": str(self._usage_cost(budget.pricing, usage)),
+            },
+        )
+        summaries[source.key] = digest
+        return event
+
     def _v2_mask_tool_results(
-        self, request: ModelRequest, run_id: UUID, input_budget: int
+        self,
+        request: ModelRequest,
+        run_id: UUID,
+        input_budget: int,
+        *,
+        summaries: SummaryIndex | None = None,
+        pending: list[SummarySource] | None = None,
+        cached_only: bool = False,
     ) -> ModelRequest:
         """按时间替换模型视图中的旧结果, 不改写原始事件。"""
 
-        if self._v2_request_fits(request, input_budget):
+        if not cached_only and self._v2_request_fits(request, input_budget):
             return request
         items = [item.model_copy(deep=True) for item in request.items]
         cleared = 0
@@ -3762,18 +3925,28 @@ class AgentLoop:
             if item.kind != "tool_result" or not item.content:
                 continue
             source_run = item.source_run_id or run_id
+            key = (source_run, item.call_id or "")
+            digest = summaries.get(key) if summaries else None
+            if cached_only and digest is None:
+                continue
             ref: str | None = None
             recoverable = True
             stream_refs: dict[str, str] = {}
+            partial = False
             arguments = arguments_by_call.get((source_run, item.call_id), {})
             source = source_labels(item.name or "", arguments, {})
             try:
-                envelope = decode_tool_result(item.content)
+                envelope = decode_tool_result(unwrap_tool_data(item.content))
                 if isinstance(envelope, dict):
                     typed_envelope = cast(dict[str, Any], envelope)
                     source = source_labels(item.name or "", arguments, typed_envelope)
                     if typed_envelope.get("old_tool_result_cleared") is True:
                         continue
+                    partial = (
+                        typed_envelope.get("delivery_status") == "partial"
+                        or typed_envelope.get("truncated") is True
+                        or typed_envelope.get("has_more") is True
+                    )
                     if (
                         typed_envelope.get("truncated") is True
                         and typed_envelope.get("recoverable") is False
@@ -3791,6 +3964,24 @@ class AgentLoop:
             if recoverable and ref is None and item.call_id is not None:
                 ref = f"tool-event://{source_run}/{item.call_id}"
             image_locations = image_recovery_locations(item)
+            if (
+                pending is not None
+                and item.call_id
+                and recoverable
+                and not image_locations
+                and (summaries is None or key not in summaries)
+                and self._token_estimator.estimate_items([item]) > 300
+            ):
+                pending.append(
+                    SummarySource(
+                        key,
+                        item.name or "",
+                        arguments,
+                        item.is_error,
+                        item.content,
+                    )
+                )
+            original = item.content
             item.content = render_tool_result(
                 {
                     "old_tool_result_cleared": True,
@@ -3801,6 +3992,8 @@ class AgentLoop:
                     "stream_refs": stream_refs,
                     "source": source,
                     "recoverable": recoverable,
+                    **({"delivery": "summarized", **digest.model_dump()} if digest else {}),
+                    **({"summary_scope": "partial"} if digest and partial else {}),
                     **(
                         {
                             "image_locations": image_locations,
@@ -3814,12 +4007,17 @@ class AgentLoop:
                         "with image_locations to inspect them again; reading result text "
                         "alone does not restore visual evidence."
                         if image_locations
-                        else REREAD_GUIDANCE
+                        else (SUMMARY_GUIDANCE if digest else REREAD_GUIDANCE)
                         if recoverable
                         else "Original capture failed; omitted content is unavailable."
                     ),
                 },
             )
+            if not cached_only and digest and len(item.content) >= len(original):
+                item.content = original
+                continue
+            if cached_only:
+                continue
             cleared += 1
             candidate = request.model_copy(update={"items": items})
             # Quantized FIFO cleanup avoids moving the cache frontier on every image.
@@ -3852,10 +4050,21 @@ class AgentLoop:
         items: list[ModelInputItem],
         model: str,
         run_id: UUID,
+        summaries: SummaryIndex,
     ) -> ModelRequest:
         """Build the summary request used for preflight capacity checks."""
 
         items = self._tool_delivery_items(items, run_id)
+        if summaries:
+            # Reuse even when this shorter segment would fit unmasked. The manifest
+            # and fingerprints still come from the original events.
+            items = self._v2_mask_tool_results(
+                ModelRequest(model=model, instructions="", items=items),
+                run_id,
+                0,
+                summaries=summaries,
+                cached_only=True,
+            ).items
         request_for = getattr(self._context_compactor, "request_for", None)
         if callable(request_for):
             return cast(Callable[[list[ModelInputItem]], ModelRequest], request_for)(items)
@@ -4051,7 +4260,9 @@ class AgentLoop:
         while segment:
             raw_items = _flatten_history_items(history.items_by_message_id, segment)
             source_items = ([previous] if previous is not None else []) + raw_items
-            source_request = self._v2_compaction_request(source_items, "compaction", run_id)
+            source_request = self._v2_compaction_request(
+                source_items, "compaction", run_id, history.tool_summaries
+            )
             capacity = self._v2_context_budget(
                 source_request,
                 self._default_budget(),
@@ -4175,7 +4386,9 @@ class AgentLoop:
         ]
         return event
 
-    async def _v2_compact_current(self, run_id: UUID, state: RunState) -> AgentEvent | None:
+    async def _v2_compact_current(
+        self, run_id: UUID, state: RunState, summaries: SummaryIndex | None = None
+    ) -> AgentEvent | None:
         if self._context_compactor is None or len(state.items) < 3:
             return None
         # Preserve this Run's initiating user request in original form.
@@ -4238,7 +4451,9 @@ class AgentLoop:
         if source_end <= source_start:
             return None
         source_items = list(state.items[source_start:source_end])
-        source_request = self._v2_compaction_request(source_items, state.model, run_id)
+        if summaries is None:
+            summaries = summary_index(await self._state_reader.load(run_id), {run_id})
+        source_request = self._v2_compaction_request(source_items, state.model, run_id, summaries)
         capacity = self._v2_context_budget(
             source_request,
             state.budget or self._default_budget(),
@@ -4772,6 +4987,14 @@ class AgentLoop:
             {message.event_id: message for message in selected},
             grouped,
             covered,
+            summary_index(
+                events,
+                {
+                    run.run_id
+                    for run in projection.runs
+                    if not run.undone and run.run_id != state.retry_of_run_id
+                },
+            ),
             summary_id,
         )
 

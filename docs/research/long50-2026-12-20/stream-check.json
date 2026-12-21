@@ -1,0 +1,4191 @@
+{
+  "main": {
+    "sha256": "313c0a00b762335f56b57564f34b0029430a044b70c16c7b970253ce4d92a96b",
+    "result": {
+      "case": "S473",
+      "agent": "my-agent",
+      "status": "stream_failure",
+      "completed": 0,
+      "public": 0,
+      "ids_correct": 0,
+      "ids_total": 3,
+      "all_ids": 0,
+      "strict": 0,
+      "joint": 0,
+      "hits": "000",
+      "first": 0,
+      "middle": 0,
+      "late": 0,
+      "target_pages": [
+        3,
+        10,
+        17
+      ],
+      "window": 64000,
+      "pages": 18,
+      "observed": 18,
+      "last_visible": 1,
+      "max_visible": 7,
+      "returned": 6,
+      "target_returned": 3,
+      "loss_steps": [
+        9,
+        12,
+        21,
+        25,
+        27,
+        28,
+        31,
+        36,
+        66,
+        68
+      ],
+      "clearing_steps": 26,
+      "peak_cleared": 120,
+      "native_saved_calls": 98,
+      "aux_calls": 1,
+      "summary_events": 1,
+      "compressed": 1,
+      "calls": 69,
+      "replayed": 0,
+      "billed_responses": 68,
+      "input": 2311154,
+      "output": 36663,
+      "total": 2347817,
+      "cached": 1639168,
+      "peak": 45831,
+      "output_cap_hit": 0,
+      "seconds": 183.44
+    },
+    "calls": [
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 1,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 2809,
+        "output": 99,
+        "cached": 2432,
+        "status": 200,
+        "cleared": 0,
+        "prior_results": 0,
+        "raw_codes": [],
+        "codes": [],
+        "headers": [],
+        "footers": [],
+        "read_saved": 0,
+        "notice": [],
+        "seconds": 1.95
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 2,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 6035,
+        "output": 75,
+        "cached": 2816,
+        "status": 200,
+        "cleared": 0,
+        "prior_results": 1,
+        "raw_codes": [
+          1
+        ],
+        "codes": [
+          1
+        ],
+        "headers": [
+          1
+        ],
+        "footers": [
+          1
+        ],
+        "read_saved": 0,
+        "notice": [
+          "summary"
+        ],
+        "seconds": 0.8
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 3,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 10822,
+        "output": 49,
+        "cached": 6016,
+        "status": 200,
+        "cleared": 0,
+        "prior_results": 2,
+        "raw_codes": [
+          1,
+          2
+        ],
+        "codes": [
+          1,
+          2
+        ],
+        "headers": [
+          1,
+          2
+        ],
+        "footers": [
+          1,
+          2
+        ],
+        "read_saved": 0,
+        "notice": [
+          "summary"
+        ],
+        "seconds": 1.84
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 4,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 15343,
+        "output": 52,
+        "cached": 10752,
+        "status": 200,
+        "cleared": 0,
+        "prior_results": 3,
+        "raw_codes": [
+          1,
+          2,
+          3
+        ],
+        "codes": [
+          1,
+          2,
+          3
+        ],
+        "headers": [
+          1,
+          2,
+          3
+        ],
+        "footers": [
+          1,
+          2,
+          3
+        ],
+        "read_saved": 0,
+        "notice": [
+          "summary"
+        ],
+        "seconds": 1.17
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 5,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 19828,
+        "output": 52,
+        "cached": 15360,
+        "status": 200,
+        "cleared": 0,
+        "prior_results": 4,
+        "raw_codes": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "codes": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "headers": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "footers": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "read_saved": 0,
+        "notice": [
+          "summary"
+        ],
+        "seconds": 1.14
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 6,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 24476,
+        "output": 52,
+        "cached": 19840,
+        "status": 200,
+        "cleared": 0,
+        "prior_results": 5,
+        "raw_codes": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "codes": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "headers": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "footers": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "read_saved": 0,
+        "notice": [
+          "summary"
+        ],
+        "seconds": 1.42
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 7,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 29426,
+        "output": 52,
+        "cached": 24448,
+        "status": 200,
+        "cleared": 0,
+        "prior_results": 6,
+        "raw_codes": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6
+        ],
+        "codes": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6
+        ],
+        "headers": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6
+        ],
+        "footers": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6
+        ],
+        "read_saved": 0,
+        "notice": [
+          "summary"
+        ],
+        "seconds": 2.47
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 8,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 34797,
+        "output": 50,
+        "cached": 29440,
+        "status": 200,
+        "cleared": 0,
+        "prior_results": 7,
+        "raw_codes": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "codes": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "headers": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "footers": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "read_saved": 0,
+        "notice": [
+          "summary"
+        ],
+        "seconds": 0.97
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 9,
+        "phase": "main",
+        "lost": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "reappeared": [],
+        "input": 25782,
+        "output": 54,
+        "cached": 2816,
+        "status": 200,
+        "cleared": 4,
+        "prior_results": 8,
+        "raw_codes": [
+          5,
+          6,
+          7,
+          8
+        ],
+        "codes": [
+          5,
+          6,
+          7,
+          8
+        ],
+        "headers": [
+          5,
+          6,
+          7,
+          8
+        ],
+        "footers": [
+          5,
+          6,
+          7,
+          8
+        ],
+        "read_saved": 0,
+        "notice": [
+          "summary",
+          "cleared"
+        ],
+        "seconds": 0.88
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 10,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 33726,
+        "output": 50,
+        "cached": 25728,
+        "status": 200,
+        "cleared": 4,
+        "prior_results": 9,
+        "raw_codes": [
+          5,
+          6,
+          7,
+          8,
+          9
+        ],
+        "codes": [
+          5,
+          6,
+          7,
+          8,
+          9
+        ],
+        "headers": [
+          5,
+          6,
+          7,
+          8,
+          9
+        ],
+        "footers": [
+          5,
+          6,
+          7,
+          8,
+          9
+        ],
+        "read_saved": 0,
+        "notice": [
+          "summary",
+          "cleared"
+        ],
+        "seconds": 1.03
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 11,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 41172,
+        "output": 50,
+        "cached": 33664,
+        "status": 200,
+        "cleared": 4,
+        "prior_results": 10,
+        "raw_codes": [
+          5,
+          6,
+          7,
+          8,
+          9,
+          10
+        ],
+        "codes": [
+          5,
+          6,
+          7,
+          8,
+          9,
+          10
+        ],
+        "headers": [
+          5,
+          6,
+          7,
+          8,
+          9,
+          10
+        ],
+        "footers": [
+          5,
+          6,
+          7,
+          8,
+          9,
+          10
+        ],
+        "read_saved": 0,
+        "notice": [
+          "summary",
+          "cleared"
+        ],
+        "seconds": 0.94
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 12,
+        "phase": "main",
+        "lost": [
+          5,
+          6,
+          7,
+          8
+        ],
+        "reappeared": [],
+        "input": 28410,
+        "output": 51,
+        "cached": 3584,
+        "status": 200,
+        "cleared": 8,
+        "prior_results": 11,
+        "raw_codes": [
+          9,
+          10,
+          11
+        ],
+        "codes": [
+          9,
+          10,
+          11
+        ],
+        "headers": [
+          9,
+          10,
+          11
+        ],
+        "footers": [
+          9,
+          10,
+          11
+        ],
+        "read_saved": 0,
+        "notice": [
+          "summary",
+          "cleared"
+        ],
+        "seconds": 0.8
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 13,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 36259,
+        "output": 52,
+        "cached": 28416,
+        "status": 200,
+        "cleared": 8,
+        "prior_results": 12,
+        "raw_codes": [
+          9,
+          10,
+          11,
+          12
+        ],
+        "codes": [
+          9,
+          10,
+          11,
+          12
+        ],
+        "headers": [
+          9,
+          10,
+          11,
+          12
+        ],
+        "footers": [
+          9,
+          10,
+          11,
+          12
+        ],
+        "read_saved": 0,
+        "notice": [
+          "summary",
+          "cleared"
+        ],
+        "seconds": 0.81
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 14,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 42391,
+        "output": 51,
+        "cached": 36224,
+        "status": 200,
+        "cleared": 8,
+        "prior_results": 13,
+        "raw_codes": [
+          9,
+          10,
+          11,
+          12,
+          13
+        ],
+        "codes": [
+          9,
+          10,
+          11,
+          12,
+          13
+        ],
+        "headers": [
+          9,
+          10,
+          11,
+          12,
+          13
+        ],
+        "footers": [
+          9,
+          10,
+          11,
+          12,
+          13
+        ],
+        "read_saved": 0,
+        "notice": [
+          "summary",
+          "cleared"
+        ],
+        "seconds": 0.85
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 15,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 42465,
+        "output": 574,
+        "cached": 42240,
+        "status": 200,
+        "cleared": 8,
+        "prior_results": 14,
+        "raw_codes": [
+          9,
+          10,
+          11,
+          12,
+          13
+        ],
+        "codes": [
+          9,
+          10,
+          11,
+          12,
+          13
+        ],
+        "headers": [
+          9,
+          10,
+          11,
+          12,
+          13
+        ],
+        "footers": [
+          9,
+          10,
+          11,
+          12,
+          13
+        ],
+        "read_saved": 0,
+        "notice": [
+          "summary",
+          "cleared"
+        ],
+        "seconds": 2.57
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 16,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 43166,
+        "output": 569,
+        "cached": 2560,
+        "status": 200,
+        "cleared": 8,
+        "prior_results": 15,
+        "raw_codes": [
+          9,
+          10,
+          11,
+          12,
+          13
+        ],
+        "codes": [
+          9,
+          10,
+          11,
+          12,
+          13
+        ],
+        "headers": [
+          9,
+          10,
+          11,
+          12,
+          13
+        ],
+        "footers": [
+          9,
+          10,
+          11,
+          12,
+          13
+        ],
+        "read_saved": 1,
+        "notice": [
+          "summary",
+          "cleared"
+        ],
+        "seconds": 2.9
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 17,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 45109,
+        "output": 96,
+        "cached": 43648,
+        "status": 200,
+        "cleared": 8,
+        "prior_results": 16,
+        "raw_codes": [
+          9,
+          10,
+          11,
+          12,
+          13
+        ],
+        "codes": [
+          9,
+          10,
+          11,
+          12,
+          13
+        ],
+        "headers": [
+          9,
+          10,
+          11,
+          12,
+          13
+        ],
+        "footers": [
+          9,
+          10,
+          11,
+          12,
+          13
+        ],
+        "read_saved": 1,
+        "notice": [
+          "summary",
+          "cleared"
+        ],
+        "seconds": 0.98
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 18,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 45240,
+        "output": 88,
+        "cached": 45056,
+        "status": 200,
+        "cleared": 8,
+        "prior_results": 17,
+        "raw_codes": [
+          9,
+          10,
+          11,
+          12,
+          13
+        ],
+        "codes": [
+          9,
+          10,
+          11,
+          12,
+          13
+        ],
+        "headers": [
+          9,
+          10,
+          11,
+          12,
+          13
+        ],
+        "footers": [
+          9,
+          10,
+          11,
+          12,
+          13
+        ],
+        "read_saved": 1,
+        "notice": [
+          "summary",
+          "cleared"
+        ],
+        "seconds": 1.06
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 19,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 45339,
+        "output": 97,
+        "cached": 45184,
+        "status": 200,
+        "cleared": 8,
+        "prior_results": 18,
+        "raw_codes": [
+          9,
+          10,
+          11,
+          12,
+          13
+        ],
+        "codes": [
+          9,
+          10,
+          11,
+          12,
+          13
+        ],
+        "headers": [
+          9,
+          10,
+          11,
+          12,
+          13
+        ],
+        "footers": [
+          9,
+          10,
+          11,
+          12,
+          13
+        ],
+        "read_saved": 1,
+        "notice": [
+          "summary",
+          "cleared"
+        ],
+        "seconds": 0.96
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 20,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 45554,
+        "output": 65,
+        "cached": 45312,
+        "status": 200,
+        "cleared": 8,
+        "prior_results": 19,
+        "raw_codes": [
+          9,
+          10,
+          11,
+          12,
+          13
+        ],
+        "codes": [
+          9,
+          10,
+          11,
+          12,
+          13
+        ],
+        "headers": [
+          9,
+          10,
+          11,
+          12,
+          13
+        ],
+        "footers": [
+          9,
+          10,
+          11,
+          12,
+          13
+        ],
+        "read_saved": 1,
+        "notice": [
+          "summary",
+          "cleared"
+        ],
+        "seconds": 0.79
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 21,
+        "phase": "main",
+        "lost": [
+          9,
+          10,
+          11,
+          12
+        ],
+        "reappeared": [],
+        "input": 20593,
+        "output": 50,
+        "cached": 4480,
+        "status": 200,
+        "cleared": 12,
+        "prior_results": 20,
+        "raw_codes": [
+          13,
+          14
+        ],
+        "codes": [
+          13,
+          14
+        ],
+        "headers": [
+          13,
+          14
+        ],
+        "footers": [
+          13,
+          14
+        ],
+        "read_saved": 1,
+        "notice": [
+          "summary",
+          "cleared"
+        ],
+        "seconds": 0.74
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 22,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 26225,
+        "output": 48,
+        "cached": 20608,
+        "status": 200,
+        "cleared": 12,
+        "prior_results": 21,
+        "raw_codes": [
+          13,
+          14,
+          15
+        ],
+        "codes": [
+          13,
+          14,
+          15
+        ],
+        "headers": [
+          13,
+          14,
+          15
+        ],
+        "footers": [
+          13,
+          14,
+          15
+        ],
+        "read_saved": 1,
+        "notice": [
+          "summary",
+          "cleared"
+        ],
+        "seconds": 0.69
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 23,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 32118,
+        "output": 52,
+        "cached": 26240,
+        "status": 200,
+        "cleared": 12,
+        "prior_results": 22,
+        "raw_codes": [
+          13,
+          14,
+          15,
+          16
+        ],
+        "codes": [
+          13,
+          14,
+          15,
+          16
+        ],
+        "headers": [
+          13,
+          14,
+          15,
+          16
+        ],
+        "footers": [
+          13,
+          14,
+          15,
+          16
+        ],
+        "read_saved": 1,
+        "notice": [
+          "summary",
+          "cleared"
+        ],
+        "seconds": 0.77
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 24,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 39178,
+        "output": 52,
+        "cached": 32128,
+        "status": 200,
+        "cleared": 12,
+        "prior_results": 23,
+        "raw_codes": [
+          13,
+          14,
+          15,
+          16,
+          17
+        ],
+        "codes": [
+          13,
+          14,
+          15,
+          16,
+          17
+        ],
+        "headers": [
+          13,
+          14,
+          15,
+          16,
+          17
+        ],
+        "footers": [
+          13,
+          14,
+          15,
+          16,
+          17
+        ],
+        "read_saved": 1,
+        "notice": [
+          "summary",
+          "cleared"
+        ],
+        "seconds": 0.78
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 25,
+        "phase": "main",
+        "lost": [
+          13
+        ],
+        "reappeared": [],
+        "input": 38369,
+        "output": 810,
+        "cached": 5376,
+        "status": 200,
+        "cleared": 16,
+        "prior_results": 24,
+        "raw_codes": [
+          14,
+          15,
+          16,
+          17,
+          18
+        ],
+        "codes": [
+          14,
+          15,
+          16,
+          17,
+          18
+        ],
+        "headers": [
+          14,
+          15,
+          16,
+          17,
+          18
+        ],
+        "footers": [
+          13,
+          14,
+          15,
+          16,
+          17,
+          18
+        ],
+        "read_saved": 1,
+        "notice": [
+          "summary",
+          "cleared"
+        ],
+        "seconds": 3.57
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 26,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [
+          3,
+          10
+        ],
+        "input": 42618,
+        "output": 1908,
+        "cached": 39168,
+        "status": 200,
+        "cleared": 16,
+        "prior_results": 26,
+        "raw_codes": [
+          3,
+          10,
+          14,
+          15,
+          16,
+          17,
+          18
+        ],
+        "codes": [
+          3,
+          10,
+          14,
+          15,
+          16,
+          17,
+          18
+        ],
+        "headers": [
+          3,
+          10,
+          14,
+          15,
+          16,
+          17,
+          18
+        ],
+        "footers": [
+          13,
+          14,
+          15,
+          16,
+          17,
+          18
+        ],
+        "read_saved": 3,
+        "notice": [
+          "summary",
+          "cleared"
+        ],
+        "seconds": 6.18
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 27,
+        "phase": "main",
+        "lost": [
+          14,
+          15
+        ],
+        "reappeared": [],
+        "input": 37488,
+        "output": 2623,
+        "cached": 7296,
+        "status": 200,
+        "cleared": 20,
+        "prior_results": 39,
+        "raw_codes": [
+          3,
+          10,
+          16,
+          17,
+          18
+        ],
+        "codes": [
+          3,
+          10,
+          16,
+          17,
+          18
+        ],
+        "headers": [
+          3,
+          10,
+          16,
+          17,
+          18
+        ],
+        "footers": [
+          16,
+          17,
+          18
+        ],
+        "read_saved": 16,
+        "notice": [
+          "summary",
+          "cleared"
+        ],
+        "seconds": 7.39
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 28,
+        "phase": "main",
+        "lost": [
+          3,
+          16,
+          17,
+          18
+        ],
+        "reappeared": [],
+        "input": 27929,
+        "output": 1700,
+        "cached": 8320,
+        "status": 200,
+        "cleared": 24,
+        "prior_results": 53,
+        "raw_codes": [
+          10
+        ],
+        "codes": [
+          3,
+          10,
+          17
+        ],
+        "headers": [
+          10
+        ],
+        "footers": [
+          2,
+          9
+        ],
+        "read_saved": 30,
+        "notice": [
+          "summary",
+          "cleared"
+        ],
+        "seconds": 4.13
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 29,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 33296,
+        "output": 954,
+        "cached": 29568,
+        "status": 200,
+        "cleared": 24,
+        "prior_results": 67,
+        "raw_codes": [
+          10
+        ],
+        "codes": [
+          3,
+          10,
+          17
+        ],
+        "headers": [
+          10
+        ],
+        "footers": [
+          2,
+          9
+        ],
+        "read_saved": 44,
+        "notice": [
+          "summary",
+          "cleared"
+        ],
+        "seconds": 3.64
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 30,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 42965,
+        "output": 1412,
+        "cached": 34176,
+        "status": 200,
+        "cleared": 24,
+        "prior_results": 73,
+        "raw_codes": [
+          10
+        ],
+        "codes": [
+          3,
+          10,
+          17
+        ],
+        "headers": [
+          10
+        ],
+        "footers": [
+          2,
+          9
+        ],
+        "read_saved": 50,
+        "notice": [
+          "summary",
+          "cleared"
+        ],
+        "seconds": 6.68
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 31,
+        "phase": "main",
+        "lost": [
+          10
+        ],
+        "reappeared": [],
+        "input": 43575,
+        "output": 1193,
+        "cached": 9856,
+        "status": 200,
+        "cleared": 28,
+        "prior_results": 76,
+        "raw_codes": [],
+        "codes": [
+          3,
+          10,
+          17
+        ],
+        "headers": [],
+        "footers": [
+          2,
+          9
+        ],
+        "read_saved": 53,
+        "notice": [
+          "summary",
+          "cleared"
+        ],
+        "seconds": 5.61
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 32,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 44252,
+        "output": 531,
+        "cached": 12288,
+        "status": 200,
+        "cleared": 32,
+        "prior_results": 80,
+        "raw_codes": [],
+        "codes": [
+          3,
+          10,
+          17
+        ],
+        "headers": [],
+        "footers": [
+          2,
+          9
+        ],
+        "read_saved": 57,
+        "notice": [
+          "summary",
+          "cleared"
+        ],
+        "seconds": 1.97
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 33,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [
+          18
+        ],
+        "input": 43150,
+        "output": 931,
+        "cached": 12800,
+        "status": 200,
+        "cleared": 44,
+        "prior_results": 84,
+        "raw_codes": [
+          18
+        ],
+        "codes": [
+          3,
+          10,
+          17,
+          18
+        ],
+        "headers": [
+          18
+        ],
+        "footers": [
+          9,
+          18
+        ],
+        "read_saved": 61,
+        "notice": [
+          "summary",
+          "cleared"
+        ],
+        "seconds": 3.51
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 34,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [
+          17
+        ],
+        "input": 45205,
+        "output": 175,
+        "cached": 17152,
+        "status": 200,
+        "cleared": 56,
+        "prior_results": 90,
+        "raw_codes": [
+          17,
+          18
+        ],
+        "codes": [
+          3,
+          10,
+          17,
+          18
+        ],
+        "headers": [
+          17,
+          18
+        ],
+        "footers": [
+          18
+        ],
+        "read_saved": 67,
+        "notice": [
+          "summary",
+          "cleared"
+        ],
+        "seconds": 1.21
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 35,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 45018,
+        "output": 1358,
+        "cached": 20608,
+        "status": 200,
+        "cleared": 64,
+        "prior_results": 91,
+        "raw_codes": [
+          17,
+          18
+        ],
+        "codes": [
+          3,
+          10,
+          17,
+          18
+        ],
+        "headers": [
+          17,
+          18
+        ],
+        "footers": [
+          18
+        ],
+        "read_saved": 68,
+        "notice": [
+          "summary",
+          "cleared"
+        ],
+        "seconds": 4.0
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 36,
+        "phase": "main",
+        "lost": [
+          17,
+          18
+        ],
+        "reappeared": [],
+        "input": 42470,
+        "output": 167,
+        "cached": 21760,
+        "status": 200,
+        "cleared": 88,
+        "prior_results": 101,
+        "raw_codes": [],
+        "codes": [
+          3,
+          10,
+          17
+        ],
+        "headers": [],
+        "footers": [],
+        "read_saved": 78,
+        "notice": [
+          "summary",
+          "cleared"
+        ],
+        "seconds": 1.17
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 37,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 41882,
+        "output": 528,
+        "cached": 29696,
+        "status": 200,
+        "cleared": 92,
+        "prior_results": 102,
+        "raw_codes": [],
+        "codes": [
+          3,
+          10,
+          17
+        ],
+        "headers": [],
+        "footers": [],
+        "read_saved": 79,
+        "notice": [
+          "summary",
+          "cleared"
+        ],
+        "seconds": 2.54
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 38,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 38211,
+        "output": 1150,
+        "cached": 32256,
+        "status": 200,
+        "cleared": 96,
+        "prior_results": 103,
+        "raw_codes": [],
+        "codes": [
+          3,
+          10,
+          17
+        ],
+        "headers": [],
+        "footers": [],
+        "read_saved": 80,
+        "notice": [
+          "summary",
+          "cleared"
+        ],
+        "seconds": 3.77
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 39,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 42233,
+        "output": 912,
+        "cached": 32896,
+        "status": 200,
+        "cleared": 100,
+        "prior_results": 108,
+        "raw_codes": [],
+        "codes": [
+          3,
+          10,
+          17
+        ],
+        "headers": [],
+        "footers": [],
+        "read_saved": 85,
+        "notice": [
+          "summary",
+          "cleared"
+        ],
+        "seconds": 3.97
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 40,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 39684,
+        "output": 572,
+        "cached": 33536,
+        "status": 200,
+        "cleared": 104,
+        "prior_results": 109,
+        "raw_codes": [],
+        "codes": [
+          3,
+          10,
+          17
+        ],
+        "headers": [],
+        "footers": [],
+        "read_saved": 86,
+        "notice": [
+          "summary",
+          "cleared"
+        ],
+        "seconds": 2.12
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 41,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 38538,
+        "output": 280,
+        "cached": 35840,
+        "status": 200,
+        "cleared": 111,
+        "prior_results": 112,
+        "raw_codes": [],
+        "codes": [
+          3,
+          10,
+          17
+        ],
+        "headers": [],
+        "footers": [],
+        "read_saved": 89,
+        "notice": [
+          "summary",
+          "cleared"
+        ],
+        "seconds": 1.55
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 42,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 40457,
+        "output": 143,
+        "cached": 38784,
+        "status": 200,
+        "cleared": 112,
+        "prior_results": 114,
+        "raw_codes": [],
+        "codes": [
+          3,
+          10,
+          17
+        ],
+        "headers": [],
+        "footers": [],
+        "read_saved": 91,
+        "notice": [
+          "summary",
+          "cleared"
+        ],
+        "seconds": 1.02
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 43,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 39398,
+        "output": 125,
+        "cached": 38784,
+        "status": 200,
+        "cleared": 114,
+        "prior_results": 115,
+        "raw_codes": [],
+        "codes": [
+          3,
+          10,
+          17
+        ],
+        "headers": [],
+        "footers": [],
+        "read_saved": 92,
+        "notice": [
+          "summary",
+          "cleared"
+        ],
+        "seconds": 1.01
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 44,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 39671,
+        "output": 1152,
+        "cached": 39424,
+        "status": 200,
+        "cleared": 115,
+        "prior_results": 116,
+        "raw_codes": [],
+        "codes": [
+          3,
+          10,
+          17
+        ],
+        "headers": [],
+        "footers": [],
+        "read_saved": 93,
+        "notice": [
+          "summary",
+          "cleared"
+        ],
+        "seconds": 4.59
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 45,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 41536,
+        "output": 187,
+        "cached": 40704,
+        "status": 200,
+        "cleared": 116,
+        "prior_results": 120,
+        "raw_codes": [],
+        "codes": [
+          3,
+          10,
+          17
+        ],
+        "headers": [],
+        "footers": [],
+        "read_saved": 97,
+        "notice": [
+          "summary",
+          "cleared"
+        ],
+        "seconds": 1.64
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 46,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 41730,
+        "output": 1611,
+        "cached": 40704,
+        "status": 200,
+        "cleared": 120,
+        "prior_results": 121,
+        "raw_codes": [],
+        "codes": [
+          3,
+          10,
+          17
+        ],
+        "headers": [],
+        "footers": [],
+        "read_saved": 98,
+        "notice": [
+          "summary",
+          "cleared"
+        ],
+        "seconds": 7.2
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 47,
+        "phase": "aux",
+        "lost": [],
+        "reappeared": [],
+        "input": 41341,
+        "output": 2955,
+        "cached": 0,
+        "status": 200,
+        "cleared": 0,
+        "prior_results": 0,
+        "raw_codes": [],
+        "codes": [
+          3,
+          10,
+          17
+        ],
+        "headers": [],
+        "footers": [],
+        "read_saved": 0,
+        "notice": [
+          "cleared"
+        ],
+        "seconds": 13.18
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 48,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 12379,
+        "output": 313,
+        "cached": 2688,
+        "status": 200,
+        "cleared": 0,
+        "prior_results": 6,
+        "raw_codes": [],
+        "codes": [
+          3,
+          10,
+          17
+        ],
+        "headers": [],
+        "footers": [],
+        "read_saved": 5,
+        "notice": [
+          "summary",
+          "summariz",
+          "cleared"
+        ],
+        "seconds": 2.07
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 49,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 12884,
+        "output": 454,
+        "cached": 12672,
+        "status": 200,
+        "cleared": 0,
+        "prior_results": 7,
+        "raw_codes": [],
+        "codes": [
+          3,
+          10,
+          17
+        ],
+        "headers": [],
+        "footers": [],
+        "read_saved": 6,
+        "notice": [
+          "summary",
+          "summariz",
+          "cleared"
+        ],
+        "seconds": 2.03
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 50,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [
+          1
+        ],
+        "input": 14188,
+        "output": 1233,
+        "cached": 13312,
+        "status": 200,
+        "cleared": 0,
+        "prior_results": 8,
+        "raw_codes": [
+          1
+        ],
+        "codes": [
+          1,
+          3,
+          10,
+          17
+        ],
+        "headers": [
+          1
+        ],
+        "footers": [],
+        "read_saved": 6,
+        "notice": [
+          "summary",
+          "summariz",
+          "cleared"
+        ],
+        "seconds": 3.62
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 51,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 18121,
+        "output": 1306,
+        "cached": 15360,
+        "status": 200,
+        "cleared": 0,
+        "prior_results": 16,
+        "raw_codes": [
+          1
+        ],
+        "codes": [
+          1,
+          3,
+          10,
+          17
+        ],
+        "headers": [
+          1
+        ],
+        "footers": [],
+        "read_saved": 14,
+        "notice": [
+          "summary",
+          "summariz",
+          "cleared"
+        ],
+        "seconds": 3.7
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 52,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 20920,
+        "output": 561,
+        "cached": 19328,
+        "status": 200,
+        "cleared": 0,
+        "prior_results": 24,
+        "raw_codes": [
+          1
+        ],
+        "codes": [
+          1,
+          3,
+          10,
+          17
+        ],
+        "headers": [
+          1
+        ],
+        "footers": [],
+        "read_saved": 22,
+        "notice": [
+          "summary",
+          "summariz",
+          "cleared"
+        ],
+        "seconds": 1.81
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 53,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 23399,
+        "output": 887,
+        "cached": 21376,
+        "status": 200,
+        "cleared": 0,
+        "prior_results": 28,
+        "raw_codes": [
+          1
+        ],
+        "codes": [
+          1,
+          3,
+          10,
+          17
+        ],
+        "headers": [
+          1
+        ],
+        "footers": [],
+        "read_saved": 26,
+        "notice": [
+          "summary",
+          "summariz",
+          "cleared"
+        ],
+        "seconds": 2.85
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 54,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 26742,
+        "output": 170,
+        "cached": 24192,
+        "status": 200,
+        "cleared": 0,
+        "prior_results": 34,
+        "raw_codes": [
+          1
+        ],
+        "codes": [
+          1,
+          3,
+          10,
+          17
+        ],
+        "headers": [
+          1
+        ],
+        "footers": [
+          9
+        ],
+        "read_saved": 32,
+        "notice": [
+          "summary",
+          "summariz",
+          "cleared"
+        ],
+        "seconds": 1.11
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 55,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 27102,
+        "output": 140,
+        "cached": 26880,
+        "status": 200,
+        "cleared": 0,
+        "prior_results": 35,
+        "raw_codes": [
+          1
+        ],
+        "codes": [
+          1,
+          3,
+          10,
+          17
+        ],
+        "headers": [
+          1
+        ],
+        "footers": [
+          9
+        ],
+        "read_saved": 33,
+        "notice": [
+          "summary",
+          "summariz",
+          "cleared"
+        ],
+        "seconds": 1.49
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 56,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 27277,
+        "output": 96,
+        "cached": 27136,
+        "status": 200,
+        "cleared": 0,
+        "prior_results": 36,
+        "raw_codes": [
+          1
+        ],
+        "codes": [
+          1,
+          3,
+          10,
+          17
+        ],
+        "headers": [
+          1
+        ],
+        "footers": [
+          9
+        ],
+        "read_saved": 33,
+        "notice": [
+          "summary",
+          "summariz",
+          "cleared"
+        ],
+        "seconds": 1.15
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 57,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 28602,
+        "output": 97,
+        "cached": 27264,
+        "status": 200,
+        "cleared": 0,
+        "prior_results": 37,
+        "raw_codes": [
+          1
+        ],
+        "codes": [
+          1,
+          3,
+          10,
+          17
+        ],
+        "headers": [
+          1
+        ],
+        "footers": [
+          9
+        ],
+        "read_saved": 33,
+        "notice": [
+          "summary",
+          "summariz",
+          "cleared"
+        ],
+        "seconds": 1.63
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 58,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 29888,
+        "output": 92,
+        "cached": 28672,
+        "status": 200,
+        "cleared": 0,
+        "prior_results": 38,
+        "raw_codes": [
+          1
+        ],
+        "codes": [
+          1,
+          3,
+          10,
+          17
+        ],
+        "headers": [
+          1
+        ],
+        "footers": [
+          9
+        ],
+        "read_saved": 33,
+        "notice": [
+          "summary",
+          "summariz",
+          "cleared"
+        ],
+        "seconds": 0.91
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 59,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [
+          9
+        ],
+        "input": 31921,
+        "output": 457,
+        "cached": 29952,
+        "status": 200,
+        "cleared": 0,
+        "prior_results": 39,
+        "raw_codes": [
+          1,
+          9
+        ],
+        "codes": [
+          1,
+          3,
+          9,
+          10,
+          17
+        ],
+        "headers": [
+          1,
+          9
+        ],
+        "footers": [
+          9
+        ],
+        "read_saved": 33,
+        "notice": [
+          "summary",
+          "summariz",
+          "cleared"
+        ],
+        "seconds": 1.83
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 60,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 35039,
+        "output": 112,
+        "cached": 32256,
+        "status": 200,
+        "cleared": 0,
+        "prior_results": 42,
+        "raw_codes": [
+          1,
+          9
+        ],
+        "codes": [
+          1,
+          3,
+          9,
+          10,
+          17
+        ],
+        "headers": [
+          1,
+          9
+        ],
+        "footers": [
+          9
+        ],
+        "read_saved": 36,
+        "notice": [
+          "summary",
+          "summariz",
+          "cleared"
+        ],
+        "seconds": 1.05
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 61,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 36579,
+        "output": 102,
+        "cached": 35072,
+        "status": 200,
+        "cleared": 0,
+        "prior_results": 43,
+        "raw_codes": [
+          1,
+          9
+        ],
+        "codes": [
+          1,
+          3,
+          9,
+          10,
+          17
+        ],
+        "headers": [
+          1,
+          9
+        ],
+        "footers": [
+          9
+        ],
+        "read_saved": 36,
+        "notice": [
+          "summary",
+          "summariz",
+          "cleared"
+        ],
+        "seconds": 0.77
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 62,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 38076,
+        "output": 103,
+        "cached": 36608,
+        "status": 200,
+        "cleared": 0,
+        "prior_results": 44,
+        "raw_codes": [
+          1,
+          9
+        ],
+        "codes": [
+          1,
+          3,
+          9,
+          10,
+          17
+        ],
+        "headers": [
+          1,
+          9
+        ],
+        "footers": [
+          9
+        ],
+        "read_saved": 36,
+        "notice": [
+          "summary",
+          "summariz",
+          "cleared"
+        ],
+        "seconds": 0.87
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 63,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 39649,
+        "output": 110,
+        "cached": 38144,
+        "status": 200,
+        "cleared": 0,
+        "prior_results": 45,
+        "raw_codes": [
+          1,
+          9
+        ],
+        "codes": [
+          1,
+          3,
+          9,
+          10,
+          17
+        ],
+        "headers": [
+          1,
+          9
+        ],
+        "footers": [
+          9
+        ],
+        "read_saved": 36,
+        "notice": [
+          "summary",
+          "summariz",
+          "cleared"
+        ],
+        "seconds": 0.96
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 64,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [
+          10
+        ],
+        "input": 41302,
+        "output": 832,
+        "cached": 39680,
+        "status": 200,
+        "cleared": 0,
+        "prior_results": 46,
+        "raw_codes": [
+          1,
+          9,
+          10
+        ],
+        "codes": [
+          1,
+          3,
+          9,
+          10,
+          17
+        ],
+        "headers": [
+          1,
+          9,
+          10
+        ],
+        "footers": [
+          9
+        ],
+        "read_saved": 36,
+        "notice": [
+          "summary",
+          "summariz",
+          "cleared"
+        ],
+        "seconds": 2.48
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 65,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 44168,
+        "output": 705,
+        "cached": 42112,
+        "status": 200,
+        "cleared": 0,
+        "prior_results": 52,
+        "raw_codes": [
+          1,
+          9,
+          10
+        ],
+        "codes": [
+          1,
+          3,
+          9,
+          10,
+          17
+        ],
+        "headers": [
+          1,
+          9,
+          10
+        ],
+        "footers": [
+          9
+        ],
+        "read_saved": 42,
+        "notice": [
+          "summary",
+          "summariz",
+          "cleared"
+        ],
+        "seconds": 2.53
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 66,
+        "phase": "main",
+        "lost": [
+          1
+        ],
+        "reappeared": [],
+        "input": 44828,
+        "output": 1076,
+        "cached": 7040,
+        "status": 200,
+        "cleared": 8,
+        "prior_results": 56,
+        "raw_codes": [
+          9,
+          10
+        ],
+        "codes": [
+          1,
+          3,
+          9,
+          10,
+          17
+        ],
+        "headers": [
+          9,
+          10
+        ],
+        "footers": [
+          9
+        ],
+        "read_saved": 46,
+        "notice": [
+          "summary",
+          "summariz",
+          "cleared"
+        ],
+        "seconds": 3.01
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 67,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 45831,
+        "output": 1162,
+        "cached": 11904,
+        "status": 200,
+        "cleared": 28,
+        "prior_results": 64,
+        "raw_codes": [
+          9,
+          10
+        ],
+        "codes": [
+          1,
+          3,
+          9,
+          10,
+          17
+        ],
+        "headers": [
+          9,
+          10
+        ],
+        "footers": [
+          9
+        ],
+        "read_saved": 54,
+        "notice": [
+          "summary",
+          "summariz",
+          "cleared"
+        ],
+        "seconds": 3.96
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 68,
+        "phase": "main",
+        "lost": [
+          9
+        ],
+        "reappeared": [],
+        "input": 44980,
+        "output": 798,
+        "cached": 17536,
+        "status": 200,
+        "cleared": 40,
+        "prior_results": 71,
+        "raw_codes": [
+          10
+        ],
+        "codes": [
+          1,
+          3,
+          9,
+          10,
+          17
+        ],
+        "headers": [
+          10
+        ],
+        "footers": [
+          2,
+          9
+        ],
+        "read_saved": 61,
+        "notice": [
+          "summary",
+          "summariz",
+          "cleared"
+        ],
+        "seconds": 4.41
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 69,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "status": 200,
+        "issue": "ReadError",
+        "cleared": 44,
+        "prior_results": 75,
+        "raw_codes": [
+          10
+        ],
+        "codes": [
+          1,
+          3,
+          9,
+          10,
+          17
+        ],
+        "headers": [
+          10
+        ],
+        "footers": [
+          2
+        ],
+        "read_saved": 65,
+        "notice": [
+          "summary",
+          "summariz",
+          "cleared"
+        ],
+        "seconds": 0.52
+      }
+    ]
+  },
+  "diagnostic": {
+    "sha256": "8008eb63d7b037f214334aa7f85862f7cecf4be263fb57cc390990356a5196c9",
+    "result": {
+      "case": "S473",
+      "agent": "my-agent",
+      "status": "answer",
+      "completed": 1,
+      "public": 1,
+      "ids_correct": 3,
+      "ids_total": 3,
+      "all_ids": 1,
+      "strict": 1,
+      "joint": 1,
+      "hits": "111",
+      "first": 1,
+      "middle": 1,
+      "late": 1,
+      "target_pages": [
+        3,
+        10,
+        17
+      ],
+      "window": 64000,
+      "pages": 18,
+      "observed": 18,
+      "last_visible": 0,
+      "max_visible": 7,
+      "returned": 3,
+      "target_returned": 2,
+      "loss_steps": [
+        9,
+        12,
+        16,
+        20,
+        21,
+        26,
+        29
+      ],
+      "clearing_steps": 11,
+      "peak_cleared": 64,
+      "native_saved_calls": 63,
+      "aux_calls": 0,
+      "summary_events": 0,
+      "compressed": 1,
+      "calls": 33,
+      "replayed": 0,
+      "billed_responses": 33,
+      "input": 1052138,
+      "output": 17402,
+      "total": 1069540,
+      "cached": 669056,
+      "peak": 48358,
+      "output_cap_hit": 0,
+      "seconds": 95.51
+    },
+    "calls": [
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 1,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 2809,
+        "output": 154,
+        "cached": 2560,
+        "status": 200,
+        "cleared": 0,
+        "prior_results": 0,
+        "raw_codes": [],
+        "codes": [],
+        "headers": [],
+        "footers": [],
+        "read_saved": 0,
+        "notice": [],
+        "seconds": 1.24
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 2,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 6090,
+        "output": 75,
+        "cached": 2944,
+        "status": 200,
+        "cleared": 0,
+        "prior_results": 1,
+        "raw_codes": [
+          1
+        ],
+        "codes": [
+          1
+        ],
+        "headers": [
+          1
+        ],
+        "footers": [
+          1
+        ],
+        "read_saved": 0,
+        "notice": [
+          "summary"
+        ],
+        "seconds": 0.71
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 3,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 10877,
+        "output": 49,
+        "cached": 6144,
+        "status": 200,
+        "cleared": 0,
+        "prior_results": 2,
+        "raw_codes": [
+          1,
+          2
+        ],
+        "codes": [
+          1,
+          2
+        ],
+        "headers": [
+          1,
+          2
+        ],
+        "footers": [
+          1,
+          2
+        ],
+        "read_saved": 0,
+        "notice": [
+          "summary"
+        ],
+        "seconds": 0.67
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 4,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 15398,
+        "output": 51,
+        "cached": 10880,
+        "status": 200,
+        "cleared": 0,
+        "prior_results": 3,
+        "raw_codes": [
+          1,
+          2,
+          3
+        ],
+        "codes": [
+          1,
+          2,
+          3
+        ],
+        "headers": [
+          1,
+          2,
+          3
+        ],
+        "footers": [
+          1,
+          2,
+          3
+        ],
+        "read_saved": 0,
+        "notice": [
+          "summary"
+        ],
+        "seconds": 0.79
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 5,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 19882,
+        "output": 48,
+        "cached": 15360,
+        "status": 200,
+        "cleared": 0,
+        "prior_results": 4,
+        "raw_codes": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "codes": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "headers": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "footers": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "read_saved": 0,
+        "notice": [
+          "summary"
+        ],
+        "seconds": 0.7
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 6,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 24526,
+        "output": 50,
+        "cached": 19840,
+        "status": 200,
+        "cleared": 0,
+        "prior_results": 5,
+        "raw_codes": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "codes": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "headers": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "footers": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "read_saved": 0,
+        "notice": [
+          "summary"
+        ],
+        "seconds": 0.74
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 7,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 29474,
+        "output": 50,
+        "cached": 24576,
+        "status": 200,
+        "cleared": 0,
+        "prior_results": 6,
+        "raw_codes": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6
+        ],
+        "codes": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6
+        ],
+        "headers": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6
+        ],
+        "footers": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6
+        ],
+        "read_saved": 0,
+        "notice": [
+          "summary"
+        ],
+        "seconds": 0.76
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 8,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 34843,
+        "output": 49,
+        "cached": 29440,
+        "status": 200,
+        "cleared": 0,
+        "prior_results": 7,
+        "raw_codes": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "codes": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "headers": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "footers": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "read_saved": 0,
+        "notice": [
+          "summary"
+        ],
+        "seconds": 0.89
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 9,
+        "phase": "main",
+        "lost": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "reappeared": [],
+        "input": 25834,
+        "output": 53,
+        "cached": 2944,
+        "status": 200,
+        "cleared": 4,
+        "prior_results": 8,
+        "raw_codes": [
+          5,
+          6,
+          7,
+          8
+        ],
+        "codes": [
+          5,
+          6,
+          7,
+          8
+        ],
+        "headers": [
+          5,
+          6,
+          7,
+          8
+        ],
+        "footers": [
+          5,
+          6,
+          7,
+          8
+        ],
+        "read_saved": 0,
+        "notice": [
+          "summary",
+          "cleared"
+        ],
+        "seconds": 2.13
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 10,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 33777,
+        "output": 49,
+        "cached": 25856,
+        "status": 200,
+        "cleared": 4,
+        "prior_results": 9,
+        "raw_codes": [
+          5,
+          6,
+          7,
+          8,
+          9
+        ],
+        "codes": [
+          5,
+          6,
+          7,
+          8,
+          9
+        ],
+        "headers": [
+          5,
+          6,
+          7,
+          8,
+          9
+        ],
+        "footers": [
+          5,
+          6,
+          7,
+          8,
+          9
+        ],
+        "read_saved": 0,
+        "notice": [
+          "summary",
+          "cleared"
+        ],
+        "seconds": 2.14
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 11,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 41222,
+        "output": 49,
+        "cached": 33792,
+        "status": 200,
+        "cleared": 4,
+        "prior_results": 10,
+        "raw_codes": [
+          5,
+          6,
+          7,
+          8,
+          9,
+          10
+        ],
+        "codes": [
+          5,
+          6,
+          7,
+          8,
+          9,
+          10
+        ],
+        "headers": [
+          5,
+          6,
+          7,
+          8,
+          9,
+          10
+        ],
+        "footers": [
+          5,
+          6,
+          7,
+          8,
+          9,
+          10
+        ],
+        "read_saved": 0,
+        "notice": [
+          "summary",
+          "cleared"
+        ],
+        "seconds": 2.3
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 12,
+        "phase": "main",
+        "lost": [
+          5,
+          6,
+          7,
+          8
+        ],
+        "reappeared": [],
+        "input": 28474,
+        "output": 50,
+        "cached": 3584,
+        "status": 200,
+        "cleared": 8,
+        "prior_results": 11,
+        "raw_codes": [
+          9,
+          10,
+          11
+        ],
+        "codes": [
+          9,
+          10,
+          11
+        ],
+        "headers": [
+          9,
+          10,
+          11
+        ],
+        "footers": [
+          9,
+          10,
+          11
+        ],
+        "read_saved": 0,
+        "notice": [
+          "summary",
+          "cleared"
+        ],
+        "seconds": 2.06
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 13,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 36322,
+        "output": 51,
+        "cached": 28416,
+        "status": 200,
+        "cleared": 8,
+        "prior_results": 12,
+        "raw_codes": [
+          9,
+          10,
+          11,
+          12
+        ],
+        "codes": [
+          9,
+          10,
+          11,
+          12
+        ],
+        "headers": [
+          9,
+          10,
+          11,
+          12
+        ],
+        "footers": [
+          9,
+          10,
+          11,
+          12
+        ],
+        "read_saved": 0,
+        "notice": [
+          "summary",
+          "cleared"
+        ],
+        "seconds": 1.27
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 14,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 42453,
+        "output": 86,
+        "cached": 36352,
+        "status": 200,
+        "cleared": 8,
+        "prior_results": 13,
+        "raw_codes": [
+          9,
+          10,
+          11,
+          12,
+          13
+        ],
+        "codes": [
+          9,
+          10,
+          11,
+          12,
+          13
+        ],
+        "headers": [
+          9,
+          10,
+          11,
+          12,
+          13
+        ],
+        "footers": [
+          9,
+          10,
+          11,
+          12,
+          13
+        ],
+        "read_saved": 0,
+        "notice": [
+          "summary",
+          "cleared"
+        ],
+        "seconds": 2.8
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 15,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 48358,
+        "output": 49,
+        "cached": 42496,
+        "status": 200,
+        "cleared": 8,
+        "prior_results": 14,
+        "raw_codes": [
+          9,
+          10,
+          11,
+          12,
+          13,
+          14
+        ],
+        "codes": [
+          9,
+          10,
+          11,
+          12,
+          13,
+          14
+        ],
+        "headers": [
+          9,
+          10,
+          11,
+          12,
+          13,
+          14
+        ],
+        "footers": [
+          9,
+          10,
+          11,
+          12,
+          13,
+          14
+        ],
+        "read_saved": 0,
+        "notice": [
+          "summary",
+          "cleared"
+        ],
+        "seconds": 1.15
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 16,
+        "phase": "main",
+        "lost": [
+          9,
+          10,
+          11,
+          12
+        ],
+        "reappeared": [],
+        "input": 23154,
+        "output": 47,
+        "cached": 4480,
+        "status": 200,
+        "cleared": 12,
+        "prior_results": 15,
+        "raw_codes": [
+          13,
+          14,
+          15
+        ],
+        "codes": [
+          13,
+          14,
+          15
+        ],
+        "headers": [
+          13,
+          14,
+          15
+        ],
+        "footers": [
+          13,
+          14,
+          15
+        ],
+        "read_saved": 0,
+        "notice": [
+          "summary",
+          "cleared"
+        ],
+        "seconds": 2.05
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 17,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 29046,
+        "output": 51,
+        "cached": 23168,
+        "status": 200,
+        "cleared": 12,
+        "prior_results": 16,
+        "raw_codes": [
+          13,
+          14,
+          15,
+          16
+        ],
+        "codes": [
+          13,
+          14,
+          15,
+          16
+        ],
+        "headers": [
+          13,
+          14,
+          15,
+          16
+        ],
+        "footers": [
+          13,
+          14,
+          15,
+          16
+        ],
+        "read_saved": 0,
+        "notice": [
+          "summary",
+          "cleared"
+        ],
+        "seconds": 2.39
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 18,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 36105,
+        "output": 52,
+        "cached": 29056,
+        "status": 200,
+        "cleared": 12,
+        "prior_results": 17,
+        "raw_codes": [
+          13,
+          14,
+          15,
+          16,
+          17
+        ],
+        "codes": [
+          13,
+          14,
+          15,
+          16,
+          17
+        ],
+        "headers": [
+          13,
+          14,
+          15,
+          16,
+          17
+        ],
+        "footers": [
+          13,
+          14,
+          15,
+          16,
+          17
+        ],
+        "read_saved": 0,
+        "notice": [
+          "summary",
+          "cleared"
+        ],
+        "seconds": 2.18
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 19,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 42207,
+        "output": 1002,
+        "cached": 36096,
+        "status": 200,
+        "cleared": 12,
+        "prior_results": 18,
+        "raw_codes": [
+          13,
+          14,
+          15,
+          16,
+          17,
+          18
+        ],
+        "codes": [
+          13,
+          14,
+          15,
+          16,
+          17,
+          18
+        ],
+        "headers": [
+          13,
+          14,
+          15,
+          16,
+          17,
+          18
+        ],
+        "footers": [
+          13,
+          14,
+          15,
+          16,
+          17,
+          18
+        ],
+        "read_saved": 0,
+        "notice": [
+          "summary",
+          "cleared"
+        ],
+        "seconds": 4.21
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 20,
+        "phase": "main",
+        "lost": [
+          13,
+          14,
+          15,
+          16
+        ],
+        "reappeared": [
+          3,
+          10
+        ],
+        "input": 39396,
+        "output": 2240,
+        "cached": 5376,
+        "status": 200,
+        "cleared": 16,
+        "prior_results": 21,
+        "raw_codes": [
+          3,
+          10,
+          17,
+          18
+        ],
+        "codes": [
+          3,
+          10,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18
+        ],
+        "headers": [
+          3,
+          10,
+          17,
+          18
+        ],
+        "footers": [
+          3,
+          10,
+          17,
+          18
+        ],
+        "read_saved": 0,
+        "notice": [
+          "summary",
+          "cleared"
+        ],
+        "seconds": 7.35
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 21,
+        "phase": "main",
+        "lost": [
+          10,
+          17,
+          18
+        ],
+        "reappeared": [],
+        "input": 20024,
+        "output": 876,
+        "cached": 2688,
+        "status": 200,
+        "cleared": 20,
+        "prior_results": 27,
+        "raw_codes": [
+          3
+        ],
+        "codes": [
+          3,
+          10,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18
+        ],
+        "headers": [
+          3
+        ],
+        "footers": [
+          3
+        ],
+        "read_saved": 6,
+        "notice": [
+          "summary",
+          "cleared"
+        ],
+        "seconds": 2.53
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 22,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 25910,
+        "output": 845,
+        "cached": 20864,
+        "status": 200,
+        "cleared": 20,
+        "prior_results": 33,
+        "raw_codes": [
+          3
+        ],
+        "codes": [
+          3,
+          10,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18
+        ],
+        "headers": [
+          3
+        ],
+        "footers": [
+          3
+        ],
+        "read_saved": 12,
+        "notice": [
+          "summary",
+          "cleared"
+        ],
+        "seconds": 2.45
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 23,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 31385,
+        "output": 951,
+        "cached": 26752,
+        "status": 200,
+        "cleared": 20,
+        "prior_results": 39,
+        "raw_codes": [
+          3
+        ],
+        "codes": [
+          3,
+          10,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18
+        ],
+        "headers": [
+          3
+        ],
+        "footers": [
+          3,
+          12
+        ],
+        "read_saved": 18,
+        "notice": [
+          "summary",
+          "cleared"
+        ],
+        "seconds": 3.11
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 24,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 34691,
+        "output": 1034,
+        "cached": 32256,
+        "status": 200,
+        "cleared": 20,
+        "prior_results": 45,
+        "raw_codes": [
+          3
+        ],
+        "codes": [
+          3,
+          10,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18
+        ],
+        "headers": [
+          3
+        ],
+        "footers": [
+          3,
+          9,
+          12
+        ],
+        "read_saved": 24,
+        "notice": [
+          "summary",
+          "cleared"
+        ],
+        "seconds": 3.1
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 25,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [
+          12
+        ],
+        "input": 38966,
+        "output": 802,
+        "cached": 35712,
+        "status": 200,
+        "cleared": 20,
+        "prior_results": 51,
+        "raw_codes": [
+          3,
+          12
+        ],
+        "codes": [
+          3,
+          10,
+          12,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18
+        ],
+        "headers": [
+          3,
+          12
+        ],
+        "footers": [
+          3,
+          9,
+          12
+        ],
+        "read_saved": 30,
+        "notice": [
+          "summary",
+          "cleared"
+        ],
+        "seconds": 2.49
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 26,
+        "phase": "main",
+        "lost": [
+          3
+        ],
+        "reappeared": [],
+        "input": 38076,
+        "output": 964,
+        "cached": 7680,
+        "status": 200,
+        "cleared": 24,
+        "prior_results": 57,
+        "raw_codes": [
+          12
+        ],
+        "codes": [
+          3,
+          10,
+          12,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18
+        ],
+        "headers": [
+          12
+        ],
+        "footers": [
+          9,
+          12
+        ],
+        "read_saved": 36,
+        "notice": [
+          "summary",
+          "cleared"
+        ],
+        "seconds": 2.94
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 27,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 44526,
+        "output": 3997,
+        "cached": 10880,
+        "status": 200,
+        "cleared": 28,
+        "prior_results": 63,
+        "raw_codes": [
+          12
+        ],
+        "codes": [
+          3,
+          10,
+          12,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18
+        ],
+        "headers": [
+          12
+        ],
+        "footers": [
+          9,
+          12
+        ],
+        "read_saved": 42,
+        "notice": [
+          "summary",
+          "cleared"
+        ],
+        "seconds": 13.73
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 28,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 42981,
+        "output": 1521,
+        "cached": 12288,
+        "status": 200,
+        "cleared": 40,
+        "prior_results": 69,
+        "raw_codes": [
+          12
+        ],
+        "codes": [
+          3,
+          10,
+          12,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18
+        ],
+        "headers": [
+          12
+        ],
+        "footers": [
+          9
+        ],
+        "read_saved": 48,
+        "notice": [
+          "summary",
+          "cleared"
+        ],
+        "seconds": 5.99
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 29,
+        "phase": "main",
+        "lost": [
+          12
+        ],
+        "reappeared": [],
+        "input": 42986,
+        "output": 810,
+        "cached": 15744,
+        "status": 200,
+        "cleared": 52,
+        "prior_results": 75,
+        "raw_codes": [],
+        "codes": [
+          3,
+          10,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18
+        ],
+        "headers": [],
+        "footers": [],
+        "read_saved": 54,
+        "notice": [
+          "summary",
+          "cleared"
+        ],
+        "seconds": 5.1
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 30,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 40300,
+        "output": 339,
+        "cached": 19328,
+        "status": 200,
+        "cleared": 60,
+        "prior_results": 81,
+        "raw_codes": [],
+        "codes": [
+          3,
+          10,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18
+        ],
+        "headers": [],
+        "footers": [],
+        "read_saved": 60,
+        "notice": [
+          "summary",
+          "cleared"
+        ],
+        "seconds": 3.12
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 31,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 42061,
+        "output": 164,
+        "cached": 40576,
+        "status": 200,
+        "cleared": 60,
+        "prior_results": 82,
+        "raw_codes": [],
+        "codes": [
+          3,
+          10,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18
+        ],
+        "headers": [],
+        "footers": [],
+        "read_saved": 61,
+        "notice": [
+          "summary",
+          "cleared"
+        ],
+        "seconds": 1.09
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 32,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 39520,
+        "output": 148,
+        "cached": 21376,
+        "status": 200,
+        "cleared": 64,
+        "prior_results": 83,
+        "raw_codes": [],
+        "codes": [
+          3,
+          10,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18
+        ],
+        "headers": [],
+        "footers": [],
+        "read_saved": 62,
+        "notice": [
+          "summary",
+          "cleared"
+        ],
+        "seconds": 0.95
+      },
+      {
+        "case": "S473",
+        "agent": "my-agent",
+        "seq": 33,
+        "phase": "main",
+        "lost": [],
+        "reappeared": [],
+        "input": 40465,
+        "output": 646,
+        "cached": 39552,
+        "status": 200,
+        "cleared": 64,
+        "prior_results": 84,
+        "raw_codes": [],
+        "codes": [
+          3,
+          10,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18
+        ],
+        "headers": [],
+        "footers": [],
+        "read_saved": 63,
+        "notice": [
+          "summary",
+          "cleared"
+        ],
+        "seconds": 3.06
+      }
+    ]
+  }
+}
