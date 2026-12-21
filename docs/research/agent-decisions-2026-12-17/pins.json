@@ -1,0 +1,26 @@
+{
+  "repos": {
+    "oc": "openclaw/openclaw/f369428c4c30b04e14bad7d5860b9ee7761bcba2",
+    "ha": "NousResearch/hermes-agent/6b22377b787febd5af6055ed1a057e9b627a0c75"
+  },
+  "files": {
+    "ha/agent/tool_guardrails.py": "7f8de93ac6f3cada8dbd251884f695917acaa43126b2fc62c17d7d869bd2da11",
+    "ha/agent/compression_marker.py": "3bee18dc944e95453a42035c2cf1001269974bca0086018176d346c73507c95e",
+    "ha/utils/files.py": "60cf6c04a73d11509fedb38e2604b6bf646e4b2f42e3dc004ded5ca9e0248b15",
+    "ha/tools/results.py": "67dd0488cda19a1a67ad8454cb7da666869a492f5795994c57ad4ad4e779674a",
+    "ha/agent/display.py": "d3d2235733a3e1c63dbed9ce38911c3e0c9a27e1b9ec3fc47ddafbbec2dcf676",
+    "ha/agent/context_compressor.py": "fcd1399e701f9341b4a8f2d07aeae67fe4e8ba2477e24aebc200b71165f858af",
+    "oc/packages/agent-core/src/internal-hooks.ts": "280ac9e0af0b86c75bcbde37d8de61d56e9dcb3695080ef7a732a80c9750e0ec",
+    "oc/packages/agent-core/src/tool-repeat-guard.ts": "eae4210a9c2f79e6606f50d3afba6d18042183a1a6c992944726e0c6a4f9a60d",
+    "oc/packages/markdown-core/src/html-scanner.ts": "d92d6b7b6cc6334f44b2dcb03086e0aa6d221b4de0bee100ed9c3ec00fc2554c",
+    "oc/packages/normalization-core/src/record-coerce.ts": "6435f91a87c98f761538473c9d0f452cbc53425d8f1876fca15b5ec444ebb78b",
+    "oc/packages/normalization-core/src/string-coerce.ts": "4ad3709798b5dc3bbd95d978ce08f1c34abfab15b076f7593d81b013289c2dc5",
+    "oc/packages/normalization-core/src/stable-stringify.ts": "2253d7a8d337ab8bdeaae955a65edf46ebdb82fbce76b2af00d91fac0c461f8a",
+    "oc/packages/normalization-core/src/utf16-slice.ts": "d3a4a5d0de01b850fdce2d80272be3295fa9ae5126c513b1c5005536533189dc",
+    "oc/src/agents/tool-result-error.ts": "10ba4200ecfe6fbb153284b84f68fd7d5be4d6f5da71ffd10314298d9a3e1ee3",
+    "oc/src/agents/tools/web-fetch-attributes.ts": "60e65169cdecb99b4b6dda34efecf9bea55c4b9ee00a09b41736de387811eb18",
+    "oc/src/agents/tools/web-fetch-thin-content.ts": "649f5c7125b10930c6ac095250e774298cdb77d4f4fe3dd595266814e02f134c",
+    "oc/src/agents/tools/web-fetch.ts": "ff72de3e9ef0ef73c0f6069597184a19574d23f7f5fa69376118622131826109",
+    "oc/src/agents/tools/web-fetch-utils.ts": "fb47017f44039056acff2b02e2b54a6324c73abf3ea8e4f04ffe0b6325348e9e"
+  }
+}

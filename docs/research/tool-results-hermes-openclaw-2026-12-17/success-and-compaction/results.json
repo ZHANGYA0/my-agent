@@ -1,0 +1,82 @@
+{
+  "Hermes": {
+    "read_only_todos": {
+      "items": 100,
+      "chars": 10499,
+      "revision_before": 1,
+      "revision_after": 1,
+      "stub": "[todo] updated task list"
+    },
+    "terminal": [
+      "[terminal] ran `report --latest` -> exit 0, 1101 lines output",
+      "[terminal] ran `report --latest` -> exit 0, 1101 lines output"
+    ],
+    "successful_mcp_250000": {
+      "keys": [
+        "result",
+        "structuredContent"
+      ],
+      "text": "Query completed",
+      "verdict_visible": true
+    },
+    "successful_mcp_2100000": {
+      "keys": [
+        "result"
+      ],
+      "text": "Query completed",
+      "verdict_visible": false
+    }
+  },
+  "OpenClaw": {
+    "branch_summary_issues": {
+      "chars": 5000,
+      "tailVisible": true,
+      "omission": "[... 3064 more characters truncated]",
+      "originalStillPresent": true
+    },
+    "branch_summary_errors": {
+      "chars": 5000,
+      "tailVisible": false,
+      "omission": "[... 3000 more characters truncated]",
+      "originalStillPresent": true
+    },
+    "write_failure": {
+      "isError": true,
+      "details": {},
+      "tag": "<modified-files>\nreport.csv\n</modified-files>"
+    },
+    "write_unchanged": {
+      "isError": false,
+      "details": {
+        "changed": false
+      },
+      "tag": ""
+    },
+    "write_written": {
+      "isError": false,
+      "details": {
+        "changed": true
+      },
+      "tag": "<modified-files>\nreport.csv\n</modified-files>"
+    },
+    "cache_ttl_1": {
+      "message": "[Tool result trimmed: kept first 1500 chars and last 1500 chars of 5015 chars.]",
+      "verdictVisible": false,
+      "originalStillPresent": true
+    },
+    "cache_ttl_20": {
+      "message": "[Old tool result content cleared]",
+      "verdictVisible": false,
+      "originalStillPresent": true
+    },
+    "search": {
+      "before": 4215,
+      "after": 4000,
+      "keys": [
+        "url",
+        "title",
+        "snippet"
+      ]
+    }
+  }
+}

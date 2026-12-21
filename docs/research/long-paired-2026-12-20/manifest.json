@@ -1,0 +1,264 @@
+{
+  "tasks": {
+    "G48": {
+      "task": "bfcd99e1-0690-4b53-a85c-0174a8629083",
+      "prompt_sha": "45d390bef498dff83d04030b329f1097c7fbe117af07113bfa9b431751682cf9",
+      "pages": {
+        "start.txt": "05b5400ef2837a3e63e53ddfd0782abdb11fdf4c1be70fcab72b868fbbdf94ba",
+        "page-15b42e16783c.txt": "e558c78b239a5b82ff485f63f1d4aa22106a40f880c5050d76a5ba25abe84d8b",
+        "page-db2d3ce53116.txt": "4730223a65709299e6821a6f7d0a6e43aed6b4f99fb76295d0f98304483c732a",
+        "page-2b9e62194abc.txt": "6b091eed40a93cff32982f3c44ca9c64d03efbb3bfe8073558ff53b09ee9f56c",
+        "page-00c443488d7d.txt": "e6007788e73213652c2e4df4135cd388a2e35c502d78c78195362a81d7f5ad48",
+        "page-8dc036220de0.txt": "c0212461e7f7377f4a01d07c9528797b6cf29a40ab46768dcb25a957dbf19d70",
+        "page-79517141191b.txt": "5b901b6f64b052688ee72bca7683e1882a3651003dc1c38e748afdb71713d273",
+        "page-9730405d87ad.txt": "8ba57f4e0ff152e84817ca674d26823b7e115fe195bbc2c08edd166a15a5ee08",
+        "page-3de0c6149733.txt": "de80deb56560cdd4ae38944e09aca16779d8eb9118490aacc9d5bcc030049dee",
+        "page-6af36c543abf.txt": "4f1a48fb57b2dc1ffb95106b99ea2d8508f96d1185f02eedef840caf3178d807",
+        "page-fa221eaf86c0.txt": "a923474e7f9e82664246e46175a65e93c71f1f3c58876a388d06b08d5ab60cbb"
+      },
+      "chars": 6240,
+      "timeout": 480,
+      "max_calls": 20
+    },
+    "G37": {
+      "task": "9b54f9d9-35ee-4a14-b62f-d130ea00317f",
+      "prompt_sha": "595386c646ac09be4460fbe67ff568f86c970573508678be1abb6153b29c7467",
+      "pages": {
+        "start.txt": "c0a113843b67aff3642c102003c8801a788073b5a976f3b302988ce5704d8ae2",
+        "page-04620cd4c17d.txt": "81bf9bd8686c798971e3c8e51c85fe58f78cb4902b96df5b0a387a2b0b30abbf",
+        "page-832fb9f37b0d.txt": "66d6b4ee918f2585508d55d341ba3a64a5dbac07ddac52ac3469673090d6bc6f",
+        "page-a739f5cdce9d.txt": "368d0e895571bf4d9a2200b923ccdcace2578b6402d9344ab0eee65a535a52d1",
+        "page-418b7a98551a.txt": "6a074b58432d86a12330e72e12928654277404768f8961cd335b4bcd7a549a82",
+        "page-d92e6ecc9314.txt": "4e82533af5de17af504b702039e85da6880bf498a4909d36bc3cc5713319ceae",
+        "page-363ce36a4538.txt": "acf9e221ad73a3d06fd97b74fdffb95144a978dc9110440a38df32287e5f8956",
+        "page-3e285ff5fd20.txt": "3d286d25c6864ecaded3822013eb2efc2b2f8d8e4974d3341da39fa37c1d196c",
+        "page-21ef82592746.txt": "01a14d2981c670ac7f18fb0fdacf599dba7dfd51c8ada3b4d9b65cefef1ad510",
+        "page-f80984e5b1b7.txt": "7dc77ac1225fb2736d9ee9aa7821202e3b26cf1b3fb4e996b09cb2f7b99178fa",
+        "page-22123b5b31c3.txt": "822868dace107874e6db1cd443202424079c986c149165c8f97baf9c5781a70b",
+        "page-10fc3aed4a54.txt": "8b2ec7562ac7fcf803f87168a7ebaaaa91ce13aa3e9a585c3a70ee57c76f1991"
+      },
+      "chars": 2384,
+      "timeout": 480,
+      "max_calls": 20
+    },
+    "L6": {
+      "task": "671b3cabbb02136c067d5252",
+      "prompt_sha": "57f50167a2418de44621635134bd188a881a25a59f345e224cc2d1d2bf5a7e89",
+      "pages": {
+        "start.txt": "b3effb8173c24868d3ad64e9ea4328b87cb68078696cad8f84614540a60ee2ab",
+        "page-2fc0512e31e6.txt": "2d6ff8045b4b19200dd816595dbd6f89ca6e50716db337e69a22ab32f84d6cfa",
+        "page-eb44e114d023.txt": "a859051872b9524ad363b460d859270d198f6105184df26f5e46e68496f9beea",
+        "page-dd9babf903ab.txt": "4aa6203cad66bea6f3f1e75c31d8b84f828fdaf31fd07037ac23d11cfad55e34",
+        "page-3280b65e55e2.txt": "7617f9144c2a48d2e008feb5f900e246fbcf9a7171fafd81b7cd963128435d76",
+        "page-43077685c3f3.txt": "7e07ac9d25176e29e12ab5151daa4af4483a0750f45a423fe970487f7dc24089",
+        "page-f1aa896556f9.txt": "271acead9981da40a8ad37f001b13b0cae8f39a879f4df87b8bc2dd6230374e4",
+        "page-510e05589dbd.txt": "5623fabcd51c5798481fdd321c92dfc48a7c33854d330843b8f134a0a4d2e017",
+        "page-cc1c00372d49.txt": "2cc12cb4385262cd4f7edf38cea160c6e0957c5ab83075ee60ec4796f67b17d7",
+        "page-8f7d0e86ed4a.txt": "7aa37a217f1c2f4006d2320c6769d4154ce227b47d46777006689df636f6be7e",
+        "page-aae32da0a9ba.txt": "0666bbb99ab0359a885ec5ee22876951a68e34aa9945481f12593b56b77adf8d"
+      },
+      "chars": 167663,
+      "timeout": 480,
+      "max_calls": 20
+    },
+    "L39": {
+      "task": "66eefe85821e116aacb228dc",
+      "prompt_sha": "993e37a4f900180aa289c74ea1a7394c5ce4d93a7d67c7ee23b96614657430f5",
+      "pages": {
+        "start.txt": "9cd6ddd75d9ee82c14379f5d3103745b591958f2eb3366c8cfe1e2d4cc81997c",
+        "page-2c14a9a3faf9.txt": "64d69616792e0f22418a315b6ee3703a447dd3c93b59c50ce7518595ad03ede4",
+        "page-7936ee4af2cf.txt": "62f4b60e4dd326dc63999ee5847f2391b8b92ff3dab679e379bde268b396d787",
+        "page-3165a3997655.txt": "e9852a0ad51597924435b3f60e50de5658433b84dcae397ab4bebc3feb2cc62c",
+        "page-65b0f5e0e90f.txt": "9bc0e75bd2b84cc37457b30d9e7a2f2939993e4f4f86a276f4acd48873122430",
+        "page-76b4c276957a.txt": "f977b44713aa811423dbe1bd27fe11658504a545407ab841c46086d2b295c7c5",
+        "page-73f2db0d98b9.txt": "95b9c1e3ef128d68cb3837542c0d1ed241f7c82c012b180dae0d97f606241370",
+        "page-eb3f3a901167.txt": "f1866c79472993e79fccc5f43d8aea14e3087fff3de8efdf4feceace5fe98813"
+      },
+      "chars": 119183,
+      "timeout": 480,
+      "max_calls": 20
+    },
+    "L105": {
+      "task": "66f3c1c3821e116aacb2eaf6",
+      "prompt_sha": "bac75347a44bb4d21d2f2a1d15a8f6f2f1253a3db16ce12724a249b2a3b34b2b",
+      "pages": {
+        "start.txt": "04731b3c20239affb8aeeb726ec88c0c1ceaa4dd2f772f8f0eba644690c79f20",
+        "page-10bca39bb961.txt": "5e81a9b2f1519f87e046d0910b31a374553b071e21f891384281f4ac69a674f6",
+        "page-19c1d583eaef.txt": "403c52c34636b423866bf34c49cd1ab60259a8adf5df116859ae2cb568555d3c",
+        "page-5bdf33003819.txt": "4a791e47848c46f4cd3264ec4132a9498fdb5d38e8660eb4f685bbac6d57c33b",
+        "page-15afac240d7f.txt": "ef5d2390383ce6a59d846f6e95d0579fdfc301254ed4214ffad5d665d97fad93",
+        "page-66d0869b8e43.txt": "095782fbe3c07ba89cabf7a637148cae53e2740a5232c0a3103bdaf949c40861",
+        "page-996415d6534d.txt": "8375bb7f2c2f70a2b4bafa23f085c4d9779abd589a61627a04d41ed4c1b30675",
+        "page-b4a1c61893ed.txt": "144aea17c3e8d78fe7e64e3af2e8f6b28628399684d00a476473e04a04d18f45",
+        "page-cb3a403a64a1.txt": "3852e94a89dc26765e861eb6f6cfe6974bd6c280d16ad15a384df2323e3c497b",
+        "page-0c183e8c5795.txt": "d455b881443a09d9ab6466703afed7b21e476159d0bb16b3cb119f74a0270188",
+        "page-86f948ee4c59.txt": "9b55ab53e629686444a70c6b7a274a88a6d84fd7f01567d22592dbd5b6a21634"
+      },
+      "chars": 160568,
+      "timeout": 480,
+      "max_calls": 20
+    },
+    "L160": {
+      "task": "66fcfb5fbb02136c067c93ae",
+      "prompt_sha": "32c026458580daebb5287e88a256bc7e1bf7123b26b495cf45a331a4a84484bc",
+      "pages": {
+        "start.txt": "577c7ef9fdc0d347f13ca2f7221dafc00f895ceb197cbbed61f1c9521f06ddad",
+        "page-edae1a9e1a97.txt": "1ed478283d5244a455947aa5b12a452b09d13b584fa4173ea7b7f05eaae87d47",
+        "page-5e3818cc447a.txt": "406fdf9f9c0988aecdc77eecd1e8a013b91a8539fb1341ae31a1d75fb5a76f7f",
+        "page-93cdcc5448bf.txt": "92413978a2e9b1a451293b69d79389fa8a9d54f6d390f3acf841f3291cfc16f8",
+        "page-18091e36c7b7.txt": "e85f96fce4dedbef666aa7db3c641dd75a88cd309f4b6fb058ca01b12679ae17",
+        "page-27ba2f86563e.txt": "69f9fa2030fe1a226829c0903ceaf4e7c2c128bd6583d8f6192faf1e380e0d24",
+        "page-63b92c6a567f.txt": "016178fe1093dedc8b8ef48ebb08f5de9330724b99c10077d4d4f3885755d98b",
+        "page-a8497bc7e6a2.txt": "51ee3026234cf8876dc2c41534d2903b56aa780e7dc0e61ebdb9e626d5a81848",
+        "page-e8f0a61a4be1.txt": "d2b7f007345f43bf3e9f54f0fe50ce187aef3fcaec1c51051cda97bd7968501a"
+      },
+      "chars": 130521,
+      "timeout": 480,
+      "max_calls": 20
+    },
+    "L211": {
+      "task": "6719b96abb02136c067d4358",
+      "prompt_sha": "b286797270f45846a1e34847a7c795d3e8acdd12f29bb028a4a9210f22084830",
+      "pages": {
+        "start.txt": "0188924fc55cc288c7380ec13fbd84497af7e15099940887f8b4174d078039a4",
+        "page-a0b3a9d696b6.txt": "87e6cda5f0e4b0e76c58dfcbf2574c6a72950f794907fa06295ad94a5f01cbed",
+        "page-457a8e274589.txt": "5e512d4b38eb1df8b048b5ecf9cabd77da14021b424631d9d3afeac973dc6561",
+        "page-d106cb54ee6c.txt": "fcf1bd5098836fadb31096abb915a54002df6e69169ca9178ad85fe2467ce097",
+        "page-3ea9e017816f.txt": "55edaf38590338151baac75b469d66541cc81a9c382d8e57f0f3f5d321142749",
+        "page-63079db76abe.txt": "1e4a40e30b31764d59ad90892c2e2a761a3d47924f8d8bea90b7d7b85a3d6f45",
+        "page-5971840e76b4.txt": "93ffc2c5a29932c509784efaaf181ec1b511c1460efda90cb73f56ec3d9631ac",
+        "page-fa798cf53067.txt": "5c761de3e11081cd2c5299f808133bd11a467f5e82f982a31d7d4295e8db5467",
+        "page-21061d852f3b.txt": "8644a7f987272b9243242c5a9c6c45801fc1c0a90bcdfb90b8837350f1b6db14"
+      },
+      "chars": 137310,
+      "timeout": 480,
+      "max_calls": 20
+    },
+    "L252": {
+      "task": "66f118e1821e116aacb26b79",
+      "prompt_sha": "a6f84d29b750a32207a449980878d61ca5425cd8cffdeb9dc01f5168bc1135fa",
+      "pages": {
+        "start.txt": "de57cd7b092df5f367cdc0fb0b3b5fc29c5eee5e24f253a665db12c28d43ae70",
+        "page-e03f63ad7635.txt": "f160cd3785a0feab32461cb68919af44ad21401ef741d7498551efcb354e8350",
+        "page-b921f01e39a7.txt": "c9d71dc723f2688f311ef1754f3364f19500af4edc5450aca751dbf94913a948",
+        "page-d8233cde1452.txt": "7612c046154d095365a006e3da3541a6bb8055c300c7ae47776c1c89aa39a4b5",
+        "page-afc297a603c5.txt": "5c5dfbeefe55f01d95b9d11b3889f013f00c7b536a570f86f7b99522d8fce16e",
+        "page-97fc6b00ae05.txt": "c4cf6612cfe63ff57d4edfced8c6157e669e9879d79e0c82c87b138e789e63cb",
+        "page-0f5898b0e0b6.txt": "0c11fbbb694f76ddb8b1f31298e0bc39ffc9fcc3b074cf8d41a530b829709de5",
+        "page-e121adb855e2.txt": "0796686a6053bf6ec839a8774482ea81a366311f64b05cf8bb029bd60a5735a5",
+        "page-65770d45849b.txt": "4dbdd97d6ed0e2fe16354b4714529075ca6d82ac37417b376d5683bc3c3ad40c",
+        "page-5d606fb55bb1.txt": "8815122d96f918d1636a98b29d06f9b99444a459b3b1bc3c3c0807482d46df33",
+        "page-d23947ae36c7.txt": "844ec15faf33237f2c75cc6f765f6526e0f7eba53d4f4fa9611c044ae8c7af76"
+      },
+      "chars": 170875,
+      "timeout": 480,
+      "max_calls": 20
+    },
+    "C48": {
+      "task": "bfcd99e1-0690-4b53-a85c-0174a8629083",
+      "prompt_sha": "ace0c6c095798a64a53364b94784e4f0d540ae27f2ed6d5392b631d27679b11d",
+      "pages": {
+        "start.txt": "72709d2105a582b9b2d4a1f6e680df96c707cb07b08d7afe3b52ca42514e5d84"
+      },
+      "chars": 5417,
+      "timeout": 480,
+      "max_calls": 20
+    },
+    "C37": {
+      "task": "9b54f9d9-35ee-4a14-b62f-d130ea00317f",
+      "prompt_sha": "ebd0e362c70984893d4684da34bf8651e1d7e325dcaa110bb848e39ca8a86f0e",
+      "pages": {
+        "start.txt": "9eea7673b77fd1bab273215fb2bdd43bd82817ddc40da731ffed53422d093e9f"
+      },
+      "chars": 1478,
+      "timeout": 480,
+      "max_calls": 20
+    },
+    "WG48": {
+      "task": "bfcd99e1-0690-4b53-a85c-0174a8629083",
+      "prompt_sha": "45d390bef498dff83d04030b329f1097c7fbe117af07113bfa9b431751682cf9",
+      "pages": {
+        "start.txt": "05b5400ef2837a3e63e53ddfd0782abdb11fdf4c1be70fcab72b868fbbdf94ba",
+        "page-15b42e16783c.txt": "e558c78b239a5b82ff485f63f1d4aa22106a40f880c5050d76a5ba25abe84d8b",
+        "page-db2d3ce53116.txt": "4730223a65709299e6821a6f7d0a6e43aed6b4f99fb76295d0f98304483c732a",
+        "page-2b9e62194abc.txt": "6b091eed40a93cff32982f3c44ca9c64d03efbb3bfe8073558ff53b09ee9f56c",
+        "page-00c443488d7d.txt": "e6007788e73213652c2e4df4135cd388a2e35c502d78c78195362a81d7f5ad48",
+        "page-8dc036220de0.txt": "c0212461e7f7377f4a01d07c9528797b6cf29a40ab46768dcb25a957dbf19d70",
+        "page-79517141191b.txt": "5b901b6f64b052688ee72bca7683e1882a3651003dc1c38e748afdb71713d273",
+        "page-9730405d87ad.txt": "8ba57f4e0ff152e84817ca674d26823b7e115fe195bbc2c08edd166a15a5ee08",
+        "page-3de0c6149733.txt": "de80deb56560cdd4ae38944e09aca16779d8eb9118490aacc9d5bcc030049dee",
+        "page-6af36c543abf.txt": "4f1a48fb57b2dc1ffb95106b99ea2d8508f96d1185f02eedef840caf3178d807",
+        "page-fa221eaf86c0.txt": "a923474e7f9e82664246e46175a65e93c71f1f3c58876a388d06b08d5ab60cbb"
+      },
+      "chars": 6240,
+      "timeout": 480,
+      "max_calls": 20,
+      "output_cap": 16384
+    },
+    "WL252": {
+      "task": "66f118e1821e116aacb26b79",
+      "prompt_sha": "a6f84d29b750a32207a449980878d61ca5425cd8cffdeb9dc01f5168bc1135fa",
+      "pages": {
+        "start.txt": "de57cd7b092df5f367cdc0fb0b3b5fc29c5eee5e24f253a665db12c28d43ae70",
+        "page-e03f63ad7635.txt": "f160cd3785a0feab32461cb68919af44ad21401ef741d7498551efcb354e8350",
+        "page-b921f01e39a7.txt": "c9d71dc723f2688f311ef1754f3364f19500af4edc5450aca751dbf94913a948",
+        "page-d8233cde1452.txt": "7612c046154d095365a006e3da3541a6bb8055c300c7ae47776c1c89aa39a4b5",
+        "page-afc297a603c5.txt": "5c5dfbeefe55f01d95b9d11b3889f013f00c7b536a570f86f7b99522d8fce16e",
+        "page-97fc6b00ae05.txt": "c4cf6612cfe63ff57d4edfced8c6157e669e9879d79e0c82c87b138e789e63cb",
+        "page-0f5898b0e0b6.txt": "0c11fbbb694f76ddb8b1f31298e0bc39ffc9fcc3b074cf8d41a530b829709de5",
+        "page-e121adb855e2.txt": "0796686a6053bf6ec839a8774482ea81a366311f64b05cf8bb029bd60a5735a5",
+        "page-65770d45849b.txt": "4dbdd97d6ed0e2fe16354b4714529075ca6d82ac37417b376d5683bc3c3ad40c",
+        "page-5d606fb55bb1.txt": "8815122d96f918d1636a98b29d06f9b99444a459b3b1bc3c3c0807482d46df33",
+        "page-d23947ae36c7.txt": "844ec15faf33237f2c75cc6f765f6526e0f7eba53d4f4fa9611c044ae8c7af76"
+      },
+      "chars": 170875,
+      "timeout": 480,
+      "max_calls": 20,
+      "output_cap": 16384
+    }
+  },
+  "longbench": {
+    "L6": {
+      "domain": "Long-dialogue History Understanding",
+      "sub_domain": "Agent history QA",
+      "length": "short",
+      "difficulty": "hard",
+      "source_chars": 166770
+    },
+    "L39": {
+      "domain": "Multi-Document QA",
+      "sub_domain": "Academic",
+      "length": "short",
+      "difficulty": "hard",
+      "source_chars": 118549
+    },
+    "L105": {
+      "domain": "Multi-Document QA",
+      "sub_domain": "Governmental",
+      "length": "short",
+      "difficulty": "hard",
+      "source_chars": 159675
+    },
+    "L160": {
+      "domain": "Code Repository Understanding",
+      "sub_domain": "Code repo QA",
+      "length": "short",
+      "difficulty": "hard",
+      "source_chars": 129805
+    },
+    "L211": {
+      "domain": "Long-dialogue History Understanding",
+      "sub_domain": "Agent history QA",
+      "length": "short",
+      "difficulty": "hard",
+      "source_chars": 136594
+    },
+    "L252": {
+      "domain": "Long In-context Learning",
+      "sub_domain": "User guide QA",
+      "length": "medium",
+      "difficulty": "hard",
+      "source_chars": 169982
+    }
+  }
+}

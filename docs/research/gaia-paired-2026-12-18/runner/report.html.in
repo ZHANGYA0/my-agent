@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GAIA 读表评测 · 四套 Agent 配对实测</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f6f3;color:#182c30;font:15px/1.6 "Segoe UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}main{width:min(1100px,94%);margin:auto;padding:40px 0 64px}
+header{display:flex;align-items:center;justify-content:space-between;border-top:3px solid #184544;padding-top:14px;font-size:13px;letter-spacing:1px;color:#496563}
+h1{font-size:clamp(25px,4vw,40px);margin:24px 0 4px;letter-spacing:-1px}h2{font-size:21px;margin:0 0 10px}p{margin:0 0 16px}small,.note{color:#55676c;font-size:13px}.intro{color:#3e5859;max-width:900px}
+.cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin:22px 0}
+.card,section{background:white;border:1px solid #dce2de;border-radius:14px;padding:21px}
+.card{border-top:4px solid var(--ink)}.agent{font-size:18px;font-weight:700;color:var(--ink)}
+.score{font-size:37px;font-weight:700;line-height:1.5}.score span{font-size:16px;font-weight:400;color:#61726e}
+dl{margin:3px 0 0;display:grid;grid-template-columns:auto auto;gap:5px}dt{color:#546868;font-size:13px}dd{margin:0;text-align:right;font-weight:600}
+section{margin:15px 0;padding:22px 24px}.controls{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:16px 0}button,select{font:inherit;color:inherit;background:#f7f9f7;border:1px solid #dde4df;padding:6px 12px;border-radius:8px;cursor:pointer;font-size:14px}button[aria-pressed=true]{background:#164b49;color:white;border-color:#164b49}select{margin-left:auto}
+.table{overflow-x:auto}table{border-collapse:collapse;width:100%;min-width:670px}th,td{text-align:right;font-size:14px;padding:9px 10px;border-bottom:1px solid #e9eeec}th{font-weight:600;background:#f2f6f4}td:first-child,th:first-child{text-align:left}tbody tr:hover{background:#f4f9f8}td{width:18%}td:first-child{width:28%}td small{display:inline-block;min-width:62px;font-family:monospace}.bar{display:block;width:100%;position:relative;z-index:1;padding:1px 5px}.bar:before{z-index:-1;position:absolute;content:"";top:0;bottom:0;right:0;width:var(--width);background:var(--color);opacity:.16;border-radius:4px}
+.ok,.miss{font-size:13px;display:inline-block;padding:1px 10px;border-radius:6px}.ok{background:#e0f4ea;color:#11654d}.miss{background:#ffebe5;color:#9c3312}
+tfoot{background:#f7f9f8;font-weight:600}.note{margin:12px 0 0}.tag{color:#375857;background:#e6ece8;border-radius:6px;display:inline-block;padding:3px 9px}
+#pair{font-weight:600;color:#264f4b;margin:8px 0 5px}.method{font-size:14px;color:#476062}a{color:#145e64}summary{cursor:pointer;font-weight:600;margin-bottom:9px}
+@media(max-width:1000px){.cards{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:740px){.cards{grid-template-columns:1fr;gap:8px}.card{display:grid;grid-template-columns:120px 1fr;padding:14px}.score{grid-column:1;grid-row:2;font-size:28px}dl{grid-column:2;grid-row:1/3;gap:2px}section{padding:15px}.agent{font-size:17px}main{padding-top:20px}select{margin:0}header{letter-spacing:0;font-size:11px}}
+</style>
+<main>
+<header><strong>GAIA 2023　/　VALIDATION</strong><span>2026.12.18　·　DeepSeek Flash</span></header>
+<h1>同一个模型，四套 Agent</h1>
+<p class="intro">选取验证集 Level 1 和 2 中全部 10 道 Excel 附件题。每套 Agent 每题独立作答一次。Pi 使用同一输入清单补跑，其余三套沿用首批记录。四套系统读取相同的表格文本，只开放文件读取。</p>
+<div id="cards" class="cards"></div>
+<section>
+<h2>逐题对比</h2>
+<div class="controls" id="controls"><select id="filter" aria-label="筛选题目"><option value="all">全部题目</option><option value="split">仅结果不同</option><option value="1">Level 1</option><option value="2">Level 2</option></select></div>
+<div class="table"><table><thead><tr><th>题号与任务</th><th>my-agent</th><th>Pi</th><th>OpenClaw</th><th>Hermes</th></tr></thead><tbody id="body"></tbody><tfoot id="foot"></tfoot></table></div>
+<p id="pair"></p><p id="description" class="note"></p>
+</section>
+<section class="method">
+<h2>如何解读</h2>
+<p>这次测了读文件、理解表格与给出答案的组合表现。10 道题只对应 7 份不同的表格文本。测试没有覆盖联网搜索、原生 Excel 解析、自动换源或长历史压缩，不能推断通用 Agent 的排名。</p>
+<p>每题新开进程，my-agent 和 Hermes 使用 Python 接口，OpenClaw 和 Pi 使用独立 CLI。整题耗时包含冷启动、工具执行与退出清理。API 耗时包含连接超时的等待，Pi 补跑时遇到网络波动。请求中的系统指令、工具定义、文件呈现方式和接口协议仍不同。</p>
+<details><summary>版本、预算和计分</summary>
+<p>my-agent 使用本地工作区，Hermes 使用上游 5b65d74，OpenClaw 使用 npm 2026.12.14，Pi Coding Agent 使用 npm 1.10.0。请求均发往 DeepSeek 官方 API 的 deepseek-flash，推理强度 high，每题最多 6 次请求、180 秒，每次最多 8,192 个输出 token。my-agent 走 Responses，其余三套走 Chat Completions。</p>
+<p>只比较最终答案，使用仓库内 GAIA 数值、列表与字符串归一化计分。失败或超时按未通过计。题号是本地元数据从 0 开始的行号。为保护数据集，页面不包含原题、作答文本和标准答案。</p>
+</details>
+<a href="https://huggingface.co/datasets/gaia-benchmark/GAIA">数据集说明</a>　<a href="per-task.csv">逐题 CSV</a>　<a href="requests.json">请求用量</a>
+</section></main>
+<script>
+const rows=__DATA__, agg=__AGG__;
+const names=['my-agent','pi','openclaw','hermes'], display=['my-agent','Pi','OpenClaw','Hermes'], colors=['#007469','#b15c16','#2761a3','#7452ae'];
+const topics={5:'库存筛选',36:'地块路径',53:'收入与租金',88:'车轮总数',92:'城市销售额',94:'网格路线',115:'遮阳篷方向',140:'车型识别',142:'班次概率',157:'餐饮销售额'};
+const metrics={correct:'答对情况',total_tokens:'总 token',first_input:'首次输入',input_tokens:'输入 token',output_tokens:'输出 token',uncached:'未缓存输入',model_responses:'模型响应',connect_failures:'连接失败',seconds:'整题耗时',api_seconds:'API 耗时'};
+const notes={total_tokens:'输入与输出之和，含缓存命中。不同类型的 token 计价不同。',first_input:'每道题首次成功返回用量的请求所用的输入 token，此时模型尚未读取表格。',correct:'按同一规则判分。胜负以 my-agent 为参照，两边都对或都错算平。',input_tokens:'包括缓存命中的输入。工具说明和历史消息可能被多次计入。',output_tokens:'采用服务端返回的输出 token 统计，包含推理消耗。',uncached:'从输入总数中减去服务端报告的缓存命中量。缓存受请求次序和服务端状态影响。',model_responses:'只计成功返回模型用量的请求。',connect_failures:'连接 DeepSeek 失败的请求没有返回用量，耗时和尝试次数照计。',seconds:'从启动该题进程到进程结束，含冷启动、API 和清理。单位为秒。',api_seconds:'单题全部 DeepSeek 请求的实测耗时合计，含网络和连接超时。单位为秒。'};
+const $=id=>document.getElementById(id),fmt=n=>n.toLocaleString('zh-CN',{maximumFractionDigits:2});
+$('cards').innerHTML=names.map((a,i)=>{
+ const s=agg.by_agent[a];
+ return '<div class="card" style="--ink:'+colors[i]+'"><div class="agent">'+display[i]+'</div><div class="score">'+s.total.correct+'<span> / 10 题</span></div><dl>'+[['完成',s.total.completed+' / 10'],['模型响应',s.total.model_responses+' 次'],['连接失败',s.total.connect_failures+' 次'],['输入 token',fmt(s.total.input_tokens)],['输出 token',fmt(s.total.output_tokens)],['总 token',fmt(s.total.total_tokens)],['整题中位数',fmt(s.median.seconds)+' 秒']].map(([k,v])=>'<dt>'+k+'</dt><dd>'+v+'</dd>').join('')+'</dl></div>'
+}).join('');
+let active='total_tokens';
+for(const [k,v] of Object.entries(metrics)){
+ const b=document.createElement('button');b.textContent=v;b.dataset.metric=k;b.onclick=()=>{active=k;render()};$('controls').insertBefore(b,$('filter'));
+}
+$('filter').onchange=render;
+function render(){
+ document.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.metric===active)));
+ const filter=$('filter').value;
+ const groups=Object.keys(topics).map(k=>names.map(a=>rows.find(x=>x.row===+k&&x.agent===a))).filter(g=>filter==='all'||filter===String(g[0].level)||(filter==='split'&&g.some(x=>x.correct!==g[0].correct)));
+ const max=Math.max(1,...groups.flat().map(x=>x[active]));
+ $('body').innerHTML=groups.map(g=>'<tr><td><small>#'+g[0].row+' L'+g[0].level+'</small>'+topics[g[0].row]+'</td>'+g.map((x,i)=>'<td>'+(active==='correct'?'<span class="'+(x.correct?'ok':'miss')+'">'+(x.correct?'答对':x.completed?'答错':'未完成')+'</span>':'<span class="bar" style="--width:'+(x[active]/max*100)+'%;--color:'+colors[i]+'">'+fmt(x[active])+'</span>')+'</td>').join('')+'</tr>').join('');
+ $('foot').innerHTML=groups.length?'<tr><td>合计 · '+groups.length+' 题</td>'+names.map((a,i)=>'<td>'+fmt(groups.reduce((s,g)=>s+Number(g[i][active]),0))+(active==='correct'?' / '+groups.length:'')+'</td>').join('')+'</tr>':'<tr><td colspan="5">没有符合条件的题目</td></tr>';
+ $('pair').textContent=groups.length?'my-agent 对 '+[1,2,3].map(i=>{let w=groups.filter(g=>g[0].correct&&!g[i].correct).length,l=groups.filter(g=>!g[0].correct&&g[i].correct).length;return display[i]+'　'+w+' 胜 '+l+' 负 '+(groups.length-w-l)+' 平'}).join('　｜　对 '):'';
+ $('description').textContent=notes[active]+' 顶部卡片始终显示全部 10 题。';
+}
+render();
+</script></html>

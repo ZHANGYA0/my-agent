@@ -554,3 +554,279 @@ GDPval 18道旧900秒超时题，独立2700秒预算对照批次已启动。
 
 批次目录 D:\my-agent\workspace\public-benchmarks\gdpval\20261108-timeout18-45m-v1
 控制目录 D:\my-agent\workspace\public-benchmarks\gdpval\20261108-timeout18-45m-control-v1
+
+## 2026-11-09 七道45分钟超时题只读过程复盘
+
+用户要求判断45分钟仍超时的case执行过程是否合理。本轮仅复盘05389、fd6129、40a8、2fa8、feb5、c944、f298这7题；不把2道额度中断和6道未启动计入超时策略样本。新目录20261109-timeout45m-process-readonly-v1/review.txt包含7份完整英文题面、中文任务概述、关键分秒/原事件sequence、逐项工具索引、合理性判断和证据边界，case-reviews.json/timing-supplement.json可机器复核。
+
+发现：SOP在14:26已有主文档，之后持续调整封面/表宽/分页，到截止未完成第二份变更申请表；已进一步读原SOP附录确认仅为字段要求，且明确表单是独立受控文件。更正此前回复“两份Word均生成”的错误。排课题有真实约束校验，但约30分钟后多轮改打印设置，最后44:52仍重建。药片识别有图像含糊和Drugs.com访问限制，60次看图不是原样重复，但始终没建立Excel，未利用题面未知字段NA的交付路径。
+
+采购报告、酒庄Word、信托PDF分别要求2–3/4/12页，原初稿实际4/8/19页，后段压缩有必要，不能一概叫纯美化；酒庄最终4页，信托36:28达到12页，采购42:31仍4页。其共同风险是一次生成大文档后用多轮补丁挽救；采购44:26改脚本后没有重建成品。视频确缺ffmpeg/PSD库并遇64MiB单文件和内存约束，自行恢复有合理性，但试片只覆盖无字幕路径，实际字幕合成长命令24:00–34:02超时后，36:01又整脚本重试至截止；第二段零字节，无最终15秒MP4。未重执行原脚本或编解码器，不能唯一断言具体挂起根因。
+
+五道文档/表格题模型阶段约41.9–43.9分钟，各工具区间42–134秒；模型阶段包含推理/生成/重试及持久化，不等于纯接口空等。排课单次HTTP670秒但首帧4.6秒、持续21339个reasoning帧，不当无响应或死循环。模型HTTP须purpose=model筛选，最初overview的HTTP列涵盖外部web工具，最终timing-supplement已独立澄清。视频最后在途工具以原worker实际截止补齐，不能仅按最后一个事件时间少算9分钟。2703.151秒是取消观察耗时，仍原2700秒截止。
+
+结论：存在跨题可复现的交付优先级、版面约束前置、实际关键路径小样、长操作定位恢复及停止条件改进方向；真实研究、访问失败和生成等待也有贡献，未作低延迟后端/策略消融，不能精确归因全部超时。0新模型/0重跑/0Agent修改/0原生成脚本执行，不称建议修复已生效或任何题官方通过。28个所读原题/事件/claim/result文件SHA前后保持、12个已终局result均匹配batch-terminal原SHA。批次仍3completed/7timeout/2quota/6未启动，额度阻塞，不恢复已消耗controller。
+
+报告：workspace/public-benchmarks/gdpval/20261109-timeout45m-process-readonly-v1/review.txt
+保全：workspace/public-benchmarks/gdpval/20261109-timeout45m-process-readonly-v1/preservation-final.json
+
+
+## 2026-11-09 通用规划能力公开方案调研
+
+用户要求先调研主流方案，本轮只读核对Codex官方指南、Claude Code官方文档、Gemini CLI官方文档及Hermes/Pi维护者源码。区分执行计划清单与需审批的Plan Mode，不能宣称所有Agent/所有模型默认有Todo；Pi默认无Plan Mode，Claude任务工具按模型/运行方式提供。建议先验证同Agent短计划、结构化状态更新和Run恢复/压缩后保留，不先引入双模型Planner/Executor或多Agent编排。模型标记完成不等于真实验收，改善须看交付、正确性与原预算结果。仅为待验证建议，没有Agent改动或新评测。
+
+研究：workspace\public-benchmarks\gdpval\20261109-planning-mainstream-research-v1\research.txt
+来源：workspace\public-benchmarks\gdpval\20261109-planning-mainstream-research-v1\source-snapshots.json（公共GitHub提交查询403；主分支源码仅保留日期/SHA快照，不伪称固定commit）
+收据：workspace\public-benchmarks\gdpval\20261109-planning-mainstream-research-v1\research-receipt.json；171冻结源SHA一致，4份研究源码快照SHA一致，0评测模型/0原题重跑。
+
+
+## 2026-11-19 复杂任务规划三层实现深化调研
+
+本轮按用户要求，只研究提示词、计划工具与框架管理职责，不修改Agent或启动评测。核对Codex、Claude Code、Gemini CLI、Hermes、Pi及LangChain规划中间件的公开资料。结论：短计划指导、结构化工具、框架状态保存/校验/压缩恢复可以组合；清单状态不等于真实成果验收，计划工具也不等于自动调度器。区分默认能力、可选扩展和审批式Plan Mode。
+
+源码边界：Codex当前update_plan处理器解析并发事件，rollout中PlanUpdate本身为瞬时事件，函数历史及其他Plan对象另论；Gemini有单in_progress计数校验；Hermes有revision及压缩后去旧快照/恢复当前活跃任务；Pi为扩展示例；Claude只按官方文档确认任务工具和跨压缩保留，不冒称已审计闭源实现。LangChain中间件将提示/工具/state串接并拒绝同轮多次整表写入，该限制不等于禁止多任务同时进行；持久化仍依部署与checkpointer条件。
+
+建议只作为待验证方案：同Agent简短计划+结构化更新+可靠保存恢复，先不引入多Agent或双模型规划器；预算不因计划更新刷新，业务正确性另核。没有证明规划缺失是全部GDPval超时主因，也没有声称修复生效。
+
+研究：workspace/public-benchmarks/gdpval/20261119-planning-framework-research-v1/research.txt
+快照/错误：source-manifest.json、commit-resolution.json、supplement-source-manifest.json；四仓库提交API403、Hermes三原始下载429均保留，不循环请求或伪称固定版本。LangChain固定提交来源为官方API文档链接。
+收据：同目录research-receipt.json。冻结评测源码171项及本次成功下载源码逐SHA核验；0新评测模型请求/0原题重跑/0Agent修改/0新正式claim。本轮只新增研究材料并追加本日志，既有研究及原始结果保留。
+
+
+## 2026-11-22 SOP与药片识别规划开关对照准备
+
+用户明确批准SOP(fd6129bd...)与药片识别(f2986c1f...)两题各规划关闭/开启一次，共4次、每次2700秒/200轮、其他配置不变。新批20261122-planning-ab-sop-medications-v1使用同一份刚验证的当前Agent冻结源码；两组只改变规划开关，旧900/2700秒成绩单列历史，不把跨代码版本差异归功于规划。沿用原Volcengine/deepseek-v4.1-flash、WSL Bubblewrap原Python、事务流、检索及审批范围，原最多2路并发，第一轮SOP off/药片on，第二轮反向。
+
+已准备188份共同源码、4份新鲜同字节题面和原附件，只复制原题输入，无旧成品/脚本/轨迹/复盘/专家文件。10项控制离线检查通过，控制及配置/计时/输入清单SHA已锁。正式controller/launch/attempt claim均0，环境检查也未启动。不能恢复旧45分钟controller或重复prepare脚本。
+
+当前D盘约3.31GiB，未达原C/D各8GiB派发门槛，C盘约12.68GiB。用户选择自己先清理至少5GiB并通知检查；等待新通知后核实空间，再运行一次有界零模型环境检查及配置身份核实，满足后才启动这一批4次独立尝试。当前没有在途正式Agent或诊断。配置签名只存哈希，不写密钥，SDK/配置漂移或额度认证/运行器故障将停止新派发；已消耗尝试不重启。
+
+入口：workspace/public-benchmarks/gdpval/20261122-planning-ab-sop-medications-v1/review-plan.md、preparation-audit.json、control-manifest.json。原始记录SHA保持。
+
+## 2026-11-22 Docker已通过题目镜像清理终局
+
+用户在D盘清理请求后明确要求清理Docker镜像。沿用此前“已通过题目的Docker内数据可删除、未通过部分保留”许可，按真实成功证据逐项核对15个镜像根，并删除对应36个停止容器后仅删除这些镜像引用；未用force/prune、未删除卷或外部文件。完整清单、删除前元数据、所有命令及中间失败/修正依据封存在workspace/implementation-audits/20261122-docker-passed-image-cleanup-v1。
+
+final-readonly-review.json确认原desktop-linux引擎ID a62dda9e...、无运行容器、剩余27镜像/35停止容器及全部0卷，精确ID集合和配置保持，153份外部保护记录SHA保持。D盘实测3555229696B（约3.31GiB），C盘14359334912B（约13.37GiB），原D虚拟盘文件仍55116300288B（约51.33GiB）；Docker内部删除尚未令宿主虚拟盘缩小，不能虚报释放到D盘的容量。
+
+原C/D各8GiB派发门槛未过，SOP/药片规划开关4次对照仍全部未启动、0新模型/0评测claim。原Docker一次经正常桌面用户上下文启动并核原ID后保持idle；未改变配置或处理其他未知环境。
+
+普通文件句柄已只读核精确VHDX物理路径、inode、非reparse及文件头。Virtual Disk GET_INFO原只读请求OSError5/AccessDenied，未冒称完整离线验收；保留数据离线收缩方案见compaction-review-plan.json，目前未发起本次管理员弹窗、未停止Docker、未执行收缩。此前收缩授权保留，但执行还需用户能确认本次Windows管理员弹窗，并通过实时离线身份门禁。清理终局见review.md、cleanup-result.json、final-readonly-review.json，不恢复旧已claim清理脚本。
+
+
+## 2026-11-22 原Docker D盘离线收缩完成
+
+已于北京时间2026年11月22日19:20恢复原 Docker。唯一实际收缩操作自然退出0，原磁盘 physical path、inode、GUID、动态类型及1 TiB虚拟容量前后保持。
+
+- 离线文件从 55010394112 B 缩小至 31004295168 B，减少 22.36 GiB。
+- 恢复后 D 盘 25.73 GiB，C 盘 13.34 GiB，均达到原各8 GiB派发门槛。文件减少量与宿主空间净变化分开记录。
+- 原引擎ID、27个剩余镜像、35个停止容器的精确集合及配置保持，全部0卷保持；153份外部评测记录SHA保持，未发生DNS空值归一化差异。没有删除剩余Docker对象或外部文件。
+- C盘Ubuntu未收缩或终止；正常退出/恢复仅涉及原Docker Desktop。真实用户设置SHA9b49...保持，没有重置、改配置或改安全策略。
+
+过程完整保留：首次管理员只读GET_INFO失败，未退出Docker或取收缩claim；第二份方案补收集到挂载状态GET_INFO OSError5，不推断唯一原因。离线交接预检先遇到提权进程CommandLine为null，再遇到Windows PowerShell5日期JSON格式，均在维护claim前安全拒绝，旧源/失败保存；独立修正仅进程创建时间解析和身份取证。唯一正常退出后发现旧11月5日磁盘GUID与当前不同，被原严格门禁拦住，零收缩；不能据此推断谁或为何改变GUID。第三份方案绑定本次正常退出前原引擎/容器元数据及本次实际离线GUID，再经独立管理员原生探针、离线/独占检查后仅执行一次compact vdisk。
+
+共3次原生UAC派发、1次正常Docker退出、1次实际收缩、1次正常原上下文启动；没有重放已claim组件。所有文件在compaction、compaction-v2、compaction-v3及审阅JSON内，任何中间失败都不冒称成功或隐藏。
+
+本次只是空间维护，不是题目验收或正式评测。GDPval四次对照须继续通过既定零模型环境/冻结源码与配置门禁，方可启动；旧成绩保持。
+
+证据：workspace/implementation-audits/20261122-docker-passed-image-cleanup-v1/compaction-terminal.json、compaction-review.md。
+
+
+## 2026-11-22 规划四次对照终局：订阅阻塞
+
+原 Docker 数据盘收缩完成，实际减少约22.36 GiB，恢复后D约25.74 GiB、C约13.34 GiB。原27镜像/35停止容器和153份评测记录保持；零模型环境检查通过，用时3.421秒。
+
+随后仅按已批准范围启动SOP、药片识别的规划关闭/开启各一次。四次均在首个模型请求被火山HTTP400 InvalidSubscription拒绝；响应提示账户没有有效AgentPlan订阅或订阅已过期。不是空间不足或45分钟超时；无任务工具调用、无计划更新、无成品，无法评价规划效果或题目质量。
+
+| 题目 | 规划 | 实际Agent秒数 | 结果 |
+| --- | --- | ---: | --- |
+| 药片识别 | 关闭 | 5.726 | 接口订阅拒绝，未评分 |
+| SOP | 关闭 | 5.629 | 接口订阅拒绝，未评分 |
+| 药片识别 | 开启 | 6.063 | 接口订阅拒绝，未评分 |
+| SOP | 开启 | 4.851 | 接口订阅拒绝，未评分 |
+
+四次各一条HTTP400完整响应、capture_error为空；所有原请求/响应、事件库、启动claim、工具与错误记录、原输入和旧结果均保留。原官方质量评分为null，cost_usd未知保持null，不当0分或零费用。四次claim均已消耗，当前无在途任务，不自动追加或恢复旧controller。
+
+控制器缺陷须单列：原模型层将HTTP400订阅错误归为invalid_request，worker/provider_blocker与controller仅识别原额度/认证等分支，第一轮失败后第二轮仍派发。原stop_reason/provider_blocker=null字段保留，独立复盘标注真实订阅阻塞，不改原结果。
+
+在当前可变工作树只补通用的结构化InvalidSubscription账户阻塞识别，并离线验证真实派发器停止后续任务。21项离线测试通过，静态检查通过；对这四份原失败记录离线回放均识别provider_subscription，0新接口请求。这项修改未注入本次冻结188文件，不能声称修复了真实订阅或已验证规划收益。
+
+需要用户在火山控制台恢复有效订阅，或在本机配置有效账户；不在聊天、报告中写入密钥。恢复接口前不发请求。当前四次失败保留；任何新尝试须另立独立批次，不能覆盖、抹除或重放本次。
+
+证据：terminal-review.json、terminal-preservation.json、batch-terminal.json、off/on各cases/<ID>/result.json和api-exchanges/exchanges.sqlite3。批次保护修复见 workspace/implementation-audits/20261122-provider-subscription-dispatch-v1。
+
+
+## 2026-11-22 DeepSeek独立规划对照启动
+
+用户要求改为DeepSeek。本机provider目录及凭据存在，模型deepseek-v4.1-flash保持；只新批20261122-planning-ab-deepseek-v1显式选择deepseek，不改全局配置。新鲜两题off/on各一次2700秒，原双路/预算/隔离/工具保持；同Agent188文件仅带入已验证的通用账户订阅停派发修复，不能与旧火山批混合归因。12项控制检查及零模型环境检查通过后本次controller单次启动，未重放火山已消耗4claim。第一次264字符路径准备失败0模型0claim，原副本保留，新短根解决具体Windows长度边界，无题目文件名或内容改动。只跟进此唯一批次自然终局，原火山全部源与结果SHA保持。详情review-plan.md和controller-launch-claim.json。
+
+
+## 2026-11-22 药片识别DeepSeek超时只读诊断
+
+请求从2.44MB增至43.30MB；末次10张不同图片（原图+9个Agent放大2倍PNG裁剪）占99.866%，其余约58KB。成功39.84MB请求响应头前112.59s/随后约1s收流；末43.30MB同SHA三次120s均无响应头/正文。结构、工具输出配对、Base64和10图完整像素解码均正常，未发现畸形请求。最支持图像历史负载膨胀与首响应等待相关，不能唯一拆分上传/链路/服务端排队或图像处理；没有新请求/消融，不声称缩小后必成功。原上下文估计111307tokens低于622592阈值，DeepSeek无聚合图像字节门禁，选择全部10图重发。未热改源/图像/预算/重试，在途第二轮继续。39份源内容SHA保持，单个SQLite-shm仅mtime变化如实记录，原严mtime断言失败保留。诊断入口workspace/implementation-audits/20261122-medication-timeout-readonly-v1/review.md、analysis.json、preservation.json。
+
+
+## 2026-11-22 必要历史图片传输体积主流方案调研
+
+用户要求调研、不改代码、不干预对照。本轮只公共官方资料/固定提交源码：Codex cf3ff153、Pi9c465268、Hermes0f602c5f，及Claude Code官方变更、Claude/Gemini/DeepSeek接口文档。核实尺寸/patch/编码处理、逐图字节预算与上传一次file_id复用，区分单图与整段历史预算、token与HTTP字节、CLI实现与API能力。DeepSeek文档支持input_image.file_id用于工具输出，且previous_response_id不支持；最适合先独立验证文件引用，必要图像仍保留，不宣称已经解决超时。首传仍计原预算，不预热/热改当前批次。
+
+18份公开来源快照成功/逐SHA核；完整Claude Code CHANGELOG超过一次抓取1.2MB护栏而拒绝，错误保留，相关事实仅按官方已浏览变更日志，不冒称闭源实现审计。188份冻结Agent加控制清单共201项SHA保持；0新增评测/探针请求、0图片上传/重编码、0源/配置/预算/在途控制改动。原对照已由原controller自然终局4/4，无在途，不据此补质量评分。
+
+报告：workspace/public-benchmarks/gdpval/20261122-image-transport-mainstream-research-v1/research.md；证据：source-manifest.json、commit-resolution.json、research-receipt.json。
+
+## 2026-11-22 缩图尺寸与二次裁剪坐标只读核对
+
+按用户要求只读核对 Codex、Claude Code、Pi 实际文件图像读取路径。Pi 固定提交及本机1.4.0提供原图/显示宽高和两位小数宽度比例提示；本机Claude Code2.1.20.0静态检查找到同类提示、Read调用点及内存处理，额外token降级分支有dimensions缺失边界。Codex固定提交有developer resize notice、公开请求测试，但image_resize_notice开发中/default false，不能冒称默认启用。三者所核标准读取路径没有覆盖原文件，内置Read/view_image没有图片裁剪矩形参数；后续原图或派生图由实际读取路径/字节决定，任意Python/Bash坐标不会因此自动换算。跨多次裁剪的祖先偏移不包含在普通宽高提示中；模型已给原图坐标时不能二次乘比例。
+
+仅新增公开源码快照、本机静态证据及调研说明；未运行其他Agent、未调用模型、未上传图片、未变更代码/配置/预算或评测。原201份冻结Agent/控制文件及本机所读安装内容最终SHA核对见preservation.json。公开资料首次猜测context路径404保留，后按module声明找到准确位置；本次4MB资料抓取上限成功留存Claude官方CHANGELOG，不覆盖上次1.2MB护栏拒绝记录。
+
+报告：workspace/public-benchmarks/gdpval/20261122-image-coordinates-readonly-v1/research.md；版本、来源、局限及原图/派生图/坐标例子均独立列明。
+
+## 2026-11-22 统一图片缩放和文件引用实现验收
+
+用户确认进入LLM前统一缩放并补充尺寸/坐标公式、其余信息不变，且同步处理文件引用复用。现可变工作树新增轻量image_preparation/image_files模块：已有图片/PDF/文档入口共用，默认2000像素等比缩小、不放大，先裁原图再缩；原图、历史、工具Schema/坐标/token估算/模型和任务预算保持。公式包含选区偏移及实际横纵比例，EXIF方向不自动旋转并说明存储像素坐标。DeepSeek Flash首次上传准备后图片，Provider实例内按内容/MIME复用，128项上限，远端显式1小时有效期，失败/取消不缓存；其他Provider仍内联，不扩大视觉支持或自动重试。
+
+离线112项通过20.92秒、Ruff通过、受影响生产文件Pyright零错误零警告。初轮45通过1失败是测试误期待纯色相同传输字节重复上传，保留候选/原失败后换成不同选区内容；另一次误填不存在测试路径在收集阶段退出4，原日志保留。没有关闭去重或掩盖失败。
+
+唯一真实合成验证90秒总上限/SDK重试0，实际4.509秒：自建红蓝图3200x2400→2000x1500，1次上传12319字节、2次普通/流式模型请求2177/2191字节复用同ID，两次均Red blue。三个HTTP200完整、capture_error空，远端确实返回1小时expires_at。两次各1258输入/2输出token，cost_usd=null非0。只证明传输和复用可用，不证明药片长上下文已不超时或细字准确率，零正式Agent/评测。201份原冻结输入及本次probe已claim源SHA保持，完整记录与原成绩保留。
+
+说明：docs/development/image-transport-implementation-2026-11-22.md；证据：workspace/implementation-audits/20261122-image-transport-implementation-v1/（source-before、initial-candidate、source-candidate、change-from-before.patch、离线日志、probe-claim/result、完整HTTP、probe-qa及preservation.json）。
+
+
+## 2026-11-23 药片识别图片传输独立单次复测启动
+
+用户“原题再试试”按当前图片问题指向药片识别原题，单次新鲜尝试；规划保持开启，对比20261122同臂901.717秒接口超时原结果，Agent仍2700秒/200轮，原120秒模型保护/审批/WSL隔离/SDK与题目附件不变。C/D原8GiB门槛通过，零模型预检5.956秒。新190文件快照仅11项通用图片传输及单图预算允许覆盖，无其他可变源码差异；原199项输入/结果/claim/HTTP主DB逐SHA保持。
+
+启动前发现模型目录官方DeepSeek endpoint走通用adapter会漏掉文件复用；补通用接线后50项离线检查通过，6控制检查和Pyright通过，才冻结新源/排他启动。保留首次47通过3失败（新测试漏items、两处旧generic类型契约需更新），不隐瞒中间验证。非官方自定义网关仍通用adapter，模型目录wire alias/凭据及原SDK重试默认保持。
+
+批次workspace/public-benchmarks/gdpval/20261123-medication-image-v1，controller PID38952，唯一on/Pharmacists/f2986c1f-2bbf-4b83-bc93-624a9d617f45；15:26:18 UTC启动，实际run.started及deadline以events.jsonl为准。当前只跟进本次自然终局收证，不恢复旧控制器、不启动其他题；运行完成/交付/内容审核/官方质量评分分开，本批不是规划AB对照，也不能把三项传输改动的联合效果单独归因。
+
+
+## 2026-11-23 药片识别单次复测自然完成
+
+20261123-medication-image-v1唯一尝试已自然completed，Agent844.642859秒（约14分05），原2700秒预算未延长，controller/worker终局、stderr0、实际原PID已不存在。50次模型HTTP全部200完整，44张图各上传一次后file_id复用，0内联图片，最大模型请求688478字节；旧失败末请求43304140字节。不同轨迹/三项联合修复不可单独归因。工具外部HTTP403/404及6个tool.failed另列，不冒称全部HTTP成功。
+
+交付Pill_Identification_Medication_List.xlsx，结构核对3工作表，主表22条/23粒，必需8字段齐全无空；12条填识别结果、10条NA/Unknown，Agent另标外观不一致。运行完成和Excel有效不等于内容全对，官方质量仍null；不把未确认10条当10错误，也不把12条当已确认通过。可得usage共5545953tokens，cost_usd=null非0。
+
+190新源码/控制清单/199旧输入结果claim及HTTP主DB SHA保持，原图不改。该唯一新claim已消耗，不继续其他题。独立observer在终局JSON出现后GBK解码报错，原错误保留；UTF8独立终审成功，没有重启driver。记录：workspace/public-benchmarks/gdpval/20261123-medication-image-v1/review-terminal.md、terminal-review.json、terminal-audit.json及原result/事件/API库。
+
+
+## 2026-11-24 药片识别同修复版本关闭规划对照启动
+
+用户明确要求补齐最初规划对照。20261124-medication-off-v1仅药片识别OFF一次，冻结190源与20261123已完成ON逐字节相同，原题输入不变，plan仅arm和规划开关差异；实际配置签名、SDK/包版本及普通配置/凭据指纹与ON相同。原2700秒/200轮/审批/WSL隔离，图片2000px、file_id复用、imageTokens1024均不变。C/D各8GiB门槛通过，零模型预检4.429秒，6控制回归通过。原227项证据SHA保持。
+
+准备阶段保留两个零claim失败：广泛读取旧browser运行锁文件被拒，改为选择不可变评测证据而不碰旧浏览器目录；误用系统Python触发包版本门禁，换回原ON实际.venv解释器后签名一致，未安装或更改依赖。尚未产生额外Agent。controller PID30888，at=2026-11-24T03:44:58.168117+00:00；唯一排他launch后只跟进自然终局，不启动其它题/自动重试。完成/Excel结构/内容正确/官方评分分开统计。
+
+
+## 2026-11-24 药片识别规划OFF对照自然终局
+
+20261124-medication-off-v1唯一OFF已completed，Agent1318.229785秒（21分58秒），同修复版ON844.642859秒（14分05秒），均原2700秒/200轮内。冻结190源与实际配置签名匹配，仅规划开关/arm不同。91个模型HTTP全200完整、无ReadError/超时；66图片上传完整并file_id复用、最大请求688654B/0内联。工具外部HTTP225个200/2个403/3个404/1个Exa RemoteProtocolError另列，6工具失败不隐藏。
+
+OFF比ON多473.587秒/56.1%，模型均次事件耗时9.795秒低于ON11.757秒，额外时间伴随更多调用91vs50、view_image58vs41、run_command31vs10和后段重建检查，不能只归因为接口慢。单样本非同时运行，不确立普遍因果。两组Excel均CRC正常/3表/8字段无空；ON22行Qty23、12填识别10NA，OFF23行19填识别4Unknown，不把填写数当正确率/正式通过。官方质量均null、cost均null。
+
+独立终审原controller30888/worker41880均error87已退出，worker0/stderr0，1新claim消耗；190源/控制/227旧证据/原图SHA保持。完整对照与局限见20261124-medication-off-v1/review-terminal.md、paired-comparison.json、paired-timeline.json、terminal-review/audit/preservation。未启动其它题、不追加重跑、未改Agent源或预算。
+
+
+## 2026-11-24 规划指导单项候选启动：20261124-plan-quality-a-v1
+
+用户授权按方案实现、验证、有效保留无效回滚。generic-plan-quality-guidance-A；源码实际差异['src/my_agent/tools/builtin/planning.py']，原2700秒/200轮/模型/图片/SDK/审批/隔离不变，配置签名同原ON。新鲜原题附件、独立会话、无旧答案或诊断注入。零模型预检及6控制检查通过，原C/D各8GiB门槛通过。controller PID39740，at=2026-11-24T08:16:54.720058+00:00，唯一排他尝试不自动重试、不启动其它题。保留规则见workspace/implementation-audits/20261124-planning-guidance-v2/predeclared-plan.md，结果与质量分开。
+
+
+## 2026-11-24 规划改造A/B离线验证、账号阻塞与回滚
+
+用户授权按方案改造、单项验证、有效保留无效回滚。A只改系统规划指导，113回归/Ruff及6运行控制通过、原环境预检4.400秒后唯一独立原题启动。Agent125.429519秒因DeepSeek第11次模型HTTP402 Insufficient Balance自然failed；此前10次模型200完整，最后402完整/非重试，provider_account_quota，未生成最终Excel，非超时/非答案0/不能判提示无效。已claim源/完整HTTP/事件/结果封存，不重放。
+
+A有效性证据不足已回滚。B以原ON为基线，仅固定相邻执行提醒及旧Run兼容指纹，115回归含39规划专项、Ruff/Pyright零错误零警告及6冻结控制通过；因已知余额不足零真实模型/零正式claim，未启动B，不伪造结果。B也回滚等待真实效果证据，非已证无效。当前190源与原ON逐字节相同，原37规划专项复验通过，645项旧证据SHA保持，两原A控制进程均已退出/stderr0。原2700秒/200轮/配置/预算不改，无其它题或重启清理。
+
+完整报告docs/development/task-planning-guidance-validation-2026-11-24.md；审计workspace/implementation-audits/20261124-planning-guidance-v2；A运行20261124-plan-quality-a-v1；B冻结未启动20261124-plan-usage-b-v1。效果验证尚未完成，恢复当前DeepSeek余额后需按单项独立尝试继续，不能称改造成功或任务全部完成。
+
+
+## 2026-11-24 规划指导单项候选启动：20261124-plan-quality-a-funded-v1
+
+用户授权按方案实现、验证、有效保留无效回滚。generic-plan-quality-guidance-A-funded；源码实际差异['src/my_agent/tools/builtin/planning.py']，原2700秒/200轮/模型/图片/SDK/审批/隔离不变，配置签名同原ON。新鲜原题附件、独立会话、无旧答案或诊断注入。零模型预检及6控制检查通过，原C/D各8GiB门槛通过。controller PID6736，at=2026-11-24T09:13:28.870487+00:00，唯一排他尝试不自动重试、不启动其它题。保留规则见workspace/implementation-audits/20261124-planning-guidance-v2/predeclared-plan.md，结果与质量分开。
+
+
+## 2026-11-24 规划指导单项候选启动：20261124-plan-usage-b-funded-v1
+
+用户授权按方案实现、验证、有效保留无效回滚。generic-fixed-plan-execution-reminder-B-funded-original-guidance；源码实际差异['src/my_agent/context/planning.py', 'src/my_agent/domain/planning.py', 'src/my_agent/tools/builtin/planning.py']，原2700秒/200轮/模型/图片/SDK/审批/隔离不变，配置签名同原ON。新鲜原题附件、独立会话、无旧答案或诊断注入。零模型预检及6控制检查通过，原C/D各8GiB门槛通过。controller PID40360，at=2026-11-24T09:39:57.816476+00:00，唯一排他尝试不自动重试、不启动其它题。保留规则见workspace/implementation-audits/20261124-planning-guidance-v2/predeclared-plan.md，结果与质量分开。
+
+
+## 2026-11-24 充值后规划指导A/B独立验证完成与回滚
+
+用户“我充值了，你可以继续了”后仅药片识别原题新鲜独立A/B各一次，原2700秒/200轮、DeepSeek/SDK/图片/审批/WSL与配置签名保持；旧402尝试与旧B未启动草稿保留，不恢复旧driver。A仅系统质量指导，B在A回滚后的原ON基线仅增加计划旁固定执行提醒及兼容指纹。
+
+A自然completed1311.113449秒，93主DeepSeek请求全200完整，另有既有analyze_image辅助Ark400订阅拒绝，分开收证。B自然completed1501.087798秒，91主请求全200完整、无辅助Ark调用。各唯一排他claim，未额外探针/评分/其它题，无ReadError/余额故障/超时。官方质量和cost均null，交付不当正式通过。
+
+A的允许未知、步骤备注、链接先核查后完成有所改善，但TUMS识别和咖啡因链接退步；A决定先于B封存并回滚。B有阶段更新、数量22→23和置信备注修正、SG175/G234改善，8个最终链接均提前核查；但TUMS和L054识别丢失、L5剂型与重复归并问题仍在。两项均按原规则回滚“混合证据不足保留”，不是证明规划能力无用。规划自动注入A93/B91次均唯一最新；无真实压缩事件，压缩恢复仅据离线验证。
+
+候选原字节已过A113/B115回归、Ruff，B三生产文件Pyright零错误零警告；充值后各6控制检查与预检通过。最终只恢复本轮3生产文件和测试，当前190运行源同原ON，37项规划恢复回归通过10.91秒/外层13.545秒，未动其它既有工作树改动。A/B controller/worker均独立核退出，stderr0，无hardkill。B终审1339项旧证据/冻结源/原图无变，完整候选、原始HTTP/事件/交付与新旧决定保留；没有清理、重启、改网络安全或延预算。
+
+完整报告：docs/development/task-planning-guidance-funded-validation-2026-11-24.md；审计：workspace/implementation-audits/20261124-planning-guidance-funded-v1；运行：20261124-plan-quality-a-funded-v1、20261124-plan-usage-b-funded-v1。当前本轮授权两项验证与回滚已完成，不自动追加新题或新尝试。
+
+
+## 2026-11-24 规划A/B扩大到两题六次独立对照启动
+
+用户要求多case或同题重复，固定药片识别/SOP各原版、A、B一次，共6新尝试，3波2路交错版本。均2700秒/200轮/DeepSeek/图片/SDK/审批/WSL保持；当前190运行源仍原ON，候选直接冻结自此前已验证原字节，A+B不叠加。新增6调度检查通过；各90秒零模型环境预检/6控制检查/配置签名/原C-D8GiB通过才派发，账号/配置/空间/控制阻塞停后续，不补跑。全样本后逐题比新原版，不挑最好，不将旧结果混作新基线，官方评分保持null。预声明及证据workspace/implementation-audits/20261124-plan-multicase-v1，原始运行20261124-pm-{med,sop}-{base,a,b}-r1。独立orchestrator PID22672，UTC=2026-11-24T10:21:03.955932+00:00；原报告/决定/原始记录保留，不重放旧driver。
+
+
+## 2026-11-24 规划A/B两题六次扩大验证终局
+
+药片识别/SOP各BASE、A、B一次共6次自然completed，原2700秒/200轮/配置保持，无自动补跑。med BASE832.708/A797.039/B1080.576秒；SOP BASE900.063/A940.467/B880.960秒。459主DeepSeek全200完整，另med-B辅助Ark400另列；官方质量及cost仍null。根190源一直原版，A/B均继续回滚：跨两题缺乏稳定净收益；A非稳定更慢，B药片TUMS错配及SOP Finance条件混用有明确负例，基线自身问题同样记录。
+
+新独立零模型Office夹具11.758秒复现直接soffice成功、Python嵌套子进程134，8原DOCX副本直接渲染均成功，原字节未改；通用工具能力边界问题未实施修复，不回填Agent验证。6调度+36控制通过，原候选已验证回归按SHA复用；所有过程、旧结果及候选保持，未改Docker/网络/安全或清理。完整报告docs/development/task-planning-guidance-multicase-validation-2026-11-24.md，审计workspace/implementation-audits/20261124-plan-multicase-v1，逐题case-medication.md/case-sop.md及最终final-verification.json。该固定六次已完成，不自动追加尝试。
+
+
+## 2026-11-24 沙箱统一基础运行环境修复保留
+
+用户批准修复工具调用差异并确认统一基础环境。仅1份生产源wsl_bubblewrap.py改动：所有入口统一只读Office/字体资源、匿名身份和临时HOME；选定Python环境加入默认PATH；地址空间统一1GiB（普通入口原512MiB增至1GiB，Office不变）。时间/CPU计算、64MiB单文件、工作区权限、断网和审批边界保持，没有系统/Docker/WSL/网络安全配置变更或下载安装。
+
+59回归/Ruff/Pyright通过；初轮测试夹具漏SEEK_SET及单行超长原日志保留。唯一零模型真实WSL验收19.961611秒/原120秒界内：直接、Python内联、Python脚本、Shell四路径版本及转换全exit0，原SOP逐字节副本四PDF均20页且提取文本SHA一致；父子Python同环境、只读写入拒绝、宿主路径不可见和网络namespace差异通过。取消/超时只模拟回归，不冒称真实Linux树终止已验。
+
+原1908证据SHA不变，190运行源仅本次1份变化，其它189不变；原文档/结果/claim/候选A/B决定不改，零模型/零正式评测/零新正式claim。用户确认后保留修复，不启动题目。详见docs/development/sandbox-runtime-consistency-validation-2026-11-24.md与workspace/implementation-audits/20261124-sandbox-runtime-consistency-v1/final-preservation.json。
+
+
+## 2026-11-24 Base runtime readonly inventory
+
+Compared archived pre-fix and current WSL sandbox using the same preinstalled Python environment and empty readonly workspace. Single bounded metadata comparison3.014919s/45s:45 commands checked,30 discoverable and15 absent;21 modules checked,13 discoverable and8 absent. No previously discoverable command/module lost. Python PATH changes were expected; no installation, download, model or formal evaluation, and no production edit. Missing CLI/module entries existed before the repair too. Discovery is not functional acceptance. Full review:workspace/implementation-audits/20261124-sandbox-base-inventory-v1/review.md and inventory-result.json.
+
+
+## 2026-11-26 B2计划执行指导三案例六次对照终局
+
+用户授权用审阅版B2与原短B进行多case对照。固定药片、SOP、供应商报价3题各两臂，共6独立尝试，2700秒/200轮、DeepSeek、图片、审批及WSL配置不变，两个实验臂均使用此前已保留的Office统一环境修复；仅相邻指导及标题有差异，系统规划指导和运行语义不变。工作190源码全程未修改，原77项证据SHA保持。
+
+5次正常completed：药片B979.878/B2736.147秒；供应商B397.988/B2448.240秒；SOP-B1377.483秒。SOP-B2在原deadline期间遇系统待机，监督器恢复后结束旧进程，原result缺失；独立中断收证、不伪造result、不当0或正常45分钟超时。旧study-terminal保留；核身份/原进程退出/配置/空间后仅新控制器续作原清单未启动的4次，没有重跑已消耗尝试或第7次补跑。实际跨日及中断墙钟开销单列。
+
+两个完整配对显示B2阶段更新更及时，但药片7:55将“每粒确认”的识别步骤标完时已有8项未匹配，到12:07才修订条件（约252秒）；这是计划状态一致性负例，与药名准确率无关。供应商邮件/报告/QA状态维护改善明确。内容质量另列：B2盈亏平衡方向错误、原短B退款表混算口径；不据单次答案差异作提示因果或官方判分。整版B2未设默认，候选/原始请求响应/事件/产物/全部新旧成绩保留。
+
+386主DeepSeek请求中385完整，SOP-B2末请求未完整；其余5次正常运行主HTTP全200完整、capture_error空；所有实际请求均一份最新计划/固定指导，版本核对无缺口。官方GDPval质量分及cost均null非0；评审零新增模型、零任务脚本重执行。4研究检查与36控制检查通过，首次夹具遗漏run_id的零模型失败保留；推导收证初版的退款/预付混淆由v2更正保留，未用于主状态判断。无生产改动、SDK/网络安全/电源变更、清理或预算延长。
+
+完整报告：workspace/implementation-audits/20261125-plan-guidance-b2-study-v1/report.md；三逐题记录含中文说明、原英文任务、逐事件TSV/JSON和原日志；combined-terminal.json、final-preservation.json、final-review-qa.json为独立终审入口。本轮全部已终局，无新增尝试待启动。
+
+
+## 2026-11-26 用户新授权SOP-B2独立补跑终局
+
+用户了解原SOP待机中断后明确“续跑吧”。原deadline已过，未重置或续接旧预算，而是说明后按新授权独立一次，原2700秒/200轮，原题/附件/190冻结B2源/2194字符指导及配置不变，其他题不跑。新20261126-pb2-sop-b2-r2已自然completed952.789316秒（15分53），对照短B1377.482794秒（22分57），本例短30.8%；79主DeepSeek全200完整、capture_error空，无辅助模型。3tool.failed与4shell非零均保留，不能称所有工具成功；官方GDPval分/cost仍null非0。
+
+本次申请表阶段在9:04先标进行中、9:50才写脚本；原短B11:52已写脚本、15:33才标进行中。源不可渲染的限制在3:23同步修订核对方式并入计划，最终核验14:21进入进行中、15:43在末轮检查后标完。阶段同步有收益；不把5次更新对7次当效果分，也不将Word生成/结构自检当内容全对。保留之前药片完成条件滞后及供应商内容缺口，整版B2未默认接入。
+
+新授权只有一次，无自动补跑；旧6次报告与原SOP-B2中断result缺失保持，累计7独立尝试6正常完成/1外部中断，三题新旧正常完成对照已齐。247旧记录/190工作源码/本次源、控制、附件SHA与配置签名一致；控制/worker已退出、stderr0、无强杀。零额外评审模型、无数据清理、电源/网络安全/Docker或SDK改动、无预算扩展。
+
+新补充报告workspace/implementation-audits/20261126-plan-guidance-b2-sop-followup-v1/report.md，comparison-findings.json、terminal-preservation.json、final-review-qa.json及三份独立时间线可核对；上轮报告不覆盖。当前本轮已终局，无活动尝试，不恢复任何已消耗once脚本。
+
+## 2026-11-29 五组规划对照完整终局
+
+用户充值后明确授权剩余21次及供应商BASE独立补跑1次。全部22次原2700秒/200轮、DeepSeek deepseek-v4.1-flash、最多两路并发终局（21自然完成，1集市OFF预算取消）；原3次正常完成及旧供应商402失败完整保留。主25单元24自然完成/1取消，全历史26次（24 completed、1 failed旧402、1 cancelled）。没有自动重试、额外正式调用或延预算，无官方GDPval分，不将completed当正确率。
+
+五组全5次实际时间均值OFF1461.098（含真实2700.026取消）、BASE1246.961、A1026.860、B1044.990、AB1090.238秒；对应可得total tokens 60.627M/46.082M/33.803M/36.000M/34.930M。仅四对双方正常完成时OFF1151.367、BASE1273.603秒；不声称规划总会更快。实际计划有效更新BASE/A/B/AB 18/18/29/27；pending→completed直接转换8/9/2/2；重开0/0/1/1。供应商/药片/集市有B的真实阶段切换收益，排期部分改善、SOP原版本已较好。A首计划1例（SOP）明确改善、4例混合；A速度收益不代替初始质量证据。AB无稳定增量。集市OFF四次成功求解1275.049秒后持续修版至到期，已交付但地图电源颜色失真；排期B/AB自检漏其他必修日期，是验收覆盖缺陷而非环境问题。
+
+按用户此前保留原则，全部正式终局并独立SHA审计后只采用冻结B v2三份规划源码，A/AB未合入并保留原候选证据。首次引用旧候选门禁拒绝、0源码写入，原BASE37项离线通过保留；正确v2复制后190工作源码精确匹配实验B，实际74项规划/上下文/运行时离线回归通过。33旧保护记录、26次result SHA保持；26×190个运行源及26份输入/配置独立核验无差异。旧文件备份保留，无正式重跑、模型/配置/预算变化、提交/push、数据清理。
+
+完整报告：workspace/implementation-audits/20261126-planning-five-arm-study-v1/final-five-arm-comparison-20261129.md。原始矩阵 matrix-final-20261129.json、五组统计 five-arm-all-attempt-metrics-20261129.json、计划维护 plan-maintenance-metrics-20261129.json、终局 recharge-20261129-terminal.json、最终完整性 final-integrity-pre-adoption-20261129.json、B采用 b-only-adoption-20261129/terminal.json。真实控制/worker已退出，本研究全部终局，不再恢复或重复已消耗尝试。无新正式任务待启动。
+
+## 2026-11-29 B两项独立优化终局
+
+用户批准分别实现验证先完整可用交付后可选优化（D）与空计划不注入执行指导（N），其他配置预算不变。以采用B的190源独立冻结，D只变执行指导、N只变空计划投影；原B/D74项、N76项离线通过。D真实SOP与集市各独立一次，原2700/200、DeepSeek、两路、C/D各8GiB，均自然completed，原B历史配对：SOP1726.8468→1155.9955秒（首次两Word1056.6464→627.7759），集市831.2805→2020.5334秒（首完整文件445.9632→1517.0992），合计实际耗时+24.17%、可得tokens+13.37%。一正一反，无稳定收口收益，D不合入；原失败及候选记录保留，非官方评分。
+
+N离线实际请求对比空计划载荷2323→127B，框架token估算837→98（每无计划调用少739估算tokens，非计费）。保留exists=false/revision0、初次建计划/错误/恢复；有计划及关闭规划固定请求逐项相等。仅采用N源码context/planning.py及test_task_planning.py两条新测试，B指导原SHA未改，工作区最终76 passed。132旧保护记录与两新D的结果/events/产物SHA保持，26旧正式记录不动，D两次新claim已终局，不复跑。无额外正式尝试、配置变化、推送或清理。
+
+完整报告：workspace/implementation-audits/20261129-planning-b-refinements-v1/report.md；对照n-comparison.json、d-comparison-and-integrity.json、终局n-adoption/terminal.json、D正式原始资料保存在独立运行根。当前本轮全部完成。

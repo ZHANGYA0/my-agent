@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>多轮阅读实验 · 2026.12.20</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f5f0;color:#192e34;font:15px/1.6 system-ui,"Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1150px;margin:auto;padding:40px 24px}header{border-bottom:1px solid #bbc9ca;margin-bottom:24px}
+small,.hint{color:#516568;font-size:13px}small{letter-spacing:.08em}h1{font-size:clamp(23px,3vw,36px);line-height:1.25;margin:10px 0}h2{font-size:19px;margin:20px 0 8px}
+nav,.cards{display:flex;gap:10px;flex-wrap:wrap;margin:16px 0}button{font:inherit;cursor:pointer;background:transparent;border:1px solid #98aaaf;border-radius:7px;padding:6px 12px;color:inherit}
+button[aria-pressed=true]{background:#193e46;color:white;border-color:#193e46}
+article,.box{background:white;border:1px solid #dee4e3;border-radius:12px;padding:16px}article{flex:1;min-width:165px}
+strong{font-size:30px;display:block;line-height:1.4}article b{display:block;color:#52646a}
+.box{margin-bottom:16px;overflow:auto}table{border-collapse:collapse;width:100%;text-align:left;white-space:nowrap}
+td,th{padding:9px 10px;border-bottom:1px solid #e6ebec}th{font-size:13px;color:#53676c}
+td span{display:inline-block;border-radius:4px;padding:2px 7px;font-size:13px}td button{border:0;font-size:14px;text-align:left;width:100%;padding:3px}
+tr.active{background:#eff4f4}tr:hover{background:#f4f8f8}.yes{color:#065b49;background:#e4f5ee}.no{color:#9a391c;background:#ffebe4}.stop{color:#754300;background:#ffeacd}
+.track{display:flex;align-items:center;gap:4px;margin:7px 0;min-width:650px}.track b{width:95px;font-size:14px}
+.step{background:#e0ecf0;min-width:27px;text-align:center;color:#234d61;font-size:12px;border-radius:4px;padding:5px}
+.cap{background:#f6b85d;color:#442800}.end{background:#0e7562;color:white}.wrong{background:#b54e33;color:white}.summary{margin-left:8px;font-size:13px}
+@media(max-width:650px){main{padding:20px 12px}article{min-width:43%;padding:10px}button{font-size:13px;padding:5px 8px}nav{gap:5px}article .hint{font-size:12px}}
+</style>
+<main>
+<header><small>AGENT 评测　/　2026.12.20　/　DEEPSEEK-FLASH · HIGH</small><h1>同一批材料，分多轮读完后还能答对吗？</h1>
+<p>四套 Agent 都只能用自己的读文件工具。每页末尾给出下一页的文件名，每题最多 20 次请求，单次最多输出 8,192 token。点击题目查看每次请求。</p></header>
+<nav id="nav"></nav><section class="cards"></section>
+<div class="box"><table><thead id="head"></thead><tbody id="body"></tbody></table>
+<p class="hint">括号内为返回用量的模型请求次数。题号取自原始数据的行号，从 0 开始。单页对照复用两道 GAIA 题，单独统计。</p></div>
+<h2 id="title"></h2><div class="box"><div id="traces"></div>
+<p class="hint">每个方格代表一次模型请求，数字是该请求的工具消息中同时出现页首和页尾标记的页数。橙色表示用满单次输出预算，绿色和红色分别表示答对和答错。标记只能证明页首、页尾可见，不能证明中间内容完整或模型已理解。用量为该题所有请求的输入与输出之和，含缓存命中。</p></div>
+<section id="wide"></section>
+<h2>独立检查 · 输出到达上限后会怎样？</h2>
+<div class="box"><p id="probe"></p><p class="hint">本机模拟接口先指示读取 11 页，然后在第 12 次返回输出上限信号，正文为空。只有发起第 13 次请求才会收到固定测试字符串。此项不调用真实模型，不计入答题成绩。</p></div>
+<p class="hint">公开题改为分页读取，每个配置每题只跑一次。LongBench v2 采用原题的四选一答案，6 题均为 hard，原长度分档为 5 道 short 和 1 道 medium。结果不能与官方榜单直接比较。接口、提示词和工具格式仍有差异。本实验没有测试开放式规划或跨会话记忆。</p>
+</main>
+<script>
+const {rows,trace,probe}=__PAYLOAD__;
+const agents=['my-agent','pi','openclaw','hermes'], names=['my-agent','Pi','OpenClaw','Hermes'];
+const labels={G48:'申请人资格核对',G37:'食材去重与分类',L6:'对局收益',L39:'草地模拟论文比较',L105:'部门工作重点',L160:'代码仓库理解',L211:'对局金币统计',L252:'最短路径手册',C48:'申请人资格核对',C37:'食材去重与分类'};
+const $=s=>document.querySelector(s),fmt=n=>n.toLocaleString('en-US'),sum=(a,k)=>a.reduce((n,v)=>n+v[k],0);
+function focus(k){
+ document.querySelectorAll('#body tr').forEach(t=>t.classList.toggle('active',t.dataset.key===k));
+ $('#title').textContent=k+' · '+labels[k]+'的请求记录';
+ $('#traces').innerHTML=agents.map((a,i)=>{
+ let c=trace.filter(v=>v.case===k&&v.agent===a),r=rows.find(v=>v.agent===a&&v.case===k);
+ let bars=c.map((v,j)=>'<span class="step '+(v.output===8192?'cap':j===c.length-1?(r.correct?'end':'wrong'):'')+'" title="第 '+(j+1)+' 次 · 输入 '+fmt(v.input??0)+' · 输出 '+fmt(v.output??0)+'">'+(v.status===200?v.headers.filter(p=>v.footers.includes(p)).length:'×')+'</span>').join('');
+ return '<div class="track"><b>'+names[i]+'</b>'+bars+'<span class="summary">'+fmt(r.total)+' token</span></div>'}).join('');
+}
+function render(group){
+ document.querySelectorAll('nav button').forEach(b=>b.setAttribute('aria-pressed',String(group===b.dataset.group)));
+ const tab=rows.filter(r=>group.includes(r.case[0]));
+ $('.cards').innerHTML=agents.map((a,i)=>{const l=tab.filter(x=>x.agent===a);return '<article><b>'+names[i]+'</b><strong>'+sum(l,'correct')+' / '+l.length+'</strong>答对　·　交卷 '+sum(l,'completed')+' 题<div class="hint">'+fmt(sum(l,'total'))+' token</div></article>'}).join('');
+ const keys=[...new Set(tab.map(x=>x.case))];
+ $('#body').innerHTML=keys.map(k=>'<tr data-key="'+k+'"><td><button>'+k+'　'+labels[k]+'</button></td><td>'+tab.find(v=>v.case===k).pages+'</td>'+agents.map(a=>{let v=tab.find(x=>x.case===k&&x.agent===a);return '<td><span class="'+(v.correct?'yes':v.completed?'no':'stop')+'">'+(v.correct?'答对':v.completed?'答错':'未交卷')+' ('+v.responses+')</span></td>'}).join('')+'</tr>').join('');
+ document.querySelectorAll('#body tr').forEach(t=>t.onclick=()=>focus(t.dataset.key));focus(keys[0]);
+}
+$('#head').innerHTML='<tr><th>题目</th><th>页数</th>'+names.map(n=>'<th>'+n+'</th>').join('')+'</tr>';
+$('#probe').textContent=agents.map((a,i)=>names[i]+(probe[a].sentinel?' 已续调并交付':' 未交付')).join('　·　');
+const wide=rows.filter(r=>r.case.startsWith('W'));
+if(wide.length) $('#wide').innerHTML='<h2>补充对照 · 单次输出上限放宽到 16,384</h2><div class="box"><table><thead><tr><th>题目</th><th>Agent</th><th>原上限 8,192</th><th>上限 16,384</th><th>放宽后单次最大输出</th></tr></thead><tbody>'+wide.map(r=>{
+ let key=r.case.slice(1), prior=rows.find(v=>v.agent===r.agent&&v.case===key),status=x=>x.correct?'答对':x.completed?'答错':'未交卷';
+ return '<tr><td>'+labels[key]+'</td><td>'+names[agents.indexOf(r.agent)]+'</td><td>'+status(prior)+'</td><td>'+status(r)+'</td><td>'+fmt(r.max_output)+'</td></tr>'
+}).join('')+'</tbody></table><p class="hint">根据主测中 my-agent 与 Pi 有分差的两道题追加。相同输入，各重新运行一次，不替换主测结果。重新采样会带来波动。</p></div>';
+for(let [k,t] of [['GL','多轮合计'],['G','GAIA 分页'],['L','LongBench v2'],['C','GAIA 单页对照']]){let b=document.createElement('button');b.textContent=t;b.dataset.group=k;b.onclick=()=>render(k);$('#nav').append(b)}
+render('GL');
+</script></html>

@@ -1,0 +1,34 @@
+{
+  "repos": {
+    "h": "NousResearch/hermes-agent/35ee9b9acefe61751292a3fc3383c2a4f710fbce",
+    "o": "openclaw/openclaw/c5e35aef91db99795a2c4ea25c7613eb25e15d58"
+  },
+  "files": {
+    "h/agent/context_compressor.py": "6268730df990ab898da90132cb1a368bb78ecabecff37a4fa26526488decda74",
+    "h/agent/context_compressor_prune.py": "8f2fa5e5625d14e4e4aa7ef42343d80fc25302593adc20c5e6609ce6c402cf8e",
+    "h/tools/todo_tool.py": "8a73acce167c81f52668ba491bbc0b46d0aa907bf666636ed0e2226d66b59162",
+    "h/tools/results.py": "67dd0488cda19a1a67ad8454cb7da666869a492f5795994c57ad4ad4e779674a",
+    "h/tools/mcp/handlers.py": "4f0dac0156e1516160ebb590516d7a38c774a0bad2cecb2ca5ecca529e9b255f",
+    "h/tools/mcp/schema.py": "490c95c7477e1535a402a0b83712c2624459795ce322eeda147d141d2b5bb468",
+    "o/src/agents/embedded-agent-runner/tool-result-truncation.ts": "fb854e2221075e2b45527b42532554568d7765817704e0dcbbd063c58810c49c",
+    "o/src/agents/embedded-agent-runner/run/attempt-setup.ts": "a9bfc7431cf035ed84826359f94e23855dfa86d9ad38f6ac5731c51d9176e751",
+    "o/packages/normalization-core/src/cjk-chars.ts": "6b91e9aeafce0a5b959689cc50d4e67e127d128f4aa8381883e805a80ff11eca",
+    "o/packages/normalization-core/src/utf16-slice.ts": "d3a4a5d0de01b850fdce2d80272be3295fa9ae5126c513b1c5005536533189dc",
+    "o/packages/normalization-core/src/record-coerce.ts": "6435f91a87c98f761538473c9d0f452cbc53425d8f1876fca15b5ec444ebb78b",
+    "o/extensions/clawrouter/web-search-runtime.ts": "5862aa795e2715882a8b269e0a881f1a6f5f14e0865fb964c9a38badeeb977a8",
+    "o/src/agents/tools/web-search-output.ts": "b6f8d9576f610b5e21d3195d9c4530ff7c050ae9a8538fd11b1f674324ba4f74",
+    "o/src/agents/tools/web-search.ts": "4ad347832d399edabb30a140ee83d478cfab5f8bc68c075b5582eeedf6e1ea49",
+    "o/packages/agent-core/src/harness/compaction/utils.ts": "35205659af1ead37b97e2b5088fa22c4e788137a4e882a9974d35c2e9e891c31",
+    "o/packages/agent-core/src/harness/compaction/branch-summarization.ts": "a53c4d4091cc014aa724589f440ad7ea26531ad865959c1857116b1a841c69b1",
+    "o/packages/agent-core/src/harness/compaction/file-operations.ts": "e1b02112e3ccc0b465ceafaf40f98ee8e5d88091d93a4755dc26141ccb0e03c0",
+    "o/packages/agent-core/src/harness/compaction/compaction-preparation.ts": "6c4ec361e759fbabe12ef5c490fb506ea69dd96cc8051a2ae990aed9c43cf301",
+    "o/packages/agent-core/src/harness/session/tool-pairing-facts.ts": "93ac36d66ae778aca6c4550cd916b8779431439e2c42d47cd9b7e6b543890073",
+    "o/packages/agent-core/src/harness/utils/truncate.ts": "67e21b26cc1bdf967e9569356dc19e554e989093f9d732819174b3696d822137",
+    "o/src/agents/sessions/compaction/checkpoint.ts": "39c6ba199876f77d7becc8c2eaac5a11a0c03ffb230ddab1485ebbe42608a9e9",
+    "h/agent/context_compressor_tail.py": "fad0b662f2c137927c1a316c70e95d3f9d17372c128653f11b093beb89dc5a9b",
+    "h/tools/mcp/models.py": "0e78591aa1b343aa614b6b97a894b16d1a8cf851cca4a801a5184be096972379",
+    "h/utils/text.py": "d898da023e6ecb6693610de84dc13ffefe0cc2329196f411e46cd28d1e10a223",
+    "o/packages/agent-core/src/agent-loop-tool-execution.ts": "0ed55e9e567e2606151110be2d7bd45a07dc29b2f40f6f480630eefba6686fec",
+    "o/packages/agent-core/src/tool-call-outcome.ts": "0ea806a27b83d989f794c2533390716e97776a96b8df23847be5937d956e2780"
+  }
+}

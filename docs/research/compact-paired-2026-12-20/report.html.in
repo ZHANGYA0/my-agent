@@ -1,0 +1,92 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>上下文压缩实验 · 2026.12.20</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f6f0;color:#17343a;font:15px/1.6 "Segoe UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1160px;padding:32px 24px;margin:auto}header{border-top:5px solid #154e52}small{letter-spacing:.1em;display:block;margin-top:16px}h1{font-size:clamp(24px,3.3vw,36px);line-height:1.3;margin:12px 0}h2{font-size:19px;margin:22px 0 8px}p{margin:9px 0 14px}nav,#cards{display:flex;flex-wrap:wrap;gap:10px;margin:16px 0}button{font:inherit;cursor:pointer;border-radius:7px;padding:7px 13px;border:1px solid #afbec0;color:inherit;background:transparent}button[aria-pressed=true]{background:#16444a;color:white;border-color:#16444a}article,.panel{border:1px solid #d7dfde;border-radius:12px;background:white;padding:15px;min-width:0}article{flex:1;min-width:185px}article b{font-size:16px}strong{display:block;font-size:31px}article span, .note{font-size:13px;color:#50656b}article div{margin-top:4px}i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px}.panel{overflow-x:auto}
+table{width:100%;border-collapse:collapse;text-align:left;white-space:nowrap}th,td{padding:10px 9px;border-bottom:1px solid #e7eceb}th{color:#55666a;font-size:13px}tr.active{background:#edf5f4}tr:hover{background:#f6f9f9}
+td button{border:none;text-align:left;width:100%;padding:2px}td span{display:inline-block;background:#f5f2e5;color:#7b501b;padding:2px 7px;border-radius:5px;font-size:13px}td .good{background:#e2f5eb;color:#04614c}td .fail{background:#fbe9e2;color:#933c23}
+#lines{min-width:690px}.legend{display:flex;flex-wrap:wrap;gap:20px;margin:8px 0;font-size:13px}
+#plots{display:grid;grid-template-columns:1fr 1fr;gap:10px;min-width:660px}
+svg{display:block;width:100%;font-size:11px}.legend em{background:#edbb6b;padding:0 6px;font-style:normal;border-radius:4px}
+a{color:#04625b}#paired{margin-top:15px}
+@media(max-width:680px){main{padding:17px 10px}nav button{font-size:12px;padding:6px}article{min-width:45%;padding:10px}article span,article div{font-size:12px}strong{font-size:25px}.panel{padding:9px}}
+</style>
+<main>
+<header><small>上下文管理实测　/　DEEPSEEK-FLASH · HIGH　/　2026.12.20</small>
+<h1>上下文压缩后，哪些信息还能用？</h1>
+<p>10 道改编的 LongBench v2 题，每题 14 至 17 页。读到最后，才知道要核对哪三页的编号。选项判断和编号回忆分开计分。另有 4 道大窗口对照，以及 3 组合成长对话回放。</p></header>
+<nav id="tabs"></nav><p id="intro"></p><section id="cards"></section>
+<section class="panel"><table><thead id="head"></thead><tbody id="body"></tbody></table><p id="hint" class="note"></p></section>
+<h2 id="title"></h2><section class="panel">
+<div id="lines"><div class="legend"><span>横轴为请求顺序</span><span>纵轴为当前请求可见的编号数</span><span><em>橙线</em> 摘要请求</span><span>紫点　旧工具结果被替换</span></div><div id="plots"></div></div>
+<table><thead><tr><th>Agent</th><th>确认摘要</th><th>清理轮次</th><th>请求次数</th><th>总 token</th><th>最高单次输入</th><th>状态</th></tr></thead><tbody id="metrics"></tbody></table>
+<p class="note">点击题目切换轨迹。折线统计输入中出现的不同编号，包含摘要和历史消息里的编号，不能证明正文仍在；单次摘要可能发起多次请求。清理轮次统计旧工具结果占位符数量增加的次数。回放的本地历史不计入真实用量。未返回用量的请求只计次数。</p></section>
+<h2>Hermes 位置对照 · 交接编号在消息的什么位置？</h2>
+<section class="panel"><p>选一组记录，移动交接行。每行一个仓库，圆点代表签收编号。绿色区域保留，灰色区域省略。近期消息可能直接留在上下文里，跳过此步骤。</p>
+<div id="seedbar" style="display:flex;gap:7px;flex-wrap:wrap"></div>
+<div id="position" style="min-width:490px;max-width:850px;margin:12px auto"></div>
+<p id="comparison-note"></p>
+<p class="note">日志超过 6,000 字符，Hermes 在构造摘要输入时只保留前 4,000 和后 1,500 个字符。图中显示逐条调用原序列化代码的结果。最终交付数来自端到端实测。第三组原位置请求耗尽，未交卷不能算作全部遗忘。</p></section>
+<h2>同题对照 · 仅改变框架的上下文窗口</h2>
+<section class="panel"><table><thead><tr><th>4 道配对题</th><th>选项正确</th><th>交卷</th><th>编号全对</th><th>实际发生压缩的题数</th></tr></thead><tbody id="pairs"></tbody></table>
+<p class="note">每格从左至右依次为 64,000 和 196,608 的结果。大窗口也可能触发压缩，需看实测。独立采样，没有固定随机种子。</p></section>
+<p class="note">公开题增加了导航和编号核对任务，不能和官方榜单比较。两档窗口都是框架配置，提供方未强制截断到该长度。主测限制每题 32 次请求，包含摘要。不同框架的分页和摘要开销会占用请求预算。</p>
+<p><a href="README.md">结论</a>　<a href="method.md">方法与限制</a>　<a href="per-task.csv">逐题表格</a>　<a href="trace.json">请求记录</a></p>
+</main>
+<script>
+const {rows,stats,trace,frontScores}=__DATA__;
+const A=['my-agent','pi','openclaw','hermes'],N=['my-agent','Pi','OpenClaw','Hermes'],C=['#006955','#755690','#20668e','#a45f20'];
+const topic={15:'观点比较',118:'使用手册',278:'财报判断',370:'手册条件',38:'财务研究',99:'合规分析',109:'调查报告',114:'案件材料',210:'多篇新闻',216:'论文指标'};
+const labels={answer:'已交卷',timeout:'超时',request_limit:'请求用尽',output_limit:'输出触顶',balance:'余额不足',other:'未交卷'};
+const $=s=>document.querySelector(s), all=s=>[...document.querySelectorAll(s)],fmt=x=>x.toLocaleString('en-US'),name=k=>k+'　'+(k[0]==='R'?'仓库交接记录':topic[k.slice(1)]);
+const info={S:'64,000 窗口 · 每次最多输出 8,192 token。全部通过要求选项正确、三个编号按序完全一致并符合指定格式。',B:'196,608 窗口 · 与小窗口前四题逐字相同。原文、问题、页码、编号和工具保持一致。',R:'长对话回放 · 16 段合成的交接记录通过本地接口载入。摘要和最终作答由 DeepSeek 实际完成。每组需按顺序写出全部 16 个编号。'};
+function plot(v,i){
+ const calls=trace.filter(t=>t.case===v.case&&t.agent===v.agent), x=j=>30+j*395/Math.max(1,calls.length-1),y=k=>114-81*k/v.pages;
+ let svg='<svg viewBox="0 0 450 145"><text x="5" y="16" fill="'+C[i]+'" font-size="14" font-weight="bold">'+N[i]+'</text>';
+ for(const j of [0,Math.ceil(v.pages/2),v.pages])svg+='<text x="7" y="'+(y(j)+4)+'">'+j+'</text><path d="M30 '+y(j)+'H430" stroke="#dfe9e8"/>';
+ let points='',dots='',n=0;
+ calls.forEach((t,j)=>{
+  if(t.phase==='aux'){svg+='<path d="M'+x(j)+' 26V114" stroke="#edbb6b" stroke-width="4"/>';return}
+  let h=t.codes.length;points+=x(j)+','+y(h)+' ';
+  dots+='<circle cx="'+x(j)+'" cy="'+y(h)+'" r="'+(t.cleared>n?4:2.6)+'" fill="'+(t.cleared>n?'#a21daf':C[i])+'"><title>请求 '+(j+1)+'，可见 '+h+' 个编号，替换 '+t.cleared+' 条工具结果</title></circle>';n=t.cleared
+ });
+ return svg+'<polyline points="'+points+'" stroke="'+C[i]+'" stroke-width="2" fill="none"/>'+dots+'<text x="30" y="135">1</text><text x="414" y="135">'+calls.length+'</text></svg>';
+}
+function select(k){
+ all('#body tr').forEach(t=>t.classList.toggle('active',t.dataset.key===k));
+ const list=rows.filter(v=>v.case===k);
+ $('#title').textContent=name(k)+' · 压缩轨迹';
+ $('#plots').innerHTML=list.map((v,i)=>plot(v,A.indexOf(v.agent))).join('');
+ $('#metrics').innerHTML=list.map(v=>'<tr><td>'+N[A.indexOf(v.agent)]+'</td>'+[v.summary_events,v.clearing_steps,v.calls,fmt(v.total),fmt(v.peak),labels[v.status]].map(x=>'<td>'+x+'</td>').join('')+'</tr>').join('')
+}
+function render(g){
+ all('nav button').forEach(b=>b.setAttribute('aria-pressed',String(g===b.dataset.group)));
+ $('#intro').textContent=info[g];
+ $('#cards').innerHTML=A.map((a,i)=>{let s=stats[g][a];return '<article><b><i style="background:'+C[i]+'"></i>'+N[i]+'</b><strong>'+s.joint+' / '+s.n+'</strong><span>全部通过</span><div>'+(g!=='R'?'选项对 '+s.public+' 题　':'')+'交卷 '+s.completed+' 题</div><div>编号 '+s.ids_correct+' / '+s.ids_total+'</div><span>确认压缩 '+s.compressed+' 题</span></article>'}).join('');
+ $('#head').innerHTML='<tr><th>题目</th>'+N.map(n=>'<th>'+n+'</th>').join('')+'</tr>';
+ let ids=[...new Set(rows.filter(r=>r.case[0]===g).map(r=>r.case))];
+ $('#body').innerHTML=ids.map(k=>'<tr data-key="'+k+'"><td><button>'+name(k)+'</button></td>'+A.map(a=>{let v=rows.find(v=>v.agent===a&&v.case===k);if(!v)return '<td>—</td>';return '<td><span class="'+(v.joint?'good':v.completed?'':'fail')+'">'+(v.completed?((g==='R'?'':v.public?'答对 · ':'答错 · ')+v.ids_correct+'/'+v.ids_total):labels[v.status])+'</span></td>'}).join('')+'</tr>').join('');
+ $('#hint').textContent=g==='R'?'每格为按位置正确匹配的编号数。':'每格显示选项判定和编号正确数。未交卷按零分计，不能据此认定编号已经遗失。';
+ all('#body tr').forEach(t=>t.onclick=()=>select(t.dataset.key));select(ids[0])
+}
+for(let [g,t] of [['S','小窗口 · 10 题'],['B','大窗口 · 4 题'],['R','对话回放 · 3 组']]){let b=document.createElement('button');b.dataset.group=g;b.textContent=t;b.onclick=()=>render(g);$('#tabs').append(b)}
+const small=rows.filter(v=>v.case.startsWith('S')&&rows.some(b=>b.case==='B'+v.case.slice(1)&&b.agent===v.agent));
+$('#pairs').innerHTML=A.map((a,i)=>'<tr><td>'+N[i]+'</td>'+['public','completed','all_ids','compressed'].map(k=>'<td>'+small.filter(v=>v.agent===a).reduce((s,v)=>s+v[k],0)+' → '+stats.B[a][k]+'</td>').join('')+'</tr>').join('');
+const positions=__POS__;
+let seed=2,front=false;
+function showPosition(){
+ let sel=positions.filter(v=>v.seed===seed+(front?10:0)),s='<svg viewBox="0 0 670 313">';
+ s+='<text x="48" y="15">开头 4,000</text><text x="308" y="15">中间省略</text><text x="566" y="15">尾部 1,500</text>';
+ sel.forEach((r,i)=>{
+   let y=23+18*i,k=580/r.chars;
+   s+='<text x="14" y="'+(y+10)+'">'+r.position+'</text><rect x="44" y="'+y+'" width="580" height="12" fill="#e6e8e7"/><rect x="44" y="'+y+'" width="'+(k*4000)+'" height="12" fill="#abd5bd"/><rect x="'+(624-k*1500)+'" y="'+y+'" width="'+(k*1500)+'" height="12" fill="#abd5bd"/><circle cx="'+(44+k*r.offset)+'" cy="'+(y+6)+'" r="4.5" fill="'+(r.in_typed?'#015840':'#b34a1d')+'"><title>仓库 '+r.position+'，编号位于第 '+(r.offset+1)+' 字符</title></circle>';
+ });
+ $('#position').innerHTML=s+'</svg>';
+ let src=front?frontScores[seed]:rows.find(r=>r.agent==='hermes'&&r.case==='R'+seed);
+ $('#comparison-note').textContent='单条处理后仍可见 '+sel.filter(v=>v.in_typed).length+'/16。最终交付 '+(src?(src.completed?src.ids_correct+'/16':'未交卷'):'待复核')+'。';
+ all('#seedbar button').forEach((b,i)=>b.setAttribute('aria-pressed',String(i<3?seed===i+2:front===(i===4))));
+}
+['第 1 组','第 2 组','第 3 组','原位置','移到开头'].forEach((s,i)=>{let b=document.createElement('button');b.textContent=s;b.onclick=()=>{if(i<3)seed=i+2;else front=i===4;showPosition()};$('#seedbar').append(b)});
+showPosition();render('S')
+</script></html>

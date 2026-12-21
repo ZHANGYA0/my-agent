@@ -1,0 +1,1441 @@
+[
+  {
+    "row": 5,
+    "agent": "my-agent",
+    "seq": 1,
+    "endpoint": "/responses",
+    "model": "deepseek-flash",
+    "tools": [
+      "read_text_file"
+    ],
+    "prior_results": 0,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 1862,
+    "output": 75,
+    "cached": 1280,
+    "seconds": 1.53
+  },
+  {
+    "row": 5,
+    "agent": "my-agent",
+    "seq": 2,
+    "endpoint": "/responses",
+    "model": "deepseek-flash",
+    "tools": [
+      "read_text_file"
+    ],
+    "prior_results": 1,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 2995,
+    "output": 168,
+    "cached": 1920,
+    "seconds": 1.44
+  },
+  {
+    "row": 5,
+    "agent": "my-agent",
+    "seq": 3,
+    "endpoint": "/responses",
+    "model": "deepseek-flash",
+    "tools": [
+      "read_text_file"
+    ],
+    "prior_results": 2,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 3216,
+    "output": 44,
+    "cached": 3072,
+    "seconds": 0.94
+  },
+  {
+    "row": 5,
+    "agent": "hermes",
+    "seq": 1,
+    "endpoint": "/chat/completions",
+    "model": "deepseek-flash",
+    "tools": [
+      "read_file"
+    ],
+    "prior_results": 0,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 3743,
+    "output": 81,
+    "cached": 2304,
+    "seconds": 1.01
+  },
+  {
+    "row": 5,
+    "agent": "hermes",
+    "seq": 2,
+    "endpoint": "/chat/completions",
+    "model": "deepseek-flash",
+    "tools": [
+      "read_file"
+    ],
+    "prior_results": 1,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 5009,
+    "output": 101,
+    "cached": 3712,
+    "seconds": 1.13
+  },
+  {
+    "row": 5,
+    "agent": "openclaw",
+    "seq": 1,
+    "endpoint": "/chat/completions",
+    "model": "deepseek-flash",
+    "tools": [
+      "read"
+    ],
+    "prior_results": 0,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 2682,
+    "output": 39,
+    "cached": 128,
+    "seconds": 0.81
+  },
+  {
+    "row": 5,
+    "agent": "openclaw",
+    "seq": 2,
+    "endpoint": "/chat/completions",
+    "model": "deepseek-flash",
+    "tools": [
+      "read"
+    ],
+    "prior_results": 1,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 3721,
+    "output": 61,
+    "cached": 2688,
+    "seconds": 0.82
+  },
+  {
+    "row": 5,
+    "agent": "pi",
+    "seq": 1,
+    "endpoint": "/chat/completions",
+    "model": "deepseek-flash",
+    "tools": [
+      "read"
+    ],
+    "prior_results": 0,
+    "status": 0,
+    "issue": "ConnectTimeout",
+    "seconds": 21.78
+  },
+  {
+    "row": 5,
+    "agent": "pi",
+    "seq": 2,
+    "endpoint": "/chat/completions",
+    "model": "deepseek-flash",
+    "tools": [
+      "read"
+    ],
+    "prior_results": 0,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 1034,
+    "output": 72,
+    "cached": 256,
+    "seconds": 1.26
+  },
+  {
+    "row": 5,
+    "agent": "pi",
+    "seq": 3,
+    "endpoint": "/chat/completions",
+    "model": "deepseek-flash",
+    "tools": [
+      "read"
+    ],
+    "prior_results": 1,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 2106,
+    "output": 64,
+    "cached": 1024,
+    "seconds": 1.05
+  },
+  {
+    "row": 36,
+    "agent": "my-agent",
+    "seq": 1,
+    "endpoint": "/responses",
+    "model": "deepseek-flash",
+    "tools": [
+      "read_text_file"
+    ],
+    "prior_results": 0,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 1906,
+    "output": 56,
+    "cached": 1664,
+    "seconds": 0.8
+  },
+  {
+    "row": 36,
+    "agent": "my-agent",
+    "seq": 2,
+    "endpoint": "/responses",
+    "model": "deepseek-flash",
+    "tools": [
+      "read_text_file"
+    ],
+    "prior_results": 1,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 3054,
+    "output": 1546,
+    "cached": 1920,
+    "seconds": 6.02
+  },
+  {
+    "row": 36,
+    "agent": "hermes",
+    "seq": 1,
+    "endpoint": "/chat/completions",
+    "model": "deepseek-flash",
+    "tools": [
+      "read_file"
+    ],
+    "prior_results": 0,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 3779,
+    "output": 128,
+    "cached": 2304,
+    "seconds": 1.19
+  },
+  {
+    "row": 36,
+    "agent": "hermes",
+    "seq": 2,
+    "endpoint": "/chat/completions",
+    "model": "deepseek-flash",
+    "tools": [
+      "read_file"
+    ],
+    "prior_results": 1,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 5147,
+    "output": 698,
+    "cached": 3840,
+    "seconds": 2.94
+  },
+  {
+    "row": 36,
+    "agent": "openclaw",
+    "seq": 1,
+    "endpoint": "/chat/completions",
+    "model": "deepseek-flash",
+    "tools": [
+      "read"
+    ],
+    "prior_results": 0,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 2728,
+    "output": 94,
+    "cached": 128,
+    "seconds": 1.45
+  },
+  {
+    "row": 36,
+    "agent": "openclaw",
+    "seq": 2,
+    "endpoint": "/chat/completions",
+    "model": "deepseek-flash",
+    "tools": [
+      "read"
+    ],
+    "prior_results": 1,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 3914,
+    "output": 2201,
+    "cached": 2816,
+    "seconds": 8.35
+  },
+  {
+    "row": 36,
+    "agent": "pi",
+    "seq": 1,
+    "endpoint": "/chat/completions",
+    "model": "deepseek-flash",
+    "tools": [
+      "read"
+    ],
+    "prior_results": 0,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 1076,
+    "output": 266,
+    "cached": 256,
+    "seconds": 1.62
+  },
+  {
+    "row": 36,
+    "agent": "pi",
+    "seq": 2,
+    "endpoint": "/chat/completions",
+    "model": "deepseek-flash",
+    "tools": [
+      "read"
+    ],
+    "prior_results": 1,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 2434,
+    "output": 3729,
+    "cached": 1280,
+    "seconds": 16.24
+  },
+  {
+    "row": 53,
+    "agent": "my-agent",
+    "seq": 1,
+    "endpoint": "/responses",
+    "model": "deepseek-flash",
+    "tools": [
+      "read_text_file"
+    ],
+    "prior_results": 0,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 1889,
+    "output": 41,
+    "cached": 1664,
+    "seconds": 0.73
+  },
+  {
+    "row": 53,
+    "agent": "my-agent",
+    "seq": 2,
+    "endpoint": "/responses",
+    "model": "deepseek-flash",
+    "tools": [
+      "read_text_file"
+    ],
+    "prior_results": 1,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 3151,
+    "output": 508,
+    "cached": 1920,
+    "seconds": 2.34
+  },
+  {
+    "row": 53,
+    "agent": "hermes",
+    "seq": 1,
+    "endpoint": "/chat/completions",
+    "model": "deepseek-flash",
+    "tools": [
+      "read_file"
+    ],
+    "prior_results": 0,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 3770,
+    "output": 72,
+    "cached": 2304,
+    "seconds": 0.97
+  },
+  {
+    "row": 53,
+    "agent": "hermes",
+    "seq": 2,
+    "endpoint": "/chat/completions",
+    "model": "deepseek-flash",
+    "tools": [
+      "read_file"
+    ],
+    "prior_results": 1,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 5235,
+    "output": 391,
+    "cached": 3840,
+    "seconds": 1.85
+  },
+  {
+    "row": 53,
+    "agent": "openclaw",
+    "seq": 1,
+    "endpoint": "/chat/completions",
+    "model": "deepseek-flash",
+    "tools": [
+      "read"
+    ],
+    "prior_results": 0,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 2703,
+    "output": 56,
+    "cached": 128,
+    "seconds": 1.25
+  },
+  {
+    "row": 53,
+    "agent": "openclaw",
+    "seq": 2,
+    "endpoint": "/chat/completions",
+    "model": "deepseek-flash",
+    "tools": [
+      "read"
+    ],
+    "prior_results": 1,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 3980,
+    "output": 377,
+    "cached": 2688,
+    "seconds": 1.94
+  },
+  {
+    "row": 53,
+    "agent": "pi",
+    "seq": 1,
+    "endpoint": "/chat/completions",
+    "model": "deepseek-flash",
+    "tools": [
+      "read"
+    ],
+    "prior_results": 0,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 1060,
+    "output": 71,
+    "cached": 256,
+    "seconds": 1.03
+  },
+  {
+    "row": 53,
+    "agent": "pi",
+    "seq": 2,
+    "endpoint": "/chat/completions",
+    "model": "deepseek-flash",
+    "tools": [
+      "read"
+    ],
+    "prior_results": 1,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 2352,
+    "output": 345,
+    "cached": 1024,
+    "seconds": 9.57
+  },
+  {
+    "row": 88,
+    "agent": "my-agent",
+    "seq": 1,
+    "endpoint": "/responses",
+    "model": "deepseek-flash",
+    "tools": [
+      "read_text_file"
+    ],
+    "prior_results": 0,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 1851,
+    "output": 66,
+    "cached": 1664,
+    "seconds": 1.07
+  },
+  {
+    "row": 88,
+    "agent": "my-agent",
+    "seq": 2,
+    "endpoint": "/responses",
+    "model": "deepseek-flash",
+    "tools": [
+      "read_text_file"
+    ],
+    "prior_results": 1,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 2504,
+    "output": 218,
+    "cached": 1792,
+    "seconds": 1.41
+  },
+  {
+    "row": 88,
+    "agent": "hermes",
+    "seq": 1,
+    "endpoint": "/chat/completions",
+    "model": "deepseek-flash",
+    "tools": [
+      "read_file"
+    ],
+    "prior_results": 0,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 3732,
+    "output": 96,
+    "cached": 2176,
+    "seconds": 1.04
+  },
+  {
+    "row": 88,
+    "agent": "hermes",
+    "seq": 2,
+    "endpoint": "/chat/completions",
+    "model": "deepseek-flash",
+    "tools": [
+      "read_file"
+    ],
+    "prior_results": 1,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 4572,
+    "output": 253,
+    "cached": 3712,
+    "seconds": 1.26
+  },
+  {
+    "row": 88,
+    "agent": "openclaw",
+    "seq": 1,
+    "endpoint": "/chat/completions",
+    "model": "deepseek-flash",
+    "tools": [
+      "read"
+    ],
+    "prior_results": 0,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 2672,
+    "output": 58,
+    "cached": 128,
+    "seconds": 0.79
+  },
+  {
+    "row": 88,
+    "agent": "openclaw",
+    "seq": 2,
+    "endpoint": "/chat/completions",
+    "model": "deepseek-flash",
+    "tools": [
+      "read"
+    ],
+    "prior_results": 1,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 3317,
+    "output": 236,
+    "cached": 2688,
+    "seconds": 1.67
+  },
+  {
+    "row": 88,
+    "agent": "pi",
+    "seq": 1,
+    "endpoint": "/chat/completions",
+    "model": "deepseek-flash",
+    "tools": [
+      "read"
+    ],
+    "prior_results": 0,
+    "status": 0,
+    "issue": "ConnectTimeout",
+    "seconds": 21.27
+  },
+  {
+    "row": 88,
+    "agent": "pi",
+    "seq": 2,
+    "endpoint": "/chat/completions",
+    "model": "deepseek-flash",
+    "tools": [
+      "read"
+    ],
+    "prior_results": 0,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 1022,
+    "output": 95,
+    "cached": 256,
+    "seconds": 0.95
+  },
+  {
+    "row": 88,
+    "agent": "pi",
+    "seq": 3,
+    "endpoint": "/chat/completions",
+    "model": "deepseek-flash",
+    "tools": [
+      "read"
+    ],
+    "prior_results": 1,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 1704,
+    "output": 201,
+    "cached": 1024,
+    "seconds": 1.56
+  },
+  {
+    "row": 92,
+    "agent": "my-agent",
+    "seq": 1,
+    "endpoint": "/responses",
+    "model": "deepseek-flash",
+    "tools": [
+      "read_text_file"
+    ],
+    "prior_results": 0,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 1853,
+    "output": 41,
+    "cached": 1664,
+    "seconds": 0.78
+  },
+  {
+    "row": 92,
+    "agent": "my-agent",
+    "seq": 2,
+    "endpoint": "/responses",
+    "model": "deepseek-flash",
+    "tools": [
+      "read_text_file"
+    ],
+    "prior_results": 1,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 2409,
+    "output": 63,
+    "cached": 1792,
+    "seconds": 0.86
+  },
+  {
+    "row": 92,
+    "agent": "hermes",
+    "seq": 1,
+    "endpoint": "/chat/completions",
+    "model": "deepseek-flash",
+    "tools": [
+      "read_file"
+    ],
+    "prior_results": 0,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 3734,
+    "output": 97,
+    "cached": 2304,
+    "seconds": 1.22
+  },
+  {
+    "row": 92,
+    "agent": "hermes",
+    "seq": 2,
+    "endpoint": "/chat/completions",
+    "model": "deepseek-flash",
+    "tools": [
+      "read_file"
+    ],
+    "prior_results": 1,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 4442,
+    "output": 158,
+    "cached": 3712,
+    "seconds": 1.56
+  },
+  {
+    "row": 92,
+    "agent": "openclaw",
+    "seq": 1,
+    "endpoint": "/chat/completions",
+    "model": "deepseek-flash",
+    "tools": [
+      "read"
+    ],
+    "prior_results": 0,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 2679,
+    "output": 50,
+    "cached": 128,
+    "seconds": 0.66
+  },
+  {
+    "row": 92,
+    "agent": "openclaw",
+    "seq": 2,
+    "endpoint": "/chat/completions",
+    "model": "deepseek-flash",
+    "tools": [
+      "read"
+    ],
+    "prior_results": 1,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 3244,
+    "output": 96,
+    "cached": 2688,
+    "seconds": 0.82
+  },
+  {
+    "row": 92,
+    "agent": "pi",
+    "seq": 1,
+    "endpoint": "/chat/completions",
+    "model": "deepseek-flash",
+    "tools": [
+      "read"
+    ],
+    "prior_results": 0,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 1023,
+    "output": 71,
+    "cached": 256,
+    "seconds": 9.11
+  },
+  {
+    "row": 92,
+    "agent": "pi",
+    "seq": 2,
+    "endpoint": "/chat/completions",
+    "model": "deepseek-flash",
+    "tools": [
+      "read"
+    ],
+    "prior_results": 1,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 1609,
+    "output": 135,
+    "cached": 1024,
+    "seconds": 0.92
+  },
+  {
+    "row": 94,
+    "agent": "my-agent",
+    "seq": 1,
+    "endpoint": "/responses",
+    "model": "deepseek-flash",
+    "tools": [
+      "read_text_file"
+    ],
+    "prior_results": 0,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 1921,
+    "output": 93,
+    "cached": 1664,
+    "seconds": 1.16
+  },
+  {
+    "row": 94,
+    "agent": "my-agent",
+    "seq": 2,
+    "endpoint": "/responses",
+    "model": "deepseek-flash",
+    "tools": [
+      "read_text_file"
+    ],
+    "prior_results": 1,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 3574,
+    "output": 6145,
+    "cached": 1920,
+    "seconds": 20.01
+  },
+  {
+    "row": 94,
+    "agent": "hermes",
+    "seq": 1,
+    "endpoint": "/chat/completions",
+    "model": "deepseek-flash",
+    "tools": [
+      "read_file"
+    ],
+    "prior_results": 0,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 3794,
+    "output": 48,
+    "cached": 2304,
+    "seconds": 1.2
+  },
+  {
+    "row": 94,
+    "agent": "hermes",
+    "seq": 2,
+    "endpoint": "/chat/completions",
+    "model": "deepseek-flash",
+    "tools": [
+      "read_file"
+    ],
+    "prior_results": 1,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 5568,
+    "output": 8192,
+    "cached": 3840,
+    "seconds": 24.45
+  },
+  {
+    "row": 94,
+    "agent": "hermes",
+    "seq": 3,
+    "endpoint": "/chat/completions",
+    "model": "deepseek-flash",
+    "tools": [
+      "read_file"
+    ],
+    "prior_results": 1,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 5602,
+    "output": 4629,
+    "cached": 5376,
+    "seconds": 13.87
+  },
+  {
+    "row": 94,
+    "agent": "openclaw",
+    "seq": 1,
+    "endpoint": "/chat/completions",
+    "model": "deepseek-flash",
+    "tools": [
+      "read"
+    ],
+    "prior_results": 0,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 2743,
+    "output": 55,
+    "cached": 128,
+    "seconds": 0.71
+  },
+  {
+    "row": 94,
+    "agent": "openclaw",
+    "seq": 2,
+    "endpoint": "/chat/completions",
+    "model": "deepseek-flash",
+    "tools": [
+      "read"
+    ],
+    "prior_results": 1,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 4358,
+    "output": 5848,
+    "cached": 2688,
+    "seconds": 21.83
+  },
+  {
+    "row": 94,
+    "agent": "pi",
+    "seq": 1,
+    "endpoint": "/chat/completions",
+    "model": "deepseek-flash",
+    "tools": [
+      "read"
+    ],
+    "prior_results": 0,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 1092,
+    "output": 84,
+    "cached": 256,
+    "seconds": 0.77
+  },
+  {
+    "row": 94,
+    "agent": "pi",
+    "seq": 2,
+    "endpoint": "/chat/completions",
+    "model": "deepseek-flash",
+    "tools": [
+      "read"
+    ],
+    "prior_results": 1,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 2736,
+    "output": 4009,
+    "cached": 1152,
+    "seconds": 14.83
+  },
+  {
+    "row": 115,
+    "agent": "my-agent",
+    "seq": 1,
+    "endpoint": "/responses",
+    "model": "deepseek-flash",
+    "tools": [
+      "read_text_file"
+    ],
+    "prior_results": 0,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 1918,
+    "output": 88,
+    "cached": 1664,
+    "seconds": 1.09
+  },
+  {
+    "row": 115,
+    "agent": "my-agent",
+    "seq": 2,
+    "endpoint": "/responses",
+    "model": "deepseek-flash",
+    "tools": [
+      "read_text_file"
+    ],
+    "prior_results": 1,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 2821,
+    "output": 684,
+    "cached": 1920,
+    "seconds": 3.2
+  },
+  {
+    "row": 115,
+    "agent": "hermes",
+    "seq": 1,
+    "endpoint": "/chat/completions",
+    "model": "deepseek-flash",
+    "tools": [
+      "read_file"
+    ],
+    "prior_results": 0,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 3799,
+    "output": 46,
+    "cached": 2304,
+    "seconds": 1.07
+  },
+  {
+    "row": 115,
+    "agent": "hermes",
+    "seq": 2,
+    "endpoint": "/chat/completions",
+    "model": "deepseek-flash",
+    "tools": [
+      "read_file"
+    ],
+    "prior_results": 1,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 4772,
+    "output": 447,
+    "cached": 3840,
+    "seconds": 2.7
+  },
+  {
+    "row": 115,
+    "agent": "openclaw",
+    "seq": 1,
+    "endpoint": "/chat/completions",
+    "model": "deepseek-flash",
+    "tools": [
+      "read"
+    ],
+    "prior_results": 0,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 2735,
+    "output": 264,
+    "cached": 128,
+    "seconds": 1.5
+  },
+  {
+    "row": 115,
+    "agent": "openclaw",
+    "seq": 2,
+    "endpoint": "/chat/completions",
+    "model": "deepseek-flash",
+    "tools": [
+      "read"
+    ],
+    "prior_results": 1,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 3814,
+    "output": 685,
+    "cached": 2944,
+    "seconds": 2.86
+  },
+  {
+    "row": 115,
+    "agent": "pi",
+    "seq": 1,
+    "endpoint": "/chat/completions",
+    "model": "deepseek-flash",
+    "tools": [
+      "read"
+    ],
+    "prior_results": 0,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 1089,
+    "output": 90,
+    "cached": 256,
+    "seconds": 1.14
+  },
+  {
+    "row": 115,
+    "agent": "pi",
+    "seq": 2,
+    "endpoint": "/chat/completions",
+    "model": "deepseek-flash",
+    "tools": [
+      "read"
+    ],
+    "prior_results": 1,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 1994,
+    "output": 250,
+    "cached": 1152,
+    "seconds": 1.6
+  },
+  {
+    "row": 140,
+    "agent": "my-agent",
+    "seq": 1,
+    "endpoint": "/responses",
+    "model": "deepseek-flash",
+    "tools": [
+      "read_text_file"
+    ],
+    "prior_results": 0,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 1855,
+    "output": 54,
+    "cached": 1664,
+    "seconds": 1.02
+  },
+  {
+    "row": 140,
+    "agent": "my-agent",
+    "seq": 2,
+    "endpoint": "/responses",
+    "model": "deepseek-flash",
+    "tools": [
+      "read_text_file"
+    ],
+    "prior_results": 1,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 2496,
+    "output": 73,
+    "cached": 1792,
+    "seconds": 1.09
+  },
+  {
+    "row": 140,
+    "agent": "hermes",
+    "seq": 1,
+    "endpoint": "/chat/completions",
+    "model": "deepseek-flash",
+    "tools": [
+      "read_file"
+    ],
+    "prior_results": 0,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 3732,
+    "output": 40,
+    "cached": 2304,
+    "seconds": 0.86
+  },
+  {
+    "row": 140,
+    "agent": "hermes",
+    "seq": 2,
+    "endpoint": "/chat/completions",
+    "model": "deepseek-flash",
+    "tools": [
+      "read_file"
+    ],
+    "prior_results": 1,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 4517,
+    "output": 37,
+    "cached": 3712,
+    "seconds": 0.8
+  },
+  {
+    "row": 140,
+    "agent": "openclaw",
+    "seq": 1,
+    "endpoint": "/chat/completions",
+    "model": "deepseek-flash",
+    "tools": [
+      "read"
+    ],
+    "prior_results": 0,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 2688,
+    "output": 51,
+    "cached": 128,
+    "seconds": 0.82
+  },
+  {
+    "row": 140,
+    "agent": "openclaw",
+    "seq": 2,
+    "endpoint": "/chat/completions",
+    "model": "deepseek-flash",
+    "tools": [
+      "read"
+    ],
+    "prior_results": 1,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 3326,
+    "output": 55,
+    "cached": 2560,
+    "seconds": 0.9
+  },
+  {
+    "row": 140,
+    "agent": "pi",
+    "seq": 1,
+    "endpoint": "/chat/completions",
+    "model": "deepseek-flash",
+    "tools": [
+      "read"
+    ],
+    "prior_results": 0,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 1026,
+    "output": 87,
+    "cached": 256,
+    "seconds": 0.78
+  },
+  {
+    "row": 140,
+    "agent": "pi",
+    "seq": 2,
+    "endpoint": "/chat/completions",
+    "model": "deepseek-flash",
+    "tools": [
+      "read"
+    ],
+    "prior_results": 1,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 1700,
+    "output": 63,
+    "cached": 1024,
+    "seconds": 0.95
+  },
+  {
+    "row": 142,
+    "agent": "my-agent",
+    "seq": 1,
+    "endpoint": "/responses",
+    "model": "deepseek-flash",
+    "tools": [
+      "read_text_file"
+    ],
+    "prior_results": 0,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 1916,
+    "output": 68,
+    "cached": 1664,
+    "seconds": 0.93
+  },
+  {
+    "row": 142,
+    "agent": "my-agent",
+    "seq": 2,
+    "endpoint": "/responses",
+    "model": "deepseek-flash",
+    "tools": [
+      "read_text_file"
+    ],
+    "prior_results": 1,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 2571,
+    "output": 96,
+    "cached": 1920,
+    "seconds": 1.1
+  },
+  {
+    "row": 142,
+    "agent": "hermes",
+    "seq": 1,
+    "endpoint": "/chat/completions",
+    "model": "deepseek-flash",
+    "tools": [
+      "read_file"
+    ],
+    "prior_results": 0,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 3797,
+    "output": 66,
+    "cached": 2304,
+    "seconds": 0.82
+  },
+  {
+    "row": 142,
+    "agent": "hermes",
+    "seq": 2,
+    "endpoint": "/chat/completions",
+    "model": "deepseek-flash",
+    "tools": [
+      "read_file"
+    ],
+    "prior_results": 1,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 4608,
+    "output": 55,
+    "cached": 3712,
+    "seconds": 0.84
+  },
+  {
+    "row": 142,
+    "agent": "openclaw",
+    "seq": 1,
+    "endpoint": "/chat/completions",
+    "model": "deepseek-flash",
+    "tools": [
+      "read"
+    ],
+    "prior_results": 0,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 2739,
+    "output": 83,
+    "cached": 128,
+    "seconds": 0.9
+  },
+  {
+    "row": 142,
+    "agent": "openclaw",
+    "seq": 2,
+    "endpoint": "/chat/completions",
+    "model": "deepseek-flash",
+    "tools": [
+      "read"
+    ],
+    "prior_results": 1,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 3409,
+    "output": 469,
+    "cached": 2816,
+    "seconds": 2.39
+  },
+  {
+    "row": 142,
+    "agent": "pi",
+    "seq": 1,
+    "endpoint": "/chat/completions",
+    "model": "deepseek-flash",
+    "tools": [
+      "read"
+    ],
+    "prior_results": 0,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 1087,
+    "output": 81,
+    "cached": 256,
+    "seconds": 0.87
+  },
+  {
+    "row": 142,
+    "agent": "pi",
+    "seq": 2,
+    "endpoint": "/chat/completions",
+    "model": "deepseek-flash",
+    "tools": [
+      "read"
+    ],
+    "prior_results": 1,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 1755,
+    "output": 234,
+    "cached": 1152,
+    "seconds": 1.49
+  },
+  {
+    "row": 157,
+    "agent": "my-agent",
+    "seq": 1,
+    "endpoint": "/responses",
+    "model": "deepseek-flash",
+    "tools": [
+      "read_text_file"
+    ],
+    "prior_results": 0,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 1864,
+    "output": 107,
+    "cached": 1664,
+    "seconds": 1.14
+  },
+  {
+    "row": 157,
+    "agent": "my-agent",
+    "seq": 2,
+    "endpoint": "/responses",
+    "model": "deepseek-flash",
+    "tools": [
+      "read_text_file"
+    ],
+    "prior_results": 1,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 2508,
+    "output": 544,
+    "cached": 1920,
+    "seconds": 2.04
+  },
+  {
+    "row": 157,
+    "agent": "hermes",
+    "seq": 1,
+    "endpoint": "/chat/completions",
+    "model": "deepseek-flash",
+    "tools": [
+      "read_file"
+    ],
+    "prior_results": 0,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 3749,
+    "output": 50,
+    "cached": 2304,
+    "seconds": 0.72
+  },
+  {
+    "row": 157,
+    "agent": "hermes",
+    "seq": 2,
+    "endpoint": "/chat/completions",
+    "model": "deepseek-flash",
+    "tools": [
+      "read_file"
+    ],
+    "prior_results": 1,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 4410,
+    "output": 652,
+    "cached": 3712,
+    "seconds": 2.29
+  },
+  {
+    "row": 157,
+    "agent": "hermes",
+    "seq": 3,
+    "endpoint": "/chat/completions",
+    "model": "deepseek-flash",
+    "tools": [
+      "read_file"
+    ],
+    "prior_results": 2,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 5093,
+    "output": 26,
+    "cached": 4864,
+    "seconds": 0.66
+  },
+  {
+    "row": 157,
+    "agent": "openclaw",
+    "seq": 1,
+    "endpoint": "/chat/completions",
+    "model": "deepseek-flash",
+    "tools": [
+      "read"
+    ],
+    "prior_results": 0,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 2678,
+    "output": 65,
+    "cached": 128,
+    "seconds": 0.85
+  },
+  {
+    "row": 157,
+    "agent": "openclaw",
+    "seq": 2,
+    "endpoint": "/chat/completions",
+    "model": "deepseek-flash",
+    "tools": [
+      "read"
+    ],
+    "prior_results": 1,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 3258,
+    "output": 1183,
+    "cached": 2688,
+    "seconds": 3.83
+  },
+  {
+    "row": 157,
+    "agent": "pi",
+    "seq": 1,
+    "endpoint": "/chat/completions",
+    "model": "deepseek-flash",
+    "tools": [
+      "read"
+    ],
+    "prior_results": 0,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 1034,
+    "output": 116,
+    "cached": 256,
+    "seconds": 1.09
+  },
+  {
+    "row": 157,
+    "agent": "pi",
+    "seq": 2,
+    "endpoint": "/chat/completions",
+    "model": "deepseek-flash",
+    "tools": [
+      "read"
+    ],
+    "prior_results": 1,
+    "status": 200,
+    "reported_model": "deepseek-flash",
+    "input": 1665,
+    "output": 479,
+    "cached": 1024,
+    "seconds": 2.23
+  }
+]

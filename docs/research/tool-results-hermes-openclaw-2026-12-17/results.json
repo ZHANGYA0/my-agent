@@ -1,0 +1,118 @@
+{
+  "hermes": {
+    "SearXNGWebSearchProvider": [
+      {
+        "success": false,
+        "error": "SearXNG returned HTTP 400"
+      },
+      {
+        "success": false,
+        "error": "SearXNG returned HTTP 400"
+      }
+    ],
+    "BraveFreeWebSearchProvider": [
+      {
+        "success": false,
+        "error": "Brave Search returned HTTP 400"
+      },
+      {
+        "success": false,
+        "error": "Brave Search returned HTTP 400"
+      }
+    ],
+    "mcp_error_structured": [
+      {
+        "error": "Invalid input"
+      },
+      {
+        "error": "Invalid input"
+      }
+    ],
+    "mcp_error_long": {
+      "same": true,
+      "length": 2061,
+      "ending": "xxxx… [truncated]",
+      "short_distinguishable": true
+    },
+    "top_level_json_error_same": true,
+    "mcp_250000": {
+      "in_handler_result": true,
+      "cut": false
+    },
+    "mcp_2100000": {
+      "in_handler_result": false,
+      "cut": true
+    },
+    "extract_2100000": {
+      "inline": false,
+      "paging_file": false,
+      "file_has_truncation_note": true,
+      "ttl_cache_put": false,
+      "footer_calls_file_complete": true
+    },
+    "extract_250000": {
+      "inline": false,
+      "paging_file": true,
+      "file_has_truncation_note": false,
+      "ttl_cache_put": true,
+      "footer_calls_file_complete": true
+    }
+  },
+  "my_agent": {
+    "searxng": [
+      "Search endpoint returned HTTP 400.",
+      "Search endpoint returned HTTP 400."
+    ],
+    "web_fetch": [
+      "{\"reason\":\"invalid_region\"}",
+      "{\"reason\":\"missing_query\"}"
+    ]
+  },
+  "openclaw": {
+    "clawrouter": [
+      "ClawRouter search failed (HTTP 400)",
+      "ClawRouter search failed (HTTP 400)"
+    ],
+    "web_fetch_error_prefix_0": {
+      "same": false,
+      "reasonVisible": true
+    },
+    "web_fetch_error_prefix_4100": {
+      "same": true,
+      "reasonVisible": false
+    },
+    "web_fetch_fallback": {
+      "status": 200,
+      "text": "alternate source",
+      "extractor": "fixture"
+    },
+    "web_fetch_success_250000": {
+      "inline": false,
+      "inSavedCopy": true,
+      "storedChars": 250000,
+      "partial": false,
+      "overDefaultInputCap": false
+    },
+    "web_fetch_success_2100000": {
+      "inline": false,
+      "inSavedCopy": false,
+      "storedChars": 2000000,
+      "partial": true,
+      "overDefaultInputCap": true
+    },
+    "clawrouter_tavily": {
+      "inSnippet": false,
+      "inResult": false,
+      "flag": null
+    },
+    "web_search_answer": {
+      "kind": "answer",
+      "truncated": true,
+      "inResult": false
+    },
+    "web_search_error": {
+      "kind": "error",
+      "inResult": false
+    }
+  }
+}

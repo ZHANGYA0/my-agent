@@ -1,0 +1,171 @@
+{
+  "S1": [
+    "Error fetching the webpage: 400 Client Error: Bad Request for url: https://example.org/data",
+    "Error fetching the webpage: 400 Client Error: Bad Request for url: https://example.org/data"
+  ],
+  "S2": {
+    "limit": 40000,
+    "different_tail_same_output": true,
+    "last_chars": "xxxxxx\n..._This content has been truncated to stay below 40000 characters_...\n"
+  },
+  "S3": {
+    "http_200_no_organic_key": [
+      "No results found for query: 'spring'. Use a less restrictive query.",
+      "No results found for query: 'spring'. Use a less restrictive query.",
+      "No results found for query: 'spring'. Use a less restrictive query."
+    ]
+  },
+  "A1": {
+    "requested": "draft.ini",
+    "dry_run_path": "live.ini"
+  },
+  "A2": {
+    "requested": "report_v2.csv",
+    "guessed": "report_v1.csv"
+  },
+  "A3": {
+    "file_mentions": [
+      "src/main.cpp"
+    ]
+  },
+  "G4": {
+    "fallbackErrors": [
+      "Request failed with status code 400 Bad Request",
+      "Request failed with status code 400 Bad Request"
+    ],
+    "short": {
+      "same": false,
+      "has_reason": true
+    },
+    "long": {
+      "same": true,
+      "has_reason": false
+    },
+    "managed": {
+      "same": false,
+      "has_reason": true
+    }
+  },
+  "G5": [
+    {
+      "enabled": false,
+      "chars": 250047,
+      "marker": false,
+      "warning": true
+    },
+    {
+      "enabled": true,
+      "chars": 250115,
+      "marker": true,
+      "warning": false
+    }
+  ],
+  "P4": {
+    "input": 5200039,
+    "output": 5177342,
+    "marker": false,
+    "warning": false
+  },
+  "G1": {
+    "plans": [
+      "<table><tr><th>Plan</th><th>Price</th><th>Seats</th></tr><tr><td>A</td><td>12</td><td>3</td></tr></table>",
+      "<table><tr><th>Plan</th><th>Price</th><th>Seats</th></tr><tr><td>A</td><td>1</td><td>23</td></tr></table>"
+    ],
+    "direct": [
+      "PlanPriceSeatsA123",
+      "PlanPriceSeatsA123"
+    ],
+    "fallback": [
+      "PlanPriceSeatsA123",
+      "PlanPriceSeatsA123"
+    ]
+  },
+  "G2": {
+    "links": [
+      "<a href=\"/v1/guide.pdf\">Download</a>",
+      "<a href=\"/v2/guide.pdf\">Download</a>"
+    ],
+    "fallback": [
+      "Download",
+      "Download"
+    ],
+    "direct": [
+      "Download [https://example.org/v1/guide.pdf]",
+      "Download [https://example.org/v2/guide.pdf]"
+    ]
+  },
+  "G3": {
+    "urls": [
+      "https://example.org/help",
+      "https://example.org/help/"
+    ],
+    "authorizedList": [
+      "https://example.org/help"
+    ]
+  },
+  "P1": {
+    "canonical": [
+      "<html><head><link rel=\"canonical\" href=\"https://example.org/v1\"></head><body><p>Help</p></body></html>",
+      "<html><head><link rel=\"canonical\" href=\"https://example.org/v2\"></head><body><p>Help</p></body></html>"
+    ],
+    "markdown": [
+      "Help",
+      "Help"
+    ]
+  },
+  "P2": {
+    "src": "sku=A–01\n",
+    "input": {
+      "oldString": "sku=A-01",
+      "newString": "sku=A-02"
+    },
+    "exact": false,
+    "preview": {
+      "replaced": "sku=A-02\n",
+      "replacements": 1
+    },
+    "control": {
+      "replaced": "sku=A–01\nsku=A-02\n",
+      "replacements": 1
+    }
+  },
+  "P3": {
+    "requested": "/test/Q1 report.csv",
+    "only_nbsp": "/test/Q1 report.csv",
+    "ambiguous": null
+  },
+  "local": [
+    {
+      "code": 400,
+      "input_chars": 11,
+      "event": "tool.failed",
+      "in_next_input": true,
+      "found_via_saved_result": true,
+      "network_calls": 1
+    },
+    {
+      "code": 400,
+      "input_chars": 11,
+      "event": "tool.failed",
+      "in_next_input": true,
+      "found_via_saved_result": true,
+      "network_calls": 1
+    },
+    {
+      "code": 400,
+      "input_chars": 250111,
+      "event": "tool.failed",
+      "in_next_input": false,
+      "found_via_saved_result": true,
+      "network_calls": 1
+    },
+    {
+      "code": 200,
+      "input_chars": 250115,
+      "event": "tool.completed",
+      "in_next_input": false,
+      "found_via_saved_result": true,
+      "network_calls": 1
+    }
+  ]
+}
