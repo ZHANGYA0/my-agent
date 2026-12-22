@@ -17,7 +17,7 @@ from my_agent.context.media import ContextMediaLimits, estimated_request_bytes, 
 from my_agent.context.protocol import ContextCompactionResult
 from my_agent.context.tokens import HeuristicTokenEstimator
 from my_agent.context.tool_data_boundary import TOOL_DATA_SYSTEM_RULE
-from my_agent.context.tool_summary import SummarySource
+from my_agent.context.tool_summary import SummarySource, ToolSummary
 from my_agent.context.tool_text import decode_tool_result
 from my_agent.domain.events import EventType
 from my_agent.domain.models import (
@@ -35,10 +35,13 @@ from my_agent.models.errors import ModelProviderError, ProviderErrorKind
 from my_agent.policy.default import DefaultPolicyEngine
 from my_agent.runtime.loop import AgentLoop, RunOptions
 from my_agent.storage.in_memory_event_store import InMemoryEventStore
+from my_agent.tools.builtin.files import ReadTextFileTool
+from my_agent.tools.builtin.results import ReadToolResultTool, SearchToolResultTool
 from my_agent.tools.executor import DefaultToolExecutor
 from my_agent.tools.protocol import ToolExecutionContext
 from my_agent.tools.registry import ToolRegistry
-from my_agent.tools.results import ToolResultChunk
+from my_agent.tools.result_paging import ResultView
+from my_agent.tools.results import LocalToolResultStore, ToolResultChunk
 
 
 class _Provider:
@@ -482,6 +485,151 @@ def _image_result(index: int, *, name: str = "view_pdf_page") -> ModelInputItem:
     )
 
 
+@pytest.mark.parametrize("structured", [False, True])
+def test_cached_summary_counts_saved_view_before_preview_and_formatting(
+    tmp_path: Path,
+    structured: bool,
+) -> None:
+    runtime = _runtime(tmp_path, _Provider([]), InMemoryEventStore(), _Compactor())
+    run_id = uuid4()
+    text = "第一行🙂\n" * 12_000
+    raw = json.dumps({"body": text, "total_chars": 99}) if structured else text
+    original = ModelInputItem.tool_result("large", "report", raw)
+    digest = ToolSummary(description="report", summary="details")
+    req = runtime._v2_compaction_request(
+        [original],
+        "test",
+        run_id,
+        {(run_id, "large"): digest},
+    )
+    meta = decode_tool_result(req.items[0].content or "")
+    view = ResultView.from_text(raw)
+    assert meta["summary_scope"] == "partial"
+    assert meta["saved_result"]["total_lines"] == len(view.starts)
+    assert meta["saved_result"]["total_chars"] == len(view.text)
+    assert "total_bytes_in_event" not in meta
+    assert meta["saved_result"]["ref"] == f"tool-event://{run_id}/large"
+    assert original.content == raw
+
+
+def test_range_summary_measures_only_the_saved_result(tmp_path: Path) -> None:
+    runtime = _runtime(tmp_path, _Provider([]), InMemoryEventStore(), _Compactor())
+    run_id = uuid4()
+    args = {"path": "source.txt", "start_line": 201, "line_count": 200}
+    call = ToolCall(call_id="range", name="read_text_file", arguments=args)
+    text = "".join(f"{n}: 示例内容\n" for n in range(201, 251))
+    raw = ModelInputItem.tool_result("range", "read_text_file", text)
+    req = runtime._v2_compaction_request(
+        [ModelInputItem.tool_call(call), raw],
+        "test",
+        run_id,
+        {(run_id, "range"): ToolSummary(description="file", summary="data")},
+    )
+    meta = decode_tool_result(req.items[-1].content or "")
+    assert meta["summary_scope"] == "partial"
+    assert meta["saved_result"]["total_lines"] == 50
+    assert meta["saved_result"]["total_chars"] == len(text)
+
+
+async def test_file_preview_summary_keeps_visible_range_and_full_saved_size(
+    tmp_path: Path,
+) -> None:
+    runtime = _runtime(tmp_path, _Provider([]), InMemoryEventStore(), _Compactor())
+    ctx = ToolExecutionContext(run_id=uuid4(), workspace=tmp_path)
+    text = "长行内容\r\n" * 20_000
+    (tmp_path / "large.txt").write_bytes(text.encode())
+    args = {"path": "large.txt"}
+    call = ToolCall(call_id="large", name="read_text_file", arguments=args)
+    output = await ReadTextFileTool().execute(args, ctx)
+    item = ModelInputItem.tool_result(call.call_id, call.name, json.dumps(output))
+    items = [ModelInputItem.tool_call(call), item]
+    preview = decode_tool_result(runtime._tool_delivery_items(items, ctx.run_id)[1].content or "")
+    req = runtime._v2_compaction_request(
+        items,
+        "test",
+        ctx.run_id,
+        {(ctx.run_id, call.call_id): ToolSummary(description="file", summary="preview")},
+    )
+    meta = decode_tool_result(req.items[-1].content or "")
+    assert meta["source_file"] == {
+        "path": "large.txt",
+        "total_lines": 20_000,
+        "total_chars": len(text),
+    }
+    assert meta["range_in_source_file"]["returned_chars"] == len(preview["content"]) < len(text)
+    assert meta["range_in_source_file"] == preview["range_in_source_file"]
+    assert meta["range_in_source_file"]["end_line"] < 20_000
+    assert meta["saved_result"] == preview["saved_result"]
+    assert meta["saved_result"]["total_chars"] == len(text)
+    assert meta["summary_scope"] == "partial"
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+async def test_saved_line_one_is_source_line_300_even_after_file_change(
+    tmp_path: Path,
+    legacy: bool,
+) -> None:
+    events = InMemoryEventStore()
+    runtime = _runtime(tmp_path, _Provider([]), events, _Compactor())
+    ctx = ToolExecutionContext(run_id=uuid4(), workspace=tmp_path)
+    path = tmp_path / "report.txt"
+    path.write_bytes("".join(f"value {n}\n" for n in range(1, 1025)).encode())
+    args = {"path": path.name, "start_line": 300, "line_count": 200}
+    call = ToolCall(call_id="range", name="read_text_file", arguments=args)
+    output = await ReadTextFileTool().execute(args, ctx)
+    if legacy:
+        output["range_in_source_file"].pop("returned_chars")
+        output = {
+            "total_lines": 1024,
+            **output["range_in_source_file"],
+            "content": output["content"],
+        }
+    raw = json.dumps(output)
+    await events.append(
+        ctx.run_id,
+        EventType.TOOL_COMPLETED,
+        {
+            "call": call.model_dump(mode="json"),
+            "output": raw,
+            "output_format": "complete-v1",
+        },
+    )
+    req = runtime._v2_compaction_request(
+        [ModelInputItem.tool_call(call), ModelInputItem.tool_result(call.call_id, call.name, raw)],
+        "test",
+        ctx.run_id,
+        {(ctx.run_id, call.call_id): ToolSummary(description="table", summary="values")},
+    )
+    meta = decode_tool_result(req.items[-1].content or "")
+    assert meta["source_file"] == {
+        "path": "report.txt",
+        "total_lines": 1024,
+        **({} if legacy else {"total_chars": len(path.read_bytes().decode())}),
+    }
+    assert meta["range_in_source_file"] == {
+        "start_line": 300,
+        "end_line": 499,
+        "has_more": True,
+        "next_start_line": 500,
+        **({} if legacy else {"returned_chars": len(output["content"])}),
+    }
+    saved = meta["saved_result"]
+    assert saved["total_lines"] == 200 and saved["total_chars"] == len(output["content"])
+    assert meta["summary_scope"] == "partial"
+    path.write_bytes(b"changed")
+    store = LocalToolResultStore(tmp_path / "store")
+    page = await ReadToolResultTool(store, events).execute(
+        {"ref": saved["ref"], "start_line": 1, "limit": 1},
+        ctx,
+    )
+    assert page["content"] == "300: value 300\n"
+    hits = await SearchToolResultTool(store, events).execute(
+        {"ref": saved["ref"], "query": "value 499"},
+        ctx,
+    )
+    assert hits["matches"][0]["line"] == 200
+
+
 def test_minimal_cleanup_protects_current_reads_and_searches_only_in_their_run(
     tmp_path: Path,
 ) -> None:
@@ -506,6 +654,8 @@ def test_minimal_cleanup_protects_current_reads_and_searches_only_in_their_run(
     )
     assert runtime._v2_request_fits(masked, 6500)
     assert [source.key for source in pending] == [(prior_id, "read")]
+    saved = decode_tool_result(masked.items[0].content or "")["saved_result"]
+    assert saved["total_chars"] == 9000
     assert masked.items[1:] == request.items[1:]
     pending.clear()
     oversized = runtime._v2_mask_tool_results(

@@ -16,6 +16,7 @@ from my_agent.context.tool_result_recovery import (
     manifest_from_events,
     manifest_text,
 )
+from my_agent.domain.context_recovery import reference_target
 from my_agent.domain.events import EventType
 from my_agent.domain.models import RiskLevel, ToolSpec
 from my_agent.runtime.reducer import reduce_conversation
@@ -36,23 +37,37 @@ class _ResultAccessor:
         self._view_chars = 0
 
     async def view(self, ref: str, context: ToolExecutionContext) -> ResultView:
+        return (await self.resolved_view(ref, context))[1]
+
+    async def resolved_view(
+        self,
+        ref: str,
+        context: ToolExecutionContext,
+    ) -> tuple[str, ResultView]:
         # Always authorize and verify the immutable source, including cache hits.
         head = await self.read(ref, context, 0, 1)
+        ref = head.ref
         if ref in self._views:
             self._views.move_to_end(ref)
-            return self._views[ref]
+            return ref, self._views[ref]
         rest = await self.read(ref, context, 0, head.total_bytes)
         raw = (
             base64.b64decode(rest.content_base64)
             if rest.content_base64 is not None
             else rest.content.encode("utf-8")
         )
-        view = await asyncio.to_thread(ResultView.from_text, raw.decode("utf-8", errors="replace"))
+        text = raw.decode("utf-8", errors="replace")
+        if RECOVERY_REF.fullmatch(ref):
+            view = ResultView.from_text(text, tool_name="context-recovery")
+        elif rest.source_tool == "read_text_file":
+            view = await asyncio.to_thread(ResultView.from_text, text, tool_name=rest.source_tool)
+        else:
+            view = await asyncio.to_thread(ResultView.from_text, text)
         # Concurrent readers can finish building the same view during the await above.
         # Reuse the winner rather than counting one cache entry multiple times.
         if ref in self._views:
             self._views.move_to_end(ref)
-            return self._views[ref]
+            return ref, self._views[ref]
         # Small immutable views are reused. Do not retain giant results indefinitely.
         if len(view.text) <= 2_000_000:
             self._views[ref] = view
@@ -60,11 +75,27 @@ class _ResultAccessor:
             while len(self._views) > 8 or self._view_chars > 2_000_000:
                 _, evicted = self._views.popitem(last=False)
                 self._view_chars -= len(evicted.text)
-        return view
+        return ref, view
 
     async def read(
         self, ref: str, context: ToolExecutionContext, offset: int, limit: int
     ) -> ToolResultChunk:
+        # An old page event may still be used as a handle. Resolve its *input*
+        # reference, checking access on every hop, before interpreting coordinates.
+        seen: set[str] = set()
+        for _ in range(64):
+            if ref in seen:
+                raise ValueError("Cyclic saved result reference.")
+            seen.add(ref)
+            result = await self._read_once(ref, context, offset, limit)
+            if not isinstance(result, str):
+                return result
+            ref = result
+        raise ValueError("Saved result reference chain exceeds 64 links.")
+
+    async def _read_once(
+        self, ref: str, context: ToolExecutionContext, offset: int, limit: int
+    ) -> ToolResultChunk | str:
         event_match = _EVENT_REF.fullmatch(ref)
         stored_match = _STORED_REF.fullmatch(ref)
         recovery_match = RECOVERY_REF.fullmatch(ref)
@@ -116,6 +147,9 @@ class _ResultAccessor:
         )
         if event is None:
             raise FileNotFoundError("Tool result event was not found.")
+        target = reference_target(event)
+        if target is not None:
+            return target
         output = str(event.payload.get("output", ""))
         try:
             envelope = json.loads(output)
@@ -141,7 +175,9 @@ class _ResultAccessor:
                     stored_ref, run_id=source_run, offset_bytes=offset, limit_bytes=limit
                 )
                 return chunk.model_copy(update={"ref": ref})
-        return _text_chunk(ref, output, offset, limit)
+        chunk = _text_chunk(ref, output, offset, limit)
+        chunk.source_tool = event.payload["call"].get("name")
+        return chunk
 
 
 def _text_chunk(ref: str, output: str, offset: int, limit: int) -> ToolResultChunk:
@@ -172,16 +208,14 @@ class ReadToolResultTool:
     def spec(self) -> ToolSpec:
         return ToolSpec(
             name="tool_result_read",
+            result_mode="reference",
             description=(
-                "Read a saved result or context-recovery source index by start_line (1-based) and "
-                "limit (maximum lines, default 100). Output budget may return fewer lines "
-                "or part of a long line. Continue with the SAME ref and returned cursor; "
-                "never calculate offsets yourself. "
-                "Search this ref to narrow the range. Byte parameters are legacy raw-result access."
-                " total_chars/total_lines describe the saved readable view, not all source pages; "
-                "returned_chars counts this page's content in Unicode characters, not bytes."
-                " Use cursor OR start_line, never both; when continuing with a received "
-                "cursor, omit start_line and change only limit if needed."
+                "Read a saved result or browse a recovery index by line. Always reuse ref. "
+                "start_line (1-based), total_lines and total_chars refer to the saved result. "
+                "Use saved_result.ref for file pages. returned_chars counts this page's "
+                "Unicode characters. limit defaults to 100 lines. Output may end mid-line. "
+                "Continue with next_cursor as cursor, omitting start_line. "
+                "Byte parameters access legacy raw output."
             ),
             input_schema={
                 "type": "object",
@@ -204,6 +238,10 @@ class ReadToolResultTool:
                 "type": "object",
                 "properties": {
                     "ref": {"type": "string"},
+                    "source_file": {"type": "object"},
+                    "range_in_source_file": {"type": "object"},
+                    "saved_result": {"type": "object"},
+                    "range_in_saved_result": {"type": "object"},
                     "offset_bytes": {"type": "integer"},
                     "returned_bytes": {"type": "integer"},
                     "total_bytes": {"type": "integer"},
@@ -225,10 +263,17 @@ class ReadToolResultTool:
                     "guidance": {"type": "string"},
                     "structure_warning": {"type": "string"},
                 },
-                "required": [
-                    "ref",
-                    "has_more",
-                    "content",
+                "required": ["content"],
+                "oneOf": [
+                    {"required": ["ref", "has_more"]},
+                    {
+                        "required": [
+                            "source_file",
+                            "range_in_source_file",
+                            "saved_result",
+                            "range_in_saved_result",
+                        ]
+                    },
                 ],
                 "additionalProperties": False,
             },
@@ -263,7 +308,7 @@ class ReadToolResultTool:
         legacy = any(key in arguments for key in ("offset_bytes", "limit_bytes", "tail_bytes"))
         if not legacy:
             ref = str(arguments["ref"])
-            view = await self._accessor.view(ref, context)
+            ref, view = await self._accessor.resolved_view(ref, context)
             return read_page(
                 view,
                 ref,
@@ -279,6 +324,7 @@ class ReadToolResultTool:
             head = await self._accessor.read(ref, context, 0, 1)
             offset_bytes = max(0, head.total_bytes - limit_bytes)
         result = await self._accessor.read(ref, context, offset_bytes, limit_bytes)
+        ref = result.ref
         raw = (
             base64.b64decode(result.content_base64)
             if result.content_base64 is not None
@@ -328,9 +374,11 @@ class SearchToolResultTool:
     def spec(self) -> ToolSpec:
         return ToolSpec(
             name="tool_result_search",
+            result_mode="reference",
             description=(
-                "Find literal text in a saved result or context-recovery index; return lines "
-                "and bounded context. Use a hit's read_cursor with tool_result_read. "
+                "Find literal text in a saved result. On a recovery index, search metadata "
+                "and summaries only; use result_ref to verify originals. line is within the "
+                "saved result, source_line within the file. Use read_cursor with tool_result_read. "
                 "Continue search with the SAME ref/query and next_cursor when has_more. "
                 "An empty partial scan does NOT prove absence. "
                 "ASCII letter case is ignored by default; set case_sensitive for exact case. "
@@ -396,7 +444,7 @@ class SearchToolResultTool:
             raise ValueError("Do not mix readable-view cursor and legacy raw search parameters.")
         if not legacy:
             ref = str(arguments["ref"])
-            view = await self._accessor.view(ref, context)
+            ref, view = await self._accessor.resolved_view(ref, context)
             return search_page(
                 view,
                 ref,
@@ -443,6 +491,7 @@ class SearchToolResultTool:
             chunk = await self._accessor.read(
                 ref, context, cursor, min(32_768, max_scan_bytes - scanned_bytes)
             )
+            ref = chunk.ref
             scanned_bytes += chunk.returned_bytes
             haystack = (
                 base64.b64decode(chunk.content_base64)

@@ -15,6 +15,7 @@ from my_agent.context.protocol import TokenEstimator
 from my_agent.context.tokens import HeuristicTokenEstimator
 from my_agent.context.tool_data_boundary import wrap_tool_data
 from my_agent.context.tool_text import render_tool_result
+from my_agent.domain.context_recovery import saved_fields
 from my_agent.domain.models import ModelInputItem
 
 ResultFits = Callable[[Any], bool]
@@ -69,32 +70,134 @@ def _render(value: Any, path: str = "$") -> Iterator[str]:
         yield "\n"
 
 
+LEGACY_FILE_RESULT_FIELDS = frozenset(
+    {
+        "total_lines",
+        "start_line",
+        "end_line",
+        "has_more",
+        "next_start_line",
+        "content",
+    }
+)
+
+
+def _readable_text(
+    raw: str,
+    tool_name: str | None,
+) -> tuple[str, str | None, dict[str, Any] | None, int | None]:
+    try:
+        value = json.loads(raw)
+        if isinstance(value, (dict, list)):
+            # Reading a saved file must not shift source lines by inserting
+            # metadata, or parse a file containing literal JSON a second time.
+            data = cast(dict[str, Any], value) if isinstance(value, dict) else {}
+            if tool_name == "read_text_file" and (
+                data.keys() == {"source_file", "read_range", "content"}
+                or {"source_file", "range_in_source_file", "content"} <= data.keys()
+                or data.keys() == LEGACY_FILE_RESULT_FIELDS
+                or data.get("format") == "file-lines-v1"
+            ):
+                content = data.get("content")
+                if isinstance(content, str):
+                    source = data.get("source_file")
+                    span = data.get("range_in_source_file") or data.get("read_range") or data
+                    first = (
+                        cast(dict[str, Any], span).get("start_line")
+                        if isinstance(span, dict)
+                        else None
+                    )
+                    file = cast(dict[str, Any], source) if isinstance(source, dict) else {}
+                    if type(file.get("total_lines")) is int:
+                        if type(first) is int and first > 0:
+                            return content, None, file, first
+                        if not content and isinstance(span, dict):
+                            more = cast(dict[str, Any], span).get("has_more")
+                            return content, None, file, 1 if more else file["total_lines"] + 1
+                    return content, None, None, None
+            warning = data.get("structure_warning")
+            return (
+                "".join(_render(value)),
+                warning[:768] if isinstance(warning, str) else None,
+                None,
+                None,
+            )
+    except (ValueError, RecursionError):
+        pass
+    return raw, None, None, None
+
+
+def file_line_count(text: str) -> int:
+    """Universal newlines, without altering the caller's original text."""
+    return (
+        text.count("\n")
+        + text.count("\r")
+        - text.count("\r\n")
+        + int(bool(text) and not text.endswith(("\r", "\n")))
+    )
+
+
+def readable_size(raw: str, *, tool_name: str | None = None) -> dict[str, int]:
+    """Count the same view as read_page without building a line index or cursor."""
+    text = _readable_text(raw, tool_name)[0]
+    lines = (
+        file_line_count(text)
+        if tool_name == "read_text_file"
+        else text.count("\n") + int(bool(text) and not text.endswith("\n"))
+    )
+    return {"total_lines": lines, "total_chars": len(text)}
+
+
 @dataclass(frozen=True)
 class ResultView:
     text: str
     digest: str
     starts: tuple[int, ...]
     structure_warning: str | None = None
+    source_file: dict[str, Any] | None = None
+    file_start: int | None = None
 
     @classmethod
-    def from_text(cls, raw: str) -> ResultView:
-        warning: str | None = None
-        text = raw
-        try:
-            value = json.loads(raw)
-            if isinstance(value, (dict, list)):
-                text = "".join(_render(value))
-                if isinstance(value, dict):
-                    candidate = cast(dict[str, Any], value).get("structure_warning")
-                    if isinstance(candidate, str):
-                        warning = candidate[:768]
-        except (ValueError, RecursionError):
-            # Non-JSON output is already a readable view. Raw bytes remain stored separately.
-            pass
-        starts = (
-            (0, *(m.end() for m in re.finditer("\n", text) if m.end() < len(text))) if text else ()
+    def from_text(cls, raw: str, *, tool_name: str | None = None) -> ResultView:
+        # A single-entry index is JSONL too. Never pretty-print it as a JSON object.
+        text, warning, source, first = (
+            (raw, None, None, None)
+            if tool_name == "context-recovery"
+            else _readable_text(raw, tool_name)
         )
-        return cls(text, hashlib.sha256(text.encode("utf-8")).hexdigest(), starts, warning)
+        newline = r"\r\n?|\n" if tool_name == "read_text_file" else "\n"
+        starts = (
+            (0, *(m.end() for m in re.finditer(newline, text) if m.end() < len(text)))
+            if text
+            else ()
+        )
+        return cls(
+            text, hashlib.sha256(text.encode("utf-8")).hexdigest(), starts, warning, source, first
+        )
+
+    def file_range(
+        self,
+        first: int | None,
+        last: int | None,
+        count: int,
+        split: bool,
+    ) -> dict[str, Any]:
+        if not self.source_file or self.file_start is None:
+            return {}
+        offset = self.file_start - 1
+        end = offset + last if last else None
+        total = self.source_file["total_lines"]
+        more = split or (end if end else offset + len(self.starts)) < total
+        return {
+            "source_file": self.source_file,
+            "range_in_source_file": {
+                "start_line": offset + first if first else None,
+                "end_line": end,
+                "returned_chars": count,
+                "has_more": more,
+                "next_start_line": end + 1 if end and more and not split else None,
+            },
+        }
 
     def line(self, position: int) -> int:
         return bisect.bisect_right(self.starts, position) if self.starts else 0
@@ -147,6 +250,38 @@ def fit_prefix(maximum: int, build: Callable[[int], dict[str, Any]], fits: Resul
     return low
 
 
+def file_page(
+    view: ResultView,
+    ref: str,
+    page: dict[str, Any],
+    cursor: str | None = None,
+) -> dict[str, Any]:
+    """Use the same two coordinate systems for a preview and a subsequent read."""
+    first, last = page.get("start_line"), page.get("end_line")
+    split = bool(page.get("partial_end_line"))
+    count = len(page["content"])
+    more = page["has_more"]
+    span: dict[str, Any] = {
+        "start_line": first,
+        "end_line": last,
+        "returned_chars": count,
+        "has_more": more,
+        "next_start_line": last + 1 if last and more and not split else None,
+    }
+    source = view.file_range(first, last, count, split)
+    if cursor:
+        span["cursor"] = cursor
+    for flag in ("partial_start_line", "partial_end_line"):
+        if page.get(flag):
+            span[flag] = source["range_in_source_file"][flag] = True
+    return {
+        **source,
+        **saved_fields(ref, len(view.starts), len(view.text), span=span),
+        **({"next_cursor": page["next_cursor"]} if more else {}),
+        "content": page["content"],
+    }
+
+
 def read_page(
     view: ResultView,
     ref: str,
@@ -175,13 +310,14 @@ def read_page(
     def build(count: int) -> dict[str, Any]:
         end = start + count
         partial_start = bool(count and starts_mid_line)
-        partial_end = bool(count and end < total_chars and view.text[end - 1] != "\n")
-        return {
+        partial_end = bool(count and end < total_chars and view.line(end - 1) == view.line(end))
+        last_line = view.line(end - 1) if count else None
+        page: dict[str, Any] = {
             **(extra or {}),
             "ref": ref,
             "view": "readable-text-v1",
             "start_line": first_line if count else None,
-            "end_line": view.line(end - 1) if count else None,
+            "end_line": last_line,
             "total_lines": total,
             "total_chars": total_chars,
             "returned_chars": count,
@@ -207,10 +343,19 @@ def read_page(
             **({"structure_warning": view.structure_warning} if view.structure_warning else {}),
         }
 
+        if view.source_file and not extra:
+            return {"view": page["view"], **file_page(view, ref, page, cursor)}
+        return page
+
     count = fit_prefix(max(0, stop - start), build, fits)
     if start < total_chars and count == 0:
         raise ValueError("Output budget cannot hold one character and pagination metadata.")
-    # Keep the fitted prefix, even if it ends inside a later long line. Backing
+    if ref.startswith("context-recovery://") and start + count < stop:
+        # Keep whole index rows where possible. An oversized first row still uses a cursor.
+        boundary = view.text.rfind("\n", start, start + count)
+        if boundary >= start and fits(build(boundary + 1 - start)):
+            count = boundary + 1 - start
+    # For ordinary results, keep the fitted prefix even inside a long line. Backing
     # up to a newline can waste almost the whole budget; the exact cursor and
     # partial-line flags allow lossless continuation without line alignment.
     result = build(count)
@@ -249,6 +394,7 @@ def search_page(
             "ref": ref,
             "view": "readable-text-v1",
             "query": query,
+            **({"source_file": view.source_file} if view.source_file else {}),
             "total_chars": total_chars,
             "matches": matches,
             "total_lines": len(view.starts),
@@ -279,11 +425,22 @@ def search_page(
         )
         dense = max_matches > 1 and 0 <= next_found < end
         radius = min(context_chars, 1024 // max_matches) if dense else context_chars
+        line = view.line(found)
+        target: dict[str, str] = {}
+        if ref.startswith("context-recovery://") and line:
+            # A short excerpt may not include the ref. Resolve the hit without guessing.
+            left = view.starts[line - 1]
+            right = view.starts[line] if line < len(view.starts) else len(view.text)
+            row = json.loads(view.text[left:right])
+            if row.get("result_ref"):
+                target["result_ref"] = row["result_ref"]
         while True:
             context_start = max(0, found - radius)
             context_end = min(len(view.text), found + len(query) + radius)
             candidate = {
-                "line": view.line(found),
+                "line": line,
+                **target,
+                **({"source_line": view.file_start + line - 1} if view.file_start else {}),
                 "offset_bytes": len(view.text[:found].encode("utf-8")),
                 "context": view.text[context_start:context_end],
                 "read_cursor": view.cursor(ref, context_start),

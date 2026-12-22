@@ -28,6 +28,7 @@ from my_agent.domain.events import (
     legacy_correlation_id,
 )
 from my_agent.domain.models import (
+    REFERENCE_TOOLS,
     ActionPreview,
     ConversationMessage,
     ConversationProjection,
@@ -394,7 +395,8 @@ def apply_run_event(state: RunState, event: AgentEvent) -> None:
         side_effect_type = contract.get("side_effect_type")
         trust = (
             "untrusted_external"
-            if call.name in {"tool_result_read", "tool_result_search"}
+            if call.name in REFERENCE_TOOLS
+            or contract.get("result_mode") == "reference"
             or (
                 (
                     event.type == EventType.TOOL_COMPLETED

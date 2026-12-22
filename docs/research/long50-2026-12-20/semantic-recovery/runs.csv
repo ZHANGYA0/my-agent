@@ -1,0 +1,5 @@
+case,window,state,answer,passed,seconds,tokens,calls,main,attempts,successful,reminders,digest_attempts,backfills,failures,duplicate,sources,covered,tools,indexed
+S370,64000,completed,D CF893B645C 3B2743FA0A 08F05ECEA2,1,105.39,669272,31,19,0,0,0,12,0,0,0,0,0,18,0
+S41,64000,completed,C 174F02C2E4 E6D683CC5B 742EC17DA0,0,102.93,695992,31,18,0,0,0,13,0,0,0,0,0,23,0
+S370,38000,failed,,0,268.04,745889,77,31,4,3,20,42,1,1,0,35,34,47,0
+S41,38000,manually_stopped,,0,777.3,1730720,118,41,36,36,38,41,,,未核对,,,,

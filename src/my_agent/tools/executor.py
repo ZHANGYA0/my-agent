@@ -128,7 +128,12 @@ class DefaultToolExecutor:
             max_bytes=spec.max_result_bytes,
             estimator=self._token_estimator,
         )
-        context = context.model_copy(update={"result_output_fits": fits})
+        context = context.model_copy(
+            update={
+                "result_output_fits": fits,
+                "result_ref": f"tool-event://{context.run_id}/{call.call_id}",
+            }
+        )
         semaphore = self._semaphores.setdefault(spec.name, asyncio.Semaphore(spec.max_concurrency))
         result: Any = None
         async with semaphore:

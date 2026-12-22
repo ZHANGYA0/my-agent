@@ -1,0 +1,186 @@
+case,file,step,query,old,new,results,more
+S370,S370-observed-0-01.json,2,infrared,0,0,0,False
+S370,S370-observed-0-01.json,2,light source,0,0,0,False
+S370,S370-observed-0-02.json,1,infrared,0,0,0,False
+S370,S370-observed-0-02.json,1,light source,0,0,0,False
+S370,S370-observed-0-02.json,1,viewfinder,0,8,7,False
+S370,S370-observed-0-03.json,1,infrared,0,0,0,False
+S370,S370-observed-0-03.json,1,tripod,0,12,7,False
+S370,S370-observed-0-03.json,4,malfunction,0,1,1,False
+S370,S370-observed-0-03.json,4,remote,0,0,0,False
+S370,S370-observed-0-05.json,1,infrared,0,0,0,False
+S370,S370-observed-0-05.json,3,light source,0,0,0,False
+S370,S370-observed-0-05.json,3,display,0,15,10,False
+S370,S370-observed-1-01.json,1,infrared,0,0,0,False
+S370,S370-observed-1-01.json,1,light source,0,0,0,False
+S370,S370-observed-1-02.json,2,infrared,0,0,0,False
+S370,S370-observed-1-02.json,2,malfunction,0,1,1,False
+S370,S370-observed-1-04.json,2,infrared,0,0,0,False
+S370,S370-observed-1-04.json,2,viewfinder,0,8,7,False
+S370,S370-observed-1-05.json,1,infrared,0,0,0,False
+S370,S370-old-0-01.json,4,infrared,0,0,0,False
+S370,S370-old-0-01.json,4,light source,0,0,0,False
+S370,S370-old-0-02.json,1,infrared,0,0,0,False
+S370,S370-old-0-02.json,1,display,0,15,10,False
+S370,S370-old-0-03.json,1,infrared,0,0,0,False
+S370,S370-old-0-03.json,4,viewfinder,0,5,4,True
+S370,S370-old-0-04.json,1,infrared,0,0,0,False
+S370,S370-old-0-04.json,1,light source,0,0,0,False
+S370,S370-old-0-04.json,2,viewfinder,0,8,7,False
+S370,S370-old-0-05.json,6,.txt,20,20,10,True
+S370,S370-old-0-06.json,2,infrared,0,0,0,False
+S370,S370-old-0-06.json,2,light source,0,0,0,False
+S370,S370-old-0-06.json,2,malfunction,0,1,1,False
+S370,S370-old-0-06.json,2,display,0,15,10,False
+S370,S370-old-0-07.json,2,infrared,0,0,0,False
+S370,S370-old-0-07.json,2,display,0,15,10,False
+S370,S370-old-0-08.json,1,infrared,0,0,0,False
+S370,S370-old-0-08.json,1,light source,0,0,0,False
+S370,S370-old-0-08.json,1,malfunction,0,1,1,False
+S370,S370-old-0-09.json,2,infrared,0,0,0,False
+S370,S370-old-0-09.json,2,viewfinder,0,8,7,False
+S370,S370-old-0-10.json,1,infrared,0,0,0,False
+S370,S370-old-0-10.json,5,viewfinder,0,8,7,False
+S370,S370-old-1-01.json,4,infrared,0,0,0,False
+S370,S370-old-1-01.json,4,display,0,15,10,False
+S370,S370-old-1-02.json,1,page-,20,20,10,True
+S370,S370-old-1-02.json,2,infrared,0,0,0,False
+S370,S370-old-1-02.json,4,remote,0,0,0,False
+S370,S370-old-1-02.json,4,sensor,0,2,2,False
+S370,S370-old-1-03.json,1,infrared,0,0,0,False
+S370,S370-old-1-05.json,1,infrared,0,0,0,False
+S370,S370-old-1-05.json,1,display,0,15,10,False
+S370,S370-old-1-06.json,1,infrared,0,0,0,False
+S370,S370-old-1-06.json,1,remote control,0,0,0,False
+S370,S370-old-1-07.json,1,infrared,0,0,0,False
+S370,S370-old-1-07.json,4,interference,0,2,2,False
+S370,S370-old-1-07.json,4,remote,0,0,0,False
+S370,S370-old-1-07.json,4,sensor,0,2,2,False
+S370,S370-old-1-07.json,4,display,0,15,10,False
+S370,S370-old-1-09.json,2,infrared,0,0,0,False
+S370,S370-old-1-09.json,2,sensing,0,0,0,False
+S370,S370-old-1-09.json,3,viewfinder,0,8,7,False
+S370,S370-old-1-09.json,3,strong light,0,1,1,False
+S370,S370-old-1-10.json,1,infrared,0,0,0,False
+S370,S370-old-1-10.json,5,viewfinder,0,8,7,False
+S370,S370-old-1-10.json,5,light source,0,0,0,False
+S370,S370-prompt-0-01.json,2,infrared,0,0,0,False
+S370,S370-prompt-0-01.json,2,light source,0,0,0,False
+S370,S370-prompt-0-01.json,2,malfunction,0,1,1,False
+S370,S370-prompt-0-02.json,2,infrared,0,0,0,False
+S370,S370-prompt-0-02.json,2,display,0,15,10,False
+S370,S370-prompt-0-03.json,1,infrared,0,0,0,False
+S370,S370-prompt-0-03.json,1,handle,0,14,10,False
+S370,S370-prompt-0-04.json,1,infrared,0,0,0,False
+S370,S370-prompt-0-04.json,1,display,0,15,10,False
+S370,S370-prompt-0-06.json,4,infrared,0,0,0,False
+S370,S370-prompt-0-06.json,4,strong light,0,1,1,False
+S370,S370-prompt-0-06.json,4,malfunction,0,1,1,False
+S370,S370-prompt-0-07.json,1,infrared,0,0,0,False
+S370,S370-prompt-0-07.json,2,malfunction,0,1,1,False
+S370,S370-prompt-0-07.json,2,viewfinder,0,8,7,False
+S370,S370-prompt-0-07.json,2,grip,0,15,8,False
+S370,S370-prompt-0-07.json,2,tripod,0,12,7,False
+S370,S370-prompt-0-09.json,1,viewfinder,0,8,7,False
+S370,S370-prompt-0-09.json,4,infrared,0,0,0,False
+S370,S370-prompt-0-09.json,5,interference,0,2,2,False
+S370,S370-prompt-0-09.json,5,display,0,15,10,False
+S370,S370-prompt-0-10.json,1,infrared,0,0,0,False
+S370,S370-prompt-0-10.json,1,light source,0,0,0,False
+S370,S370-prompt-0-10.json,1,sensing,0,0,0,False
+S370,S370-prompt-1-04.json,1,infrared,0,0,0,False
+S370,S370-prompt-1-04.json,1,display,0,15,10,False
+S370,S370-prompt-1-04.json,1,viewfinder,0,8,7,False
+S370,S370-prompt-1-05.json,3,infrared,0,0,0,False
+S370,S370-prompt-1-05.json,3,display,0,15,10,False
+S370,S370-prompt-1-06.json,3,infrared,0,0,0,False
+S370,S370-prompt-1-07.json,1,infrared,0,0,0,False
+S370,S370-prompt-1-07.json,1,light source,0,0,0,False
+S370,S370-prompt-1-08.json,1,infrared,0,0,0,False
+S370,S370-prompt-1-08.json,1,tripod,0,12,7,False
+S370,S370-prompt-1-09.json,2,infrared,0,0,0,False
+S370,S370-prompt-1-09.json,2,light source,0,0,0,False
+S370,S370-prompt-1-09.json,6,infrared,0,0,0,False
+S370,S370-prompt-1-09.json,6,sensor,0,2,2,False
+S370,S370-prompt-1-10.json,3,infrared,0,0,0,False
+S370,S370-prompt-1-10.json,3,display,0,15,10,False
+S370,S370-renamed-1-02.json,2,infrared,0,0,0,False
+S370,S370-renamed-1-02.json,2,viewfinder,0,8,7,False
+S370,S370-renamed-1-02.json,2,light source,0,0,0,False
+S370,S370-renamed-1-02.json,2,display,0,15,10,False
+S370,S370-renamed-1-03.json,2,infrared,0,0,0,False
+S370,S370-renamed-1-03.json,2,light source,0,0,0,False
+S370,S370-renamed-1-04.json,1,infrared,0,0,0,False
+S370,S370-renamed-1-04.json,1,display,0,15,10,False
+S370,S370-renamed-1-05.json,1,display,0,15,10,False
+S370,S370-renamed-1-05.json,1,infrared,0,0,0,False
+S370,S370-renamed-1-06.json,1,infrared,0,0,0,False
+S370,S370-renamed-1-06.json,1,display,0,15,10,False
+S370,S370-renamed-1-07.json,1,Page,20,20,10,True
+S370,S370-renamed-1-08.json,2,viewfinder,0,8,7,False
+S370,S370-renamed-1-08.json,2,Display,0,15,10,False
+S370,S370-renamed-1-09.json,2,infrared,0,0,0,False
+S370,S370-renamed-1-09.json,2,light source,0,0,0,False
+S370,S370-renamed-1-09.json,2,malfunction,0,1,1,False
+S41,S41-observed-0-04.json,2,page-ba5979ecfe47,1,2,2,False
+S41,S41-observed-0-04.json,2,page-314b3b3623b0,1,3,2,False
+S41,S41-observed-0-04.json,2,page-d53cd4a066b8,1,2,1,False
+S41,S41-observed-0-04.json,2,page-cf6edbeb796c,1,2,2,False
+S41,S41-observed-0-04.json,2,page-0d26a2dbe9ce,1,3,2,False
+S41,S41-observed-0-05.json,1,Page 8 of 13,0,1,1,False
+S41,S41-observed-0-05.json,1,Page 9 of 13,0,1,1,False
+S41,S41-observed-0-05.json,1,Page 10 of 13,0,1,1,False
+S41,S41-observed-0-05.json,1,Page 11 of 13,0,1,1,False
+S41,S41-observed-0-05.json,1,Page 13 of 13,0,2,1,False
+S41,S41-observed-1-03.json,1,church building,0,0,0,False
+S41,S41-observed-1-03.json,1,charit,0,0,0,False
+S41,S41-observed-1-03.json,1,missionary,0,0,0,False
+S41,S41-observed-1-05.json,1,call_00_[id],5,1,1,False
+S41,S41-observed-1-05.json,1,call_00_[id],5,1,1,False
+S41,S41-old-0-02.json,1,Audit pages,0,1,1,False
+S41,S41-old-0-02.json,1,call_00_,20,13,13,False
+S41,S41-old-0-03.json,1,page-314b3b3623b0,1,3,2,False
+S41,S41-old-0-03.json,1,page-d53cd4a066b8,1,2,1,False
+S41,S41-old-0-03.json,1,page-cf6edbeb796c,1,2,2,False
+S41,S41-old-0-03.json,1,page-0d26a2dbe9ce,1,3,2,False
+S41,S41-old-0-04.json,1,314b3b3623b0,1,3,2,False
+S41,S41-old-0-06.json,4,Diocesan Church Society,0,6,6,False
+S41,S41-old-0-09.json,1,Audit,0,2,1,False
+S41,S41-old-0-09.json,1,Revision ID,0,14,13,False
+S41,S41-old-0-10.json,1,Audit pages in required order,0,1,1,False
+S41,S41-old-1-02.json,3,missionary,0,0,0,False
+S41,S41-old-1-03.json,1,Revision ID,0,14,13,False
+S41,S41-old-1-03.json,1,saved_result,20,0,0,False
+S41,S41-old-1-07.json,1,Audit pages,0,1,1,False
+S41,S41-old-1-07.json,1,Revision ID: E6D683CC5B,0,0,0,False
+S41,S41-old-1-07.json,1,Revision ID: 742EC17DA0,0,0,0,False
+S41,S41-old-1-08.json,1,page-d53cd4a066b8,1,2,1,False
+S41,S41-old-1-08.json,2,cf6edbeb796c,1,2,2,False
+S41,S41-old-1-08.json,2,0d26a2dbe9ce,1,3,2,False
+S41,S41-prompt-0-03.json,1,page-,20,20,8,True
+S41,S41-prompt-0-07.json,3,page-d53cd4a066b8,1,2,1,False
+S41,S41-prompt-0-07.json,3,page-314b3b3623b0,1,3,2,False
+S41,S41-prompt-0-07.json,3,page-cf6edbeb796c,1,2,2,False
+S41,S41-prompt-0-07.json,3,page-0d26a2dbe9ce,1,3,2,False
+S41,S41-prompt-0-08.json,1,church building,0,0,0,False
+S41,S41-prompt-0-08.json,1,charit,0,0,0,False
+S41,S41-prompt-1-03.json,1,Diocesan Church Society,0,6,6,False
+S41,S41-prompt-1-03.json,1,church building,0,0,0,False
+S41,S41-prompt-1-03.json,1,charitable,0,0,0,False
+S41,S41-prompt-1-03.json,1,repair,0,0,0,False
+S41,S41-prompt-1-04.json,1,Diocesan Church Society,0,6,6,False
+S41,S41-prompt-1-07.json,1,church building,0,0,0,False
+S41,S41-prompt-1-07.json,1,charitable,0,0,0,False
+S41,S41-prompt-1-07.json,4,page-314b3b3623b0,1,3,2,False
+S41,S41-prompt-1-07.json,4,page-d53cd4a066b8,1,2,1,False
+S41,S41-prompt-1-07.json,4,page-cf6edbeb796c,1,2,2,False
+S41,S41-prompt-1-07.json,4,page-0d26a2dbe9ce,1,3,2,False
+S41,S41-prompt-1-08.json,1,Page 9 of 13,0,1,1,False
+S41,S41-prompt-1-08.json,1,Page 10 of 13,0,1,1,False
+S41,S41-prompt-1-08.json,1,Page 11 of 13,0,1,1,False
+S41,S41-prompt-1-08.json,1,Page 13 of 13,0,2,1,False
+S41,S41-prompt-1-10.json,2,Page 8 of 13,0,1,1,False
+S41,S41-prompt-1-10.json,2,Page 9 of 13,0,1,1,False
+S41,S41-prompt-1-10.json,2,Page 10 of 13,0,1,1,False
+S41,S41-prompt-1-10.json,2,Page 11 of 13,0,1,1,False
+S41,S41-prompt-1-10.json,2,Page 13 of 13,0,2,1,False

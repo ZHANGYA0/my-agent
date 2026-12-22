@@ -36,7 +36,7 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_engine
 from sqlalchemy.sql.elements import ColumnElement
 
 from my_agent.domain.events import (
@@ -48,6 +48,7 @@ from my_agent.domain.events import (
 )
 from my_agent.storage.migrations.runner import upgrade_database
 from my_agent.storage.protocol import ConcurrencyError
+from my_agent.storage.result_slices import pack_page, slice_source, source_id, unpack_pages
 
 metadata = MetaData()
 
@@ -186,6 +187,30 @@ class SqlAlchemyEventStore:
                 sensitivity=sensitivity or default_sensitivity(event_type),
                 payload=payload,
             )
+            stored = event
+            source = slice_source(event)
+            if source:
+                run, call_id = source
+                statement = (
+                    select(agent_events)
+                    .where(
+                        agent_events.c.run_id == str(run),
+                        agent_events.c.conversation_id == str(resolved_conversation_id),
+                        agent_events.c.type.in_(
+                            [
+                                EventType.TOOL_COMPLETED.value,
+                                EventType.TOOL_FAILED.value,
+                                EventType.HUMAN_INPUT_RESUMED.value,
+                            ]
+                        ),
+                        agent_events.c.payload["call"]["call_id"].as_string() == call_id,
+                    )
+                    .order_by(agent_events.c.sequence)
+                    .limit(1)
+                )
+                row = (await connection.execute(statement)).mappings().first()
+                if row is not None:
+                    stored = pack_page(event, row_to_event(row))
             try:
                 await connection.execute(
                     agent_events.insert().values(
@@ -202,7 +227,7 @@ class SqlAlchemyEventStore:
                         id=str(event.id),
                         type=event.type.value,
                         sensitivity=event.sensitivity.value,
-                        payload=event.payload,
+                        payload=stored.payload,
                         occurred_at=event.occurred_at,
                         schema_version=event.schema_version,
                     )
@@ -290,7 +315,7 @@ class SqlAlchemyEventStore:
         )
         async with self.engine.connect() as connection:
             rows = (await connection.execute(statement)).mappings().all()
-        return [row_to_event(row) for row in rows]
+            return await load_event_rows(connection, rows)
 
     async def load_after(self, run_id: UUID, sequence: int) -> list[AgentEvent]:
         """按 sequence 增量读取事件, 投影丢失时仍可回退到 load 全量重建."""
@@ -305,7 +330,7 @@ class SqlAlchemyEventStore:
         )
         async with self.engine.connect() as connection:
             rows = (await connection.execute(statement)).mappings().all()
-        return [row_to_event(row) for row in rows]
+            return await load_event_rows(connection, rows)
 
     async def load_latest(self, run_id: UUID) -> AgentEvent | None:
         """只读取 Run 末事件, 用于存在性、终态和乐观并发检查."""
@@ -318,7 +343,7 @@ class SqlAlchemyEventStore:
         )
         async with self.engine.connect() as connection:
             row = (await connection.execute(statement)).mappings().one_or_none()
-        return row_to_event(row) if row is not None else None
+            return (await load_event_rows(connection, [row]))[0] if row is not None else None
 
     async def load_for_state(
         self,
@@ -334,7 +359,7 @@ class SqlAlchemyEventStore:
         )
         async with self.engine.connect() as connection:
             rows = (await connection.execute(statement)).mappings().all()
-        return [row_to_event(row) for row in rows]
+            return await load_event_rows(connection, rows)
 
     async def load_conversation(self, conversation_id: UUID) -> list[AgentEvent]:
         """读取会话内全部 Run 事件, 具体语义顺序由 parent_run_id 投影。
@@ -350,7 +375,7 @@ class SqlAlchemyEventStore:
         )
         async with self.engine.connect() as connection:
             rows = (await connection.execute(statement)).mappings().all()
-        return [row_to_event(row) for row in rows]
+            return await load_event_rows(connection, rows)
 
     async def load_all(self) -> list[AgentEvent]:
         """读取全部事实供可丢弃投影显式重建。"""
@@ -358,7 +383,7 @@ class SqlAlchemyEventStore:
         statement = select(agent_events).order_by(agent_events.c.run_id, agent_events.c.sequence)
         async with self.engine.connect() as connection:
             rows = (await connection.execute(statement)).mappings().all()
-        return [row_to_event(row) for row in rows]
+            return await load_event_rows(connection, rows)
 
     async def load_conversation_for_state(self, conversation_id: UUID) -> list[AgentEvent]:
         statement = (
@@ -368,10 +393,25 @@ class SqlAlchemyEventStore:
         )
         async with self.engine.connect() as connection:
             rows = (await connection.execute(statement)).mappings().all()
-        return [row_to_event(row) for row in rows]
+            return await load_event_rows(connection, rows)
 
     async def close(self) -> None:
         await self.engine.dispose()
+
+
+async def load_event_rows(connection: AsyncConnection, rows: Any) -> list[AgentEvent]:
+    """Resolve page slices even when a cursor or a follow-up omits the source run."""
+    events = [row_to_event(row) for row in rows]
+    needed = {key for event in events if (key := source_id(event))}
+    if not needed:
+        return events
+    sources = {str(e.id): e for e in events if str(e.id) in needed}
+    missing = list(needed - sources.keys())
+    for start in range(0, len(missing), 500):
+        stmt = select(agent_events).where(agent_events.c.id.in_(missing[start : start + 500]))
+        for row in (await connection.execute(stmt)).mappings():
+            sources[str(row["id"])] = row_to_event(row)
+    return unpack_pages(events, sources)
 
 
 def _state_projection_columns() -> list[ColumnElement[Any]]:

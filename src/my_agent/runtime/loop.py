@@ -54,6 +54,7 @@ from my_agent.context.tool_result_recovery import (
     SUMMARY_GUIDANCE,
     attach_notice,
     collect_manifest,
+    reference_metadata,
     source_labels,
 )
 from my_agent.context.tool_summary import (
@@ -61,10 +62,11 @@ from my_agent.context.tool_summary import (
 )
 from my_agent.context.tool_summary import SummaryIndex, SummarySource, ToolSummary, summary_index
 from my_agent.context.tool_text import decode_tool_result, render_tool_result
-from my_agent.domain.context_recovery import ToolResultRecoveryManifest
+from my_agent.domain.context_recovery import ToolResultRecoveryManifest, source_fields
 from my_agent.domain.events import AgentEvent, EventType, SensitivityLevel
 from my_agent.domain.models import (
     INVALID_TOOL_ARGUMENTS_KEY,
+    REFERENCE_TOOLS,
     ApprovalDecision,
     ApprovalScope,
     ConversationMessage,
@@ -187,6 +189,7 @@ from my_agent.tools.executor import (
 from my_agent.tools.failures import PublicToolError
 from my_agent.tools.protocol import ToolExecutionContext, ToolProgress
 from my_agent.tools.registry import ToolRegistry
+from my_agent.tools.result_paging import readable_size
 
 _RECENT_MODEL_CYCLES = 3
 
@@ -395,6 +398,9 @@ class AgentLoop:
         self._provider = provider
         self._context_builder = context_builder
         self._registry = registry
+        self._reference_tools = REFERENCE_TOOLS | {
+            spec.name for spec in registry.specs() if spec.result_mode == "reference"
+        }
         self._executor = executor
         self._policy = policy
         self._event_store = event_store
@@ -484,6 +490,7 @@ class AgentLoop:
             "retry": spec.retry.model_dump(mode="json"),
             "max_result_bytes": spec.max_result_bytes,
             "output_schema_sha256": output_schema_hash,
+            **({"result_mode": spec.result_mode} if spec.result_mode == "reference" else {}),
         }
 
     def _default_budget(self) -> RunBudget:
@@ -4090,6 +4097,7 @@ class AgentLoop:
                     run_id,
                     threshold,
                     summaries=history.tool_summaries,
+                    source_items=context_state.items,
                     protected_calls=recent_calls,
                     pending=pending
                     if isinstance(self._context_compactor, LLMContextCompactor)
@@ -4136,10 +4144,8 @@ class AgentLoop:
                 if latest and latest[-1].type == EventType.CONTEXT_COMPACTION_FAILED:
                     break
             latest = await self._state_reader.load(run_id)
-            if event is None and latest and latest[-1].type == EventType.CONTEXT_COMPACTION_FAILED:
-                prepared = None
-                break
-            if event is None:
+            failed = latest and latest[-1].type == EventType.CONTEXT_COMPACTION_FAILED
+            if event is None and not failed:
                 event = await self._v2_compact_current(
                     run_id,
                     state,
@@ -4148,11 +4154,16 @@ class AgentLoop:
                         0, self._token_estimator.estimate_request(prepared) - threshold
                     ),
                 )
+            # Index backfill can append summary events before the compaction event.
+            previous_count = len(run_events)
+            await self._refresh_projection(run_id, state, run_events)
+            for added in run_events[previous_count:]:
+                if added.type == EventType.TOOL_RESULT_SUMMARY:
+                    yield added
             if event is None:
                 prepared = None
                 break
             yield event
-            await self._refresh_projection(run_id, state, run_events)
             prepared = None
         if self._preparation_interrupted(state):
             return
@@ -4271,6 +4282,7 @@ class AgentLoop:
         *,
         summaries: SummaryIndex | None = None,
         pending: list[SummarySource] | None = None,
+        source_items: list[ModelInputItem] | None = None,
         cached_only: bool = False,
         protected_calls: frozenset[str] = frozenset(),
     ) -> ModelRequest:
@@ -4280,10 +4292,20 @@ class AgentLoop:
             return request
         items = [item.model_copy(deep=True) for item in request.items]
         candidate = request.model_copy(update={"items": items})
+        references = getattr(self, "_reference_tools", REFERENCE_TOOLS) | {
+            spec.name for spec in request.tools if spec.result_mode == "reference"
+        }
         arguments_by_call = {
             (item.source_run_id or run_id, item.call_id): item.arguments or {}
             for item in items
             if item.kind == "tool_call"
+        }
+        # Model delivery may already contain a preview, formatting or a trust
+        # boundary. Measure the saved output that tool_result_read will open.
+        originals = {
+            (src.source_run_id or run_id, src.call_id): src.content
+            for src in (source_items if source_items is not None else request.items)
+            if src.kind == "tool_result" and src.call_id and src.content is not None
         }
         for item in items:
             if item.kind != "tool_result" or not item.content:
@@ -4301,6 +4323,7 @@ class AgentLoop:
             partial = False
             arguments = arguments_by_call.get((source_run, item.call_id), {})
             source = source_labels(item.name or "", arguments, {})
+            typed_envelope: dict[str, Any] = {}
             try:
                 envelope = decode_tool_result(unwrap_tool_data(item.content))
                 if isinstance(envelope, dict):
@@ -4327,8 +4350,9 @@ class AgentLoop:
                             stream_refs[stream_name] = stream_ref
             except (TypeError, ValueError):
                 pass
+            event_ref = f"tool-event://{source_run}/{item.call_id}"
             if recoverable and ref is None and item.call_id is not None:
-                ref = f"tool-event://{source_run}/{item.call_id}"
+                ref = event_ref
             image_locations = image_recovery_locations(item)
             if (
                 pending is not None
@@ -4348,17 +4372,61 @@ class AgentLoop:
                     )
                 )
             original = item.content
+            raw = originals.get(key)
+            # External refs can point to data other than the event envelope.
+            # Keep the delivered file range (possibly a preview). Only the saved
+            # result's size is measured against the entire original event.
+            access = (
+                reference_metadata(raw, arguments)
+                if item.name in references and not item.is_error and raw
+                else {}
+            )
+            if (
+                item.name == "read_text_file"
+                and not item.is_error
+                and "range_in_saved_result" in typed_envelope
+            ):
+                access = reference_metadata(item.content, arguments)
+            if access:
+                span = access.get("range_in_saved_result", {})
+                partial = (
+                    partial
+                    or "search" in access
+                    or span.get("has_more", False)
+                    or (span.get("start_line", 1) != 1 or "cursor" in arguments)
+                )
+            size = (
+                readable_size(raw, tool_name=item.name)
+                if not access
+                and recoverable
+                and raw is not None
+                and ref == event_ref
+                and not image_locations
+                else {}
+            )
+            if (
+                item.name == "read_text_file"
+                and not item.is_error
+                and ("start_line" in arguments or "line_count" in arguments)
+            ):
+                partial = True
             item.content = render_tool_result(
                 {
                     "old_tool_result_cleared": True,
                     "tool": item.name,
                     "status": "failed" if item.is_error else "completed",
-                    "total_bytes_in_event": len(item.content.encode("utf-8")),
-                    "result_ref": ref,
-                    "stream_refs": stream_refs,
-                    "source": source,
+                    **source_fields(item.name or "", source),
+                    **(
+                        access
+                        or ({"saved_result": {"ref": ref, **size}} if recoverable and ref else {})
+                    ),
+                    **({"stream_refs": stream_refs} if stream_refs else {}),
                     "recoverable": recoverable,
-                    **({"delivery": "summarized", **digest.model_dump()} if digest else {}),
+                    **(
+                        {"current_context_view": "summarized", **digest.model_dump()}
+                        if digest
+                        else {}
+                    ),
                     **({"summary_scope": "partial"} if digest and partial else {}),
                     **(
                         {
@@ -4417,7 +4485,8 @@ class AgentLoop:
     ) -> ModelRequest:
         """Build the summary request used for preflight capacity checks."""
 
-        items = self._tool_delivery_items(items, run_id)
+        source_items = items
+        items = self._tool_delivery_items(source_items, run_id)
         if summaries:
             # Reuse even when this shorter segment would fit unmasked. The manifest
             # and fingerprints still come from the original events.
@@ -4427,6 +4496,7 @@ class AgentLoop:
                 0,
                 summaries=summaries,
                 cached_only=True,
+                source_items=source_items,
             ).items
         request_for = getattr(self._context_compactor, "request_for", None)
         if callable(request_for):
@@ -4642,7 +4712,10 @@ class AgentLoop:
                 - self._token_estimator.estimate_request(source_request),
             )
             bounded = self._v2_mask_tool_results(
-                source_request, run_id, max(0, capacity.input_budget - transport_overhead)
+                source_request,
+                run_id,
+                max(0, capacity.input_budget - transport_overhead),
+                source_items=source_items,
             )
             if (
                 self._token_estimator.estimate_request(self._v2_summary_transport_request(bounded))
@@ -4690,12 +4763,16 @@ class AgentLoop:
         try:
             manifest = await collect_manifest(source_items, run_id, self._event_store.load)
             result = await self._compact_with_capture(run_id, bounded.items)
+            if manifest is not None:
+                await self._complete_recovery_index(manifest, history.tool_summaries, result.usage)
             replacement, recovery_payload = self._v2_recovery_replacement(
                 result.replacement,
                 source_items,
                 run_id,
                 manifest,
             )
+        except _RunCancelled:
+            raise
         except Exception as error:
             await self._record(
                 run_id,
@@ -4844,7 +4921,10 @@ class AgentLoop:
             - self._token_estimator.estimate_request(source_request),
         )
         bounded = self._v2_mask_tool_results(
-            source_request, run_id, max(0, capacity.input_budget - transport_overhead)
+            source_request,
+            run_id,
+            max(0, capacity.input_budget - transport_overhead),
+            source_items=source_items,
         )
         if (
             self._token_estimator.estimate_request(self._v2_summary_transport_request(bounded))
@@ -4878,12 +4958,16 @@ class AgentLoop:
         try:
             manifest = await collect_manifest(source_items, run_id, self._event_store.load)
             result = await self._compact_with_capture(run_id, bounded.items)
+            if manifest is not None:
+                await self._complete_recovery_index(manifest, summaries, result.usage)
             replacement, recovery_payload = self._v2_recovery_replacement(
                 result.replacement,
                 source_items,
                 run_id,
                 manifest,
             )
+        except _RunCancelled:
+            raise
         except Exception as error:
             await self._record(
                 run_id,
@@ -4931,6 +5015,71 @@ class AgentLoop:
                 "nesting_depth": 1,
             },
         )
+
+    async def _complete_recovery_index(
+        self,
+        manifest: ToolResultRecoveryManifest,
+        summaries: SummaryIndex,
+        compaction_usage: TokenUsage | None,
+    ) -> None:
+        """Populate new index rows only. Never summarize a reread as its parent result."""
+        # This projection accounts for each paid call without changing the streaming
+        # reducer's sequence or applying the pending compaction to the live history.
+        shadow: RunState | None = None
+        sources: dict[UUID, dict[str, AgentEvent]] = {}
+        for entry in manifest.entries:
+            if entry.description and entry.summary:
+                continue
+            key = (entry.source_run_id, entry.call_id)
+            if key not in summaries and isinstance(self._context_compactor, LLMContextCompactor):
+                if entry.capture_status == "unavailable" or entry.image_locations:
+                    continue
+                if entry.source_run_id not in sources:
+                    events = await self._event_store.load(entry.source_run_id)
+                    sources[entry.source_run_id] = {
+                        e.payload["call"]["call_id"]: e
+                        for e in events
+                        if e.type
+                        in (
+                            EventType.TOOL_COMPLETED,
+                            EventType.TOOL_FAILED,
+                            EventType.HUMAN_INPUT_RESUMED,
+                        )
+                        and isinstance(e.payload.get("call"), dict)
+                        and e.payload["call"].get("call_id")
+                    }
+                original = sources[entry.source_run_id].get(entry.call_id)
+                if original is None or not original.payload.get("output"):
+                    continue
+                if shadow is None:
+                    shadow = reduce_run(await self._state_reader.load(manifest.run_id))
+                    if compaction_usage:
+                        shadow.usage.total_tokens += compaction_usage.total_tokens or (
+                            compaction_usage.input_tokens + compaction_usage.output_tokens
+                        )
+                if shadow.pending_steering:
+                    continue
+                source = SummarySource(
+                    key,
+                    entry.tool_name,
+                    original.payload["call"].get("arguments") or {},
+                    entry.source_status == "failed",
+                    str(original.payload["output"]),
+                )
+                event = await self._summarize_tool_result(
+                    source,
+                    shadow,
+                    shadow.budget or self._default_budget(),
+                    summaries,
+                )
+                if event is not None:
+                    await self._refresh_projection(manifest.run_id, shadow, [])
+            digest = summaries.get(key)
+            if digest:
+                entry.description = digest.description
+                entry.summary = digest.summary
+                if entry.capture_status == "partial" or entry.stream_refs:
+                    entry.summary_scope = "partial"
 
     def _v2_recovery_replacement(
         self,
