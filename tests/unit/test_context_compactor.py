@@ -1,14 +1,17 @@
 from __future__ import annotations
 
 import json
+from uuid import uuid4
 
 import pytest
 
+from my_agent.context.builder import DefaultContextBuilder
 from my_agent.context.compactor import LLMContextCompactor
 from my_agent.domain.models import (
     ModelInputItem,
     ModelRequest,
     ModelResponse,
+    RunState,
     TokenUsage,
     ToolCall,
 )
@@ -47,13 +50,39 @@ async def test_context_compactor_requests_json_object_output() -> None:
 
     assert provider.requests[0].output_format == "json_object"
     assert '"goal":"string"' in provider.requests[0].instructions
-    assert LLMContextCompactor.PROMPT_VERSION == "context-summary-v5"
+    assert LLMContextCompactor.PROMPT_VERSION == "context-summary-v6"
+    prompt = provider.requests[0].instructions
+    assert "Do not wrap the JSON in Markdown fences" in prompt
+    assert "Keep still-active user constraints" in prompt
+    assert "Do not invent facts" in prompt
+    assert "current_context_view" not in prompt
+    assert "old_tool_result_cleared" not in prompt
     assert result.summary["important_facts"] == ["ORCHID-741"]
     assert result.validation == {
         "json_parsed": True,
         "schema_valid": True,
         "output_cap_attempts": [4_096],
     }
+
+
+@pytest.mark.asyncio
+async def test_compacted_summaries_leave_system_instructions_unchanged() -> None:
+    provider = _CapturingProvider()
+    compactor = LLMContextCompactor(provider, "test-model")
+    builder = DefaultContextBuilder()
+    state = RunState(run_id=uuid4(), model="test-model", instructions="Original instructions")
+    request = ModelInputItem.message("user", "remember ORCHID-741")
+    state.items = [request]
+    assert builder.build(state, []).instructions == state.instructions
+    summary = (await compactor.compact(state.items)).replacement
+    state.items = [summary, summary.model_copy(), request]
+    for _ in range(2):
+        built = builder.build(state, [])
+        assert built.instructions == "Original instructions"
+        assert built.items == state.items
+    assert state.instructions == "Original instructions"
+    await compactor.compact(state.items)
+    assert provider.requests[-1].instructions == LLMContextCompactor.PROMPT
 
 
 @pytest.mark.asyncio

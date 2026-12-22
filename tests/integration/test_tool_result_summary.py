@@ -12,6 +12,7 @@ from my_agent.context.compactor import LLMContextCompactor
 from my_agent.context.evaluation import measure_context_run
 from my_agent.context.tool_summary import PROMPT, ToolSummary, token_count
 from my_agent.context.tool_text import decode_tool_result
+from my_agent.domain.context_recovery import ToolResultRecoveryManifest
 from my_agent.domain.events import EventType
 from my_agent.domain.models import ModelRequest, ModelResponse, TokenUsage, ToolCall
 from my_agent.policy.default import DefaultPolicyEngine
@@ -115,7 +116,8 @@ async def test_mask_replay_and_explicit_compaction(tmp_path: Path, failure):
     files(tmp_path)
     provider = Provider(failure)
     # Room for the three protected cycles and two older digests, not four files.
-    loop, store, _ = await build(tmp_path, provider, window=18000)
+    # Four file metadata groups now travel with each raw or summarized observation.
+    loop, store, _ = await build(tmp_path, provider, window=18600)
     try:
         result = await AgentService(loop, store).start(
             "check orders", model="offline", instructions=""
@@ -155,16 +157,37 @@ async def test_mask_replay_and_explicit_compaction(tmp_path: Path, failure):
         )
         meta = decode_tool_result(item.content)
         assert meta["old_tool_result_cleared"] and meta["recoverable"]
-        assert meta["source"]["path"] == "1.txt"
+        saved_text = (tmp_path / "1.txt").read_bytes().decode("utf8")
+        assert meta["source_file"] == {
+            "path": "1.txt",
+            "total_lines": 781,
+            "total_chars": len(saved_text),
+        }
+        assert meta["range_in_source_file"] == {
+            "start_line": 1,
+            "end_line": 781,
+            "has_more": False,
+            "next_start_line": None,
+            "returned_chars": len(saved_text),
+        }
+        saved = meta["saved_result"]
+        assert meta["range_in_saved_result"] == meta["range_in_source_file"]
+        assert saved["total_lines"] == 781
+        assert saved["total_chars"] == len(saved_text)
+        assert {"total_lines", "total_chars", "total_bytes_in_event", "result_ref"}.isdisjoint(meta)
         assert "tool_result_read" in meta["guidance"] and "tool_result_search" in meta["guidance"]
-        assert "Rerun only for current state." in meta["guidance"]
+        assert "start at 1 within the saved result" in meta["guidance"]
+        assert "rerun" not in meta["guidance"].lower()
         assert "RAW-1" not in item.content and "private upstream text" not in item.content
         if failure:
             assert "summary" not in meta and "description" not in meta
+            assert "summary" not in meta["guidance"].lower()
         else:
-            assert meta["delivery"] == "summarized"
+            assert meta["current_context_view"] == "summarized"
+            assert "delivery" not in meta
             assert token_count(meta["description"]) <= 64 and token_count(meta["summary"]) <= 192
-            assert "Summary is for reference only." in meta["guidance"]
+            assert "Summary may omit or misstate details" in meta["guidance"]
+            assert "Verify exact facts against the original" in meta["guidance"]
     finally:
         await store.close()
     # Reopen with ample room for the raw files. Rolling compaction must still
@@ -174,7 +197,12 @@ async def test_mask_replay_and_explicit_compaction(tmp_path: Path, failure):
     loop, store, results = await build(tmp_path, restarted, window=64000)
     try:
         events = [e async for e in loop.compact(conversation)]
-        assert not restarted.normal and not restarted.digests
+        assert not restarted.normal
+        # The first two already had a summary attempt. Only previously protected
+        # results 3..5 need an index digest, even after the database is reopened.
+        backfills = [e for e in events if e.type == EventType.TOOL_RESULT_SUMMARY]
+        assert [e.payload["call_id"] for e in backfills] == ["read-3", "read-4", "read-5"]
+        assert len(restarted.digests) == 3
         assert len(restarted.rolling) == 1
         body = restarted.rolling[0].model_dump_json()
         if not failure:
@@ -183,14 +211,28 @@ async def test_mask_replay_and_explicit_compaction(tmp_path: Path, failure):
             assert "timeout" in body and "日志" in body
         event = next(e for e in events if e.type == EventType.CONVERSATION_CONTEXT_COMPACTED)
         entries = event.payload["recovery_manifest"]["entries"]
-        assert meta["result_ref"] in {e["result_ref"] for e in entries}
+        assert saved["ref"] in {e["result_ref"] for e in entries}
+        assert {e["call_id"] for e in entries if e["summary"]} == {
+            f"read-{i}" for i in range(3 if failure else 1, 6)
+        }
+        assert all("CHANGED" not in req.items[0].content for req in restarted.digests)
+        # With a cold digest cache the manifest alone can supply past successful digests.
+        manifest = ToolResultRecoveryManifest.model_validate(event.payload["recovery_manifest"])
+        manifest.entries = [entry for entry in manifest.entries if entry.summary]
+        await loop._complete_recovery_index(manifest, {}, None)
+        assert len(restarted.digests) == 3
+        if not failure:
+            assert entries[0]["summary"] == meta["summary"]
+            assert entries[0]["description"] == meta["description"]
         context = ToolExecutionContext(run_id=result.state.run_id, workspace=tmp_path)
         page = await ReadToolResultTool(results, store).execute(
-            {"ref": meta["result_ref"], "limit": 1}, context
+            {"ref": saved["ref"], "limit": 1}, context
         )
         assert "RAW-1" in page["content"]
+        assert page["saved_result"] == saved
+        assert page["range_in_saved_result"]["end_line"] == 1
         hits = await SearchToolResultTool(results, store).execute(
-            {"ref": meta["result_ref"], "query": "RAW-1"}, context
+            {"ref": saved["ref"], "query": "RAW-1"}, context
         )
         assert hits["matches"]
         validate_conversation_events(await store.load_conversation(conversation))
@@ -198,10 +240,32 @@ async def test_mask_replay_and_explicit_compaction(tmp_path: Path, failure):
         await store.close()
 
 
+@pytest.mark.parametrize("window", [17000, 18000])
+async def test_file_recovery_at_tight_windows(tmp_path, window):
+    """An earlier rollover must preserve both the budget and all removed sources."""
+    files(tmp_path)
+    provider = Provider()
+    loop, store, _ = await build(tmp_path, provider, window=window)
+    try:
+        result = await AgentService(loop, store).start(
+            "check orders", model="offline", instructions=""
+        )
+        assert result.state.output == "done", result.state.error
+        for request in provider.normal:
+            assert loop._token_estimator.estimate_request(request) <= window - 512 - 2048
+        visible = provider.normal[-1].model_dump_json()
+        assert "RAW-5" in visible
+        for i in range(1, 6):
+            assert f"RAW-{i}" in visible or f"/read-{i}" in visible
+        validate_conversation_events(await store.load_conversation(result.state.conversation_id))
+    finally:
+        await store.close()
+
+
 async def test_current_compaction_reuses_summaries(tmp_path):
     files(tmp_path)
     provider = Provider()
-    loop, store, _ = await build(tmp_path, provider, window=17000)
+    loop, store, _ = await build(tmp_path, provider, window=17600)
     try:
         async for e in loop.start("check orders", model="offline", instructions=""):
             if e.type == EventType.TOOL_RESULT_SUMMARY and e.payload["call_id"] == "read-2":
@@ -217,17 +281,33 @@ async def test_current_compaction_reuses_summaries(tmp_path):
         await store.close()
 
 
-async def test_three_batches_include_all_parallel_calls_after_rolling(tmp_path: Path):
+@pytest.mark.parametrize("window", [20100, 20800, 21500])
+async def test_three_batches_include_all_parallel_calls_after_rolling(tmp_path: Path, window: int):
     files(tmp_path, count=6)
     provider = Provider()
     provider.batches = ((1,), (2,), (3, 4), (5,), (6,))
-    loop, store, _ = await build(tmp_path, provider, window=20100)
+    # The smaller budget can force the two-call batch into the recovery index.
+    # The larger one fits all three cycles including their file coverage headers.
+    loop, store, _ = await build(tmp_path, provider, window=window)
     try:
         result = await AgentService(loop, store).start(
             "check orders", model="offline", instructions=""
         )
         assert result.state.output == "done", result.state.error
         compacted = [e for e in result.events if e.type == EventType.CONTEXT_COMPACTED]
+        if window < 21500:
+            assert compacted
+            for request in provider.normal:
+                assert loop._token_estimator.estimate_request(request) <= window - 512 - 2048
+            for event in compacted:
+                refs = {e["call_id"] for e in event.payload["recovery_manifest"]["entries"]}
+                assert ("read-3" in refs) == ("read-4" in refs)
+            for i in (5, 6):
+                assert any(
+                    item.call_id == f"read-{i}" and f"RAW-{i}" in (item.content or "")
+                    for item in provider.normal[-1].items
+                )
+            return
         assert len(compacted) == 1
         assert compacted[0].payload["source"]["retention"]["kept_model_cycles"] == 3
         assert {e["call_id"] for e in compacted[0].payload["recovery_manifest"]["entries"]} == {
@@ -260,7 +340,10 @@ async def test_rolling_keeps_as_many_complete_batches_as_fit(tmp_path: Path, win
             "check orders", model="offline", instructions=""
         )
         assert result.state.output == "done", result.state.error
-        assert not provider.digests
+        assert len(provider.digests) == 3 - kept
+        assert [
+            e.payload["call_id"] for e in result.events if e.type == EventType.TOOL_RESULT_SUMMARY
+        ] == [f"read-{i}" for i in range(1, 4 - kept)]
         assert len(provider.rolling) == 1
         compacted = next(e for e in result.events if e.type == EventType.CONTEXT_COMPACTED)
         assert compacted.payload["source"]["retention"]["kept_model_cycles"] == kept
@@ -300,8 +383,10 @@ async def test_parallel_batch_compressed_together_keeps_both_originals(tmp_path:
             "check orders", model="offline", instructions=""
         )
         assert result.state.output == "done", result.state.error
-        assert not provider.digests
+        assert len(provider.digests) == 2
         assert len(provider.rolling) == 1
+        assert "RAW-1" in provider.rolling[0].model_dump_json()
+        assert "RAW-2" in provider.rolling[0].model_dump_json()
         event = next(e for e in result.events if e.type == EventType.CONTEXT_COMPACTED)
         assert event.payload["source"]["retention"]["kept_model_cycles"] == 0
         assert event.payload["recovery"]["ref"] in provider.normal[-1].model_dump_json()
@@ -326,7 +411,7 @@ async def test_parallel_batch_compressed_together_keeps_both_originals(tmp_path:
 
 
 @pytest.mark.parametrize("large", [False, True])
-async def test_no_summaries_without_pressure_or_for_small_results(tmp_path, large):
+async def test_small_results_only_summarized_for_recovery_index(tmp_path, large):
     files(tmp_path)
     provider = Provider()
     loop, store, _ = await build(tmp_path, provider, window=64000 if large else 17000)
@@ -340,7 +425,44 @@ async def test_no_summaries_without_pressure_or_for_small_results(tmp_path, larg
         if large:
             assert not provider.digests
         else:
-            assert len(provider.digests) == 1
-            assert all("1.txt" not in req.items[0].content for req in provider.digests)
+            assert len(provider.digests) == 3
+            assert "1.txt" not in provider.digests[0].items[0].content
+            ids = [
+                e.payload["call_id"]
+                for e in result.events
+                if e.type == EventType.TOOL_RESULT_SUMMARY
+            ]
+            assert sorted(ids) == ["read-1", "read-2", "read-3"]
+    finally:
+        await store.close()
+
+
+async def test_failed_index_backfill_preserves_original_and_does_not_retry(tmp_path: Path):
+    files(tmp_path)
+    provider = Provider("invalid")
+    provider.batches = ((1,), (2,), (3,))
+    loop, store, results = await build(tmp_path, provider, window=14000)
+    try:
+        result = await AgentService(loop, store).start(
+            "check orders", model="offline", instructions=""
+        )
+        assert result.state.output == "done"
+        [event] = [e for e in result.events if e.type == EventType.CONTEXT_COMPACTED]
+        [failure] = [e for e in result.events if e.type == EventType.TOOL_RESULT_SUMMARY]
+        assert failure.payload["digest"] is None
+        assert failure.payload["error_type"] == "ValidationError"
+        manifest = ToolResultRecoveryManifest.model_validate(event.payload["recovery_manifest"])
+        [entry] = manifest.entries
+        assert entry.description is None and entry.summary is None
+        assert len(provider.digests) == 1
+        ctx = ToolExecutionContext(run_id=result.state.run_id, workspace=tmp_path)
+        reader = ReadToolResultTool(results, store)
+        row = json.loads((await reader.execute({"ref": manifest.ref}, ctx))["content"])
+        assert row["summary_available"] is False
+        data = await reader.execute({"ref": row["result_ref"], "limit": 1}, ctx)
+        assert "RAW-1" in data["content"]
+        previous = {(entry.source_run_id, entry.call_id): None}
+        await loop._complete_recovery_index(manifest, previous, None)
+        assert len(provider.digests) == 1
     finally:
         await store.close()

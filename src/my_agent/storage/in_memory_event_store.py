@@ -15,6 +15,7 @@ from my_agent.domain.events import (
     default_sensitivity,
 )
 from my_agent.storage.protocol import ConcurrencyError
+from my_agent.storage.result_slices import pack_page, slice_source, source_id, unpack_pages
 
 
 class InMemoryEventStore:
@@ -23,6 +24,7 @@ class InMemoryEventStore:
     def __init__(self) -> None:
         self._events: dict[UUID, list[AgentEvent]] = defaultdict(list)
         self._lock = asyncio.Lock()
+        self._sources: dict[str, AgentEvent] = {}
 
     async def append(
         self,
@@ -101,7 +103,29 @@ class InMemoryEventStore:
                 sensitivity=sensitivity or default_sensitivity(event_type),
                 payload=payload,
             )
-            self._events[run_id].append(event)
+            stored = event
+            source = slice_source(event)
+            if source:
+                run, call_id = source
+                original = next(
+                    (
+                        e
+                        for e in self._events.get(run, ())
+                        if e.type
+                        in {
+                            EventType.TOOL_COMPLETED,
+                            EventType.TOOL_FAILED,
+                            EventType.HUMAN_INPUT_RESUMED,
+                        }
+                        and e.payload.get("call", {}).get("call_id") == call_id
+                    ),
+                    None,
+                )
+                if original:
+                    stored = pack_page(event, original)
+                    if source_id(stored):
+                        self._sources[str(original.id)] = original
+            self._events[run_id].append(stored)
             return event
 
     def _resolve_parent_event_id(
@@ -136,37 +160,46 @@ class InMemoryEventStore:
         """返回副本, 防止调用方修改存储内部列表."""
 
         async with self._lock:
-            return list(self._events.get(run_id, []))
+            return unpack_pages(list(self._events.get(run_id, [])), self._sources)
 
     async def load_after(self, run_id: UUID, sequence: int) -> list[AgentEvent]:
         """只返回游标后的事实, 供可重建投影增量追赶."""
 
         async with self._lock:
-            return [event for event in self._events.get(run_id, []) if event.sequence > sequence]
+            tail = [event for event in self._events.get(run_id, []) if event.sequence > sequence]
+            return unpack_pages(tail, self._sources)
 
     async def load_latest(self, run_id: UUID) -> AgentEvent | None:
         """读取末事件, 避免只为乐观并发序号重放完整 Run."""
 
         async with self._lock:
             events = self._events.get(run_id, [])
-            return events[-1] if events else None
+            return unpack_pages(events[-1:], self._sources)[0] if events else None
 
     async def load_conversation(self, conversation_id: UUID) -> list[AgentEvent]:
         """返回同一 Conversation 的全部事实; 顺序由投影中的父链接解释。"""
 
         async with self._lock:
-            return [
-                event
-                for events in self._events.values()
-                for event in events
-                if event.resolved_conversation_id == conversation_id
-            ]
+            return unpack_pages(
+                [
+                    event
+                    for events in self._events.values()
+                    for event in events
+                    if event.resolved_conversation_id == conversation_id
+                ],
+                self._sources,
+            )
 
     async def load_all(self) -> list[AgentEvent]:
         async with self._lock:
-            return [
-                event for run_id in sorted(self._events, key=str) for event in self._events[run_id]
-            ]
+            return unpack_pages(
+                [
+                    event
+                    for run_id in sorted(self._events, key=str)
+                    for event in self._events[run_id]
+                ],
+                self._sources,
+            )
 
     async def close(self) -> None:
         return None

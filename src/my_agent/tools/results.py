@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Protocol
 from uuid import UUID
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from my_agent.artifacts.local import ArtifactIntegrityError, LocalArtifactStore
 from my_agent.artifacts.models import StoredArtifact
@@ -32,6 +32,7 @@ class ToolResultChunk(BaseModel):
     has_more: bool
     content: str
     content_base64: str | None = None
+    source_tool: str | None = Field(default=None, exclude=True)
 
 
 class ToolResultStore(Protocol):

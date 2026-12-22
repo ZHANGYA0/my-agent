@@ -22,6 +22,7 @@ from my_agent.tools.builtin.results import ReadToolResultTool, SearchToolResultT
 from my_agent.tools.executor import DefaultToolExecutor
 from my_agent.tools.protocol import ToolExecutionContext
 from my_agent.tools.registry import ToolRegistry
+from my_agent.tools.result_paging import ResultView, read_page
 from my_agent.tools.results import LocalToolResultStore
 
 
@@ -237,9 +238,17 @@ async def test_index_is_readable_searchable_and_original_is_immutable(tmp_path: 
         context,
     )
     page = json.loads(index)
-    assert page["has_more"]
+    assert page["total_lines"] == 1 and not page["has_more"]
+    assert json.loads(page["content"])["source_file"]["path"] == "sop.md"
+    # Old manifests keep the heading line and cursor coordinates.
+    legacy = ToolResultRecoveryManifest(
+        run_id=run, entries=manifest.entries, version="tool-result-recovery-v1"
+    )
+    await commit(store, run, legacy)
+    page = await registry.get("tool_result_read").execute({"ref": legacy.ref, "limit": 1}, context)
+    assert page["has_more"] and page["total_lines"] == 2
     next_page = await registry.get("tool_result_read").execute(
-        {"ref": manifest.ref, "cursor": page["next_cursor"]}, context
+        {"ref": legacy.ref, "cursor": page["next_cursor"]}, context
     )
     assert "sop.md" in next_page["content"]
     hit = await registry.get("tool_result_search").execute(
@@ -528,3 +537,76 @@ async def test_cached_index_rechecks_undone_source(tmp_path: Path) -> None:
     await store.append(current, EventType.CONVERSATION_UNDO_APPLIED, {"target_run_id": str(run)})
     with pytest.raises(PermissionError):
         await reader.execute({"ref": manifest.ref}, context)
+
+
+async def test_semantic_index_preview_lines_and_search_preserve_originals(tmp_path: Path) -> None:
+    store, run = InMemoryEventStore(), uuid4()
+    await start(store, run)
+    items = [
+        (await result(store, run, "read_text_file", f"original {i}", {"path": f"file-{i}.txt"}))[0]
+        for i in range(4)
+    ]
+    manifest = await collect_manifest(items, run, store.load)
+    assert manifest is not None
+    for i, entry in enumerate(manifest.entries):
+        entry.description = f"description {i}\nline break"
+        entry.summary = f"semantic detail {i}\u2028extra"
+    await commit(store, run, manifest)
+    notice, diag = attach_notice(
+        ModelInputItem.message("user", "summary"), manifest, HeuristicTokenEstimator(), 2048
+    )
+    content = notice.content or ""
+    lines = manifest_text(manifest).splitlines()
+    assert len(lines) == 4 and diag["preview_count"] == 4
+    assert "semantic detail" not in content
+    header, preview, *rows = content.splitlines()[-6:]
+    assert json.loads(header)["recovery_index"]["total_chars"] == len(manifest_text(manifest))
+    assert json.loads(preview)["preview_range_in_recovery_index"] == {
+        "start_line": 1,
+        "end_line": 4,
+        "has_more": False,
+        "next_start_line": None,
+        "returned_chars": len("\n".join(rows)),
+    }
+    assert [json.loads(r)["result_ref"] for r in rows] == [
+        e.result_ref for e in reversed(manifest.entries)
+    ]
+    blobs = LocalToolResultStore(tmp_path / "blobs")
+    reader, search = ReadToolResultTool(blobs, store), SearchToolResultTool(blobs, store)
+    ctx = ToolExecutionContext(run_id=run, workspace=tmp_path)
+    page = await reader.execute({"ref": manifest.ref, "start_line": 2, "limit": 2}, ctx)
+    assert page["total_lines"] == 4 and page["content"].splitlines() == lines[1:3]
+    last = await reader.execute({"ref": manifest.ref, "cursor": page["next_cursor"]}, ctx)
+    assert last["content"] == lines[-1] and not last["has_more"]
+    hit = await search.execute(
+        {"ref": manifest.ref, "query": "semantic detail 2", "context_chars": 0}, ctx
+    )
+    match = hit["matches"][0]
+    assert match["line"] == 2 and match["result_ref"] == manifest.entries[2].result_ref
+    assert (await reader.execute({"ref": match["result_ref"]}, ctx))["content"] == "original 2"
+    assert not (await search.execute({"ref": manifest.ref, "query": "original 2"}, ctx))["matches"]
+    # A new access to the source must not wipe the previous semantic fields.
+    rolled = await collect_manifest([notice, items[2]], run, store.load)
+    assert rolled is not None and len(rolled.entries) == 4
+    assert rolled.entries[-1].summary == manifest.entries[2].summary
+
+
+def test_index_page_prefers_complete_rows_and_continues_an_oversized_row() -> None:
+    raw = "first\n" + "x" * 50 + "\nthird"
+    view = ResultView.from_text(raw, tool_name="context-recovery")
+    ref = f"context-recovery://{uuid4()}/{uuid4()}"
+
+    def fits(page: dict) -> bool:
+        return len(page["content"]) <= 12
+
+    page = read_page(view, ref, fits)
+    assert page["content"] == "first\n" and not page["partial_end_line"]
+    text = page["content"]
+    page = read_page(view, ref, fits, cursor=page["next_cursor"])
+    assert page["start_line"] == 2 and page["partial_end_line"]
+    while True:
+        text += page["content"]
+        if not page["has_more"]:
+            break
+        page = read_page(view, ref, fits, cursor=page["next_cursor"])
+    assert text == raw

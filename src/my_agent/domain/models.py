@@ -92,6 +92,10 @@ class ToolRetryPolicy(BaseModel):
     backoff_seconds: float = Field(default=0, ge=0, le=30)
 
 
+# Historical events predate the trusted result_mode contract.
+REFERENCE_TOOLS = frozenset({"tool_result_read", "tool_result_search"})
+
+
 class ToolSpec(BaseModel):
     """给模型和权限引擎共同使用的工具公开说明."""
 
@@ -113,6 +117,8 @@ class ToolSpec(BaseModel):
     timeout_seconds: float = Field(default=30, gt=0, le=600)
     max_concurrency: int = Field(default=1, ge=1, le=100)
     repetition_observation: Literal["normal", "expected_wait"] = "normal"
+    # Runtime policy only. Do not charge model input tokens for this flag.
+    result_mode: Literal["original", "reference"] = Field(default="original", exclude=True)
     retry: ToolRetryPolicy = Field(default_factory=ToolRetryPolicy)
     max_result_bytes: int = Field(default=65_536, ge=1_024, le=10_000_000)
 

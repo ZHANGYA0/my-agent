@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from my_agent.artifacts.models import ArtifactLineage
+from my_agent.domain.context_recovery import saved_fields
 from my_agent.domain.models import (
     RiskLevel,
     ToolIdempotency,
@@ -23,6 +24,12 @@ from my_agent.domain.models import (
 )
 from my_agent.tools.failures import PublicToolValueError, ToolFailureCode
 from my_agent.tools.protocol import ToolExecutionContext
+from my_agent.tools.result_paging import (
+    ResultFits,
+    file_line_count,
+    fit_prefix,
+    result_fits,
+)
 
 STRUCTURE_LOSS_WARNING = (
     "Text extraction may distort tables, columns, merged cells, equations, fractions, "
@@ -83,13 +90,18 @@ def read_bytes_bounded(target: Path, limit: int, error_message: str) -> bytes:
 class ReadTextFileTool:
     """R0 只读文件工具."""
 
+    _RANGE_BYTES = 65_536
+
     @property
     def spec(self) -> ToolSpec:
         return ToolSpec(
             name="read_text_file",
             description=(
-                "Read raw UTF-8 text inside the workspace. PDF and Office files are binary: "
-                "use inspect_file instead. Also use inspect_file for JSON/CSV validation."
+                "Read UTF-8 verbatim. start_line (1-based) or line_count (default 100, max 200) "
+                "adds numbering. total_chars counts file text, returned_chars includes numbering. "
+                "Resume at range_in_source_file.next_start_line. "
+                "Empty with has_more means an oversized line. "
+                "Use inspect_file for PDF, Office or JSON/CSV validation."
             ),
             input_schema={
                 "type": "object",
@@ -101,46 +113,161 @@ class ReadTextFileTool:
                 "required": ["path"],
                 "additionalProperties": False,
             },
-            output_schema={"type": "string"},
+            output_schema={
+                "type": "object",
+                "properties": {
+                    "source_file": {
+                        "type": "object",
+                        "properties": {
+                            "path": {"type": "string"},
+                            "total_lines": {"type": "integer"},
+                            "total_chars": {"type": "integer", "minimum": 0},
+                        },
+                        "required": ["path", "total_lines", "total_chars"],
+                        "additionalProperties": False,
+                    },
+                    "range_in_source_file": {
+                        "type": "object",
+                        "properties": {
+                            "start_line": {"type": ["integer", "null"]},
+                            "end_line": {"type": ["integer", "null"]},
+                            "has_more": {"type": "boolean"},
+                            "next_start_line": {"type": ["integer", "null"]},
+                            "returned_chars": {"type": "integer", "minimum": 0},
+                        },
+                        "required": [
+                            "start_line",
+                            "end_line",
+                            "has_more",
+                            "next_start_line",
+                            "returned_chars",
+                        ],
+                        "additionalProperties": False,
+                    },
+                    "saved_result": {"type": "object"},
+                    "range_in_saved_result": {"type": "object"},
+                    "content": {"type": "string"},
+                },
+                "required": ["source_file", "range_in_source_file", "content"],
+                "additionalProperties": False,
+            },
             risk_level=RiskLevel.R0_READ_ONLY,
             resource_scopes=["workspace:read"],
             max_concurrency=8,
         )
 
-    async def execute(self, arguments: dict[str, Any], context: ToolExecutionContext) -> str:
+    async def execute(
+        self,
+        arguments: dict[str, Any],
+        context: ToolExecutionContext,
+    ) -> dict[str, Any]:
         try:
             return await asyncio.to_thread(self._execute_sync, arguments, context)
         except UnicodeDecodeError:
             raise PublicToolValueError(ToolFailureCode.INVALID_TEXT_ENCODING) from None
 
-    def _execute_sync(self, arguments: dict[str, Any], context: ToolExecutionContext) -> str:
-        target = resolve_workspace_path(context.workspace, str(arguments["path"]))
+    def _execute_sync(
+        self,
+        arguments: dict[str, Any],
+        context: ToolExecutionContext,
+    ) -> dict[str, Any]:
+        path = str(arguments["path"])
+        target = resolve_workspace_path(context.workspace, path)
         if "start_line" in arguments or "line_count" in arguments:
-            start_line = int(arguments.get("start_line", 1))
-            line_count = int(arguments.get("line_count", 100))
-            selected: list[str] = []
-            total_bytes = 0
-            with target.open("r", encoding="utf-8-sig") as handle:
-                for number, line in enumerate(handle, start=1):
-                    if number < start_line:
-                        continue
-                    if number >= start_line + line_count:
-                        break
-                    if "\x00" in line:
-                        raise PublicToolValueError(ToolFailureCode.BINARY_TEXT_READ)
-                    rendered = f"{number}: {line}"
-                    total_bytes += len(rendered.encode("utf-8"))
-                    if total_bytes > 65_536:
-                        selected.append("[Line range preview capped at 65,536 bytes.]")
-                        break
-                    selected.append(rendered)
-            return "".join(selected)
+            return self._read_range(
+                target,
+                path,
+                int(arguments.get("start_line", 1)),
+                int(arguments.get("line_count", 100)),
+                context.result_output_fits or result_fits("read_text_file"),
+                context.result_ref,
+            )
         raw = read_bytes_bounded(
             target, 1_000_000, "Raw text reads are limited to 1,000,000 bytes."
         )
         if b"\x00" in raw:
             raise PublicToolValueError(ToolFailureCode.BINARY_TEXT_READ)
-        return raw.decode("utf-8-sig")
+        content = raw.decode("utf-8-sig")
+        total = file_line_count(content)
+        return self._result(
+            path, content, total, 1, total, total_chars=len(content), ref=context.result_ref
+        )
+
+    @staticmethod
+    def _result(
+        path: str,
+        content: str,
+        total: int,
+        start: int,
+        count: int,
+        *,
+        total_chars: int,
+        ref: str | None,
+    ) -> dict[str, Any]:
+        more = start + count <= total
+        return {
+            "source_file": {"path": path, "total_lines": total, "total_chars": total_chars},
+            "range_in_source_file": {
+                "start_line": start if count else None,
+                "end_line": start + count - 1 if count else None,
+                "returned_chars": len(content),
+                "has_more": more,
+                "next_start_line": start + count if more and count else None,
+            },
+            **(saved_fields(ref, count, len(content)) if ref else {}),
+            "content": content,
+        }
+
+    def _read_range(
+        self,
+        target: Path,
+        path: str,
+        start: int,
+        limit: int,
+        fits: ResultFits,
+        ref: str | None,
+    ) -> dict[str, Any]:
+        lines: list[str] = []
+        size = 0
+        total = 0
+        total_chars = 0
+        # Retain original line endings for the file count, but keep the numbered
+        # output's historical LF normalization. Scan even oversized lines in chunks.
+        with target.open("r", encoding="utf-8-sig", newline="") as handle:
+            in_line = False
+            previous_cr = False
+            while line := handle.readline(self._RANGE_BYTES + 1):
+                total_chars += len(line)
+                if "\x00" in line:
+                    raise PublicToolValueError(ToolFailureCode.BINARY_TEXT_READ)
+                # A size-limited readline can split CRLF between two chunks.
+                continuation = in_line or (previous_cr and line == "\n")
+                previous_cr = line.endswith("\r")
+                in_line = not line.endswith(("\r", "\n"))
+                if continuation:
+                    continue
+                total += 1
+                if total >= start and len(lines) < limit and size <= self._RANGE_BYTES:
+                    line = line.replace("\r\n", "\n").replace("\r", "\n")
+                    numbered = f"{total}: {line}"
+                    size += len(numbered.encode("utf-8"))
+                    if size <= self._RANGE_BYTES:
+                        lines.append(numbered)
+
+        def build(count: int) -> dict[str, Any]:
+            return self._result(
+                path,
+                "".join(lines[:count]),
+                total,
+                start,
+                count,
+                total_chars=total_chars,
+                ref=ref,
+            )
+
+        # Budget the header and numbered body together. Never advance past a
+        # line the model did not receive or offer a cursor that cannot progress.
+        return build(fit_prefix(len(lines), build, fits))
 
 
 class InspectFileTool:

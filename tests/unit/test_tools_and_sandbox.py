@@ -129,7 +129,12 @@ async def test_file_tools_stay_inside_workspace(tmp_path: Path) -> None:
 
     await writer.execute({"path": "notes/test.txt", "content": "hello"}, context)
 
-    assert await reader.execute({"path": "notes/test.txt"}, context) == "hello"
+    page = await reader.execute({"path": "notes/test.txt"}, context)
+    assert page["content"] == "hello"
+    assert page["source_file"] == {"path": "notes/test.txt", "total_lines": 1, "total_chars": 5}
+    assert (
+        page["range_in_source_file"]["start_line"] == page["range_in_source_file"]["end_line"] == 1
+    )
     with pytest.raises(PermissionError):
         await reader.execute({"path": "../outside.txt"}, context)
     (tmp_path / ".env").write_text("TOKEN=secret", encoding="utf-8")

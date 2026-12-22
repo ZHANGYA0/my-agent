@@ -47,6 +47,7 @@ class ToolExecutionContext(BaseModel):
     progress_reporter: Callable[[ToolProgress], Awaitable[None]] | None = Field(
         default=None, exclude=True
     )
+    result_ref: str | None = Field(default=None, exclude=True)
     result_output_fits: Callable[[Any], bool] | None = Field(default=None, exclude=True)
 
     async def report_progress(self, progress: ToolProgress) -> None:

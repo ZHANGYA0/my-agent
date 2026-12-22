@@ -20,7 +20,14 @@ from my_agent.tools.builtin.results import ReadToolResultTool
 from my_agent.tools.executor import DefaultToolExecutor
 from my_agent.tools.protocol import ToolExecutionContext
 from my_agent.tools.registry import ToolRegistry
-from my_agent.tools.result_paging import ResultView, fit_prefix, read_page, result_fits, search_page
+from my_agent.tools.result_paging import (
+    ResultView,
+    fit_prefix,
+    read_page,
+    readable_size,
+    result_fits,
+    search_page,
+)
 from my_agent.tools.results import LocalToolResultStore, ToolResultChunk
 
 
@@ -40,6 +47,10 @@ def test_every_page_has_exact_constant_time_character_counts(text: str) -> None:
     view = ResultView.from_text(text)
     fits = result_fits("tool_result_read", max_bytes=4096)
     page = read_page(view, "ref", fits, limit=2000)
+    assert readable_size(text) == {
+        "total_lines": page["total_lines"],
+        "total_chars": page["total_chars"],
+    }
     recovered: list[str] = []
     cursors: set[str] = set()
     while True:

@@ -39,7 +39,7 @@ from my_agent.domain.events import (
     legacy_correlation_id,
 )
 from my_agent.storage.projection_protocol import ConversationSearchHit
-from my_agent.storage.sqlalchemy_store import agent_events, metadata, row_to_event
+from my_agent.storage.sqlalchemy_store import agent_events, load_event_rows, metadata
 
 run_projections = Table(
     "run_projections",
@@ -182,7 +182,7 @@ class SqlAlchemyProjectionStore:
         )
         async with self.engine.connect() as connection:
             rows = (await connection.execute(statement)).mappings().all()
-        return [row_to_event(row) for row in rows]
+            return await load_event_rows(connection, rows)
 
     async def apply(self, event: AgentEvent) -> None:
         """在单事务中应用一条事件, 并在成功后推进该 Run 的投影游标。"""

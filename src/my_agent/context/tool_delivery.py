@@ -7,9 +7,18 @@ from typing import Any, cast
 from uuid import UUID
 
 from my_agent.context.protocol import TokenEstimator
+from my_agent.context.tool_result_recovery import reference_metadata
 from my_agent.context.tool_text import render_tool_result
+from my_agent.domain.context_recovery import saved_fields
 from my_agent.domain.models import ModelInputItem, ToolSpec
-from my_agent.tools.result_paging import ResultView, read_page, result_fits, serialize_result
+from my_agent.tools.result_paging import (
+    ResultView,
+    file_line_count,
+    file_page,
+    read_page,
+    result_fits,
+    serialize_result,
+)
 
 
 def project_tool_result(
@@ -28,11 +37,38 @@ def project_tool_result(
         estimator=estimator,
         literal=literal,
     )
-    if fits(item.content):
+    ref = f"tool-event://{item.source_run_id or run_id}/{item.call_id}"
+    inline: Any = item.content
+    if item.name in {"read_text_file", "tool_result_read"} and not item.is_error:
+        try:
+            parsed = json.loads(item.content)
+        except (ValueError, RecursionError):
+            parsed = None
+        file = cast(dict[str, Any], parsed) if isinstance(parsed, dict) else {}
+        if (
+            "source_file" in file
+            and "saved_result" not in file
+            and isinstance(file.get("content"), str)
+            and ("read_range" in file or "range_in_source_file" in file)
+        ):
+            # Only adapt old events on delivery. Their bytes and cursors remain immutable.
+            if item.name == "tool_result_read":
+                meta = reference_metadata(item.content, {})
+                if "range_in_saved_result" in meta:
+                    inline = {**meta, "content": file["content"]}
+                    if file.get("next_cursor"):
+                        inline["next_cursor"] = file["next_cursor"]
+            else:
+                text = file.pop("content")
+                if "read_range" in file:
+                    file["range_in_source_file"] = file.pop("read_range")
+                file.update(saved_fields(ref, file_line_count(text), len(text)))
+                file["content"] = text
+                inline = file
+    if fits(inline):
         if literal:
             return item.model_copy(deep=True)
-        return item.model_copy(update={"content": render_tool_result(item.content)})
-    ref = f"tool-event://{item.source_run_id or run_id}/{item.call_id}"
+        return item.model_copy(update={"content": render_tool_result(inline)})
     try:
         value = json.loads(item.content)
     except (ValueError, RecursionError):
@@ -101,11 +137,29 @@ def project_tool_result(
             if len(serialize_result([*entries, candidate]).encode("utf-8")) <= 1000:
                 entries.append(candidate)
         extra["search_result_index"] = {"items": entries, "omitted_count": len(hits) - len(entries)}
-    view = ResultView.from_text(item.content)
+    view = ResultView.from_text(item.content, tool_name=item.name)
+
+    def display(page: dict[str, Any]) -> dict[str, Any]:
+        if not view.source_file or item.is_error:
+            return page
+        return {
+            "delivery_status": "partial",
+            "recoverable": True,
+            "guidance": "Continue with tool_result_read using saved_result.ref and "
+            "cursor=next_cursor. Use tool_result_search to search the saved result.",
+            **file_page(view, ref, page),
+        }
+
     try:
         # Initial delivery has NO line-count cap. A huge single line is handled
         # by the shared byte/token budget with an exact character-bound cursor.
-        page = read_page(view, ref, fits, limit=max(1, len(view.starts)), extra=extra)
+        page = read_page(
+            view,
+            ref,
+            lambda value: fits(display(value)),
+            limit=max(1, len(view.starts)),
+            extra=extra,
+        )
     except ValueError:
         page = {
             "delivery_status": "partial",
@@ -125,6 +179,6 @@ def project_tool_result(
         }
         if "page_id" in extra:
             page["page_id"] = extra["page_id"]
-        if not fits(page):
+        if not fits(display(page)):
             raise ValueError("Context budget cannot hold tool-result recovery metadata.") from None
-    return item.model_copy(update={"content": render_tool_result(page)})
+    return item.model_copy(update={"content": render_tool_result(display(page))})

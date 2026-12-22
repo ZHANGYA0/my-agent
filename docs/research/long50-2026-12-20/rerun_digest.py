@@ -30,7 +30,9 @@ def run(key, case):
                 output = str(item["output"])
                 if "old_tool_result_cleared" not in output:
                     originals.append(output)
-                elif "delivery: summarized" in output:
+                elif (
+                    "current_context_view: summarized" in output or "delivery: summarized" in output
+                ):
                     digests.append(output)
         for name, texts in (("digest_ids", digests), ("original_ids", originals)):
             entry[name] = [i for i, v in enumerate(case["codes"], 1) if any(v in t for t in texts)]
