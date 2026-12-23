@@ -1,6 +1,6 @@
 # Agent 设计与对比实验
 
-要看工具结果摘要有没有改善长任务表现，可以直接看 [50 题新版复测](long50-2026-12-20/full-digest/README.md)，再对照[改造前基线](long50-2026-12-20/README.md)。原题答对和历史信息核对通过是两项独立指标。
+最新的[火山引擎 50 题配对复测](long50-2026-12-20/semantic-recovery-full/README.md)中，My-Agent 通过数从 32 增至 33。两道退化题的[重复测试和交卷前回放](long50-2026-12-20/semantic-recovery-full/recheck.md)单独统计。此前直连 DeepSeek 的[工具摘要复测](long50-2026-12-20/full-digest/README.md)和[四套 Agent 基线](long50-2026-12-20/README.md)沿用原始成绩。
 
 | 想了解的问题 | 记录 |
 | --- | --- |

@@ -1,5 +1,7 @@
 # My-Agent 工具结果摘要全量复测
 
+> 本页为直连 DeepSeek 的历史对照。后续使用火山引擎的结果见[语义恢复清单版 50 题复测](../semantic-recovery-full/README.md)。两次实验的模型服务和版本不同。
+
 [逐题交互报告](index.html) · [新旧配对 CSV](paired.csv) · [统计 JSON](summary.json) · [逐题评分](scores.json) · [新版逐次请求标记](trace.json)
 
 **50 题完全通过率从 56% 升至 66%。新版新增通过 6 题，退化 1 题。总 Token 减少 23.2%，单题平均耗时增加 17.2%。** 新版成绩全部来自独立重跑。未使用三题试跑中的答案或分数。

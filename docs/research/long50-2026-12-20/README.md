@@ -1,6 +1,6 @@
 # LongBench v2 长任务对照 · 改造前基线
 
-**新版结果见[工具结果摘要全量复测](full-digest/README.md)。** 下文保留原始 50 题基线。
+[火山引擎 50 题复测](semantic-recovery-full/README.md) · [S216、S239 复测与回放](semantic-recovery-full/recheck.md) · [此前的 DeepSeek 工具摘要复测](full-digest/README.md)
 
 [交互报告](comparison.html) · [50 道题清单](inventory.md) · [方法与限制](method.md) · [完整配对 CSV](per-task.csv) · [逐次请求](trace.json)
 

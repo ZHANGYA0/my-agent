@@ -50,6 +50,7 @@ def build():
         )
     text = [
         "# LongBench v2 长任务对照 · " + status,
+        "[火山引擎 50 题复测](semantic-recovery-full/README.md) · [S216、S239 复测与回放](semantic-recovery-full/recheck.md) · [此前的 DeepSeek 工具摘要复测](full-digest/README.md)",
         "[交互报告](comparison.html) · [50 道题清单](inventory.md) · [方法与限制](method.md) · [完整配对 CSV](per-task.csv) · [逐次请求](trace.json)",
         f"共选定 50 个独立问题，题面、原文与 ID 已去重。四套都通过本机计量入口直连 DeepSeek 官方 deepseek-flash，推理强度 high。正式记录 {total}/200，完整配对 {n}/50。下文只使用四套均有结果的 {n} 道题。未齐的题不计入分母。",
         "## 取消请求次数上限以后",
