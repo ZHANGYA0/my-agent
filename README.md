@@ -25,7 +25,11 @@ Agents SDK 只作为对照组，不进入主 Runtime。
 
 统计方式、来源与原始单批成绩见[全题集评测结果汇总](docs/development/benchmark-results-2026-11-09.md)。均非官方榜单成绩。
 
-另见 [50 道长任务的新旧版配对复测](docs/research/long50-2026-12-20/full-digest/README.md)。在加入历史编号核对的 LongBench v2 改编题中，工具结果摘要版通过 33 题，旧版通过 28 题。总 Token 下降 23.2%，单题平均耗时增加 17.2%。
+### 长任务对比 · 2026-12-23
+
+[火山引擎 64K 窗口复测](docs/research/long50-2026-12-20/semantic-recovery-full/README.md)使用 50 道增加了历史编号核验的 LongBench v2 改编题。My-Agent 从 **32/50 提升到 33/50**，新增通过 3 题，退化 2 题。总 Token 下降 16.7%，平均耗时下降 26.7%，整体压缩从 29 次降至 10 次。两道题贡献了约 89% 的 Token 净节省，单题 Token 中位数上升 6.7%。
+
+[两道退化题各跑五次](docs/research/long50-2026-12-20/semantic-recovery-full/recheck.md) · [早期 DeepSeek 直连四套 Agent 对照](docs/research/long50-2026-12-20/full-digest/README.md)
 
 ## 现在能做什么
 
