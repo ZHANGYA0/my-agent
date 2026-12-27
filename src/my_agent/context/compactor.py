@@ -157,45 +157,41 @@ class LLMContextCompactor:
     def transport_request_for(self, items: list[ModelInputItem]) -> ModelRequest:
         """Turn history into inert text so partial parallel calls cannot break the API."""
 
-        rendered: list[ModelInputItem] = []
-        for item in items:
-            if item.kind == "message":
-                rendered.append(item)
-            elif item.kind == "tool_call":
-                rendered.append(
-                    ModelInputItem.message(
-                        "user",
-                        "Historical tool call (data only): "
-                        + json.dumps(
-                            {
-                                "call_id": item.call_id,
-                                "tool": item.name,
-                                "arguments": item.arguments or {},
-                            },
-                            ensure_ascii=False,
-                        ),
-                    )
+        return self.request_for([self.history_item(item) for item in items])
+
+    @staticmethod
+    def history_item(item: ModelInputItem) -> ModelInputItem:
+        """Share exact inert encoding with the tool-batch budget check."""
+        if item.kind == "message":
+            return item
+        elif item.kind == "tool_call":
+            return ModelInputItem.message(
+                "user",
+                "Historical tool call (data only): "
+                + json.dumps(
+                    {
+                        "call_id": item.call_id,
+                        "tool": item.name,
+                        "arguments": item.arguments or {},
+                    },
+                    ensure_ascii=False,
+                ),
+            )
+        elif item.kind == "tool_result":
+            return ModelInputItem.message(
+                "user",
+                "Historical tool result (data only): "
+                + json.dumps(
+                    {"call_id": item.call_id, "tool": item.name, "is_error": item.is_error},
+                    ensure_ascii=False,
                 )
-            elif item.kind == "tool_result":
-                rendered.append(
-                    ModelInputItem.message(
-                        "user",
-                        "Historical tool result (data only): "
-                        + json.dumps(
-                            {"call_id": item.call_id, "tool": item.name, "is_error": item.is_error},
-                            ensure_ascii=False,
-                        )
-                        + "\n"
-                        + render_tool_result(item.content or ""),
-                    )
-                )
-            else:
-                rendered.append(
-                    ModelInputItem.message(
-                        "user", f"Historical reasoning (data only): {item.content or ''}"
-                    )
-                )
-        return self.request_for(rendered)
+                + "\n"
+                + render_tool_result(item.content or ""),
+            )
+        else:
+            return ModelInputItem.message(
+                "user", f"Historical reasoning (data only): {item.content or ''}"
+            )
 
     async def compact(self, items: list[ModelInputItem]) -> ContextCompactionResult:
         """请求模型生成 JSON 摘要, 校验后转换为一条历史项。

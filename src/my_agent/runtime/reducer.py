@@ -15,6 +15,7 @@ Reducer 是纯函数式投影: 相同事件序列必须得到相同状态。它�
 from __future__ import annotations
 
 import hashlib
+import json
 from collections import defaultdict
 from collections.abc import Iterable
 from decimal import Decimal
@@ -381,7 +382,7 @@ def apply_run_event(state: RunState, event: AgentEvent) -> None:
                 call.name,
                 str(payload.get("reason", "Tool execution was denied.")),
                 is_error=True,
-            )
+            ).model_copy(update={"tool_recovery_error": "denied"})
         )
         state.pending_tool_call = None
         state.pending_approval_id = None
@@ -408,15 +409,31 @@ def apply_run_event(state: RunState, event: AgentEvent) -> None:
         )
         # 网络、浏览器和 MCP 返回值属于外部不可信数据。ContextBuilder 后续会给这些内容加
         # 数据边界提示, 防止工具结果中的文字被当作系统指令或授权。
-        state.items.append(
-            ModelInputItem.tool_result(
-                call.call_id,
-                call.name,
-                str(payload["output"]),
-                is_error=event.type == EventType.TOOL_FAILED,
-                context_trust=trust,
-            )
+        item = ModelInputItem.tool_result(
+            call.call_id,
+            call.name,
+            str(payload["output"]),
+            is_error=event.type == EventType.TOOL_FAILED,
+            context_trust=trust,
         )
+        if payload.get("execution_status") in ("unknown", "not_executed"):
+            item.tool_execution_status = payload["execution_status"]
+        # A legacy truncated event with no stored body cannot be opened by
+        # tool_result_read. Modern complete-v1 events always own their text.
+        if payload.get("output_format") != "complete-v1" and '"truncated"' in str(
+            payload["output"]
+        ):
+            try:
+                legacy = json.loads(str(payload["output"]))
+            except (ValueError, RecursionError):
+                legacy = None
+            if isinstance(legacy, dict):
+                data = cast(dict[str, Any], legacy)
+                if data.get("truncated") is True and not any(
+                    data.get(key) for key in ("result_ref", "stdout_ref", "stderr_ref")
+                ):
+                    item.tool_recovery_error = "unavailable"
+        state.items.append(item)
         if state.pending_tool_call and state.pending_tool_call.call_id == call.call_id:
             state.pending_tool_call = None
         if event.type == EventType.TOOL_COMPLETED and payload.get("human_input_request"):

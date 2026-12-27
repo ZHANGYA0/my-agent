@@ -6,11 +6,15 @@ import json
 from typing import Any, cast
 from uuid import UUID
 
+from my_agent.context.compactor import LLMContextCompactor
+from my_agent.context.media import image_references
 from my_agent.context.protocol import TokenEstimator
+from my_agent.context.tokens import HeuristicTokenEstimator
+from my_agent.context.tool_data_boundary import wrap_tool_data
 from my_agent.context.tool_result_recovery import reference_metadata
 from my_agent.context.tool_text import render_tool_result
 from my_agent.domain.context_recovery import saved_fields
-from my_agent.domain.models import ModelInputItem, ToolSpec
+from my_agent.domain.models import ModelInputItem, ModelRequest, ToolCall, ToolSpec
 from my_agent.tools.result_paging import (
     ResultView,
     file_line_count,
@@ -19,6 +23,125 @@ from my_agent.tools.result_paging import (
     result_fits,
     serialize_result,
 )
+
+TOOL_BATCH_TOKENS = 20_480
+
+
+def _batch_cost(items: list[ModelInputItem], estimator: TokenEstimator, model: str) -> int:
+    # The main request may materialize images. Summary transport has a different
+    # per-result envelope. Count the larger view, without unrelated tool schemas.
+    request = ModelRequest(model=model, instructions="", items=items)
+    main = estimator.estimate_request(request) - estimator.estimate_request(
+        request.model_copy(update={"items": []})
+    )
+    return max(main, estimator.estimate_items([LLMContextCompactor.history_item(x) for x in items]))
+
+
+def _omissions(batch: list[ModelInputItem], run_id: UUID, tools: set[str]) -> list[ModelInputItem]:
+    guidance = "Batch result limit exceeded. Bodies omitted."
+    readers = [name for name in ("tool_result_read", "tool_result_search") if name in tools]
+    if readers:
+        guidance += " Use " + " or ".join(readers) + " on saved refs in smaller groups."
+    guidance += " Do not repeat actions to recover history."
+    result: list[ModelInputItem] = []
+    for item in batch:
+        status = item.tool_execution_status or (
+            "denied"
+            if item.tool_recovery_error == "denied"
+            else "failed"
+            if item.is_error
+            else "completed"
+        )
+        data: dict[str, object] = {"status": status, "delivery_status": "batch_omitted"}
+        if item.tool_recovery_error is None and item.call_id:
+            data["result_ref"] = f"tool-event://{item.source_run_id or run_id}/{item.call_id}"
+        else:
+            data["recoverable"] = False
+        if not result:
+            data["guidance"] = guidance
+        result.append(
+            item.model_copy(
+                update={
+                    "content": render_tool_result(data),
+                    "batch_omitted": True,
+                    # Only framework metadata remains, no external output.
+                    "context_trust": "original",
+                }
+            )
+        )
+    return result
+
+
+def minimum_batch_tokens(
+    calls: list[ToolCall], run_id: UUID, estimator: TokenEstimator, model: str
+) -> int:
+    """Bound the most expensive omission receipt before any call is started."""
+    # Include the longest possible status, error flag and recovery guidance.
+    items = [
+        ModelInputItem.tool_result(c.call_id, c.name, "", is_error=True).model_copy(
+            update={"tool_execution_status": "not_executed"}
+        )
+        for c in calls
+    ]
+    receipts = _omissions(items, run_id, {"tool_result_read", "tool_result_search"})
+    return _batch_cost(receipts, estimator, model)
+
+
+def project_tool_batches(
+    items: list[ModelInputItem],
+    run_id: UUID,
+    specs: dict[str, ToolSpec],
+    estimator: TokenEstimator | None,
+    model: str,
+    *,
+    for_summary: bool = False,
+) -> list[ModelInputItem]:
+    """Bound complete model turns, independent of executor chunks or approval pauses."""
+    counter = estimator or HeuristicTokenEstimator()
+    result: list[ModelInputItem] = []
+    batch: list[ModelInputItem] = []
+    proposals: set[tuple[UUID, str | None]] = set()
+
+    def flush() -> None:
+        if not batch:
+            return
+        delivered = [
+            item.model_copy(update={"content": wrap_tool_data(item.content or "")})
+            if item.context_trust == "untrusted_external" and not image_references(item)
+            else item
+            for item in batch
+        ]
+        # Standalone observations without their originating model calls do
+        # not establish a turn. Do not merge unrelated historical observations.
+        if proposals and _batch_cost(delivered, counter, model) > TOOL_BATCH_TOKENS:
+            delivered = _omissions(batch, run_id, set(specs))
+            if _batch_cost(delivered, counter, model) > TOOL_BATCH_TOKENS:
+                raise ValueError("Tool batch cannot fit even the recovery references.")
+        elif for_summary:
+            delivered = batch
+        result.extend(delivered)
+        batch.clear()
+        proposals.clear()
+
+    # The reducer appends all calls of a model response, then all their results.
+    # No ordering assumptions about parallel completions are needed.
+    for item in items:
+        if item.kind != "tool_result":
+            flush()
+            if item.kind == "tool_call":
+                proposals.add((item.source_run_id or run_id, item.call_id))
+            copy = item.model_copy(deep=True)
+            if not for_summary and item.context_trust == "untrusted_external":
+                copy.content = wrap_tool_data(item.content or "")
+            result.append(copy)
+        else:
+            if (item.source_run_id or run_id, item.call_id) not in proposals:
+                flush()
+                proposals.clear()
+            projected = project_tool_result(item, run_id, specs.get(item.name or ""), counter)
+            batch.append(projected if projected is not item else item.model_copy(deep=True))
+    flush()
+    return result
 
 
 def project_tool_result(

@@ -583,6 +583,8 @@ def _validate_correlations(events: list[AgentEvent]) -> None:
                 "prompt_cache_capability",
                 "repeated_tool_calls",
                 "context_window",
+                "summary_context_window",
+                "tool_result_batch",
             }:
                 raise EventStreamInvariantError(
                     "run.budget_exhausted requires a supported dimension."

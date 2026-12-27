@@ -7,6 +7,7 @@ import pytest
 from pydantic import ValidationError
 
 from my_agent.application.service import AgentService
+from my_agent.context.budget import ContextBudget
 from my_agent.context.builder import DefaultContextBuilder
 from my_agent.context.compactor import LLMContextCompactor
 from my_agent.context.evaluation import measure_context_run
@@ -53,6 +54,12 @@ class Provider:
         self.rolling: list[ModelRequest] = []
         self.failure = failure
 
+    def context_budget(self, request: ModelRequest) -> ContextBudget:
+        # These fixtures exercise small *main* budgets independently of the
+        # rolling-summary reserve. Test the shared-window path separately.
+        window = 64_000 if request.instructions == LLMContextCompactor.PROMPT else self.window
+        return ContextBudget(window, request.max_output_tokens or 512)
+
     async def generate(self, request: ModelRequest) -> ModelResponse:
         if request.instructions == PROMPT:
             self.digests.append(request)
@@ -81,6 +88,7 @@ class Provider:
 
 
 async def build(root: Path, provider: Provider, window: int = 11500):
+    provider.window = window
     store = SqlAlchemyEventStore(f"sqlite+aiosqlite:///{(root / 'test.db').as_posix()}")
     await store.initialize()
     results = LocalToolResultStore(root / "saved")

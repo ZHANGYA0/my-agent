@@ -517,7 +517,10 @@ def test_range_summary_measures_only_the_saved_result(tmp_path: Path) -> None:
     run_id = uuid4()
     args = {"path": "source.txt", "start_line": 201, "line_count": 200}
     call = ToolCall(call_id="range", name="read_text_file", arguments=args)
-    text = "".join(f"{n}: 示例内容\n" for n in range(201, 251))
+    text = "".join(
+        f"{n}: extended record with enough detail to benefit from a summary - 示例内容\n"
+        for n in range(201, 251)
+    )
     raw = ModelInputItem.tool_result("range", "read_text_file", text)
     req = runtime._v2_compaction_request(
         [ModelInputItem.tool_call(call), raw],
@@ -1023,7 +1026,10 @@ async def test_real_image_tool_results_reach_ark_wire_and_can_be_reread_after_cl
         async def generate(self, request: ModelRequest) -> ModelResponse:
             self.requests.append(request)
             self.wire.append(self.adapter._request_arguments(request))
-            if len(self.requests) == 1:
+            # Keep each batch under the aggregate pixel budget. The five
+            # images still accumulate in one request before FIFO cleanup.
+            start = 2 * (len(self.requests) - 1)
+            if start < 5:
                 return ModelResponse(
                     tool_calls=[
                         ToolCall(
@@ -1031,7 +1037,7 @@ async def test_real_image_tool_results_reach_ark_wire_and_can_be_reread_after_cl
                             name="view_image",
                             arguments={"path": f"{index}.png"},
                         )
-                        for index in range(5)
+                        for index in range(start, min(start + 2, 5))
                     ]
                 )
             return ModelResponse(final_text="done")

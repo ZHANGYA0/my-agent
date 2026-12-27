@@ -7,11 +7,10 @@
 
 from __future__ import annotations
 
-from my_agent.context.media import image_references
 from my_agent.context.planning import project_plan
 from my_agent.context.protocol import TokenEstimator
-from my_agent.context.tool_data_boundary import TOOL_DATA_SYSTEM_RULE, wrap_tool_data
-from my_agent.context.tool_delivery import project_tool_result
+from my_agent.context.tool_data_boundary import TOOL_DATA_SYSTEM_RULE
+from my_agent.context.tool_delivery import project_tool_batches
 from my_agent.domain.models import ModelRequest, RunState, ToolSpec
 
 
@@ -40,20 +39,9 @@ class DefaultContextBuilder:
         # 每个 item 都创建副本。Provider adapter 可以自由转换或规范化请求, 而不会反向污染
         # reducer 得到的状态; 不可信外部结果额外包上一段显式数据边界。
         specs = {tool.name: tool for tool in tools}
-        delivered = [
-            project_tool_result(
-                item, state.run_id, specs.get(item.name or ""), self._token_estimator
-            )
-            for item in state.items
-        ]
-        items = [
-            (
-                item.model_copy(update={"content": wrap_tool_data(item.content or "")})
-                if item.context_trust == "untrusted_external" and not image_references(item)
-                else item.model_copy(deep=True)
-            )
-            for item in delivered
-        ]
+        items = project_tool_batches(
+            state.items, state.run_id, specs, self._token_estimator, state.model
+        )
         # Images belong to their messages. Runtime applies the same budgeted,
         # reversible cleanup to image and text tool results; no rolling image window.
         instructions = state.instructions

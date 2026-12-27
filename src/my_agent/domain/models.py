@@ -183,6 +183,12 @@ class ModelInputItem(BaseModel):
     )
     # 仅供本地上下文视图构造可恢复的工具结果引用; Provider adapter 不发送该字段。
     source_run_id: UUID | None = None
+    # Runtime-only delivery metadata. Reducer reconstructs it from the event log.
+    tool_execution_status: Literal["unknown", "not_executed"] | None = Field(
+        default=None, exclude=True
+    )
+    tool_recovery_error: Literal["denied", "unavailable"] | None = Field(default=None, exclude=True)
+    batch_omitted: bool = Field(default=False, exclude=True)
     # Local pointer to a committed compaction manifest, not original tool body text.
     context_recovery_ref: str | None = None
     # Deterministic recovery locations carried across rolling summaries, not pixels.
