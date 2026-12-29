@@ -395,6 +395,15 @@ async def test_v2_oversized_current_batch_goes_to_rolling_summary(tmp_path: Path
     assert metrics.model_calls == 2
     assert metrics.input_tokens == 220
     assert metrics.summary_count == 1
+    assert metrics.summary_model_calls == 1
+    for validation, expected in [(None, 1), ({"output_cap_attempts": [4096, 4096]}, 2)]:
+        replay = event.model_copy(update={"payload": {**event.payload, "validation": validation}})
+        assert (
+            measure_context_run(
+                [replay], task_succeeded=True, elapsed_seconds=0.1
+            ).summary_model_calls
+            == expected
+        )
     assert metrics.tool_result_reads == 0
 
 

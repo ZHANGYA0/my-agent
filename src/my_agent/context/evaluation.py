@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from pydantic import BaseModel, Field
 
 from my_agent.domain.events import AgentEvent, EventType
@@ -57,6 +59,12 @@ class ContextRunMetrics(BaseModel):
     elapsed_seconds: float
 
 
+def _summary_attempts(event: AgentEvent) -> int:
+    # Older events may omit validation or store null.
+    validation: dict[str, Any] = event.payload.get("validation") or {}
+    return max(1, len(validation.get("output_cap_attempts") or []))
+
+
 def measure_context_run(
     events: list[AgentEvent], *, task_succeeded: bool, elapsed_seconds: float
 ) -> ContextRunMetrics:
@@ -75,7 +83,7 @@ def measure_context_run(
         }
     )
     summary_model_calls = sum(
-        max(1, len((event.payload.get("validation") or {}).get("output_cap_attempts") or []))
+        _summary_attempts(event)
         for event in events
         if event.type
         in {
