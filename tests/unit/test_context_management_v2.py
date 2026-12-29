@@ -316,6 +316,15 @@ async def test_compaction_usage_is_persisted_and_counted(tmp_path: Path) -> None
     assert metrics.model_calls == 2
     assert metrics.input_tokens == 80
     assert third.state.usage.input_tokens == 80
+    event = next(e for e in third.events if e.type == EventType.CONVERSATION_CONTEXT_COMPACTED)
+    for validation, expected in [(None, 1), ({"output_cap_attempts": [4096, 4096]}, 2)]:
+        replay = event.model_copy(update={"payload": {**event.payload, "validation": validation}})
+        assert (
+            measure_context_run(
+                [replay], task_succeeded=True, elapsed_seconds=0.1
+            ).summary_model_calls
+            == expected
+        )
 
 
 @pytest.mark.asyncio
@@ -395,15 +404,7 @@ async def test_v2_oversized_current_batch_goes_to_rolling_summary(tmp_path: Path
     assert metrics.model_calls == 2
     assert metrics.input_tokens == 220
     assert metrics.summary_count == 1
-    assert metrics.summary_model_calls == 1
-    for validation, expected in [(None, 1), ({"output_cap_attempts": [4096, 4096]}, 2)]:
-        replay = event.model_copy(update={"payload": {**event.payload, "validation": validation}})
-        assert (
-            measure_context_run(
-                [replay], task_succeeded=True, elapsed_seconds=0.1
-            ).summary_model_calls
-            == expected
-        )
+    assert metrics.summary_model_calls == 0  # The stub did not report model usage.
     assert metrics.tool_result_reads == 0
 
 
