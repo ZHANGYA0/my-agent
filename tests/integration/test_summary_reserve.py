@@ -1,5 +1,6 @@
 """Shared-window regression cases for rolling summaries and complete tool batches."""
 
+import json
 from pathlib import Path
 from uuid import uuid4
 
@@ -13,7 +14,14 @@ from my_agent.context.tool_delivery import TOOL_BATCH_TOKENS, project_tool_batch
 from my_agent.context.tool_summary import PROMPT, ToolSummary
 from my_agent.context.tool_text import decode_tool_result
 from my_agent.domain.events import EventType
-from my_agent.domain.models import ModelInputItem, ModelRequest, ModelResponse, RunState, ToolCall
+from my_agent.domain.models import (
+    ModelInputItem,
+    ModelRequest,
+    ModelResponse,
+    RunState,
+    TokenUsage,
+    ToolCall,
+)
 from my_agent.policy.default import DefaultPolicyEngine
 from my_agent.runtime.loop import AgentLoop, RunOptions
 from my_agent.runtime.reducer import reduce_run
@@ -170,8 +178,6 @@ async def test_oversized_turn_is_atomic_recoverable_and_replayable(tmp_path):
 
 
 def test_batch_counts_media_and_never_advertises_a_denied_result():
-    import json
-
     items = [
         ModelInputItem.tool_result(
             str(i), "view_image", json.dumps({"image_input": {"path": "image.png"}})
@@ -221,3 +227,125 @@ def test_no_tool_replacement_can_expand_a_short_result(tmp_path, cached, digest)
         req, rid, 0, summaries={(rid, "r"): digest}, cached_only=cached
     )
     assert out.items == [item]
+
+
+async def seed_cycles(loop: AgentLoop, count: int, raw: str) -> RunState:
+    rid = uuid4()
+    await loop._event_store.append(
+        rid, EventType.RUN_STARTED, {"input": "task", "model": "offline", "instructions": ""}
+    )
+    items = [ModelInputItem.message("user", "task")]
+    for i in range(count):
+        call = ToolCall(call_id=str(i), name="read_text_file", arguments={"path": f"{i}.txt"})
+        output = json.dumps({"content": raw + str(i)})
+        await loop._event_store.append(
+            rid,
+            EventType.TOOL_COMPLETED,
+            {
+                "call": call.model_dump(mode="json"),
+                "output": output,
+                "output_format": "complete-v1",
+            },
+        )
+        items += [
+            ModelInputItem.tool_call(call),
+            ModelInputItem.tool_result(str(i), call.name, output),
+        ]
+    return RunState(run_id=rid, model="offline", items=items)
+
+
+async def test_plan_reserves_index_after_reusing_cached_receipts(tmp_path):
+    provider = Script()
+    loop, _, _ = runtime(tmp_path, provider)
+    state = await seed_cycles(loop, 4, "large data " * 1300)
+    cache = {
+        (state.run_id, "0"): ToolSummary(description="existing digest", summary="saved evidence")
+    }
+    event = await loop._v2_compact_current(state.run_id, state, cache, forecast_excess=169)
+    assert event is not None
+    a, b = event.payload["source"]["attempts"]
+    assert a["kept_model_cycles"] == 3 and a["skipped"] == "insufficient_space"
+    assert a["visible_tokens"] < 2048 and a["recovery_reserve"] == 2048
+    assert b["kept_model_cycles"] == 2 and b["replacement_budget"] > 0
+    assert len(provider.rolling) == 1
+    assert "existing digest" in provider.rolling[0].model_dump_json()
+    assert [e["call_id"] for e in event.payload["recovery_manifest"]["entries"]] == ["0", "1"]
+    assert len(provider.digests) == 1
+
+
+class ControlledSummary(Script):
+    def __init__(self, answers, batches=()):
+        super().__init__(batches)
+        self.answers = iter(answers)
+
+    async def generate(self, request):
+        if request.instructions.startswith(LLMContextCompactor.PROMPT):
+            self.rolling.append(request)
+            return ModelResponse(
+                final_text=next(self.answers), usage=TokenUsage(input_tokens=100, output_tokens=12)
+            )
+        return await super().generate(request)
+
+
+async def test_insufficient_net_saving_expands_original_prefix_once(tmp_path):
+    # Fits the old prefix but leaves too little saving after reserving the full index.
+    provider = ControlledSummary([json.dumps({"goal": "bad-prefix-" * 350}), '{"goal":"ok"}'])
+    loop, _, _ = runtime(tmp_path, provider)
+    state = await seed_cycles(loop, 4, "x" * 9600)
+    before = state.model_dump_json()
+    event = await loop._v2_compact_current(state.run_id, state, forecast_excess=400)
+    assert event and event.payload["source"]["retention"]["kept_model_cycles"] == 2
+    assert len(provider.rolling) == 2
+    assert "bad-prefix-" not in provider.rolling[1].model_dump_json()
+    assert state.model_dump_json() == before
+    assert [r.model_dump_json().count("Historical tool call") for r in provider.rolling] == [1, 2]
+    failed = [
+        e
+        for e in await loop._event_store.load(state.run_id)
+        if e.type == EventType.CONTEXT_COMPACTION_FAILED
+    ]
+    assert len(failed) == 1 and failed[0].payload["reason"] == "summary_insufficient_reduction"
+    assert failed[0].payload["usage"]["input_tokens"] == 100
+    assert "replacement" not in failed[0].payload
+
+
+@pytest.mark.parametrize("valid", [True, False])
+async def test_format_correction_preserves_history_and_surfaces_real_error(tmp_path, valid):
+    wrong = '{"query":"festival","max_results":10,"context_chars":200}'
+    provider = ControlledSummary(
+        [wrong, '{"goal":"continue"}' if valid else wrong], [(0,), (1,), (2,)]
+    )
+    for i in range(3):
+        (tmp_path / f"{i}.txt").write_text("q" * 19000)
+    _, service, _ = runtime(tmp_path, provider, window=56_000)
+    result = await service.start("inspect", model="offline", instructions="")
+    first, second = provider.rolling
+    assert first.items == second.items and first.instructions == LLMContextCompactor.PROMPT
+    assert "schema validation" in second.instructions and wrong not in second.instructions
+    assert first.max_output_tokens == second.max_output_tokens
+    assert result.state.usage.input_tokens == 200
+    assert result.state.usage.output_tokens == 24
+    assert reduce_run(result.events).usage == result.state.usage
+    if valid:
+        assert result.state.output == "done"
+        event = next(e for e in result.events if e.type == EventType.CONTEXT_COMPACTED)
+        assert event.payload["validation"]["schema_retries"] == 1
+    else:
+        assert result.events[-1].type == EventType.RUN_FAILED
+        assert result.events[-1].payload["reason"] == "summary_invalid_schema"
+        assert result.events[-1].payload["retry_count"] == 1
+        assert "goal" in result.state.error and "summary_context_window" not in result.state.error
+        assert not any(e.type == EventType.CONTEXT_COMPACTED for e in result.events)
+
+
+async def test_no_range_can_cover_fixed_notice_preserves_all_events(tmp_path):
+    provider = Script()
+    loop, _, _ = runtime(tmp_path, provider)
+    state = await seed_cycles(loop, 4, "text")
+    before = state.model_dump_json()
+    assert await loop._v2_compact_current(state.run_id, state, forecast_excess=50) is None
+    last = (await loop._event_store.load(state.run_id))[-1]
+    assert last.payload["reason"] == "summary_insufficient_reduction"
+    assert [p["kept_model_cycles"] for p in last.payload["attempts"]] == [3, 2, 1, 0]
+    assert not provider.rolling and not provider.digests
+    assert state.model_dump_json() == before

@@ -45,7 +45,7 @@ Agents SDK 只作为对照组，不进入主 Runtime。
 - 有界仓库文件浏览、文本搜索、Sandbox 内测试/构建和只读 Git diff；commit/push 等写操作保持明确审批。
 - Web 搜索、普通/JavaScript 页面读取、来源引用，以及经逐次审批的表单填写、点击、提交和下载。
 - OpenAI Agents SDK 独立对照 runner，可输出归一化 JSON 评测记录。
-- 可配置 Token 估算和上下文自动压缩；压缩范围、摘要、Prompt 版本与校验结果均可重放。
+- [上下文压缩原理与故障排查](docs/development/context-compression.md)涵盖预算预测、历史保护、摘要降级和工具结果回查。
 - Provider 超时、客户端限流、错误分类和指数退避重试。
 - 工具参数 JSON Schema 运行时校验，以及副作用工具幂等键和恢复防重。
 - Alembic 数据库迁移和 PostgreSQL 同 run 事务锁。

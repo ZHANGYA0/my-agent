@@ -319,7 +319,7 @@ async def test_compaction_usage_is_persisted_and_counted(tmp_path: Path) -> None
 
 
 @pytest.mark.asyncio
-async def test_v2_summary_failure_reports_capacity_error(tmp_path: Path) -> None:
+async def test_v2_summary_failure_preserves_original_error(tmp_path: Path) -> None:
     provider = _Provider(["a" * 2_300, "b" * 2_300])
     compactor = _Compactor(fail=True)
     store = InMemoryEventStore()
@@ -334,7 +334,8 @@ async def test_v2_summary_failure_reports_capacity_error(tmp_path: Path) -> None
         first.state.conversation_id, "third", model="test", instructions="safe"
     )
     assert any(event.type == EventType.CONTEXT_COMPACTION_FAILED for event in third.events)
-    assert any(event.type == EventType.RUN_BUDGET_EXHAUSTED for event in third.events)
+    assert third.events[-1].type == EventType.RUN_FAILED
+    assert "ValueError: summary unavailable" in third.state.error
     assert len(provider.requests) == 2
 
 
@@ -371,6 +372,8 @@ async def test_v2_oversized_current_batch_goes_to_rolling_summary(tmp_path: Path
             workspace=tmp_path,
             context_management_v2=True,
             model_context_window_tokens=4_096,
+            # The entire input window is 1536 here, so use a smaller fixed notice.
+            context_recovery_index_max_tokens=640,
             max_output_tokens_per_call=512,
         ),
     )
@@ -960,7 +963,12 @@ async def test_latest_user_correction_is_not_summarized_at_the_cut_start(tmp_pat
 
 
 @pytest.mark.asyncio
-async def test_oversized_summary_stops_without_repeated_summarization(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("size", "last", "counts"), [(2300, "third", [2]), (1800, "third" * 350, [2, 4])]
+)
+async def test_oversized_summary_only_retries_a_strictly_larger_prefix(
+    tmp_path: Path, size: int, last: str, counts: list[int]
+) -> None:
     class _OversizedCompactor(_UsageCompactor):
         async def compact(self, items: list[ModelInputItem]) -> ContextCompactionResult:
             result = await super().compact(items)
@@ -971,7 +979,7 @@ async def test_oversized_summary_stops_without_repeated_summarization(tmp_path: 
             )
 
     provider, compactor, store = (
-        _Provider(["a" * 2300, "b" * 2300]),
+        _Provider(["a" * size, "b" * size]),
         _OversizedCompactor(),
         (InMemoryEventStore()),
     )
@@ -982,25 +990,23 @@ async def test_oversized_summary_stops_without_repeated_summarization(tmp_path: 
         first.state.conversation_id, "second", model="test", instructions="safe"
     )
     result = await service.follow_up(
-        first.state.conversation_id, "third", model="test", instructions="safe"
+        first.state.conversation_id, last, model="test", instructions="safe"
     )
-    assert len(compactor.inputs) == 1
+    assert [len(group) for group in compactor.inputs] == counts
     assert not any(
         event.type == EventType.CONVERSATION_CONTEXT_COMPACTED for event in result.events
     )
     assert any(
         event.type == EventType.CONTEXT_COMPACTION_FAILED
-        and event.payload.get("reason") == "no_context_reduction"
+        and event.payload.get("reason") == "summary_insufficient_reduction"
         for event in result.events
     )
-    assert any(event.type == EventType.RUN_BUDGET_EXHAUSTED for event in result.events)
-    assert result.state.usage.input_tokens == 80
-    assert (
-        measure_context_run(
-            result.events, task_succeeded=False, elapsed_seconds=0
-        ).summary_model_calls
-        == 1
-    )
+    assert result.events[-1].type == EventType.RUN_FAILED
+    assert result.events[-1].payload["reason"] == "summary_insufficient_reduction"
+    assert result.state.usage.input_tokens == 80 * len(counts)
+    assert measure_context_run(
+        result.events, task_succeeded=False, elapsed_seconds=0
+    ).summary_model_calls == len(counts)
 
 
 @pytest.mark.asyncio

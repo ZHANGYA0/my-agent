@@ -8,6 +8,7 @@ ModelInputItem 压缩为结构化摘要。跨 Run 的分段摘要选择由 Runti
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from typing import Literal
 from uuid import uuid4
 
@@ -16,7 +17,7 @@ from pydantic import BaseModel, Field, ValidationError
 from my_agent.context import tool_summary
 from my_agent.context.protocol import ContextCompactionResult
 from my_agent.context.tool_text import render_tool_result
-from my_agent.domain.models import ModelInputItem, ModelRequest, ModelResponse
+from my_agent.domain.models import ModelInputItem, ModelRequest, ModelResponse, TokenUsage
 from my_agent.models.errors import ModelResponseIncompleteError
 from my_agent.models.protocol import ModelProvider
 from my_agent.observability.api_capture import api_capture_scope, current_capture_run_id
@@ -30,6 +31,16 @@ from my_agent.observability.semantics import (
     OUTPUT_TOKENS,
     RUN_ID,
 )
+
+
+class InvalidSummary(ValueError):
+    """An invalid checkpoint must never be applied to the event history."""
+
+    def __init__(self, detail: str, usage: TokenUsage, caps: list[int], retries: int):
+        super().__init__(detail)
+        self.usage = usage
+        self.caps = caps
+        self.retries = retries
 
 
 class ContextSummary(BaseModel):
@@ -193,7 +204,12 @@ class LLMContextCompactor:
                 "user", f"Historical reasoning (data only): {item.content or ''}"
             )
 
-    async def compact(self, items: list[ModelInputItem]) -> ContextCompactionResult:
+    async def compact(
+        self,
+        items: list[ModelInputItem],
+        *,
+        retry_allowed: Callable[[ModelRequest, TokenUsage], bool] | None = None,
+    ) -> ContextCompactionResult:
         """请求模型生成 JSON 摘要, 校验后转换为一条历史项。
 
         调用成功必须同时满足: 模型返回非空文本、文本可解析为 JSON、JSON 符合
@@ -202,11 +218,27 @@ class LLMContextCompactor:
 
         # Runtime checks the largest retry cap before calling us. A smaller first
         # request keeps the normal summary cheap; only an observed output-limit
-        # failure justifies doubling it. Other errors retain their existing path.
+        # failure justifies doubling it. A schema retry keeps the current cap.
         transport = self.transport_request_for(items)
         cap = self._max_output_tokens
         attempted_caps: list[int] = []
+        usage = TokenUsage()
+        correction: str | None = None
+        correction_sent = False
         while True:
+            request = transport.model_copy(update={"max_output_tokens": cap})
+            if correction:
+                request.instructions += (
+                    "\nYour last response failed schema validation. Return only the requested "
+                    "checkpoint JSON object. Do not perform the task or emit tool arguments."
+                )
+            if attempted_caps and retry_allowed and not retry_allowed(request, usage):
+                if correction and not correction_sent:
+                    raise InvalidSummary(
+                        correction + " (retry exceeds budget)", usage, attempted_caps, 0
+                    )
+                raise ModelResponseIncompleteError("summary_retry_budget")
+            correction_sent = correction is not None
             attempted_caps.append(cap)
             call_id = str(uuid4())
             run_id = current_capture_run_id()
@@ -227,9 +259,13 @@ class LLMContextCompactor:
                         },
                     ) as span,
                 ):
-                    request = transport.model_copy(update={"max_output_tokens": cap})
                     span.set_io("input", request)
                     response = await self._provider.generate(request)
+                    usage.input_tokens += response.usage.input_tokens
+                    usage.output_tokens += response.usage.output_tokens
+                    usage.total_tokens += response.usage.total_tokens or (
+                        response.usage.input_tokens + response.usage.output_tokens
+                    )
                     span.set_io("output", response)
                     span.set_attribute(INPUT_TOKENS, response.usage.input_tokens)
                     span.set_attribute(OUTPUT_TOKENS, response.usage.output_tokens)
@@ -240,22 +276,22 @@ class LLMContextCompactor:
                     cap = min(cap * 2, self._max_retry_output_tokens)
                     continue
                 raise
-            if not response.final_text:
-                if response.usage.output_tokens >= cap and cap < self._max_retry_output_tokens:
-                    cap = min(cap * 2, self._max_retry_output_tokens)
-                    continue
-                raise ValueError(
-                    "Compaction model returned no text after output caps "
-                    f"{attempted_caps}. Original history was preserved."
-                )
             try:
-                # Validate the structure before replacing any original history.
-                summary = ContextSummary.model_validate(json.loads(response.final_text))
-            except (json.JSONDecodeError, ValidationError):
+                summary = ContextSummary.model_validate(json.loads(response.final_text or ""))
+            except (json.JSONDecodeError, ValidationError) as error:
                 if response.usage.output_tokens >= cap and cap < self._max_retry_output_tokens:
                     cap = min(cap * 2, self._max_retry_output_tokens)
                     continue
-                raise
+                # Do not persist the rejected text or echo it into a privileged prompt.
+                if isinstance(error, ValidationError):
+                    issue = error.errors(include_input=False)[0]
+                    detail = f"{issue['loc']}: {issue['msg']}"
+                else:
+                    detail = f"{error.msg} at character {error.pos}"
+                if correction is None:
+                    correction = detail
+                    continue
+                raise InvalidSummary(detail, usage, attempted_caps, 1) from error
             break
         rendered = summary.model_dump_json(indent=2)
         return ContextCompactionResult(
@@ -272,11 +308,12 @@ class LLMContextCompactor:
             prompt_version=self.PROMPT_VERSION,
             compactor=type(self).__name__,
             model=self._model,
-            usage=response.usage,
+            usage=usage,
             validation={
                 "json_parsed": True,
                 "schema_valid": True,
                 "output_cap_attempts": attempted_caps,
+                **({"schema_retries": 1, "first_schema_error": correction} if correction else {}),
             },
             trust_level="structure_validated_untrusted",
         )

@@ -36,7 +36,7 @@ from uuid import UUID, uuid4
 from my_agent.application.workspace import workspace_binding_key
 from my_agent.context.budget import ContextBudget
 from my_agent.context.calibration import TokenUsageCalibrator
-from my_agent.context.compactor import LLMContextCompactor
+from my_agent.context.compactor import InvalidSummary, LLMContextCompactor
 from my_agent.context.instructions import InstructionAssembler
 from my_agent.context.media import (
     ContextMediaLimits,
@@ -56,6 +56,7 @@ from my_agent.context.tool_delivery import (
 from my_agent.context.tool_result_recovery import (
     REREAD_GUIDANCE,
     SUMMARY_GUIDANCE,
+    RecoveryOverflow,
     attach_notice,
     collect_manifest,
     reference_metadata,
@@ -268,6 +269,31 @@ class _PreparedToolCall:
     events: list[AgentEvent]
     ready: bool
     paused: bool = False
+
+
+class _InsufficientReduction(ValueError):
+    """A wider prefix may be able to satisfy the same request."""
+
+
+def _summary_failure(error: Exception) -> dict[str, Any]:
+    reason = type(error).__name__
+    details: dict[str, Any] = {}
+    if isinstance(error, InvalidSummary):
+        reason = "summary_invalid_schema"
+        details["retry_count"] = error.retries
+        details["validation"] = {"output_cap_attempts": error.caps}
+        details["usage"] = error.usage.model_dump(mode="json")
+    elif isinstance(error, RecoveryOverflow):
+        reason = "summary_recovery_overflow"
+    elif isinstance(error, _InsufficientReduction):
+        reason = "summary_insufficient_reduction"
+    elif isinstance(error, ModelProviderError):
+        reason = (
+            "summary_context_window"
+            if error.kind == ProviderErrorKind.CONTEXT_WINDOW
+            else error.kind.value
+        )
+    return {"reason": reason, "error": f"{type(error).__name__}: {error}", **details}
 
 
 @dataclass(slots=True)
@@ -1312,11 +1338,20 @@ class AgentLoop:
             )
         for event in emitted:
             yield event
-        if any(event.type == EventType.CONTEXT_COMPACTION_FAILED for event in emitted):
+        failure = next(
+            (e.payload for e in reversed(emitted) if e.type == EventType.CONTEXT_COMPACTION_FAILED),
+            None,
+        )
+        if failure:
+            reason = failure.get("reason", "summary_failed")
             yield await self._record(
                 current_run_id,
                 EventType.RUN_FAILED,
-                {"error": "Explicit conversation compaction failed; original events remain."},
+                {
+                    "reason": reason,
+                    "error": f"{reason}: {failure['error']}",
+                    "retry_count": failure.get("retry_count", 0),
+                },
             )
             return
         compacted_segments = sum(
@@ -4207,35 +4242,71 @@ class AgentLoop:
             # A round is user request + assistant response, including tools.
             # Current run counts as one round, even before its final response.
             # Compacting prior runs cannot reduce the current run's summary request.
+            minimum = max(0, self._token_estimator.estimate_request(prepared) - threshold)
+            prior_attempts: set[int] = set()
             for keep_rounds in () if forecast and forecast.excess else (3, 2, 1):
                 event = await self._v2_compact_prior(
-                    run_id, history, keep_recent_rounds=keep_rounds
+                    run_id,
+                    history,
+                    keep_recent_rounds=keep_rounds,
+                    budget=budget,
+                    attempted=prior_attempts,
+                    minimum_reduction=minimum,
                 )
                 if event is not None:
                     break
-                # Do not repeat a failed summary under another retention target.
                 latest = await self._state_reader.load(run_id)
                 if latest and latest[-1].type == EventType.CONTEXT_COMPACTION_FAILED:
-                    break
+                    if latest[-1].payload.get("reason") not in {
+                        "summary_insufficient_reduction",
+                        "summary_recovery_overflow",
+                    }:
+                        break
             latest = await self._state_reader.load(run_id)
             failed = latest and latest[-1].type == EventType.CONTEXT_COMPACTION_FAILED
-            if event is None and not failed:
+            # If prior runs alone cannot supply the saving, a longer current
+            # execution may still do so. Never retry schema or provider failures.
+            if event is None and (
+                not failed
+                or latest[-1].payload.get("reason")
+                in {
+                    "summary_insufficient_reduction",
+                    "summary_recovery_overflow",
+                }
+            ):
                 event = await self._v2_compact_current(
                     run_id,
                     state,
                     history.tool_summaries,
-                    minimum_reduction=max(
-                        forecast.excess if forecast else 0,
-                        self._token_estimator.estimate_request(prepared) - threshold,
-                    ),
+                    minimum_reduction=minimum,
+                    forecast_excess=forecast.excess if forecast else 0,
                 )
             # Index backfill can append summary events before the compaction event.
             previous_count = len(run_events)
             await self._refresh_projection(run_id, state, run_events)
             for added in run_events[previous_count:]:
-                if added.type == EventType.TOOL_RESULT_SUMMARY:
+                if added.type in (
+                    EventType.TOOL_RESULT_SUMMARY,
+                    EventType.CONTEXT_COMPACTION_FAILED,
+                ):
                     yield added
             if event is None:
+                if run_events and run_events[-1].type == EventType.CONTEXT_COMPACTION_FAILED:
+                    failure = run_events[-1].payload
+                    reason = failure.get("reason", "summary_failed")
+                    yield await self._record(
+                        run_id,
+                        EventType.RUN_FAILED,
+                        {
+                            "trigger": "summary_forecast"
+                            if forecast and forecast.excess
+                            else "context_window",
+                            "reason": reason,
+                            "error": f"{reason}: {failure['error']}",
+                            "retry_count": failure.get("retry_count", 0),
+                        },
+                    )
+                    return
                 prepared = None
                 break
             yield event
@@ -4753,7 +4824,14 @@ class AgentLoop:
         return candidate
 
     async def _v2_compact_prior(
-        self, run_id: UUID, history: _V2History, *, keep_recent_rounds: int = 0
+        self,
+        run_id: UUID,
+        history: _V2History,
+        *,
+        keep_recent_rounds: int = 0,
+        budget: RunBudget | None = None,
+        attempted: set[int] | None = None,
+        minimum_reduction: int = 0,
     ) -> AgentEvent | None:
         """将最旧的一批完整跨 Run 消息与已有摘要增量合并。"""
 
@@ -4788,7 +4866,13 @@ class AgentLoop:
         ]
         if not ends:
             return None
-        source_end = max((end for end in ends if end <= 4), default=min(ends))
+        # Under automatic pressure try each complete eligible prefix at most once.
+        # An explicit /compact retains its existing small-batch behavior.
+        source_end = (
+            max(ends)
+            if attempted is not None
+            else max((end for end in ends if end <= 4), default=min(ends))
+        )
         segment = history.raw_messages[:source_end]
         previous = history.items[0] if history.summary_event_id is not None else None
         source_items: list[ModelInputItem] = []
@@ -4805,7 +4889,7 @@ class AgentLoop:
             )
             capacity = self._v2_context_budget(
                 self._v2_summary_transport_request(source_request),
-                self._default_budget(),
+                budget or self._default_budget(),
                 source_request.max_output_tokens or 4_096,
             )
             bounded = self._v2_mask_tool_results(
@@ -4824,6 +4908,10 @@ class AgentLoop:
             segment = history.raw_messages[: max(ends)] if ends else []
         if not segment or source_request is None or bounded is None:
             return None
+        if attempted is not None:
+            if attempted and len(segment) <= max(attempted):
+                return None
+            attempted.add(len(segment))
         source_ids = [*history.covered_message_ids, *(m.event_id for m in segment)]
         fingerprint = hashlib.sha256(
             json.dumps(
@@ -4860,7 +4948,22 @@ class AgentLoop:
         result = None
         try:
             manifest = await collect_manifest(source_items, run_id, self._event_store.load)
-            result = await self._compact_with_capture(run_id, bounded.items)
+            ceiling = 0
+            if attempted is not None:
+                reserve = self._options.context_recovery_index_max_tokens if manifest else 0
+                ceiling = (
+                    self._token_estimator.estimate_items(source_request.items)
+                    - max(1, minimum_reduction)
+                    - reserve
+                )
+                source.update(recovery_reserve=reserve, replacement_budget=ceiling)
+                if ceiling <= 0:
+                    raise _InsufficientReduction("History is too small after reserving recovery.")
+            result = await self._compact_with_capture(run_id, bounded.items, budget)
+            if attempted is not None:
+                base = self._v2_image_recovery_summary(result.replacement, source_items, run_id)
+                if self._token_estimator.estimate_items([base]) > ceiling:
+                    raise _InsufficientReduction("Conversation summary exceeds replacement budget.")
             if manifest is not None:
                 await self._complete_recovery_index(manifest, history.tool_summaries, result.usage)
             replacement, recovery_payload = self._v2_recovery_replacement(
@@ -4870,6 +4973,12 @@ class AgentLoop:
                 manifest,
                 visible_items=source_request.items,
             )
+            if attempted is not None and self._token_estimator.estimate_items(
+                [replacement]
+            ) > self._token_estimator.estimate_items(source_request.items) - max(
+                1, minimum_reduction
+            ):
+                raise _InsufficientReduction("Assembled conversation summary is too large.")
         except _RunCancelled:
             raise
         except Exception as error:
@@ -4879,11 +4988,11 @@ class AgentLoop:
                 {
                     "scope": "conversation",
                     "source": source,
-                    "error": f"{type(error).__name__}: {error}",
-                    "fallback": "capacity_error",
+                    "validation": result.validation if result else {},
                     "usage": (
                         result.usage.model_dump(mode="json") if result and result.usage else None
                     ),
+                    **_summary_failure(error),
                 },
             )
             return None
@@ -4935,6 +5044,7 @@ class AgentLoop:
         summaries: SummaryIndex | None = None,
         *,
         minimum_reduction: int = 0,
+        forecast_excess: int = 0,
     ) -> AgentEvent | None:
         if self._context_compactor is None or len(state.items) < 3:
             return None
@@ -4972,8 +5082,10 @@ class AgentLoop:
                 and state.items[index].context_origin == "original"
             ):
                 starts.append(index)
-        source_end = source_start
-        kept_cycles = 0
+        if summaries is None:
+            summaries = summary_index(await self._state_reader.load(run_id), {run_id})
+        previous_end = source_start
+        attempts: list[dict[str, Any]] = []
         for kept_cycles in range(_RECENT_MODEL_CYCLES, -1, -1):
             if len(starts) <= kept_cycles:
                 continue
@@ -4988,25 +5100,103 @@ class AgentLoop:
                 source_end = self._v2_complete_tool_boundary(
                     state.items, source_start, min(source_end, latest_user)
                 )
-            prefix = state.items[source_start:source_end]
-            if any(item.context_origin == "original" for item in prefix) and (
-                not minimum_reduction
-                or self._token_estimator.estimate_items(prefix) > minimum_reduction
+            if (
+                source_start < source_end < len(state.items)
+                and state.items[source_end - 1].kind == "reasoning"
+                and state.items[source_end].kind in {"tool_call", "message"}
             ):
-                break
-            source_end = source_start
-        if (
-            source_end > source_start
-            and state.items[source_end - 1].kind == "reasoning"
-            and state.items[source_end].kind in {"tool_call", "message"}
-        ):
-            source_end -= 1
-        if source_end <= source_start:
-            return None
-        source_items = list(state.items[source_start:source_end])
-        if summaries is None:
-            summaries = summary_index(await self._state_reader.load(run_id), {run_id})
-        source_request = self._v2_compaction_request(source_items, state.model, run_id, summaries)
+                source_end -= 1
+            if source_end <= previous_end:
+                continue
+            previous_end = source_end
+            source_items = list(state.items[source_start:source_end])
+            if not any(item.context_origin == "original" for item in source_items):
+                continue
+            source_request = self._v2_compaction_request(
+                source_items, state.model, run_id, summaries
+            )
+            try:
+                manifest = await collect_manifest(source_items, run_id, self._event_store.load)
+            except Exception as error:
+                await self._record(
+                    run_id,
+                    EventType.CONTEXT_COMPACTION_FAILED,
+                    {"scope": "run", **_summary_failure(error)},
+                )
+                return None
+            reserve = self._options.context_recovery_index_max_tokens if manifest else 0
+            # Evaluate the two constraints in their own units. The summary wire
+            # format wraps calls/results as text; neither view includes fixed prompts.
+            visible = self._token_estimator.estimate_items(source_request.items)
+            wire = self._token_estimator.estimate_items(
+                self._v2_summary_transport_request(source_request).items
+            )
+            ceiling = min(visible - max(1, minimum_reduction), wire - forecast_excess) - reserve
+            plan: dict[str, Any] = {
+                "kept_model_cycles": kept_cycles,
+                "item_end_exclusive": source_end,
+                "visible_tokens": visible,
+                "history_tokens": wire,
+                "required_main_reduction": minimum_reduction,
+                "required_forecast_reduction": forecast_excess,
+                "recovery_reserve": reserve,
+                "replacement_budget": ceiling,
+            }
+            attempts.append(plan)
+            if ceiling <= 0:
+                plan["skipped"] = "insufficient_space"
+                continue
+            outcome = await self._v2_attempt_current(
+                run_id,
+                state,
+                summaries,
+                source_items,
+                source_request,
+                manifest,
+                source_start,
+                source_end,
+                kept_cycles,
+                attempts,
+                ceiling,
+            )
+            if outcome.type == EventType.CONTEXT_COMPACTED:
+                return outcome
+            if outcome.payload["reason"] not in {
+                "summary_insufficient_reduction",
+                "summary_recovery_overflow",
+            }:
+                return None
+            if await self._cancellation_requested(run_id):
+                raise _RunCancelled
+            if state.budget and self._deadline_expired(state.budget):
+                return None
+        if attempts and all("skipped" in plan for plan in attempts):
+            await self._record(
+                run_id,
+                EventType.CONTEXT_COMPACTION_FAILED,
+                {
+                    "scope": "run",
+                    "reason": "summary_insufficient_reduction",
+                    "error": "No complete prefix fits with recovery reserved.",
+                    "attempts": attempts,
+                },
+            )
+        return None
+
+    async def _v2_attempt_current(
+        self,
+        run_id: UUID,
+        state: RunState,
+        summaries: SummaryIndex,
+        source_items: list[ModelInputItem],
+        source_request: ModelRequest,
+        manifest: ToolResultRecoveryManifest | None,
+        source_start: int,
+        source_end: int,
+        kept_cycles: int,
+        attempts: list[dict[str, Any]],
+        ceiling: int,
+    ) -> AgentEvent:
         capacity = self._v2_context_budget(
             self._v2_summary_transport_request(source_request),
             state.budget or self._default_budget(),
@@ -5023,19 +5213,19 @@ class AgentLoop:
             self._v2_summary_transport_request(bounded)
         )
         if transport_tokens > capacity.input_budget:
-            await self._record(
+            return await self._record(
                 run_id,
                 EventType.CONTEXT_COMPACTION_FAILED,
                 {
                     "scope": "run",
-                    "reason": "summary_input_overflow",
+                    "reason": "summary_context_window",
+                    "attempts": list(attempts),
                     "error": "Rendered summary request exceeds its input budget.",
                     "input_tokens": transport_tokens,
                     "input_budget": capacity.input_budget,
                     "fallback": "capacity_error",
                 },
             )
-            return None
         fingerprint = hashlib.sha256(
             json.dumps(
                 [item.model_dump(mode="json") for item in source_items],
@@ -5047,6 +5237,7 @@ class AgentLoop:
         source = {
             "item_start": source_start,
             "item_end_exclusive": source_end,
+            "attempts": list(attempts),
             "item_count": source_end - source_start,
             "summary_input_tokens": transport_tokens,
             "summary_input_budget": capacity.input_budget,
@@ -5063,8 +5254,14 @@ class AgentLoop:
         }
         result = None
         try:
-            manifest = await collect_manifest(source_items, run_id, self._event_store.load)
-            result = await self._compact_with_capture(run_id, bounded.items)
+            result = await self._compact_with_capture(run_id, bounded.items, state.budget)
+            base = self._v2_image_recovery_summary(result.replacement, source_items, run_id)
+            generated = self._token_estimator.estimate_items([base])
+            source["generated_tokens"] = generated
+            if generated > ceiling:
+                raise _InsufficientReduction(
+                    f"Summary needs {generated} tokens, only {ceiling} available after reservation."
+                )
             if manifest is not None:
                 await self._complete_recovery_index(manifest, summaries, result.usage)
             replacement, recovery_payload = self._v2_recovery_replacement(
@@ -5074,27 +5271,26 @@ class AgentLoop:
                 manifest,
                 visible_items=source_request.items,
             )
+            # Recheck the assembled replacement before recording a state-changing event.
+            assembled = self._token_estimator.estimate_items([replacement])
+            if assembled > ceiling + attempts[-1]["recovery_reserve"]:
+                raise _InsufficientReduction("Assembled summary cannot free the required space.")
         except _RunCancelled:
             raise
         except Exception as error:
-            await self._record(
+            return await self._record(
                 run_id,
                 EventType.CONTEXT_COMPACTION_FAILED,
                 {
                     "scope": "run",
                     "source": source,
-                    "error": f"{type(error).__name__}: {error}",
-                    "fallback": "capacity_error",
-                    "usage": (
-                        result.usage.model_dump(mode="json") if result and result.usage else None
-                    ),
+                    "usage": result.usage.model_dump(mode="json")
+                    if result and result.usage
+                    else None,
+                    "validation": result.validation if result else {},
+                    **_summary_failure(error),
                 },
             )
-            return None
-        if not await self._v2_summary_reduces_context(
-            run_id, source_request.items, replacement, source, result.usage
-        ):
-            return None
         replacement = replacement.model_copy(
             update={
                 "role": "user",
@@ -5239,7 +5435,7 @@ class AgentLoop:
                 "source": source,
                 "error": "Summary did not reduce context; original history retained.",
                 "fallback": "capacity_error",
-                "reason": "no_context_reduction",
+                "reason": "summary_insufficient_reduction",
                 "usage": usage.model_dump(mode="json") if usage else None,
             },
         )
@@ -5471,7 +5667,9 @@ class AgentLoop:
             ],
         }
 
-    async def _compact_with_capture(self, run_id: UUID, items: list[ModelInputItem]) -> Any:
+    async def _compact_with_capture(
+        self, run_id: UUID, items: list[ModelInputItem], budget: RunBudget | None = None
+    ) -> Any:
         assert self._context_compactor is not None
         events = await self._state_reader.load(run_id)
         with api_capture_scope(
@@ -5481,6 +5679,31 @@ class AgentLoop:
             model_call_id=str(uuid4()),
             purpose="summary",
         ):
+            if isinstance(self._context_compactor, LLMContextCompactor):
+                limit = budget or self._default_budget()
+
+                def allowed(request: ModelRequest, used: TokenUsage) -> bool:
+                    cap = request.max_output_tokens or 4096
+                    space = self._v2_context_budget(request, limit, cap)
+                    if self._deadline_expired(limit) or not self._v2_request_fits(
+                        request, space.input_budget
+                    ):
+                        return False
+                    if limit.max_total_tokens is None and limit.max_cost_usd is None:
+                        return True
+                    shadow = reduce_run(events)
+                    shadow.usage.total_tokens += used.total_tokens
+                    shadow.estimated_cost_usd += self._usage_cost(limit.pricing, used)
+                    size = self._token_estimator.estimate_request(request)
+                    if (
+                        limit.max_total_tokens is not None
+                        and shadow.usage.total_tokens + size + cap > limit.max_total_tokens
+                    ):
+                        return False
+                    affordable = self._affordable_output_tokens(limit, shadow, estimated_input=size)
+                    return affordable is None or affordable >= cap
+
+                return await self._context_compactor.compact(items, retry_allowed=allowed)
             return await self._context_compactor.compact(items)
 
     async def _record(

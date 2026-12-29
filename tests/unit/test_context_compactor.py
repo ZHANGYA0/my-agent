@@ -6,7 +6,7 @@ from uuid import uuid4
 import pytest
 
 from my_agent.context.builder import DefaultContextBuilder
-from my_agent.context.compactor import LLMContextCompactor
+from my_agent.context.compactor import InvalidSummary, LLMContextCompactor
 from my_agent.domain.models import (
     ModelInputItem,
     ModelRequest,
@@ -145,6 +145,30 @@ async def test_compaction_does_not_expand_cap_for_non_limit_error() -> None:
         max_retry_output_tokens=16_384,
     )
 
-    with pytest.raises(json.JSONDecodeError):
+    with pytest.raises(InvalidSummary) as raised:
         await compactor.compact([ModelInputItem.message("user", "history")])
+    assert raised.value.usage.output_tokens == 24
+    assert raised.value.retries == 1
+    assert [req.max_output_tokens for req in provider.requests] == [4096, 4096]
+    assert provider.requests[1].items == provider.requests[0].items
+    assert "schema validation" in provider.requests[1].instructions
+
+
+async def test_correction_respects_input_budget_and_preserves_usage() -> None:
+    class _Invalid(_CapturingProvider):
+        async def generate(self, request: ModelRequest) -> ModelResponse:
+            self.requests.append(request)
+            return ModelResponse(
+                final_text="{}", usage=TokenUsage(input_tokens=80, output_tokens=10)
+            )
+
+    provider = _Invalid()
+    compactor = LLMContextCompactor(provider, "test-model")
+    with pytest.raises(InvalidSummary) as raised:
+        await compactor.compact(
+            [ModelInputItem.message("user", "history")],
+            retry_allowed=lambda request, usage: request.instructions == compactor.PROMPT,
+        )
     assert len(provider.requests) == 1
+    assert raised.value.retries == 0 and raised.value.usage.total_tokens == 90
+    assert "goal" in str(raised.value)

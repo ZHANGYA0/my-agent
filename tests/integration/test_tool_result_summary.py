@@ -1,6 +1,7 @@
 """Exercise the real masking, model-compactor and recovery paths without network access."""
 
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -283,8 +284,15 @@ async def test_current_compaction_reuses_summaries(tmp_path):
                 break
         assert len(provider.rolling) == 1
         body = provider.rolling[0].model_dump_json()
-        assert "timeout" in body and "RAW-" not in body
-        assert len(provider.digests) == 2
+        # The two cached digests alone cannot pay for a 2K recovery notice.
+        assert "timeout" in body and "RAW-1" not in body and "RAW-2" not in body
+        assert "RAW-3" in body and "RAW-4" not in body
+        assert len(provider.digests) == 3
+        assert [p["call_id"] for p in event.payload["recovery_manifest"]["entries"]] == [
+            "read-1",
+            "read-2",
+            "read-3",
+        ]
     finally:
         await store.close()
 
@@ -295,8 +303,10 @@ async def test_three_batches_include_all_parallel_calls_after_rolling(tmp_path: 
     provider = Provider()
     provider.batches = ((1,), (2,), (3, 4), (5,), (6,))
     # The smaller budget can force the two-call batch into the recovery index.
-    # The larger one fits all three cycles including their file coverage headers.
+    # With a smaller configured notice we can preserve the whole parallel batch.
     loop, store, _ = await build(tmp_path, provider, window=window)
+    if window == 21500:
+        loop._options = replace(loop._options, context_recovery_index_max_tokens=960)
     try:
         result = await AgentService(loop, store).start(
             "check orders", model="offline", instructions=""
@@ -334,10 +344,10 @@ async def test_three_batches_include_all_parallel_calls_after_rolling(tmp_path: 
         await store.close()
 
 
-@pytest.mark.parametrize(("window", "kept"), [(11500, 1), (14000, 2)])
+@pytest.mark.parametrize(("window", "kept"), [(11500, 1), (14000, 1), (15100, 2)])
 async def test_rolling_keeps_as_many_complete_batches_as_fit(tmp_path: Path, window, kept):
     files(tmp_path)
-    if kept == 1:
+    if window == 11500:
         # A tiny first cycle cannot free enough room even if removed in full.
         (tmp_path / "1.txt").write_text("short", encoding="utf8")
     provider = Provider()
@@ -449,7 +459,7 @@ async def test_failed_index_backfill_preserves_original_and_does_not_retry(tmp_p
     files(tmp_path)
     provider = Provider("invalid")
     provider.batches = ((1,), (2,), (3,))
-    loop, store, results = await build(tmp_path, provider, window=14000)
+    loop, store, results = await build(tmp_path, provider, window=15100)
     try:
         result = await AgentService(loop, store).start(
             "check orders", model="offline", instructions=""

@@ -75,7 +75,9 @@ def measure_context_run(
         }
     )
     summary_model_calls = sum(
-        event.type
+        max(1, len((event.payload.get("validation") or {}).get("output_cap_attempts") or []))
+        for event in events
+        if event.type
         in {
             EventType.TOOL_RESULT_SUMMARY,
             EventType.CONTEXT_COMPACTED,
@@ -83,7 +85,6 @@ def measure_context_run(
             EventType.CONTEXT_COMPACTION_FAILED,
         }
         and event.payload.get("usage") is not None
-        for event in events
     )
     result_reads = sum(
         event.payload.get("call", {}).get("name") in {"tool_result_read", "tool_result_search"}

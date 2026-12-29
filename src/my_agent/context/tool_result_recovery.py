@@ -409,6 +409,10 @@ async def collect_manifest(
     )
 
 
+class RecoveryOverflow(ValueError):
+    """The recovery entry point cannot fit, even with no preview rows."""
+
+
 def attach_notice(
     replacement: ModelInputItem,
     manifest: ToolResultRecoveryManifest,
@@ -457,7 +461,7 @@ def attach_notice(
         return estimator.estimate_items([item])
 
     if cost() > max_tokens:
-        raise ValueError("Context cannot hold the tool-result recovery index entry point.")
+        raise RecoveryOverflow("Context cannot hold the tool-result recovery index entry point.")
     for entry in reversed(manifest.entries):
         rows.append(_row(entry.index_row(preview=True)))
         if cost() > max_tokens:
